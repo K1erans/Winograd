@@ -10,19 +10,19 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
-import { msg, T, useGT, plural, part } from "gt-react";
+import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
-import { m } from "~/i18n/messages";
+
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useServerConfigs,
-  useThreadShell,
+  useQuietThreadShellSelector,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
+import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
@@ -34,7 +34,6 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
 
 /**
  * The threads an issue is linked to, and the control that links it to one more: the thread it is
@@ -51,45 +50,47 @@ export function IssueThreadLinks({
   issue: Pick<IssueDetail, "url" | "displayKey" | "title">;
   threadRef: ScopedThreadRef | null;
 }) {
+  const m = useMessages();
   const gt = useGT();
-  const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-
-  const listsThreads =
-    useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-
-  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
-  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const hidingAnywhere = useAnyEnvironmentHiding();
-  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
-
   const key = {
     tracker: reference.tracker,
     host: reference.host,
     scope: reference.scope,
     key: reference.key,
   };
-
+  const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
+  const linkState = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing" as const;
+    return (shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key))
+      ? ("linked" as const)
+      : ("unlinked" as const);
+  });
+  const threadExists = linkState !== "missing";
+  const linkedHere = linkState === "linked";
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const listsThreads = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.issueLinkedThreads === true,
+  );
+  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const relationsAtom = issueEnvironment.linkedThreads({ environmentId, input: key });
   const relations = useEnvironmentQuery(listsThreads ? relationsAtom : null);
   // Retain the last count while refresh temporarily clears query data.
   const [lastRelations, setLastRelations] = useState(relations.data);
-
   if (relations.data !== null && relations.data !== lastRelations) {
     setLastRelations(relations.data);
   }
-
   const [pending, setPending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const linkedHere = (thread?.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key));
-
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (pending) return;
     setPending(true);
-
     const result = await (remove
       ? unlink({ environmentId, input: { threadId, ...key } })
       : link({
@@ -104,10 +105,8 @@ export function IssueThreadLinks({
             source: "manual",
           },
         }));
-
     setPending(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
         title: remove ? m(msg("Could not unlink the issue")) : m(msg("Could not link the issue")),
@@ -116,10 +115,8 @@ export function IssueThreadLinks({
           m(msg("The server refused it.")),
         ),
       });
-
       return;
     }
-
     if (listsThreads) appAtomRegistry.refresh(relationsAtom);
     setPickerOpen(false);
   };
@@ -131,7 +128,6 @@ export function IssueThreadLinks({
     hiddenKeys,
     hidingAnywhere,
   );
-
   const linkedThreadsLabel =
     linkedThreads.length > 0
       ? gt`${plural(
@@ -142,10 +138,8 @@ export function IssueThreadLinks({
           },
         )}`
       : gt`Linked threads`;
-
   // A failed read shows "?" and falls back to searching threads for the issue's link.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
-
   return (
     <>
       {linkedThreads.length > 0 || (!relationsKnown && relations.error !== null) ? (
@@ -156,11 +150,12 @@ export function IssueThreadLinks({
               variant="ghost"
               aria-label={linkedThreadsLabel}
               onClick={() =>
-                openCommandPalette(
-                  relationsKnown
-                    ? { query: issue.url, linkedThreads: { environmentId, threads: linkedThreads } }
-                    : { query: issue.url },
-                )
+                openCommandPalette({
+                  query: issue.url,
+                  ...(relationsKnown
+                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
+                    : {}),
+                })
               }
             >
               <MessageSquareIcon aria-hidden className="size-3.5" />
@@ -178,18 +173,18 @@ export function IssueThreadLinks({
               size="icon-xs"
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
-              aria-pressed={thread === null ? undefined : linkedHere}
+              aria-pressed={!threadExists ? undefined : linkedHere}
               disabled={pending}
               onClick={() => {
-                if (thread === null) setPickerOpen(true);
-                else void changeLink(thread.id, linkedHere);
+                if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
+                else void changeLink(sameEnvThreadRef.threadId, linkedHere);
               }}
             />
           }
           label={
             linkedHere ? (
               <T>Unlink from this thread</T>
-            ) : thread === null ? (
+            ) : !threadExists ? (
               gt`Link to thread`
             ) : (
               <T>Link to this thread</T>

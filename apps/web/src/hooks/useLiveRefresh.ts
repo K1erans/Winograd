@@ -46,31 +46,24 @@ const lastRefreshedAtByView = new Map<string, number>();
 let lastInteractedAt = 0;
 const interactionWatchers = new Set<() => void>();
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
-
 const noteInteraction = () => {
   const now = Date.now();
   const wasIdle = now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
   lastInteractedAt = now;
-
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
 function watchInteraction(resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
     lastInteractedAt = Date.now();
-
     for (const event of INTERACTION_EVENTS) {
       document.addEventListener(event, noteInteraction, { passive: true });
     }
   }
-
   interactionWatchers.add(resume);
-
   return () => {
     interactionWatchers.delete(resume);
-
     if (interactionWatchers.size > 0) return;
-
     for (const event of INTERACTION_EVENTS) {
       document.removeEventListener(event, noteInteraction);
     }
@@ -99,11 +92,9 @@ export function useLiveRefresh(
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
   } = options;
-
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
     if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
   });
-
   const fallbackViewId = useId();
   const viewId = key ?? fallbackViewId;
 
@@ -112,41 +103,32 @@ export function useLiveRefresh(
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);
     const visible = () => document.visibilityState === "visible";
-
     const onArrival = () => {
       const now = Date.now();
-
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
-
       if (lastRefreshedAt === undefined) {
         // A refreshOnShow view's first read may have been skipped; seeding here would fake one.
         if (refreshOnShow) {
           if (visible()) read(now);
         } else lastRefreshedAtByView.set(viewId, now);
-
         return;
       }
-
       if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
     };
-
     const onInterval = () => {
       const now = Date.now();
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? now;
-
       if (shouldRefreshOnInterval({ visible: visible(), now, lastRefreshedAt, lastInteractedAt })) {
         read(now);
       }
     };
 
     let timer: ReturnType<typeof setInterval> | undefined;
-
     const syncTimer = () => {
       clearInterval(timer);
       timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
     };
-
     const onVisibilityChange = () => {
       onArrival();
       syncTimer();
@@ -156,11 +138,9 @@ export function useLiveRefresh(
       onArrival();
       syncTimer();
     });
-
     if (refreshOnShow) {
       const now = Date.now();
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
-
       if (lastRefreshedAt === undefined || now - lastRefreshedAt >= LIVE_REFRESH_MIN_INTERVAL_MS) {
         read(now);
       }
@@ -168,7 +148,6 @@ export function useLiveRefresh(
     syncTimer();
     window.addEventListener("focus", onArrival);
     document.addEventListener("visibilitychange", onVisibilityChange);
-
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onArrival);

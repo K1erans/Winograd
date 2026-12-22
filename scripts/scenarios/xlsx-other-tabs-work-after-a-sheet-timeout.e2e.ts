@@ -16,14 +16,12 @@ async function workbook() {
     "xl/_rels/workbook.xml.rels",
     `<Relationships>${sheets.map((_, i) => `<Relationship Id="sheet${i + 1}" Type="${ns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`,
   );
-
   for (const [i] of sheets.entries()) {
     zip.file(
       `xl/worksheets/sheet${i + 1}.xml`,
       `<worksheet><sheetData><row r="1"><c r="A1"><v>${i + 1}</v></c></row></sheetData></worksheet>`,
     );
   }
-
   return zip.generateAsync({ type: "uint8array" });
 }
 
@@ -49,21 +47,16 @@ test(
         // Simulate one blocked sheet load, with every other worker call allowed.
         if (request.method === "show" && request.input?.sheet === 1) {
           Worker.prototype.postMessage = postMessage;
-
           return;
         }
-
-        // A transfer list is the same as `{ transfer }` to postMessage.
-        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
+        Reflect.apply(postMessage, this, [request, options]);
       };
-
       return null;
     });
 
     await screen.getByRole("tab", "Actuals").tap();
     await screen.getByText("This sheet could not be opened.").waitFor({ timeout: 40_000 });
     await screen.getByRole("tab", "Forecast").tap();
-
     try {
       await expect(screen.getByRole("grid", "Forecast")).toBeVisible();
       await expect(screen.getByRole("gridcell", "A1", { exact: true })).toHaveText("3");

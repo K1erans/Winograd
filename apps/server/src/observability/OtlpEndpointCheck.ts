@@ -1,10 +1,10 @@
-import {
-  type OtlpEndpointCheckInput,
+import type {
+  OtlpEndpointCheckInput,
   OtlpEndpointCheckResult,
-  type OtlpSignal,
+  OtlpSignal,
 } from "@t3tools/contracts";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
-import { layerOtlpSerialization, type SignalExport } from "@t3tools/shared/observability";
+import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,8 +17,6 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
-
-const [Accepted, Rejected, Unreachable] = OtlpEndpointCheckResult.members;
 
 export class OtlpEndpointCheck extends Context.Service<
   OtlpEndpointCheck,
@@ -50,11 +48,7 @@ const make = Effect.gen(function* () {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
-  } satisfies Record<
-    OtlpSignal,
-    { readonly url: string | undefined; readonly export: SignalExport }
-  >;
-
+  } satisfies Record<OtlpSignal, unknown>;
   const savedKey = {
     traces: "otlpTracesUrl",
     metrics: "otlpMetricsUrl",
@@ -66,7 +60,6 @@ const make = Effect.gen(function* () {
     url,
   }: OtlpEndpointCheckInput) {
     const { url: runningUrl, export: signalExport } = running[signal];
-
     const saved =
       runningUrl !== undefined && url === runningUrl
         ? undefined
@@ -74,28 +67,21 @@ const make = Effect.gen(function* () {
             Effect.map((settings) => settings.observability[savedKey[signal]]),
             Effect.orElseSucceed(() => undefined),
           );
-
     // Clients see saved and running endpoints redacted. A saved endpoint whose credentials changed
     // since startup can share the running one's redacted form; the saved one is what is shown, so
     // it is checked, without running headers, as at startup.
     const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
-
     const isRunning =
       runningUrl !== undefined &&
       (url === runningUrl ||
         (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
-
     const target = isRunning ? runningUrl : isSaved ? saved : url;
     const headers = isRunning ? signalExport.headers : undefined;
-
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
-
       return emptyExport(serialization, signal);
     }).pipe(Effect.provide(layerOtlpSerialization(signalExport.protocol)));
-
     const startedAt = yield* Clock.currentTimeMillis;
-
     // Close after reading status so open bodies cannot hang; disable tracing to keep URLs and credentials out of spans.
     const response = yield* HttpClient.withScope(httpClient)
       .post(target, { body, headers })
@@ -107,24 +93,18 @@ const make = Effect.gen(function* () {
         Effect.timeoutOption(CHECK_TIMEOUT),
         Effect.option,
       );
-
     if (Option.isNone(response)) {
-      return Unreachable.make({ timedOut: false });
+      return { _tag: "Unreachable", timedOut: false } as const;
     }
-
     if (Option.isNone(response.value)) {
-      return Unreachable.make({ timedOut: true });
+      return { _tag: "Unreachable", timedOut: true } as const;
     }
-
     const { status } = response.value.value;
-
     if (status < 200 || status >= 300) {
-      return Rejected.make({ status });
+      return { _tag: "Rejected", status } as const;
     }
-
     const latencyMs = (yield* Clock.currentTimeMillis) - startedAt;
-
-    return Accepted.make({ latencyMs });
+    return { _tag: "Accepted", latencyMs } as const;
   });
 
   return OtlpEndpointCheck.of({ check });

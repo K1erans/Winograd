@@ -5,7 +5,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { planClaudeAccountSave } from "./claudeAccounts.ts";
 
@@ -26,7 +26,7 @@ describe("planClaudeAccountSave", () => {
           instanceId: null,
           draft: { name, configDir },
         },
-        mFallback,
+        mSource,
       );
 
     expect(plan(" Work ", " ~/.claude-willy ")).toEqual({
@@ -65,7 +65,7 @@ describe("planClaudeAccountSave", () => {
           instanceId: work,
           draft: { name, configDir },
         },
-        mFallback,
+        mSource,
       );
 
     expect(edit("Willy", "~/.claude-willy")).toEqual({
@@ -105,7 +105,7 @@ describe("planClaudeAccountSave", () => {
           instanceId: work,
           draft: { name: "", configDir: "" },
         },
-        mFallback,
+        mSource,
       ),
     ).toEqual({
       mutation: { operation: "upsert", instanceId: work, instance: { driver: claude } },
@@ -126,7 +126,7 @@ describe("planClaudeAccountSave", () => {
           instanceId: work,
           draft: { name: "Work", configDir: "~/.claude-other" },
         },
-        mFallback,
+        mSource,
       ),
     ).toEqual({ error: "Managed by Example Corp." });
   });

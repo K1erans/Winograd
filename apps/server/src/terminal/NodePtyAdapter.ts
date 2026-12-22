@@ -10,7 +10,6 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { Predicate } from "effect";
 
 export class NodePtyModuleLoadError extends Schema.TaggedError<NodePtyModuleLoadError>()(
   "NodePtyModuleLoadError",
@@ -39,7 +38,6 @@ type NodePtyModuleLoader = () => Promise<typeof import("node-pty")>;
 // node-pty's native addon stays external; single-executables need require to resolve disk modules and spawn helpers.
 const requireForNodePty = NodeModule.createRequire(import.meta.url);
 
-// SAFETY: require of "node-pty" returns that package's module, which these types describe.
 const loadNodePty: NodePtyModuleLoader = () =>
   Promise.resolve().then(() => requireForNodePty("node-pty") as typeof import("node-pty"));
 
@@ -58,7 +56,6 @@ const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
 
   const packageJsonPath = requireForNodePty.resolve("node-pty/package.json");
   const packageDir = path.dirname(packageJsonPath);
-
   const candidates = [
     path.join(packageDir, "build", "Release", "spawn-helper"),
     path.join(packageDir, "build", "Debug", "spawn-helper"),
@@ -70,24 +67,19 @@ const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
       return candidate;
     }
   }
-
   return null;
 }).pipe(Effect.orElseSucceed(() => null));
 
 const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
-
   if (platform === "win32") return;
-
   if (didEnsureSpawnHelperExecutable) return;
 
   const helperPath = yield* resolveNodePtySpawnHelperPath;
-
   if (helperPath && (yield* fs.exists(helperPath))) {
     yield* fs.chmod(helperPath, 0o755).pipe(Effect.orElseSucceed(() => undefined));
   }
-
   // Set only after the repair finishes, so a check cut off by the spawn deadline runs again.
   didEnsureSpawnHelperExecutable = true;
 });
@@ -101,24 +93,20 @@ const waitForWindowsPid = (
 ) =>
   Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
     const hasPid = () => Number.isInteger(process.pid) && process.pid > 0;
-
     const failure = (cause: unknown) =>
       Effect.fail(new PtyAdapter.PtySpawnError({ adapter: "node-pty", shell, cause }));
 
     if (hasPid()) {
       resume(Effect.void);
-
       return;
     }
 
     if (!("_socket" in process) || !(process._socket instanceof NodeNet.Socket)) {
       resume(failure(new Error("Windows PTY readiness socket is unavailable.")));
-
       return;
     }
 
     const socket = process._socket;
-
     const onReady = () => {
       cleanup();
       resume(
@@ -127,22 +115,18 @@ const waitForWindowsPid = (
           : failure(new Error("Windows PTY became ready without a valid PID.")),
       );
     };
-
     const onError = (cause: Error) => {
       cleanup();
       resume(failure(cause));
     };
-
     const onClose = () => onError(new Error("Windows PTY closed before its PID was available."));
     let stopExit = () => {};
-
     const cleanup = () => {
       socket.off("ready_datapipe", onReady);
       socket.off("error", onError);
       socket.off("close", onClose);
       stopExit();
     };
-
     socket.once("ready_datapipe", onReady);
     socket.once("error", onError);
     socket.once("close", onClose);
@@ -151,7 +135,6 @@ const waitForWindowsPid = (
         new Error(`Windows PTY exited before its PID was available (exit code ${exitCode}).`),
       ),
     );
-
     return Effect.sync(cleanup);
   });
 
@@ -161,9 +144,10 @@ const killStartingWindowsPty = (process: import("node-pty").IPty) =>
     try: () => {
       if (
         "_agent" in process &&
-        Predicate.isObjectOrArray(process._agent) &&
+        typeof process._agent === "object" &&
+        process._agent !== null &&
         "kill" in process._agent &&
-        Predicate.isFunction(process._agent.kill)
+        typeof process._agent.kill === "function"
       ) {
         process._agent.kill();
       } else {
@@ -181,10 +165,8 @@ const killStartingWindowsPty = (process: import("node-pty").IPty) =>
   );
 
 const MAX_PENDING_STARTUP_SEQUENCE = 256;
-
 const LEADING_STARTUP_SEQUENCE =
   /^(?:\u001b\[[\x20-\x3f]*[\x40-\x7e]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\))/;
-
 const INCOMPLETE_STARTUP_SEQUENCE = /^\u001b(?:\[[\x20-\x3f]*|\][^\u0007\u001b]*\u001b?)?$/;
 
 const isAlternateScreenEnter = (sequence: string) =>
@@ -195,7 +177,6 @@ const isAlternateScreenEnter = (sequence: string) =>
     .split(";")
     .some((part) => {
       const mode = Number(part);
-
       return mode === 47 || mode === 1047 || mode === 1049;
     });
 
@@ -216,34 +197,24 @@ function createWindowsInitialClearRewriter() {
     while (index < input.length) {
       const rest = input.slice(index);
       const match = LEADING_STARTUP_SEQUENCE.exec(rest);
-
       if (match) {
         const sequence = match[0];
-
         if (sequence === "\u001b[2J") {
           done = true;
-
           return `${input.slice(0, index)}\u001b[22J${input.slice(index + sequence.length)}`;
         }
-
         if (isAlternateScreenEnter(sequence)) {
           done = true;
-
           return input;
         }
-
         index += sequence.length;
         continue;
       }
-
       if (rest.length <= MAX_PENDING_STARTUP_SEQUENCE && INCOMPLETE_STARTUP_SEQUENCE.test(rest)) {
         pending = rest;
-
         return input.slice(0, index);
       }
-
       done = true;
-
       return input;
     }
 
@@ -254,7 +225,6 @@ function createWindowsInitialClearRewriter() {
     done = true;
     const remainder = pending;
     pending = "";
-
     return remainder;
   };
 
@@ -276,10 +246,8 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
       if (this.exitEvent) return;
       this.exitEvent = { exitCode: event.exitCode, signal: event.signal ?? null };
       this.exitSubscription.dispose();
-
       for (const flush of this.dataFlushers) flush();
       this.dataFlushers.clear();
-
       for (const listener of this.exitListeners) listener(this.exitEvent);
       this.exitListeners.clear();
     });
@@ -290,7 +258,7 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
   }
 
   get device(): string | undefined {
-    return "ptsName" in this.process && Predicate.isString(this.process.ptsName)
+    return "ptsName" in this.process && typeof this.process.ptsName === "string"
       ? this.process.ptsName
       : undefined;
   }
@@ -311,28 +279,21 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
   onData(callback: (data: string) => void): () => void {
     if (this.platform !== "win32") {
       const disposable = this.process.onData(callback);
-
       return () => {
         disposable.dispose();
       };
     }
 
     const rewriter = createWindowsInitialClearRewriter();
-
     const flush = () => {
       const tail = rewriter.flush();
-
       if (tail.length > 0) callback(tail);
     };
-
     this.dataFlushers.add(flush);
-
     const disposable = this.process.onData((data) => {
       const rewritten = rewriter.push(data);
-
       if (rewritten.length > 0) callback(rewritten);
     });
-
     return () => {
       this.dataFlushers.delete(flush);
       disposable.dispose();
@@ -342,12 +303,9 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
   onExit(callback: (event: PtyAdapter.PtyExitEvent) => void): () => void {
     if (this.exitEvent) {
       callback(this.exitEvent);
-
       return () => {};
     }
-
     this.exitListeners.add(callback);
-
     return () => {
       this.exitListeners.delete(callback);
     };
@@ -391,13 +349,11 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
   return PtyAdapter.PtyAdapter.of({
     spawn: Effect.fn("NodePtyAdapter.spawn")(function* (input) {
       yield* ensureSpawnHelperExecutable;
-
       // ConPTY ignores node-pty's name option for TERM; set it explicitly to avoid missing/16-color values.
       const env =
         platform === "win32" && input.env["TERM"] === undefined
           ? { ...input.env, TERM: "xterm-256color" }
           : input.env;
-
       const ptyProcess = yield* Effect.try({
         try: () => {
           const nativeProcess = nodePty.spawn(input.shell, input.args ?? [], {
@@ -407,7 +363,6 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
             env,
             name: "xterm-256color",
           });
-
           return { nativeProcess, process: new NodePtyProcess(nativeProcess, platform) };
         },
         catch: (cause) =>
@@ -417,7 +372,6 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
             cause,
           }),
       });
-
       if (platform === "win32") {
         yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
           Effect.onError(() =>
@@ -427,7 +381,6 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
           ),
         );
       }
-
       return ptyProcess.process;
     }),
   });

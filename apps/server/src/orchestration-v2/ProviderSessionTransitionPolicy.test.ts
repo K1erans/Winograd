@@ -5,7 +5,6 @@ import { decideProviderSessionTransition } from "./ProviderSessionTransitionPoli
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
-
 const base = {
   driver,
   continuationIdentity: { driverKind: driver, continuationKey: "codex:account:one" },

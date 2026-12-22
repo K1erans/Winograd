@@ -4,7 +4,6 @@ import { cn } from "../../lib/cn";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText as Text } from "./AppText";
 import type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
-
 export type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 
 /** A rounded card floating in the content's margin. */
@@ -32,7 +31,6 @@ export function ContentStatus(props: ContentStatusProps) {
       </View>
     );
   }
-
   return (
     <View className="items-center px-6 py-5">
       {props.title ? (

@@ -4,7 +4,6 @@ import { MAC_PERMISSION_HELPER_CHANNEL } from "./ipc/channels.ts";
 window.addEventListener("DOMContentLoaded", () => {
   const send = (action: "drag" | "finder" | "close") =>
     ipcRenderer.send(MAC_PERMISSION_HELPER_CHANNEL, action);
-
   document.getElementById("app")?.addEventListener("dragstart", (event) => {
     event.preventDefault();
     send("drag");

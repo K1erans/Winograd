@@ -17,7 +17,6 @@ const BROWSER_IMPORT_SOURCE_IDS = [
 ] as const;
 
 export const BrowserImportSourceId = Schema.Literals(BROWSER_IMPORT_SOURCE_IDS);
-
 export type BrowserImportSourceId = typeof BrowserImportSourceId.Type;
 
 export const BrowserImportUnavailableReason = Schema.Literals([
@@ -28,7 +27,6 @@ export const BrowserImportUnavailableReason = Schema.Literals([
   "browserRunning",
   "unsupportedPlatform",
 ]);
-
 export type BrowserImportUnavailableReason = typeof BrowserImportUnavailableReason.Type;
 
 export const BrowserImportFailureReason = Schema.Literals([
@@ -41,7 +39,6 @@ export const BrowserImportFailureReason = Schema.Literals([
   "profileLimitReached",
   "readFailed",
 ]);
-
 export type BrowserImportFailureReason = typeof BrowserImportFailureReason.Type;
 
 export const BrowserImportSourceProfile = Schema.Struct({
@@ -49,7 +46,6 @@ export const BrowserImportSourceProfile = Schema.Struct({
   name: TrimmedNonEmptyString,
   cookieCount: Schema.optional(Schema.Int),
 });
-
 export type BrowserImportSourceProfile = typeof BrowserImportSourceProfile.Type;
 
 export const BrowserImportSource = Schema.Struct({
@@ -58,7 +54,6 @@ export const BrowserImportSource = Schema.Struct({
   profiles: Schema.Array(BrowserImportSourceProfile),
   unavailable: Schema.optional(BrowserImportUnavailableReason),
 });
-
 export type BrowserImportSource = typeof BrowserImportSource.Type;
 
 export const BrowserImportInput = Schema.Struct({
@@ -66,7 +61,6 @@ export const BrowserImportInput = Schema.Struct({
   sourceProfileDirectory: NonBlankString,
   targetProfileId: BrowserProfileId,
 });
-
 export type BrowserImportInput = typeof BrowserImportInput.Type;
 
 export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
@@ -81,7 +75,6 @@ export const BrowserImportResult = Schema.Struct({
   skipped: Schema.Int,
   skippedDomains: Schema.Array(Schema.String),
 });
-
 export type BrowserImportResult = typeof BrowserImportResult.Type;
 
 const BROWSER_IMPORT_UNAVAILABLE_COPY: Readonly<Record<BrowserImportUnavailableReason, string>> = {

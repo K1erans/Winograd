@@ -5,13 +5,13 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
-import { m } from "../i18n/messages";
+
 import { newProjectId } from "../lib/utils";
 import { readProjects, waitForProject } from "../state/entities";
-import { useEnvironment } from "../state/environments";
+import { readEnvironment, useEnvironmentConnectedWithConfig } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -19,7 +19,6 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { Predicate } from "effect";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
@@ -28,31 +27,28 @@ import { Predicate } from "effect";
  * environment's projects have loaded, so a known folder is not added twice.
  */
 export function useOpenLocalWorkspace() {
-  const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
+  const m = useMessages();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const localConnectedWithConfig = useEnvironmentConnectedWithConfig(localEnvironmentId);
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
-
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-
   const openThread = useNewThreadHandler();
-  const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironment?.environmentId ?? null);
-
-  const ready =
-    localEnvironment?.connection.phase === "connected" &&
-    localEnvironment.serverConfig !== null &&
-    shellHasSnapshot;
+  const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironmentId);
+  const ready = localConnectedWithConfig && shellHasSnapshot;
 
   const open = (request: DesktopAppActivationRequest) =>
     handleDesktopAppActivationRequest(request, {
       getTarget: () => {
+        if (localEnvironmentId === null) return null;
+        const localEnvironment = readEnvironment(localEnvironmentId);
         if (
           localEnvironment?.connection.phase !== "connected" ||
           localEnvironment.serverConfig === null
         ) {
           return null;
         }
-
         return {
           environmentId: localEnvironment.environmentId,
           platform: localEnvironment.serverConfig.environment.platform.os,
@@ -65,7 +61,6 @@ export function useOpenLocalWorkspace() {
         ) ?? null,
       createProject: async (environmentId, workspaceRoot) => {
         const projectId = newProjectId();
-
         const result = await createProject({
           environmentId,
           input: {
@@ -76,14 +71,12 @@ export function useOpenLocalWorkspace() {
             defaultModelSelection: null,
           },
         });
-
-        if (Predicate.isTagged(result, "Failure")) {
+        if (result._tag === "Failure") {
           const error = squashAtomCommandFailure(result);
           throw error instanceof Error
             ? error
             : new Error(m(msg("Winograd could not add the project.")));
         }
-
         return projectId;
       },
       waitForProject: async (projectRef) => {
@@ -95,15 +88,15 @@ export function useOpenLocalWorkspace() {
             candidate.environmentId === projectRef.environmentId &&
             candidate.id === projectRef.projectId,
         );
-
         // Opening an archived project's folder again brings the project back.
         if (project?.archivedAt != null) {
           void updateProject({
             environmentId: projectRef.environmentId,
             input: { projectId: projectRef.projectId, archived: false },
-          }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
+          }).then((result) =>
+            reportProjectFailure(m(msg("Failed to unarchive project")), result, m),
+          );
         }
-
         return openThread(projectRef);
       },
     });

@@ -8,10 +8,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "../i18n/messages";
+
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useRef, useState } from "react";
-import { T, useGT, Var, select, part } from "gt-react";
+import { T, useGT, Var, select, part, useMessages } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 
 import {
@@ -20,6 +20,7 @@ import {
   usePullRequestResolutionState,
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import {
   getSourceControlPresentation,
@@ -43,7 +44,6 @@ import {
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
-import { Predicate } from "effect";
 
 interface PullRequestThreadDialogProps {
   open: boolean;
@@ -81,22 +81,20 @@ export function PullRequestThreadDialog({
   onOpenChange,
   onPrepared,
 }: PullRequestThreadDialogProps) {
+  const m = useMessages();
   const gt = useGT();
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
   const [preparingMode, setPreparingMode] = useState<"local" | "worktree" | null>(null);
-
   const [checkoutError, setCheckoutError] = useState<{ target: string; message: string } | null>(
     null,
   );
-
   const [debouncedReference, referenceDebouncer] = useDebouncedValue(
     reference,
     { wait: 450 },
     (debouncerState) => ({ isPending: debouncerState.isPending }),
   );
-
   const { data: gitStatus } = useEnvironmentQuery(
     cwd === null
       ? null
@@ -105,40 +103,34 @@ export function PullRequestThreadDialog({
           input: { cwd },
         }),
   );
-
   // A pasted URL on another forge's public host (a TanStack Source PR in a GitHub checkout) is
   // resolved by that forge, as the server does.
   const referenceForge = sourceControlClients.parseChangeRequestUrl(
     parsePullRequestReference(reference) ?? "",
   );
-
   const sourceControlPresentation =
     referenceForge !== null &&
     referenceForge.definition.publicHost === referenceForge.link.host &&
     referenceForge.definition.kind !== gitStatus?.sourceControlProvider?.kind
       ? getSourceControlPresentationForKind(referenceForge.definition.kind)
       : getSourceControlPresentation(gitStatus?.sourceControlProvider);
-
   const terminology = sourceControlPresentation.terminology;
   const term = changeRequestTermKind(terminology);
   const SourceControlIcon = sourceControlPresentation.Icon;
 
   const parsedReference = parsePullRequestReference(reference);
   const parsedDebouncedReference = parsePullRequestReference(debouncedReference);
-
   const pullRequestResolution = usePullRequestResolutionState({
     environmentId,
     cwd,
     reference: open ? parsedDebouncedReference : null,
   });
-
   const cachedPullRequest =
     readCachedPullRequestResolution({
       environmentId,
       cwd,
       reference: parsedReference,
     })?.pullRequest ?? null;
-
   const preparePullRequestThreadAction = usePreparePullRequestThreadAction({ environmentId, cwd });
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
@@ -146,10 +138,8 @@ export function PullRequestThreadDialog({
     parsedReference !== null && parsedReference === parsedDebouncedReference
       ? (pullRequestResolution.data?.pullRequest ?? null)
       : null;
-
   const resolvedPullRequest = liveResolvedPullRequest ?? cachedPullRequest;
   const checkoutTarget = JSON.stringify([environmentId, cwd, threadId, parsedReference]);
-
   const isResolving =
     open &&
     parsedReference !== null &&
@@ -158,41 +148,32 @@ export function PullRequestThreadDialog({
       parsedReference !== parsedDebouncedReference ||
       pullRequestResolution.isPending ||
       pullRequestResolution.isFetching);
-
   const statusTone = pullRequestStatusTone(resolvedPullRequest?.state);
 
   const handleConfirm = async (mode: "local" | "worktree") => {
     if (!preparePullRequestThreadAction.isAllowed) return;
-
     if (
       mode === "worktree" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
-
     if (!parsedReference) {
       setReferenceDirty(true);
-
       return;
     }
-
     if (!parsedReference || !resolvedPullRequest || !cwd) {
       return;
     }
-
     setCheckoutError(null);
     setPreparingMode(mode);
-
-    const result = await preparePullRequestThreadAction.run(
-      mode === "worktree"
-        ? { reference: parsedReference, mode, threadId }
-        : { reference: parsedReference, mode },
-    );
-
+    const result = await preparePullRequestThreadAction.run({
+      reference: parsedReference,
+      mode,
+      ...(mode === "worktree" ? { threadId } : {}),
+    });
     setPreparingMode(null);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setCheckoutError({
@@ -209,20 +190,16 @@ export function PullRequestThreadDialog({
             )} thread.`,
         });
       }
-
       return;
     }
-
     await onPrepared({
       branch: result.value.branch,
       worktreePath: result.value.worktreePath,
       pullRequestUrl: result.value.pullRequest.url,
     });
-
     if (!result.value.isOnPullRequestHead) {
-      toastManager.add(offHeadPullRequestCheckoutToast(terminology));
+      toastManager.add(offHeadPullRequestCheckoutToast(terminology, m));
     }
-
     onOpenChange(false);
   };
 
@@ -247,7 +224,6 @@ export function PullRequestThreadDialog({
             },
           )} URL, checkout command, 123, or #123.`
         : null;
-
   const errorMessage =
     validationMessage ??
     (checkoutError?.target === checkoutTarget ? checkoutError.message : null) ??
@@ -267,7 +243,6 @@ export function PullRequestThreadDialog({
         initialFocus={() => {
           referenceInputRef.current?.focus();
           referenceInputRef.current?.select();
-
           return false;
         }}
       >
@@ -318,13 +293,10 @@ export function PullRequestThreadDialog({
                 if (event.key !== "Enter") {
                   return;
                 }
-
                 if (event.nativeEvent.isComposing || event.keyCode === 229) {
                   return;
                 }
-
                 event.preventDefault();
-
                 if (!isResolving && !preparePullRequestThreadAction.isPending) {
                   void handleConfirm("worktree");
                 }
@@ -336,7 +308,12 @@ export function PullRequestThreadDialog({
             <div className="rounded-xl border border-border/70 bg-muted/24 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-sm">{resolvedPullRequest.title}</p>
+                  <p
+                    className="truncate font-medium text-sm"
+                    dir={textDirection(resolvedPullRequest.title)}
+                  >
+                    {resolvedPullRequest.title}
+                  </p>
                   <p className="truncate text-muted-foreground text-xs">
                     <T>
                       #<Var>{resolvedPullRequest.number}</Var> ·{" "}

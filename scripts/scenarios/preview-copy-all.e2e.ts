@@ -3,15 +3,8 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
-declare global {
-  interface Window {
-    pastedDigest?: Promise<string>;
-  }
-}
-
 const rows = Array.from({ length: 6500 }, (_, index) => `Event ${index + 1} ${"x".repeat(180)}`);
 const csv = `Event,Status\n${rows.map((row) => `${row},complete`).join("\n")}`;
-
 // Above the line limit for highlighted source, the log uses the streamed viewer.
 const log = `Event 1\n${"x\n".repeat(1_200_000)}Last event`;
 
@@ -38,7 +31,6 @@ test(
         });
       });
       document.body.append(target);
-
       return null;
     });
 
@@ -53,7 +45,6 @@ test(
       await browser.locator(selector).filter({ hasText: "Event 1" }).waitFor();
       await browser.evaluate((selector) => {
         document.querySelector(selector)!.closest<HTMLElement>(".overflow-auto")!.focus();
-
         return null;
       }, selector);
 
@@ -63,14 +54,12 @@ test(
             value: () =>
               Promise.reject(new DOMException("Clipboard write denied", "NotAllowedError")),
           });
-
           return null;
         });
       }
 
       await browser.keyboard.press("ControlOrMeta+a");
       await browser.keyboard.press("ControlOrMeta+c");
-
       if (name === "events.log") {
         await screen.getByText("File ready to copy. Press Copy again.").waitFor();
         await browser.keyboard.press("ControlOrMeta+c");
@@ -79,14 +68,13 @@ test(
       const pasted = async () => {
         await browser.evaluate(() => {
           document.querySelector<HTMLTextAreaElement>("#streamed-paste-target")!.focus();
-
           return null;
         });
         await browser.keyboard.press("ControlOrMeta+v");
-
-        return browser.evaluate(() => window.pastedDigest ?? null);
+        return browser.evaluate(
+          () => (window as { pastedDigest?: Promise<string> }).pastedDigest ?? null,
+        );
       };
-
       await app.screenshot(`pasted-${name}`);
       const expected = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
       await expect.poll(pasted).toBe(Array.from(new Uint8Array(expected)).join(","));

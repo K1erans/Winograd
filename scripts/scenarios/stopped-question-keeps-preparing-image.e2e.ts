@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario starts a local ACP fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario starts a local ACP fixture.
 import * as NodePath from "node:path";
 
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
@@ -12,7 +12,7 @@ import {
   holdImageCompression,
   pasteWideScreenshot,
 } from "./image-compression-hold.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const ACP = `
 import { createInterface } from "node:readline";
@@ -83,8 +83,7 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    const { cli } = createState(T3_HOME);
-
+    const { cli } = makeState(T3_HOME);
     const started = await runPromise(
       cli(
         [
@@ -104,17 +103,13 @@ test(
         [2],
       ),
     );
-
-    // SAFETY: `thread start --json` prints the started thread, which always has its id.
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
 
     const composer = browser.locator('[data-chat-composer-form="true"]');
-
     const question = browser.locator(
       '[data-chat-composer-form="true"] [data-pending-user-input-toggle]',
     );
-
     await question.waitFor({ timeout: 60_000 });
     await composer.getByRole("textbox").fill("Here is the screenshot.");
     await pasteWideScreenshot(browser);

@@ -1,9 +1,8 @@
-import { pipe } from "effect/Function";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -13,7 +12,6 @@ import * as Stream from "effect/Stream";
 
 import * as CodexClient from "./client.ts";
 import * as CodexError from "./errors.ts";
-import { Predicate } from "effect";
 
 export const CodexAppServerReplayEntry = Schema.Union([
   Schema.Struct({
@@ -33,7 +31,6 @@ export const CodexAppServerReplayEntry = Schema.Union([
     error: Schema.optional(Schema.Unknown),
   }),
 ]);
-
 export type CodexAppServerReplayEntry = typeof CodexAppServerReplayEntry.Type;
 
 export const CodexAppServerReplayTranscript = Schema.Struct({
@@ -44,26 +41,8 @@ export const CodexAppServerReplayTranscript = Schema.Struct({
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   entries: Schema.Array(CodexAppServerReplayEntry),
 });
-
 export type CodexAppServerReplayTranscript = typeof CodexAppServerReplayTranscript.Type;
-
-const decodeOutboundJsonFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-const decodeJsonOption = Schema.decodeUnknownOption(Schema.Json);
-
-type ReplayFrameEntry = Extract<
-  CodexAppServerReplayEntry,
-  { readonly type: "expect_outbound" | "emit_inbound" }
->;
-
-const decodeReplayEntryFrame = (entry: ReplayFrameEntry): Schema.Json =>
-  Option.getOrElse(decodeJsonOption(entry.frame), () => {
-    const serialized = JSON.stringify(entry.frame);
-
-    return serialized === undefined ? null : decodeOutboundJsonFrame(serialized);
-  });
-
-const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
-  Predicate.isObject(value);
+const decodeOutboundJsonFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 export class CodexAppServerReplayJsonParseError extends Schema.TaggedError<CodexAppServerReplayJsonParseError>()(
   "CodexAppServerReplayJsonParseError",
@@ -141,7 +120,6 @@ export const CodexAppServerReplayError = Schema.Union([
   CodexAppServerReplayFrameMismatchError,
   CodexAppServerReplayRuntimeExitError,
 ]);
-
 export type CodexAppServerReplayError = typeof CodexAppServerReplayError.Type;
 
 export interface CodexAppServerReplayState {
@@ -159,18 +137,17 @@ export interface CodexAppServerReplayDriver {
 
 const encoder = new TextEncoder();
 
-function stableStringify(value: Schema.Json | undefined): string {
+function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(",")}]`;
   }
-
-  if (isJsonObject(value)) {
-    return `{${Object.keys(value)
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
       .toSorted()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
       .join(",")}}`;
   }
-
   return JSON.stringify(value);
 }
 
@@ -178,46 +155,42 @@ function normalizeContextHandoffText(value: string): string {
   if (!value.startsWith("Context handoff (")) {
     return value;
   }
-
   const userMessageMarker = "\n\nUser message:\n";
   const userMessageIndex = value.indexOf(userMessageMarker);
   const headerEndIndex = value.indexOf(":\n");
-
   if (headerEndIndex === -1 || userMessageIndex === -1 || headerEndIndex >= userMessageIndex) {
     return value;
   }
-
   return `${value.slice(0, headerEndIndex + 2)}<dynamic-summary>${value.slice(userMessageIndex)}`;
 }
 
-function normalizeReplayFrame(value: Schema.Json): Schema.Json {
-  if (Predicate.isString(value)) {
+function normalizeReplayFrame(value: unknown): unknown {
+  if (typeof value === "string") {
     return normalizeContextHandoffText(value);
   }
-
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
   if (Array.isArray(value)) {
     return value.map(normalizeReplayFrame);
   }
 
-  if (!isJsonObject(value)) {
-    return value;
-  }
+  const record = value as Record<string, unknown>;
+  const normalized = Object.fromEntries(
+    Object.entries(record).map(([key, entry]) => [key, normalizeReplayFrame(entry)]),
+  );
 
-  const normalized: Record<string, Schema.Json> = {};
-
-  for (const [key, entry] of Object.entries(value)) {
-    normalized[key] = normalizeReplayFrame(entry);
-  }
-
-  if (normalized.method === "initialize" && isJsonObject(normalized.params)) {
-    const params = normalized.params;
-
-    // Recordings predate the app's rename, so the client's branding is not compared.
-    if (isJsonObject(params.clientInfo)) {
+  if (
+    normalized.method === "initialize" &&
+    typeof normalized.params === "object" &&
+    normalized.params !== null
+  ) {
+    const params = normalized.params as Record<string, unknown>;
+    if (typeof params.clientInfo === "object" && params.clientInfo !== null) {
       normalized.params = {
         ...params,
         clientInfo: {
-          ...params.clientInfo,
+          ...(params.clientInfo as Record<string, unknown>),
           name: "<ignored>",
           title: "<ignored>",
           version: "<ignored>",
@@ -226,9 +199,12 @@ function normalizeReplayFrame(value: Schema.Json): Schema.Json {
     }
   }
 
-  if (normalized.method === "turn/start" && isJsonObject(normalized.params)) {
-    const params = { ...normalized.params };
-
+  if (
+    normalized.method === "turn/start" &&
+    typeof normalized.params === "object" &&
+    normalized.params !== null
+  ) {
+    const params = { ...(normalized.params as Record<string, unknown>) };
     // Older recordings used `never` for full access, before MCP prompts were kept interactive.
     if (
       params.approvalPolicy === "never" ||
@@ -245,24 +221,25 @@ function normalizeReplayFrame(value: Schema.Json): Schema.Json {
     ) {
       delete params.approvalPolicy;
     }
-
-    if (isJsonObject(params.sandboxPolicy) && params.sandboxPolicy.type === "dangerFullAccess") {
+    if (
+      typeof params.sandboxPolicy === "object" &&
+      params.sandboxPolicy !== null &&
+      (params.sandboxPolicy as Record<string, unknown>).type === "dangerFullAccess"
+    ) {
       delete params.sandboxPolicy;
     }
-
-    if (isJsonObject(params.collaborationMode)) {
-      const collaborationMode = { ...params.collaborationMode };
-
-      if (isJsonObject(collaborationMode.settings)) {
+    if (typeof params.collaborationMode === "object" && params.collaborationMode !== null) {
+      const collaborationMode = {
+        ...(params.collaborationMode as Record<string, unknown>),
+      };
+      if (typeof collaborationMode.settings === "object" && collaborationMode.settings !== null) {
         collaborationMode.settings = {
-          ...collaborationMode.settings,
+          ...(collaborationMode.settings as Record<string, unknown>),
           developer_instructions: "<ignored>",
         };
       }
-
       params.collaborationMode = collaborationMode;
     }
-
     normalized.params = params;
   }
 
@@ -271,8 +248,7 @@ function normalizeReplayFrame(value: Schema.Json): Schema.Json {
 
 function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): ReadonlySet<string> {
   const keys = transcript.metadata?.recorderThreadConfigKeys;
-
-  return new Set(Array.isArray(keys) ? keys.filter((key) => Predicate.isString(key)) : []);
+  return new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : []);
 }
 
 /**
@@ -281,139 +257,127 @@ function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): R
  * recorder-only keys are not the client's. The config read before a thread
  * request carries the same `cwd`.
  */
-function normalizeThreadRequest(
-  frame: Schema.Json,
-  ignoredConfigKeys: ReadonlySet<string>,
-): Schema.Json {
-  if (!isJsonObject(frame)) return frame;
-
-  if (frame.method === "config/read" && isJsonObject(frame.params)) {
-    const { cwd: _cwd, ...params } = frame.params;
-
-    return { ...frame, params };
-  }
-
+function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<string>): unknown {
+  if (typeof frame !== "object" || frame === null) return frame;
+  const record = frame as Record<string, unknown>;
   if (
-    (frame.method !== "thread/start" &&
-      frame.method !== "thread/resume" &&
-      frame.method !== "thread/fork") ||
-    !isJsonObject(frame.params)
+    record.method === "config/read" &&
+    typeof record.params === "object" &&
+    record.params !== null
+  ) {
+    const { cwd: _cwd, ...params } = record.params as Record<string, unknown>;
+    return { ...record, params };
+  }
+  if (
+    (record.method !== "thread/start" &&
+      record.method !== "thread/resume" &&
+      record.method !== "thread/fork") ||
+    typeof record.params !== "object" ||
+    record.params === null
   ) {
     return frame;
   }
-
-  const { cwd: _cwd, model: _model, config, ...params } = frame.params;
-
+  const { cwd: _cwd, model: _model, config, ...params } = record.params as Record<string, unknown>;
   // Older recordings omitted the source for ordinary threads.
-  const normalizedParams =
-    frame.method === "thread/start" && params.threadSource === "user"
-      ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== "threadSource"))
-      : params;
-
-  if (!isJsonObject(config)) return { ...frame, params: normalizedParams };
-
-  const owned: Record<string, Schema.Json> = {};
-
-  for (const [key, entry] of Object.entries(config)) {
-    if (
-      key !== "mcp_servers" &&
-      !key.startsWith("mcp_servers.") &&
-      key !== "shell_environment_policy.set.T3CODE_THREAD_ID" &&
-      !ignoredConfigKeys.has(key)
-    ) {
-      owned[key] = entry;
-    }
+  if (record.method === "thread/start" && params.threadSource === "user") {
+    delete params.threadSource;
   }
-
-  return { ...frame, params: { ...normalizedParams, config: owned } };
+  if (typeof config !== "object" || config === null) return { ...record, params };
+  const owned = Object.fromEntries(
+    Object.entries(config as Record<string, unknown>).filter(
+      ([key]) =>
+        key !== "mcp_servers" &&
+        !key.startsWith("mcp_servers.") &&
+        key !== "shell_environment_policy.set.T3CODE_THREAD_ID",
+    ),
+  );
+  for (const key of ignoredConfigKeys) delete owned[key];
+  return { ...record, params: { ...params, config: owned } };
 }
 
 function sameFrame(
-  left: Schema.Json,
-  right: Schema.Json,
+  left: unknown,
+  right: unknown,
   ignoredConfigKeys: ReadonlySet<string> = new Set(),
 ): boolean {
-  const normalize = (frame: Schema.Json) =>
-    pipe(
-      normalizeReplayFrame(frame),
-      (request) => normalizeThreadRequest(request, ignoredConfigKeys),
-      stableStringify,
-    );
-
-  return normalize(left) === normalize(right);
+  const expected = normalizeThreadRequest(normalizeReplayFrame(left), ignoredConfigKeys);
+  const actual = normalizeThreadRequest(normalizeReplayFrame(right), ignoredConfigKeys);
+  // Older recordings predate turn triggers. Keep comparing any trigger the recorder captured.
+  if (
+    Predicate.isObject(expected) &&
+    expected.method === "turn/start" &&
+    Predicate.isObject(expected.params) &&
+    !("turnTrigger" in expected.params) &&
+    Predicate.isObject(actual) &&
+    actual.method === "turn/start" &&
+    Predicate.isObject(actual.params)
+  ) {
+    delete actual.params.turnTrigger;
+  }
+  return stableStringify(expected) === stableStringify(actual);
 }
 
-function normalizeLegacyInboundFrame(value: Schema.Json): Schema.Json {
+function normalizeLegacyInboundFrame(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(normalizeLegacyInboundFrame);
   }
-
-  if (!isJsonObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return value;
   }
-
-  const normalized: Record<string, Schema.Json> = {};
-
-  for (const [key, entry] of Object.entries(value)) {
-    normalized[key] = normalizeLegacyInboundFrame(entry);
-  }
-
+  const record = value as Record<string, unknown>;
+  const normalized = Object.fromEntries(
+    Object.entries(record).map(([key, entry]) => [key, normalizeLegacyInboundFrame(entry)]),
+  );
   if (
-    Predicate.isString(normalized.id) &&
+    typeof normalized.id === "string" &&
     "modelProvider" in normalized &&
     "status" in normalized
   ) {
     if (normalized.sessionId === undefined) normalized.sessionId = normalized.id;
-
     if (normalized.projectId === undefined) normalized.projectId = null;
   }
-
   if (
     (normalized.method === "item/started" || normalized.method === "item/completed") &&
-    isJsonObject(normalized.params)
+    typeof normalized.params === "object" &&
+    normalized.params !== null
   ) {
-    const params = { ...normalized.params };
-
+    const params = { ...(normalized.params as Record<string, unknown>) };
     if (normalized.method === "item/started" && params.startedAtMs === undefined) {
       params.startedAtMs = 0;
     }
-
     if (normalized.method === "item/completed" && params.completedAtMs === undefined) {
       params.completedAtMs = 0;
     }
-
     normalized.params = params;
   }
-
   if (
-    Predicate.isString(normalized.method) &&
+    typeof normalized.method === "string" &&
     normalized.method.endsWith("/requestApproval") &&
-    isJsonObject(normalized.params)
+    typeof normalized.params === "object" &&
+    normalized.params !== null
   ) {
-    const params = { ...normalized.params };
-
+    const params = { ...(normalized.params as Record<string, unknown>) };
     if (params.startedAtMs === undefined) {
       params.startedAtMs = 0;
     }
-
     normalized.params = params;
   }
-
-  if (normalized.method === "item/tool/requestUserInput" && isJsonObject(normalized.params)) {
-    const params = { ...normalized.params };
-
+  if (
+    normalized.method === "item/tool/requestUserInput" &&
+    typeof normalized.params === "object" &&
+    normalized.params !== null
+  ) {
+    const params = { ...(normalized.params as Record<string, unknown>) };
     // Codex treats a legacy request without `isBlocking` as blocking.
     if (params.isBlocking === undefined) {
       params.isBlocking = true;
     }
-
     normalized.params = params;
   }
-
   return normalized;
 }
 
-function encodeInboundFrame(frame: Schema.Json): Uint8Array {
+function encodeInboundFrame(frame: unknown): Uint8Array {
   return encoder.encode(`${JSON.stringify(normalizeLegacyInboundFrame(frame))}\n`);
 }
 
@@ -456,7 +420,6 @@ const makeReplayClient = Effect.fn("effect-codex-app-server/replay.makeReplayCli
   options: CodexClient.CodexAppServerClientOptions = {},
 ) {
   const driver = yield* makeReplayDriver(transcript);
-
   return yield* makeReplayClientWithState(driver, options);
 });
 
@@ -482,13 +445,11 @@ const makeReplayClientWithState = Effect.fn(
   const drainInbound = Effect.fn("effect-codex-app-server/replay.drainInbound")(function* () {
     while (true) {
       const current = yield* Ref.get(state);
-
       if (current.failure) {
         return;
       }
 
       const entry = transcript.entries[current.cursor];
-
       if (!entry) {
         return;
       }
@@ -497,38 +458,28 @@ const makeReplayClientWithState = Effect.fn(
         if (driver.beforeEmitInbound !== undefined) {
           yield* driver.beforeEmitInbound(entry);
         }
-
         if (entry.afterMs !== undefined && entry.afterMs > 0) {
           yield* Effect.sleep(Duration.millis(entry.afterMs));
         }
-
-        yield* Queue.offer(input, encodeInboundFrame(decodeReplayEntryFrame(entry)));
+        yield* Queue.offer(input, encodeInboundFrame(entry.frame));
         yield* Ref.update(state, (latest) => ({ ...latest, cursor: latest.cursor + 1 }));
         continue;
       }
 
       if (entry.type === "runtime_exit") {
         yield* Ref.update(state, (latest) => ({ ...latest, cursor: latest.cursor + 1 }));
-
         if (entry.status === "success") {
           yield* Queue.end(input);
-
           return;
         }
-
         yield* failReplay(
-          new CodexAppServerReplayRuntimeExitError(
-            entry.error === undefined
-              ? { scenario: transcript.scenario, cursor: current.cursor, status: entry.status }
-              : {
-                  scenario: transcript.scenario,
-                  cursor: current.cursor,
-                  status: entry.status,
-                  error: entry.error,
-                },
-          ),
+          new CodexAppServerReplayRuntimeExitError({
+            scenario: transcript.scenario,
+            cursor: current.cursor,
+            status: entry.status,
+            ...(entry.error === undefined ? {} : { error: entry.error }),
+          }),
         );
-
         return;
       }
 
@@ -536,18 +487,16 @@ const makeReplayClientWithState = Effect.fn(
     }
   });
 
-  const processOutboundFrame = (actual: Schema.Json) =>
+  const processOutboundFrame = (actual: unknown) =>
     drainInbound().pipe(
       Effect.andThen(
         Effect.gen(function* () {
           const current = yield* Ref.get(state);
-
           if (current.failure) {
             return;
           }
 
           const entry = transcript.entries[current.cursor];
-
           if (!entry) {
             yield* failReplay(
               new CodexAppServerReplayExhaustedError({
@@ -556,7 +505,6 @@ const makeReplayClientWithState = Effect.fn(
                 actual,
               }),
             );
-
             return;
           }
 
@@ -569,30 +517,19 @@ const makeReplayClientWithState = Effect.fn(
                 actual,
               }),
             );
-
             return;
           }
 
-          if (!sameFrame(decodeReplayEntryFrame(entry), actual, ignoredThreadConfigKeys)) {
+          if (!sameFrame(entry.frame, actual, ignoredThreadConfigKeys)) {
             yield* failReplay(
-              new CodexAppServerReplayFrameMismatchError(
-                entry.label === undefined
-                  ? {
-                      scenario: transcript.scenario,
-                      cursor: current.cursor,
-                      expected: entry.frame,
-                      actual,
-                    }
-                  : {
-                      scenario: transcript.scenario,
-                      cursor: current.cursor,
-                      label: entry.label,
-                      expected: entry.frame,
-                      actual,
-                    },
-              ),
+              new CodexAppServerReplayFrameMismatchError({
+                scenario: transcript.scenario,
+                cursor: current.cursor,
+                ...(entry.label === undefined ? {} : { label: entry.label }),
+                expected: entry.frame,
+                actual,
+              }),
             );
-
             return;
           }
 
@@ -604,11 +541,9 @@ const makeReplayClientWithState = Effect.fn(
 
   const processOutboundLine = (line: string) => {
     const trimmed = line.trim();
-
     if (trimmed.length === 0) {
       return Effect.void;
     }
-
     return Effect.try({
       try: () => decodeOutboundJsonFrame(trimmed),
       catch: (cause) =>
@@ -627,11 +562,10 @@ const makeReplayClientWithState = Effect.fn(
 
   const processOutboundChunk = (chunk: string | Uint8Array) =>
     Ref.modify(outboundRemainder, (current) => {
-      const text = Predicate.isString(chunk) ? chunk : decoder.decode(chunk, { stream: true });
+      const text = typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
       const combined = current + text;
       const lines = combined.split("\n");
       const nextRemainder = lines.pop() ?? "";
-
       return [lines.map((line) => line.replace(/\r$/, "")), nextRemainder] as const;
     }).pipe(
       Effect.flatMap((lines) => Effect.forEach(lines, processOutboundLine, { discard: true })),

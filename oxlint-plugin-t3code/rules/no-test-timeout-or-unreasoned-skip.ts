@@ -1,11 +1,9 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 
-import { getPropertyName, unwrapExpression, type MaybeAstNode } from "../utils.ts";
+import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-
 // Opt-in suites that drive real provider agents through whole turns; minutes are the
 // expected cost there, not a hidden wait.
 const LIVE_TEST_FILE_PATTERN = /\.live\.(?:test|spec)\.[cm]?[jt]sx?$/u;
@@ -15,41 +13,32 @@ const FOCUS_OR_SKIP_MODIFIERS = new Set(["only", "skip", "todo"]);
 const FOCUS_OR_SKIP_FUNCTIONS = new Set(["fdescribe", "fit", "xdescribe", "xit", "xtest"]);
 const TIMEOUT_OPTIONS = new Set(["retry", "timeout"]);
 const SET_CONFIG_OPTIONS = new Set(["hookTimeout", "retry", "testTimeout"]);
-
 const QUARANTINE_PATTERN =
   /quarantine:\s*#\d+|https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+/u;
 
 const TIMEOUT_MESSAGE =
   "Per-test timeouts and retries hide waits that should be event-driven; the project timeout is the ceiling. Remove the override and await the milestone.";
-
 const SKIP_MESSAGE =
   "A skipped test needs a tracking issue in the comment above it: `// quarantine: #1234 <why>`.";
 
 // Walks `it.effect.each(cases)` / `describe.skipIf(x)` / `it.layer(L)` down to the
 // identifier that registers the test.
-const chainRoot = (node: MaybeAstNode): Option.Option<string> => {
+const chainRoot = (node: unknown): Option.Option<string> => {
   const expression = unwrapExpression(node);
-
   if (Option.isNone(expression)) return Option.none();
   const value = expression.value;
-
   if (value.type === "Identifier") return Option.some(value.name);
-
   if (value.type === "MemberExpression") return chainRoot(value.object);
-
   if (value.type === "CallExpression") return chainRoot(value.callee);
-
   return Option.none();
 };
 
-const isTestChain = (node: MaybeAstNode) =>
+const isTestChain = (node: unknown) =>
   Option.exists(chainRoot(node), (name) => TEST_FUNCTIONS.has(name));
 
-const hasEnabledOption = (node: MaybeAstNode, names: ReadonlySet<string>) => {
+const hasEnabledOption = (node: unknown, names: ReadonlySet<string>) => {
   const expression = unwrapExpression(node);
-
   if (Option.isNone(expression) || expression.value.type !== "ObjectExpression") return false;
-
   return expression.value.properties.some(
     (property) =>
       property.type === "Property" &&
@@ -61,11 +50,9 @@ const hasEnabledOption = (node: MaybeAstNode, names: ReadonlySet<string>) => {
   );
 };
 
-const hasOption = (node: MaybeAstNode, names: ReadonlySet<string>) => {
+const hasOption = (node: unknown, names: ReadonlySet<string>) => {
   const expression = unwrapExpression(node);
-
   if (Option.isNone(expression) || expression.value.type !== "ObjectExpression") return false;
-
   return expression.value.properties.some(
     (property) =>
       property.type === "Property" &&
@@ -73,25 +60,23 @@ const hasOption = (node: MaybeAstNode, names: ReadonlySet<string>) => {
   );
 };
 
-const isNumericLiteral = (node: MaybeAstNode) =>
+const isNumericLiteral = (node: unknown) =>
   Option.exists(
     unwrapExpression(node),
-    (expression) => expression.type === "Literal" && Predicate.isNumber(expression.value),
+    (expression) => expression.type === "Literal" && typeof expression.value === "number",
   );
 
-const isStringLiteral = (node: MaybeAstNode) =>
+const isStringLiteral = (node: unknown) =>
   Option.exists(
     unwrapExpression(node),
-    (expression) => expression.type === "Literal" && Predicate.isString(expression.value),
+    (expression) => expression.type === "Literal" && typeof expression.value === "string",
   );
 
 const enclosingStatement = (node: ESTree.Node): ESTree.Node => {
   let current: ESTree.Node = node;
-
   while (current.parent && !/(?:Statement|Declaration)$/u.test(current.type)) {
     current = current.parent;
   }
-
   return current;
 };
 
@@ -109,7 +94,6 @@ export default defineRule({
 
     const reportUnlessQuarantined = (node: ESTree.Node) => {
       const comments = context.sourceCode.getCommentsBefore(enclosingStatement(node));
-
       if (comments.some((comment) => QUARANTINE_PATTERN.test(comment.value))) return;
       context.report({ node, message: SKIP_MESSAGE });
     };
@@ -117,7 +101,6 @@ export default defineRule({
     return {
       CallExpression(node) {
         const callee = unwrapExpression(node.callee);
-
         if (Option.isNone(callee)) return;
 
         if (
@@ -128,7 +111,6 @@ export default defineRule({
           if (checkTimeouts && hasOption(node.arguments[0], SET_CONFIG_OPTIONS)) {
             context.report({ node, message: TIMEOUT_MESSAGE });
           }
-
           return;
         }
 
@@ -136,13 +118,11 @@ export default defineRule({
           if (checkTimeouts && isNumericLiteral(node.arguments[1])) {
             context.report({ node, message: TIMEOUT_MESSAGE });
           }
-
           return;
         }
 
         if (!isTestChain(callee.value)) return;
         const [, second, third] = node.arguments;
-
         // `test(name, { timeout }, fn)` is the options-first spelling of the same override.
         if (
           checkTimeouts &&
@@ -152,7 +132,6 @@ export default defineRule({
         ) {
           context.report({ node, message: TIMEOUT_MESSAGE });
         }
-
         // `test(name, { skip: true }, fn)` is the options spelling of `test.skip`. A computed value
         // such as `{ skip: windowsHost }` is a platform gate, the same as `skipIf`, and stays allowed.
         if (
@@ -165,7 +144,6 @@ export default defineRule({
       Identifier(node) {
         if (!FOCUS_OR_SKIP_FUNCTIONS.has(node.name)) return;
         const parent = node.parent;
-
         if (parent?.type !== "CallExpression" || parent.callee !== node) return;
         reportUnlessQuarantined(node);
       },
@@ -173,10 +151,8 @@ export default defineRule({
         if (!Option.exists(getPropertyName(node.property), (n) => FOCUS_OR_SKIP_MODIFIERS.has(n))) {
           return;
         }
-
         // `it["skip"](...)` is the same registration; only a dynamic key is unknowable here.
         if (node.computed && !isStringLiteral(node.property)) return;
-
         if (!isTestChain(node.object)) return;
         reportUnlessQuarantined(node);
       },

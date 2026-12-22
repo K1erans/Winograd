@@ -7,14 +7,12 @@ const mocks = vi.hoisted(() => ({
   resolvedQueries: new Set<string>(),
   refreshLocalStatus: vi.fn(),
 }));
-
 const statusAtom = Atom.make<AsyncResult.AsyncResult<unknown, never>>(
   AsyncResult.initial(true),
 ).pipe(Atom.keepAlive);
 
 vi.mock("../state/vcs", async (original) => {
   const actual = await original<typeof import("../state/vcs")>();
-
   return {
     ...actual,
     vcsEnvironment: { ...actual.vcsEnvironment, status: () => statusAtom },
@@ -36,10 +34,8 @@ vi.mock(import("../state/queries"), async (original) => ({
     const query = target.query ?? "";
     const resolved = mocks.resolvedQueries.has(query);
     const shownQuery = resolved ? query : [...mocks.resolvedQueries].at(-1);
-
     const refs =
       shownQuery === undefined ? [] : REFS.filter((ref) => ref.name.includes(shownQuery));
-
     return {
       data:
         shownQuery === undefined
@@ -77,7 +73,6 @@ describe("WorktreeBaseBranchPicker", () => {
   it("does not offer a non-matching retained ref while a search is pending", async () => {
     setup();
     const onValueChange = vi.fn();
-
     const picker = () => (
       <WorktreeBaseBranchPicker
         environmentId={EnvironmentId.make("primary")}
@@ -88,7 +83,6 @@ describe("WorktreeBaseBranchPicker", () => {
         onStartFromOriginChange={() => {}}
       />
     );
-
     await using screen = await render(picker());
     await userEvent.click(screen.getByRole("combobox"));
     await expect.element(page.getByRole("option", { name: "develop" })).toBeInTheDocument();

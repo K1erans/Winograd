@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import {
   Activity,
   type ReactNode,
@@ -111,27 +110,14 @@ type Builder = ReturnType<
     {}
   >
 >;
-
 type Route = Builder["state"]["routes"][number];
 
 function isInspector(node: ReactNode) {
-  return node !== undefined && node !== null && !Predicate.isBoolean(node) && node !== "";
-}
-
-interface LatestSplitState {
-  rootDetailKey: string | null;
-  focusedKey: string | undefined;
-  isCollapsed: boolean;
-  displayMode: Exclude<SplitDisplayMode, "automatic">;
-  inspectorColumnSupported: boolean;
-  inspectorSheetOpen: boolean;
-  hasInspector: boolean;
-  isInspectorVisible: boolean;
+  return node !== undefined && node !== null && typeof node !== "boolean" && node !== "";
 }
 
 function inspectorConfigSignature(config: SplitInspectorConfig): string {
   const activePane = config.panes.find((pane) => pane.key === config.active);
-
   return [
     config.active,
     config.revealKey ?? "",
@@ -147,18 +133,14 @@ function createInspectorStore() {
   let configs = new Map<string, SplitInspectorConfig>();
   const signatures = new Map<string, string>();
   const listeners = new Set<() => void>();
-
   const notify = () => {
     configs = new Map(configs);
-
     for (const listener of listeners) listener();
   };
-
   return {
     getSnapshot: (): ReadonlyMap<string, SplitInspectorConfig> => configs,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-
       return () => {
         listeners.delete(listener);
       };
@@ -168,14 +150,11 @@ function createInspectorStore() {
       const nextSig = inspectorConfigSignature(config);
       const prevSig = signatures.get(routeKey);
       configs.set(routeKey, config);
-
       if (nextSig !== prevSig) {
         signatures.set(routeKey, nextSig);
         notify();
-
         return true;
       }
-
       return false;
     },
     unregister(routeKey: string): boolean {
@@ -183,7 +162,6 @@ function createInspectorStore() {
       configs.delete(routeKey);
       signatures.delete(routeKey);
       notify();
-
       return true;
     },
   };
@@ -215,14 +193,12 @@ function SheetSplitNavigator({
     SheetSplitNavigationOptions,
     {}
   >(SplitRouter, props);
-
   const parent = useRootContext();
   const parentSize = useViewControllerSize(parent);
   const posture = useIOSChromePosture();
   const [split] = useState(() => new NavigationSplit());
   const [inspectorStore] = useState(createInspectorStore);
   const splitLayout = useSplitLayout(split, collapsed);
-
   const inspectorColumnSupported = supportsInspectorColumn({
     isCollapsed: splitLayout.isCollapsed,
     containerWidth: parentSize.width,
@@ -231,34 +207,30 @@ function SheetSplitNavigator({
         ? posture === "pad" || posture === "duo-unfolded-landscape"
         : !splitLayout.isCollapsed,
   });
-
   const routeInspectors = useSyncExternalStore(
     inspectorStore.subscribe,
     inspectorStore.getSnapshot,
     inspectorStore.getSnapshot,
   );
-
   const [inspectorVisibility, setInspectorVisibility] = useState<InspectorVisibilityState>(
     EMPTY_INSPECTOR_VISIBILITY_STATE,
   );
-
   const [inspectorRequest, setInspectorRequest] = useState<
     { readonly key: string; readonly rootDetailKey: string | null } | undefined
   >(undefined);
-
   const [mountedInspector, setMountedInspector] = useState<MountedInspectorState>(
     EMPTY_MOUNTED_INSPECTOR_STATE,
   );
+  const [popTargetKey, setPopTargetKey] = useState<string | null>(null);
 
   const [revealedInspectors, setRevealedInspectors] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
-
-  const latestRef = useRef<LatestSplitState>({
-    rootDetailKey: null,
-    focusedKey: undefined,
+  const latestRef = useRef({
+    rootDetailKey: null as string | null,
+    focusedKey: undefined as string | undefined,
     isCollapsed: false,
-    displayMode: "sidebarBesideDetail",
+    displayMode: "sidebarBesideDetail" as Exclude<SplitDisplayMode, "automatic">,
     inspectorColumnSupported: false,
     inspectorSheetOpen: false,
     hasInspector: false,
@@ -267,7 +239,6 @@ function SheetSplitNavigator({
 
   useLayoutEffect(() => {
     split.attachTo(parent);
-
     return () => {
       split.removeFromParent();
     };
@@ -280,24 +251,49 @@ function SheetSplitNavigator({
       navigation.dispatch({ ...action, target: state.key });
       const routes = navigation.getState().routes;
       const kept = popped.some((route) => routes.some((other) => other.key === route.key));
-
       if (kept) {
         split.restoreScreens();
       }
     });
-
     return () => {
       subscription.remove();
     };
   }, [split, navigation, state.key]);
 
+  // React hears of a back action only once UIKit has finished it. Reconciling against the routes it
+  // leaves as it starts closes an inspector those routes opened together with the pop, and shows the
+  // revealed route's panes while it slides back in. A popped route that auto-reveals its inspector
+  // takes the inspector with it.
+  useLayoutEffect(() => {
+    const subscription = split.addOnPopStartListener((count) => {
+      const routes = navigation.getState().routes;
+      const remaining = routes.slice(0, -count);
+      setPopTargetKey(remaining.at(-1)?.key ?? null);
+      const configs = inspectorStore.getSnapshot();
+      if (routes.slice(-count).some((route) => configs.get(route.key)?.revealKey !== undefined)) {
+        // Set during the callback: UIKit only slides the column along with a back action that hasn't started yet.
+        split.inspectorVisible = false;
+        setInspectorVisibility(closeInspectorVisibility);
+        return;
+      }
+      setInspectorVisibility((current) =>
+        reconcileInspectorVisibility(current, {
+          rootDetailKey: remaining[1]?.key ?? null,
+          baseRouteKeys: new Set(remaining.map((route) => route.key)),
+          inspectorColumnSupported: latestRef.current.inspectorColumnSupported,
+        }),
+      );
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [split, navigation, inspectorStore]);
+
   useLayoutEffect(() => {
     if (onDisplayModeChange === undefined) return;
-
     const subscription = split.addOnDisplayModeChangedListener((mode) =>
       onDisplayModeChange(shownDisplayMode(mode)),
     );
-
     return () => {
       subscription.remove();
     };
@@ -308,25 +304,29 @@ function SheetSplitNavigator({
       setInspectorRequest(undefined);
       setInspectorVisibility(closeInspectorVisibility);
     });
-
     return () => {
       subscription.remove();
     };
   }, [split]);
 
   const groups: Route[][] = [];
-
   for (const route of state.routes) {
     const options = descriptors[route.key]?.options ?? {};
-
     if (groups.length === 0 || isPresentedOptions(options)) groups.push([]);
     groups.at(-1)?.push(route);
   }
-
   const [base = [], ...presented] = groups;
 
   const rootDetailKey = base[1]?.key ?? null;
-  const focused = base[base.length - 1];
+  const top = base.at(-1);
+  if (
+    popTargetKey !== null &&
+    (top?.key === popTargetKey || !base.some((route) => route.key === popTargetKey))
+  ) {
+    setPopTargetKey(null);
+  }
+  const focused =
+    popTargetKey === null ? top : (base.find((route) => route.key === popTargetKey) ?? top);
   const focusedKey = focused?.key;
   const focusedDescriptor = focusedKey === undefined ? undefined : descriptors[focusedKey];
   const baseRouteKeys = new Set(base.map((route) => route.key));
@@ -338,11 +338,9 @@ function SheetSplitNavigator({
     baseRouteKeys,
     inspectorColumnSupported,
   });
-
   if (effectiveVisibility !== inspectorVisibility) {
     setInspectorVisibility(effectiveVisibility);
   }
-
   if (inspectorRequest !== undefined && inspectorRequest.rootDetailKey !== rootDetailKey) {
     setInspectorRequest(undefined);
   }
@@ -361,12 +359,9 @@ function SheetSplitNavigator({
 
   const registeredInspector =
     focusedKey === undefined ? undefined : routeInspectors.get(focusedKey);
-
   const optionInspector = focusedDescriptor?.options.inspector;
-
   const hasRegisteredInspector =
     registeredInspector !== undefined && registeredInspector.panes.length > 0;
-
   const hasOptionInspector = !hasRegisteredInspector && isInspector(optionInspector);
   const hasInspector = hasRegisteredInspector || hasOptionInspector;
 
@@ -384,15 +379,12 @@ function SheetSplitNavigator({
     const next = new Map(
       [...revealedInspectors].filter(([key]) => baseRouteKeys.has(key) || key === focusedKey),
     );
-
     next.set(focusedKey, registeredInspector.revealKey!);
     setRevealedInspectors(next);
-
     const revealed = autoRevealInspectorVisibility(effectiveVisibility, {
       rootDetailKey,
       routeKey: focusedKey,
     });
-
     if (revealed !== effectiveVisibility) {
       effectiveVisibility = revealed;
       setInspectorVisibility(revealed);
@@ -401,25 +393,20 @@ function SheetSplitNavigator({
 
   const requestedConfig =
     inspectorRequest === undefined ? undefined : routeInspectors.get(inspectorRequest.key);
-
   const requestedDescriptor =
     inspectorRequest === undefined ? undefined : descriptors[inspectorRequest.key];
-
   const isRequestShown =
     inspectorRequest !== undefined &&
     inspectorRequest.key === focusedKey &&
     ((requestedConfig !== undefined && requestedConfig.panes.length > 0) ||
       (requestedDescriptor !== undefined && isInspector(requestedDescriptor.options.inspector)));
-
   const isInspectorColumnVisible =
     inspectorColumnSupported && (effectiveVisibility.showsColumn || isRequestShown) && hasInspector;
-
   const inspectorSheetOpen =
     !inspectorColumnSupported &&
     focusedKey !== undefined &&
     (effectiveVisibility.sheetRouteKey === focusedKey || isRequestShown) &&
     hasInspector;
-
   const isInspectorVisible = isInspectorColumnVisible || inspectorSheetOpen;
 
   useLayoutEffect(() => {
@@ -430,7 +417,6 @@ function SheetSplitNavigator({
       setInspectorRequest((current) => (current === inspectorRequest ? undefined : current));
       const latestConfig = inspectorStore.getSnapshot().get(inspectorRequest.key);
       const latestOption = descriptors[inspectorRequest.key]?.options.inspector;
-
       if (
         (latestConfig !== undefined && latestConfig.panes.length > 0) ||
         isInspector(latestOption)
@@ -444,7 +430,6 @@ function SheetSplitNavigator({
         );
       }
     });
-
     return () => {
       cancelled = true;
     };
@@ -476,48 +461,39 @@ function SheetSplitNavigator({
   const availablePaneKeys = hasRegisteredInspector
     ? registeredInspector.panes.map((pane) => pane.key)
     : [];
-
   const nextMountedInspector = reconcileMountedInspectorPanes(mountedInspector, {
     routeKey: focusedKey ?? null,
     activeKey: hasRegisteredInspector ? registeredInspector.active : null,
     visible: isInspectorVisible,
     availableKeys: availablePaneKeys,
   });
-
   if (nextMountedInspector !== mountedInspector) {
     setMountedInspector(nextMountedInspector);
   }
 
   const showSidebar = useCallback(() => split.showSidebar(), [split]);
   const hideSidebar = useCallback(() => split.hideSidebar(), [split]);
-
   const showInspector = useCallback(() => {
     const key = latestRef.current.focusedKey;
-
     if (key !== undefined) {
       setInspectorRequest({ key, rootDetailKey: latestRef.current.rootDetailKey });
     }
   }, []);
-
   const hideInspector = useCallback(() => {
     setInspectorRequest(undefined);
     setInspectorVisibility(closeInspectorVisibility);
   }, []);
-
   const closeAndRun = useCallback(
     (then: () => void) => {
       if (!latestRef.current.inspectorSheetOpen) {
         then();
-
         return;
       }
-
       hideInspector();
       setTimeout(then, 0);
     },
     [hideInspector],
   );
-
   const toggleInspector = useCallback(() => {
     if (latestRef.current.isInspectorVisible) {
       hideInspector();
@@ -550,7 +526,6 @@ function SheetSplitNavigator({
 
   useLayoutEffect(() => {
     if (tabName === undefined) return;
-
     const controller: TabSplitController = {
       isCollapsed: () => latestRef.current.isCollapsed,
       displayMode: () => latestRef.current.displayMode,
@@ -562,9 +537,7 @@ function SheetSplitNavigator({
       hideInspector,
       toggleInspector,
     };
-
     registerTabSplitController(tabName, controller);
-
     return () => {
       unregisterTabSplitController(tabName, controller);
       clearTabSplitLayout(tabName);
@@ -574,7 +547,6 @@ function SheetSplitNavigator({
   const dismissGroup = (rootKey: string) => {
     const current = navigation.getState();
     const index = current.routes.findIndex((route) => route.key === rootKey);
-
     if (index <= 0) return;
     navigation.dispatch({
       ...StackActions.pop(current.routes.length - index),
@@ -584,13 +556,10 @@ function SheetSplitNavigator({
 
   const baseScreens = base.map((route, index) => {
     const descriptor = descriptors[route.key];
-
     if (descriptor === undefined) {
       throw new Error(`Missing descriptor for ${route.name}`);
     }
-
     const role = index === 0 ? "sidebar" : "detail";
-
     return (
       <StackScreen
         key={route.key}
@@ -617,7 +586,6 @@ function SheetSplitNavigator({
   const sidebarDescriptor = sidebar === undefined ? undefined : descriptors[sidebar.key];
   // Never mount placeholder UI on compact phones where only one column shows.
   let placeholderContent: ReactNode = null;
-
   if (!splitLayout.isCollapsed && placeholder !== undefined) {
     placeholderContent =
       sidebarDescriptor === undefined ? (
@@ -635,16 +603,13 @@ function SheetSplitNavigator({
   const activePane = hasRegisteredInspector
     ? registeredInspector.panes.find((pane) => pane.key === registeredInspector.active)
     : undefined;
-
   const inspectorTitle = activePane?.title ?? focusedDescriptor?.options.inspectorTitle ?? "";
   const inspectorHeaderShown = activePane?.headerShown ?? true;
 
   const renderInspectorInner = (presentedInSheet: boolean): ReactNode => {
     if (focusedDescriptor === undefined) return null;
-
     if (hasRegisteredInspector && nextMountedInspector.mountedKeys.length > 0) {
       const mountedSet = new Set(nextMountedInspector.mountedKeys);
-
       return (
         <NavigationProvider
           key={focusedDescriptor.route.key}
@@ -656,7 +621,6 @@ function SheetSplitNavigator({
               {registeredInspector.panes.map((pane) => {
                 if (!mountedSet.has(pane.key)) return null;
                 const active = isInspectorVisible && pane.key === registeredInspector.active;
-
                 return (
                   <Activity key={pane.key} mode={active ? "visible" : "hidden"}>
                     <InspectorPaneContext.Provider
@@ -672,7 +636,6 @@ function SheetSplitNavigator({
         </NavigationProvider>
       );
     }
-
     if (hasOptionInspector && isInspectorVisible) {
       return (
         <NavigationProvider
@@ -690,20 +653,16 @@ function SheetSplitNavigator({
         </NavigationProvider>
       );
     }
-
     return null;
   };
-
   const inspectorColumnContent = inspectorColumnSupported ? renderInspectorInner(false) : null;
   const inspectorSheetContent = inspectorSheetOpen ? renderInspectorInner(true) : null;
 
   const sheetStackOf = (routes: Route[]) => (
-    <GroupStack navigation={navigation} stateKey={state.key}>
+    <GroupStack navigation={navigation as never} stateKey={state.key}>
       {routes.map((route) => {
         const descriptor = descriptors[route.key];
-
         if (descriptor === undefined) throw new Error(`Missing descriptor for ${route.name}`);
-
         return (
           <StackScreen
             key={route.key}
@@ -802,10 +761,8 @@ function SheetSplitNavigator({
           ) : null}
           {presented.map((routes) => {
             const root = routes[0];
-
             if (root === undefined) return null;
             const options = descriptors[root.key]?.options ?? {};
-
             return (
               <PresentedGroup
                 key={root.key}
@@ -834,12 +791,10 @@ function InspectorSheetStack(props: {
   const [stack] = useState(() => new NavigationStack());
   useLayoutEffect(() => {
     stack.attachTo(parent);
-
     return () => {
       stack.removeFromParent();
     };
   }, [stack, parent]);
-
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       <StackScreen

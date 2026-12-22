@@ -6,9 +6,8 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { Predicate } from "effect";
 
 type CodexFeedbackSubmissionDetails = {
   readonly id: MessageId;
@@ -25,17 +24,14 @@ export type CodexFeedbackSubmission = CodexFeedbackSubmissionDetails &
 
 export function parseCodexFeedbackCommand(text: string): { readonly reason?: string } | null {
   const match = /^\/feedback(?:\s+([\s\S]*))?$/iu.exec(text.trim());
-
   if (!match) {
     return null;
   }
-
   const reason = match[1]?.trim();
-
   return reason ? { reason } : {};
 }
 
-export function codexFeedbackNotice(submission: CodexFeedbackSubmission, resolve: M = mFallback) {
+export function codexFeedbackNotice(submission: CodexFeedbackSubmission, resolve: M = mSource) {
   switch (submission.status) {
     case "interrupted":
       return null;
@@ -67,7 +63,7 @@ export interface LocalChatMessage {
 export function codexFeedbackMessage(
   submission: CodexFeedbackSubmission,
   role: "user" | "assistant" = "user",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): LocalChatMessage {
   const text =
     role === "user"
@@ -104,14 +100,13 @@ export async function submitCodexFeedback<E>(
     readonly onUpdate: (submission: CodexFeedbackSubmission) => void;
     readonly upload: () => Promise<AtomCommandResult<ProviderUploadFeedbackResult, E>>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<AtomCommandResult<ProviderUploadFeedbackResult, E>> {
   input.onUpdate({ ...input.submission, status: "uploading" });
   input.clearDraft();
 
   const result = await input.upload();
-
-  if (Predicate.isTagged(result, "Success")) {
+  if (result._tag === "Success") {
     input.onUpdate({
       ...input.submission,
       status: "sent",

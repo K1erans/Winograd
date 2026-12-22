@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type SavedViewIdentity, savedViewNameError } from "@t3tools/client-runtime/saved-views";
+import {
+  type SavedViewIdentity,
+  savedViewNameError,
+  savedViewSelection,
+} from "@t3tools/client-runtime/saved-views";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 
@@ -12,7 +16,6 @@ import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
 
 type Identity = typeof SavedViewIdentity.Type;
-
 export type SavedViewList = "pullRequest" | "issue";
 
 const KEYS = {
@@ -27,10 +30,8 @@ function persistViews<View extends Identity>(
   list: SavedViewList,
   transform: (views: ReadonlyArray<View>) => ReadonlyArray<View>,
 ) {
-  // SAFETY: each list's views are only ever written back to the key they were read from, so the stored Identity entries are the View shape the caller of this list saved.
+  // Each list's views are only ever written back to the key they were read from.
   const current = viewsOf(readPreferences(), list) as ReadonlyArray<View>;
-
-  // SAFETY: KEYS[list] is one of the two saved-view keys of Preferences and the value is that same list's views, so the one-key object is a valid Partial<Preferences>.
   return savePreferences({ [KEYS[list]]: transform(current) } as Partial<Preferences>);
 }
 
@@ -43,22 +44,16 @@ export function SavedViewsChip<Scope extends object>(props: {
   readonly onApply: (view: Scope & Identity) => void;
 }) {
   type View = Scope & Identity;
-
   const m = useMessages();
-  // SAFETY: this chip saves its views through persistViews with the View shape, and each list's views are only written back to the key they were read from.
   const views = viewsOf(useAtomValue(preferencesAtom), props.list) as ReadonlyArray<View>;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const selectedView =
-    views.find((view) => view.id === selectedId) ??
-    views.find((view) => props.matches(view, props.scope));
-
-  const modified = selectedView !== undefined && !props.matches(selectedView, props.scope);
-
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    props.matches(view, props.scope),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
   // apps/mobile's text prompt; an invalid name explains itself in an alert.
   const editName = async (view?: View) => {
     const list = props.list;
-
     const value = await prompt({
       title: view
         ? m(msg`${select({ list }, { pullRequest: "Rename PR view", other: "Rename issue view" })}`)
@@ -66,16 +61,12 @@ export function SavedViewsChip<Scope extends object>(props: {
       initialValue: view?.name ?? props.suggestedName,
       confirmText: m(msg("Save")),
     });
-
     if (value === undefined) return;
     const error = savedViewNameError(value, viewsOf(readPreferences(), props.list), view?.id, mNow);
-
     if (error) {
       alert(mNow(msg("Could not save view")), error);
-
       return;
     }
-
     const id = view?.id ?? randomUUID();
     const name = value.trim();
     await persistViews<View>(props.list, (current) =>
@@ -85,7 +76,6 @@ export function SavedViewsChip<Scope extends object>(props: {
     );
     setSelectedId(id);
   };
-
   const items: NavigationFilter[] = [
     ...views.map((view) => ({
       id: `apply:${view.id}`,
@@ -104,7 +94,6 @@ export function SavedViewsChip<Scope extends object>(props: {
         ]
       : []),
   ];
-
   return (
     <FilterMenuChip
       label={
@@ -119,7 +108,6 @@ export function SavedViewsChip<Scope extends object>(props: {
       items={items}
       onSelect={(id) => {
         const view = views.find((item) => `apply:${item.id}` === id);
-
         if (view) {
           setSelectedId(view.id);
           props.onApply(view);

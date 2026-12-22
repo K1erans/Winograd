@@ -59,12 +59,10 @@ function currentPages(read: Read, target: PullRequestListTarget): PullRequestLis
 
 const sourcesFamily = Atom.family((key: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(key);
-
   return Atom.make((get) =>
     targets.map((target) => {
       const pages = currentPages(get, target);
       const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
-
       return {
         target,
         result: get(pullRequests.list(target)),
@@ -90,7 +88,6 @@ function continuations(
   return targets.flatMap((target) => {
     const pages = currentPages((atom) => registry.get(atom), target);
     const input = pages && nextPullRequestListInput(pages, target.input);
-
     return pages && input ? [{ target, pages, input }] : [];
   });
 }
@@ -112,22 +109,17 @@ async function loadNextPages(
           reportFailure: false,
         },
       );
-
       if (signal.aborted) return;
-
-      if (AsyncResult.isFailure(response)) throw squashAtomCommandFailure(response);
+      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
-
       const next = appendPullRequestListPage(
         currentPages((atom) => registry.get(atom), target) ?? pages,
         response.value,
         input,
       );
-
       const sameAsSent =
         JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
         JSON.stringify(Object.entries(next.nextCursors).sort());
-
       if (response.value.errors.length > 0) {
         if (
           response.value.entries.length > 0 ||
@@ -136,18 +128,14 @@ async function loadNextPages(
         ) {
           registry.set(pagesAtom, next);
         }
-
         throw new Error(response.value.errors.map((error) => error.message).join("\n"));
       }
-
       registry.set(pagesAtom, next);
-
       if (input.cursors && Object.keys(next.nextCursors).length > 0 && sameAsSent) {
         throw new Error(mNow(msg("Couldn't advance the list. Try again.")));
       }
     }),
   );
-
   return requestErrors(responses);
 }
 
@@ -164,9 +152,7 @@ async function refreshHeads(
         { environmentId: target.environmentId, input: {} },
         { reportFailure: false },
       );
-
       if (signal.aborted) return;
-
       const response = await executeAtomQuery(
         registry,
         pullRequestHostAnswer(pullRequests.list(target)),
@@ -176,23 +162,19 @@ async function refreshHeads(
           reportFailure: false,
         },
       );
-
       if (signal.aborted) return;
-
-      if (AsyncResult.isFailure(response)) throw squashAtomCommandFailure(response);
+      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       registry.set(
         pullRequestListPagesFamily(pullRequestListPagesKey(target)),
         pullRequestListHead(null, response.value),
       );
     }),
   );
-
   return requestErrors(responses);
 }
 
 const pageLoadFamily = Atom.family((scopeKey: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(scopeKey);
-
   return Atom.fn((retry: boolean, get) =>
     Effect.promise((signal) => loadNextPages(get.registry, targets, retry, signal)),
   );
@@ -200,7 +182,6 @@ const pageLoadFamily = Atom.family((scopeKey: string) => {
 
 const refreshLoadFamily = Atom.family((scopeKey: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(scopeKey);
-
   return Atom.fn((_: void, get) =>
     Effect.promise((signal) => refreshHeads(get.registry, targets, signal)),
   );
@@ -208,7 +189,6 @@ const refreshLoadFamily = Atom.family((scopeKey: string) => {
 
 const sessionsFamily = Atom.family((scopeKey: string) =>
   Atom.make((get) =>
-    // SAFETY: scopeKey is only ever `JSON.stringify(targets)` of a ReadonlyArray<PullRequestListTarget> (see usePullRequestList), so it parses back to that array.
     (JSON.parse(scopeKey) as ReadonlyArray<PullRequestListTarget>)
       .map(({ environmentId }) => get(environmentCatalog.sessionGenerationAtom(environmentId)))
       .join(),
@@ -217,7 +197,6 @@ const sessionsFamily = Atom.family((scopeKey: string) =>
 
 const statsBatchFamily = Atom.family((key: string) => {
   const queries: ReadonlyArray<Parameters<typeof pullRequests.listStats>[0]> = JSON.parse(key);
-
   return Atom.make((get) =>
     queries.map((target) => ({
       environmentId: target.environmentId,
@@ -247,7 +226,6 @@ export function usePullRequestList(
   useAtomSubscribe(sessionsFamily(scopeKey), () => {
     const pageResult = appAtomRegistry.get(pageAtom);
     const refreshResult = appAtomRegistry.get(refreshAtom);
-
     if (settledError(refreshResult) !== null) appAtomRegistry.set(refreshAtom, Atom.Reset);
     else if (settledError(pageResult) !== null && !refreshResult.waiting) {
       appAtomRegistry.set(pageAtom, true);
@@ -257,11 +235,8 @@ export function usePullRequestList(
   const loadMore = (retry = false) => {
     const pageResult = appAtomRegistry.get(pageAtom);
     const refreshResult = appAtomRegistry.get(refreshAtom);
-
     if (pageResult.waiting || refreshResult.waiting) return;
-
     if (!retry && settledError(pageResult) !== null) return;
-
     if (continuations(appAtomRegistry, targets).length === 0) return;
     appAtomRegistry.set(refreshAtom, Atom.Reset);
     appAtomRegistry.set(pageAtom, retry);
@@ -274,7 +249,6 @@ export function usePullRequestList(
   };
 
   const hasListing = sources.some(({ pages }) => pages !== null);
-
   const data = useMemo(
     () =>
       mergeEnvironmentPullRequestPages(
@@ -287,7 +261,6 @@ export function usePullRequestList(
                     ...pages,
                     entries: pages.entries.map((entry) => {
                       const stat = readPullRequestStat(stats.stats, entry);
-
                       return stat
                         ? { ...entry, additions: stat.additions, deletions: stat.deletions }
                         : entry;
@@ -321,18 +294,14 @@ export function usePullRequestList(
               repository,
               number,
             }));
-
           return refs.length > 0 ? [{ environmentId: target.environmentId, input: { refs } }] : [];
         }),
       ),
     [data.entries, sources],
   );
-
   const counts = useAtomValue(statsBatchFamily(statsKey));
   const [shown, setShown] = useState({ counts, answers: answeredStats(counts, []) });
-
   if (shown.counts !== counts) setShown({ counts, answers: answeredStats(counts, shown.answers) });
-
   const entries = useMemo(
     () => withShownPullRequestStats(data.entries, shown.answers),
     [data.entries, shown.answers],
@@ -341,8 +310,7 @@ export function usePullRequestList(
   const failures = useMemo(
     () =>
       sources.flatMap(({ target, result }) => {
-        if (!AsyncResult.isFailure(result)) return [];
-
+        if (result._tag !== "Failure") return [];
         return [
           m(
             msg`${{
@@ -356,19 +324,34 @@ export function usePullRequestList(
     [environments, m, sources],
   );
 
+  const answeredHeads = useMemo(
+    () =>
+      sources.flatMap(({ target, result, pages }) =>
+        pages === null || result._tag === "Failure"
+          ? []
+          : [
+              {
+                environmentId: target.environmentId,
+                projectId: target.input.projectId,
+                projectIds: target.input.projectIds,
+                head: pages.head,
+              },
+            ],
+      ),
+    [sources],
+  );
   const listing = useMemo(
     () => (hasListing ? { ...data, entries } : null),
     [data, entries, hasListing],
   );
-
   const hasMore = sources.some(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
-
-  const waiting = sources.some(({ result }) => result.waiting || AsyncResult.isInitial(result));
+  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
 
   return {
     listing,
+    answeredHeads,
     failures,
     waiting,
     refreshing: refresh.waiting,
@@ -414,14 +397,11 @@ function answeredStats(
 ): ReadonlyArray<StatsAnswer> {
   const next = counts.flatMap(({ environmentId, result }) => {
     const kept = previous.find((answer) => answer.environmentId === environmentId);
-
     if (!AsyncResult.isSuccess(result)) return kept ? [kept] : [];
-
     return kept?.stats === result.value.stats
       ? [kept]
       : [{ environmentId, stats: result.value.stats }];
   });
-
   return next.length === previous.length &&
     next.every((answer, index) => answer === previous[index])
     ? previous

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- builds real worktree layouts on disk.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -13,13 +13,11 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as Predicate from "effect/Predicate";
-import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
 
 import { createDevRunnerEnv, resolveModePortOffsets, runDevRunnerWithInput } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
-
 const netServiceLayer = Layer.succeed(NetService.NetService, {
   canListenOnHost: () => Effect.succeed(true),
   probeListenOnHost: () => Effect.succeed(true),
@@ -30,10 +28,10 @@ const netServiceLayer = Layer.succeed(NetService.NetService, {
 });
 
 function mockProcess(exit: number | PlatformError.PlatformError) {
-  const exitCode = Predicate.isNumber(exit)
-    ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
-    : Effect.fail(exit);
-
+  const exitCode =
+    typeof exit === "number"
+      ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
+      : Effect.fail(exit);
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode,
@@ -52,7 +50,6 @@ function mockProcess(exit: number | PlatformError.PlatformError) {
 
 // The runner locks its home on disk, so tests never point it at a shared path.
 const devServerHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-dev-runner-"));
-
 afterAll(() => NodeFS.rmSync(devServerHome, { recursive: true, force: true }));
 
 const devServerInput = {
@@ -90,7 +87,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             port: undefined,
             devUrl: undefined,
           });
-
           assert.equal(env.T3CODE_DEV_WEB_HOST, "127.0.0.1");
           assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
         }),
@@ -110,9 +106,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           port: undefined,
           devUrl: undefined,
         } as const;
-
         const byDefault = yield* createDevRunnerEnv({ ...input, baseEnv: {} });
-
         const optedIn = yield* createDevRunnerEnv({
           ...input,
           baseEnv: { T3CODE_TELEMETRY_ENABLED: "true" },
@@ -180,11 +174,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("uses a shared fallback offset for dev mode", () =>
       Effect.gen(function* () {
         const taken = new Set([13773, 5733]);
-
         const offsets = yield* resolveModePortOffsets({
           mode: "dev",
           startOffset: 0,
-          hasExplicitServerPort: false,
+          explicitServerPort: undefined,
           hasExplicitDevUrl: false,
           checkPortAvailability: (port) => Effect.succeed(!taken.has(port)),
         });
@@ -198,7 +191,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("expands a home-relative T3 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-
         const homeFor = (t3Home: string) =>
           createDevRunnerEnv({
             mode: "dev",
@@ -241,25 +233,23 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         readonly host?: string;
       }) =>
         Effect.gen(function* () {
-          let captured: ChildProcess.StandardCommand["options"]["env"];
-          let vpArgs: ReadonlyArray<CommandLine.Word> = [];
-          const tailscaleCalls: Array<ReadonlyArray<CommandLine.Word>> = [];
-
+          let captured: Record<string, string | undefined> | undefined;
+          let vpArgs: ReadonlyArray<string> = [];
+          const tailscaleCalls: Array<ReadonlyArray<string>> = [];
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
-              // SAFETY: the dev runner spawns only standard commands, never pipelines.
-              const spawned = command as ChildProcess.StandardCommand;
-
+              const spawned = command as unknown as {
+                readonly command: string;
+                readonly args: ReadonlyArray<string>;
+                readonly options?: { readonly env?: Record<string, string | undefined> };
+              };
               if (spawned.command === "vp") {
                 captured = spawned.options?.env;
                 vpArgs = spawned.args;
-
                 return Effect.succeed(mockProcess(0));
               }
-
               tailscaleCalls.push(spawned.args);
-
               return Effect.succeed(
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(2),
@@ -335,7 +325,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             NodePath.join(root, ".git"),
             "gitdir: /elsewhere/.git/worktrees/x\n",
           );
-
           return root;
         }),
         (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
@@ -347,14 +336,15 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         readonly ambientHome: string | undefined;
       }) =>
         Effect.gen(function* () {
-          let captured: ChildProcess.StandardCommand["options"]["env"];
-
+          let captured: Record<string, string | undefined> | undefined;
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
-              // SAFETY: the dev runner spawns only standard commands, never pipelines.
-              captured = (command as ChildProcess.StandardCommand).options.env;
-
+              captured = (
+                command as {
+                  readonly options?: { readonly env?: Record<string, string | undefined> };
+                }
+              ).options?.env;
               return Effect.succeed(mockProcess(0));
             }),
           );
@@ -378,13 +368,11 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
-
           const home = yield* spawnedHome({
             t3Home: undefined,
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
-
           assert.equal(home, path.join(path.resolve(root), ".t3"));
         }).pipe(Effect.scoped),
       );
@@ -399,18 +387,16 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           const spawnedArgs = (seed: boolean | undefined) =>
             Effect.gen(function* () {
-              const spawned: Array<ReadonlyArray<CommandLine.Word>> = [];
-
+              const spawned: Array<ReadonlyArray<string>> = [];
               const spawnerLayer = Layer.succeed(
                 ChildProcessSpawner.ChildProcessSpawner,
                 ChildProcessSpawner.make((command) => {
-                  // SAFETY: the dev runner spawns only standard commands, never pipelines.
-                  spawned.push((command as ChildProcess.StandardCommand).args);
-
+                  spawned.push(
+                    (command as unknown as { readonly args: ReadonlyArray<string> }).args,
+                  );
                   return Effect.succeed(mockProcess(0));
                 }),
               );
-
               yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed }).pipe(
                 Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
                 Effect.provideService(HostProcess.Platform, "linux"),
@@ -420,9 +406,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                 // Each run is its own runner process, which releases the state directory lock.
                 Effect.scoped,
               );
-
               return spawned.filter((args) =>
-                args.some((arg) => String(arg).endsWith("migrate-dev-db.ts")),
+                args.some((arg) => arg.endsWith("migrate-dev-db.ts")),
               );
             });
 

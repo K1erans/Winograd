@@ -1,11 +1,5 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
-import {
-  paintDisplayList,
-  type DisplayList,
-  type GridMeta,
-  type WorkbookHandle,
-} from "@betteroffice/xlsx";
-import { painterContext } from "./painter-context";
+import { paintDisplayList, type DisplayList, type WorkbookHandle } from "@betteroffice/xlsx";
 import { attempt } from "./sheet-cells";
 import { frozenSize } from "./sheet-paint";
 import type { SheetViewport } from "./sheet-protocol";
@@ -78,29 +72,23 @@ function reaching(
 
   if (!columns || !rows) return undefined;
 
-  const grid: GridMeta = {
+  const grid = {
     startRow: rows.startRow,
+    ...(rows.rowIndices ? { rowIndices: rows.rowIndices } : {}),
     rowOffsets: rows.rowOffsets,
     startCol: columns.startCol,
+    ...(columns.colIndices ? { colIndices: columns.colIndices } : {}),
     colOffsets: columns.colOffsets,
   };
-
-  if (rows.rowIndices) grid.rowIndices = rows.rowIndices;
-
-  if (columns.colIndices) grid.colIndices = columns.colIndices;
-
   const panes = frozenSize(grid, frozen);
   const behind = { x: Math.min(reach.x, viewport.x), y: Math.min(reach.y, viewport.y) };
-
   const area = {
     x: viewport.x - behind.x,
     y: viewport.y - behind.y,
     width: viewport.width + behind.x,
     height: viewport.height + behind.y,
   };
-
   const whole = untruncated(workbook, area);
-
   // The engine refuses a viewport with too many cells, as a wide pane of narrow columns has.
   const tiles = whole
     ? [{ list: whole, x: 0, y: 0, clipX: 0, clipY: 0 }]
@@ -135,7 +123,6 @@ export function chartFonts(
       : name.startsWith("+mn-")
         ? theme.minor
         : name;
-
     return `"${resolved.replaceAll('"', "")}", sans-serif`;
   };
 
@@ -166,13 +153,14 @@ export function paintFrame(
 ) {
   const ratio = input.ratio;
   const origin = input.origin;
-  const painter = painterContext(context);
+  // SAFETY: the painter draws through the members a worker's 2D context shares with the window's. Only the window's
+  // context type is declared, and it has focus and attribute members the worker's lacks, hence the double cast.
+  const painter = context as unknown as CanvasRenderingContext2D;
   const tiled = frame.tiles.length > 1;
   const text = tiled ? new OffscreenCanvas(context.canvas.width, context.canvas.height) : undefined;
   const textContext = text?.getContext("2d");
   const columns = bands(frame.panes.width, frame.behind.x);
   const rows = bands(frame.panes.height, frame.behind.y);
-
   const parts = frame.tiles.flatMap((tile) =>
     rows.flatMap((row) =>
       columns.flatMap((column) => {
@@ -204,7 +192,6 @@ export function paintFrame(
       }),
     ),
   );
-
   const clipped = (clip: (typeof parts)[number]["clip"], paint: () => void) => {
     if (!clip) return paint();
 
@@ -229,13 +216,12 @@ export function paintFrame(
 
     clipped(clip, () => paintDisplayList(painter, list, ratio, at));
   });
-
   // Text clips can span a merged range beyond its tile. Composite it after all tile clears and backgrounds.
   if (text && textContext)
     parts.forEach(({ tile, at, clip }) => {
       textContext.reset();
       paintDisplayList(
-        painterContext(textContext),
+        textContext as unknown as CanvasRenderingContext2D,
         {
           ...tile.list,
           width: frame.viewport.width + frame.behind.x - tile.x,

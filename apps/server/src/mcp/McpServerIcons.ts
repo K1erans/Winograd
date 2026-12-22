@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpClient, McpProtocol } from "effect/ai";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { getDomain } from "tldts";
+import { parse } from "tldts";
 
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
@@ -27,13 +27,10 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
   Effect.suspend(() => {
     const chunks: Array<Uint8Array> = [];
     let size = 0;
-
     return body.pipe(
       Stream.takeWhile((chunk) => {
         size += chunk.byteLength;
-
         if (size <= limit) chunks.push(chunk);
-
         return size <= limit;
       }),
       Stream.runDrain,
@@ -41,12 +38,10 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
         if (size > limit) return undefined;
         const bytes = new Uint8Array(size);
         let offset = 0;
-
         for (const chunk of chunks) {
           bytes.set(chunk, offset);
           offset += chunk.byteLength;
         }
-
         return bytes;
       }),
     );
@@ -54,15 +49,16 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
 
 /**
  * The server's own address, port included, then its registrable domain on the default port
- * (for `example.com:8443` too):
- * `mcp.axiom.co` serves no favicon, `axiom.co` does, and `mcp.example.co.uk` falls back to
- * `example.co.uk`, never `co.uk`.
+ * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
+ * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
  */
 export function faviconCandidates(url: URL): ReadonlyArray<string> {
   const own = `${url.protocol}//${url.host}/favicon.ico`;
-  const domain = getDomain(url.hostname);
-  const fallback = domain === null ? undefined : `${url.protocol}//${domain}/favicon.ico`;
-
+  const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
+  const fallback =
+    domain === null || !(isIcann || isPrivate)
+      ? undefined
+      : `${url.protocol}//${domain}/favicon.ico`;
   return fallback === undefined || fallback === own ? [own] : [own, fallback];
 }
 
@@ -107,44 +103,33 @@ const make = Effect.gen(function* () {
     headers?: Readonly<Record<string, string>>,
   ) {
     let url = new URL(address);
-
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const response = yield* get(url.toString(), headers);
       // A response not read for its icon is cancelled, so its connection doesn't stay open.
       const discard = readCapped(response.stream, 0).pipe(Effect.ignore);
       const location = response.headers.location;
-
       if (response.status >= 300 && response.status < 400 && location !== undefined) {
         yield* discard;
         const next = URL.canParse(location, url.href) ? new URL(location, url.href) : undefined;
-
         if (next === undefined || !redirectAllowed(url, next)) return undefined;
         url = next;
         continue;
       }
-
       // Media types are case-insensitive: `Image/PNG` is an image too.
       const type =
         (response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-
       // The `.ico` name stands in for a type only when the server names none of its own.
       const untypedIco =
         url.pathname.endsWith(".ico") && (type === "" || type === "application/octet-stream");
-
       if (response.status !== 200 || !(type.startsWith("image/") || untypedIco)) {
         yield* discard;
-
         return undefined;
       }
-
       const bytes = yield* readCapped(response.stream, MAX_ICON_BYTES);
-
       if (bytes === undefined || bytes.byteLength === 0) return undefined;
       const mime = type.startsWith("image/") ? type : "image/x-icon";
-
       return `data:${mime};base64,${Base64.encode(bytes)}`;
     }
-
     return undefined;
   });
 
@@ -157,7 +142,6 @@ const make = Effect.gen(function* () {
           McpClient.http({ url, protocol: McpProtocol.v2025_11_25, headers }),
         ),
       );
-
       return client.serverInfo?.icons?.[0]?.src;
     },
     Effect.scoped,
@@ -180,9 +164,7 @@ const make = Effect.gen(function* () {
     if (source.startsWith("data:image/")) {
       return Effect.succeed(source.length <= (MAX_ICON_BYTES * 4) / 3 + 64 ? source : undefined);
     }
-
     const address = URL.canParse(source, server.href) ? new URL(source, server.href) : undefined;
-
     return address !== undefined && address.origin === server.origin
       ? image(address.href, headers).pipe(Effect.orElseSucceed(() => undefined))
       : Effect.undefined;
@@ -192,19 +174,14 @@ const make = Effect.gen(function* () {
     function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
       if (headers !== undefined) {
         const source = yield* advertised(destination, headers);
-
         const icon =
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
-
         if (icon !== undefined) return icon;
       }
-
       for (const candidate of faviconCandidates(destination)) {
         const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
-
         if (icon !== undefined) return icon;
       }
-
       return undefined;
     },
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
@@ -220,25 +197,21 @@ const make = Effect.gen(function* () {
     // Signed in or not finds a different icon, so each has its own entry.
     const key = `${headers === undefined ? "public" : "signed-in"}\n${url}`;
     const cached = cache.get(key);
-
     if (
       cached !== undefined &&
       now - cached.at < (cached.icon === undefined ? MISSING_TTL_MS : FOUND_TTL_MS)
     ) {
       return cached.icon;
     }
-
     // Only addresses T3 would contact for the server itself.
     const destination = parseCredentialDestination(url);
-
     if (destination === undefined) return undefined;
     const icon = yield* lookUp(destination, headers);
     cache.set(key, { at: now, icon });
-
     return icon;
   });
 
   return McpServerIcons.of({ iconFor });
 });
 
-export const layer = Layer.effect(McpServerIcons, make).pipe(Layer.provide(FetchHttpClient.layer));
+export const layer = Layer.effect(McpServerIcons, make);

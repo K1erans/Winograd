@@ -18,7 +18,6 @@ describe("preview stages", () => {
     const mine = `t3coderelay-managedendpoint-pr-42-${KEY}`;
     const otherStage = `t3coderelay-managedendpoint-pr-7-${KEY}`;
     const otherKey = "fedcba9876543210";
-
     const targets = previewSweepTargets({
       stage: "pr-42",
       tunnelZoneName: zone,
@@ -33,7 +32,6 @@ describe("preview stages", () => {
         { id: "r-stranger", name: `pr-42-${otherKey}.${zone}`, content: "x.cfargotunnel.com" },
       ],
     });
-
     expect(targets.tunnels.map((tunnel) => tunnel.id)).toEqual(["t-mine"]);
     expect(targets.records.map((record) => record.id)).toEqual(["r-mine"]);
   });

@@ -1,22 +1,22 @@
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
-import type { Types } from "effect";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
 
 // Development builds use sandbox APNs; distribution builds use production APNs.
-export function resolveApsEnvironment(appVariant: string | undefined): "sandbox" | "production" {
+export function resolveApsEnvironment(appVariant: unknown): "sandbox" | "production" {
   return appVariant === "development" ? "sandbox" : "production";
 }
 
-export function buildRelayDeviceRegistrationRequest(
+export function makeRelayDeviceRegistrationRequest(
   input: {
     readonly deviceId: string;
     readonly label: string;
     readonly appVersion?: string;
-    readonly bundleId?: string | undefined;
-    readonly apsEnvironment?: "sandbox" | "production" | undefined;
-    readonly pushToken?: string | null | undefined;
+    readonly bundleId?: string;
+    readonly apsEnvironment?: "sandbox" | "production";
+    readonly pushToken?: string;
     readonly pushToStartToken?: string;
     readonly notificationsEnabled: boolean;
     readonly preferences: Preferences;
@@ -30,14 +30,12 @@ export function buildRelayDeviceRegistrationRequest(
   ),
 ): RelayDeviceRegistrationRequest {
   const pushAvailable = supportsAgentAwarenessPush();
-
   const liveActivitiesEnabled =
     pushAvailable &&
     input.preferences.liveActivitiesEnabled !== false &&
     (input.platform !== "android" ||
       (input.notificationPermissionGranted && Boolean(input.pushToken)));
-
-  const request: Types.Mutable<RelayDeviceRegistrationRequest> = {
+  return {
     deviceId: input.deviceId,
     label: input.label,
     platform: input.platform ?? "ios",
@@ -45,23 +43,14 @@ export function buildRelayDeviceRegistrationRequest(
       ? { androidApiLevel: input.androidApiLevel }
       : { iosMajorVersion: input.iosMajorVersion }),
     appVersion: input.appVersion,
+    ...(input.bundleId ? { bundleId: input.bundleId } : {}),
+    ...(input.apsEnvironment ? { apsEnvironment: input.apsEnvironment } : {}),
+    ...(input.pushToken ? { pushToken: input.pushToken } : {}),
+    ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
     preferences: {
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
-      notifyOnApproval: true,
-      notifyOnInput: true,
-      notifyOnCompletion: true,
-      notifyOnFailure: true,
+      ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
     },
   };
-
-  if (input.bundleId) request.bundleId = input.bundleId;
-
-  if (input.apsEnvironment) request.apsEnvironment = input.apsEnvironment;
-
-  if (input.pushToken) request.pushToken = input.pushToken;
-
-  if (input.pushToStartToken) request.pushToStartToken = input.pushToStartToken;
-
-  return request;
 }

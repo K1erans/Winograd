@@ -5,12 +5,8 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
-  type AuthEnvironmentScope,
-  AssetResource,
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentAuthorizationError,
   EnvironmentId,
-  NativeAppIconReference,
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
@@ -24,6 +20,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  mcpClientScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -33,21 +30,16 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 
+import { projectCommandsForScopes } from "../ws.ts";
 import {
   RPC_REQUIRED_SCOPES,
   requiredScopeForRpcMethod,
   requiredScopeForDeviceList,
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
-
-const expectRefusal = <E>(error: E, requiredPermission: AuthEnvironmentScope) => {
-  expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
-  expect(error).toMatchObject({ requiredPermission });
-};
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
@@ -81,7 +73,6 @@ describe("RPC authorization scopes", () => {
     for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
-
     for (const method of [
       WS_METHODS.terminalAttach,
       WS_METHODS.terminalOpen,
@@ -97,6 +88,34 @@ describe("RPC authorization scopes", () => {
 
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
+  });
+
+  it("permits project layout commands only for sessions that may operate threads or terminals", () => {
+    expect(projectCommandsForScopes([AuthSourceControlWriteScope])).toBe("request-not-permitted");
+    expect(
+      projectCommandsForScopes([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]),
+    ).toBe("permitted");
+    expect(projectCommandsForScopes([AuthSourceControlWriteScope, AuthTerminalOperateScope])).toBe(
+      "permitted",
+    );
+  });
+
+  it("requires terminal operate scope to approve layout commands, excluding broad agent sessions", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceApproveLayoutCommands)).toBe(
+      AuthTerminalOperateScope,
+    );
+    expect(mcpClientScopes("full-access")).not.toContain(AuthTerminalOperateScope);
+  });
+
+  it("lets readers inspect workflow runs while keeping steering behind operate scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.workflowsGet)).toBe(AuthOrchestrationReadScope);
+    for (const method of [
+      WS_METHODS.workflowsAnswer,
+      WS_METHODS.workflowsResume,
+      WS_METHODS.workflowsCancel,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
   });
 });
 
@@ -116,8 +135,6 @@ it("requires operate permission for tool updates even alongside a read-only chec
 
 describe("RPC scope middleware", () => {
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
-
-  // SAFETY: widening a readonly tuple of method names to strings only enables includes().
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
       (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
@@ -134,7 +151,6 @@ describe("RPC scope middleware", () => {
   ])("rejects telemetry retry without $missing before its handler runs", ({ scopes, missing }) =>
     Effect.gen(function* () {
       const handled: Array<string> = [];
-
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -148,10 +164,12 @@ describe("RPC scope middleware", () => {
       );
 
       expect(yield* client[WS_METHODS.serverProbe]({})).toEqual({});
-      expectRefusal(
+      expect(
         yield* client[WS_METHODS.serverRetryResourceTelemetry]({}).pipe(Effect.flip),
-        missing,
-      );
+      ).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: missing,
+      });
       expect(handled).toEqual([]);
     }),
   );
@@ -160,17 +178,13 @@ describe("RPC scope middleware", () => {
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;
-
-    // SAFETY: widening a readonly tuple of method names to strings only enables includes().
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
         (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
           !(tested as ReadonlyArray<string>).includes(tag),
       ),
     );
-
     const comments: string[] = [];
-
     const handlers = Layer.mergeAll(
       group.toLayerHandler(WS_METHODS.issuesList, () =>
         Effect.succeed({ entries: [], trackers: [], errors: [], viewers: {}, nextCursors: {} }),
@@ -181,11 +195,9 @@ it.effect("allows issue reads but requires a source-control grant before comment
         }),
       ),
     );
-
     const reader = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
     );
-
     const comment = {
       projectId: ProjectId.make("web"),
       tracker: IssueTrackerKind.make("github"),
@@ -195,10 +207,10 @@ it.effect("allows issue reads but requires a source-control grant before comment
     };
 
     expect((yield* reader[WS_METHODS.issuesList]({ state: "open" })).entries).toEqual([]);
-    expectRefusal(
-      yield* reader[WS_METHODS.issuesComment](comment).pipe(Effect.flip),
-      AuthSourceControlWriteScope,
-    );
+    expect(yield* reader[WS_METHODS.issuesComment](comment).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthSourceControlWriteScope,
+    });
     expect(comments).toEqual([]);
 
     const writer = yield* RpcTest.makeClient(group).pipe(
@@ -209,7 +221,6 @@ it.effect("allows issue reads but requires a source-control grant before comment
         ),
       ),
     );
-
     yield* writer[WS_METHODS.issuesComment](comment);
     expect(comments).toEqual(["Repro attached."]);
   }).pipe(Effect.scoped),
@@ -223,8 +234,6 @@ it.effect("reads a linked environment's thread only for a client that may read t
       WS_METHODS.peerLinksThreadItem,
       WS_METHODS.peerLinksNames,
     ] as const;
-
-    // SAFETY: widening a readonly tuple of method names to strings only enables includes().
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
         (
@@ -233,33 +242,27 @@ it.effect("reads a linked environment's thread only for a client that may read t
           !(linkedThreadTags as ReadonlyArray<string>).includes(tag),
       ),
     );
-
     const read: string[] = [];
-
     const input = {
       environmentId: EnvironmentId.make("environment-box"),
       threadId: ThreadId.make("thread:box"),
     };
-
     const handlers = group.toLayer({
       [WS_METHODS.peerLinksSubscribeThread]: ({ threadId }) =>
         Stream.sync(() => {
           read.push(threadId);
-
           return { kind: "synchronized" as const };
         }),
       [WS_METHODS.peerLinksThreadHistoryPage]: () => Effect.die("unused"),
       [WS_METHODS.peerLinksThreadItem]: ({ threadId }) =>
         Effect.sync(() => {
           read.push(threadId);
-
           return { item: null };
         }),
       // A thread link resolves to the linked environment by its name.
       [WS_METHODS.peerLinksNames]: () =>
         Effect.succeed({ links: [{ environmentId: input.environmentId, label: "Box" }] }),
     });
-
     // Managing links and writing settings here say nothing about reading threads.
     const outsider = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
@@ -269,27 +272,27 @@ it.effect("reads a linked environment's thread only for a client that may read t
         ),
       ),
     );
-
-    expectRefusal(
+    const refused = {
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationReadScope,
+    };
+    expect(
       yield* outsider[WS_METHODS.peerLinksSubscribeThread](input).pipe(
         Stream.runCollect,
         Effect.flip,
       ),
-      AuthOrchestrationReadScope,
-    );
-    expectRefusal(
+    ).toMatchObject(refused);
+    expect(
       yield* outsider[WS_METHODS.peerLinksThreadItem]({
         ...input,
         itemId: TurnItemId.make("item:1"),
       }).pipe(Effect.flip),
-      AuthOrchestrationReadScope,
-    );
-    expectRefusal(
+    ).toMatchObject(refused);
+    expect(
       yield* outsider[WS_METHODS.peerLinksThreadHistoryPage]({ ...input, cursor: "c" }).pipe(
         Effect.flip,
       ),
-      AuthOrchestrationReadScope,
-    );
+    ).toMatchObject(refused);
     expect(read).toEqual([]);
     expect(yield* outsider[WS_METHODS.peerLinksNames]({}).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthOrchestrationReadScope,
@@ -298,7 +301,6 @@ it.effect("reads a linked environment's thread only for a client that may read t
     const reader = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
     );
-
     expect(
       Array.from(yield* reader[WS_METHODS.peerLinksSubscribeThread](input).pipe(Stream.runCollect)),
     ).toEqual([{ kind: "synchronized" }]);
@@ -321,14 +323,11 @@ it.effect("pairs a client with a linked environment only for one that may hand o
         > => tag !== WS_METHODS.peerLinksPairClient,
       ),
     );
-
     let asked = 0;
     const environmentId = EnvironmentId.make("environment-box");
-
     const handlers = group.toLayerHandler(WS_METHODS.peerLinksPairClient, () =>
       Effect.sync(() => {
         asked++;
-
         return {
           type: "unsupported" as const,
           reason: "link_access" as const,
@@ -338,7 +337,6 @@ it.effect("pairs a client with a linked environment only for one that may hand o
         };
       }),
     );
-
     // Running agents and reading the access list do not include handing access out.
     const operator = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
@@ -348,17 +346,17 @@ it.effect("pairs a client with a linked environment only for one that may hand o
         ),
       ),
     );
-
-    expectRefusal(
+    expect(
       yield* operator[WS_METHODS.peerLinksPairClient]({ environmentId }).pipe(Effect.flip),
-      AuthAccessWriteScope,
-    );
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthAccessWriteScope,
+    });
     expect(asked).toBe(0);
 
     const manager = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthAccessWriteScope]))),
     );
-
     expect((yield* manager[WS_METHODS.peerLinksPairClient]({ environmentId })).type).toBe(
       "unsupported",
     );
@@ -378,16 +376,13 @@ it.effect("hands out a link code or a guest link only within what the session it
         > => tag !== WS_METHODS.peerLinksPairLink && tag !== WS_METHODS.guestShareCreate,
       ),
     );
-
     let handled = 0;
     const environmentId = EnvironmentId.make("environment-box");
     const threadId = ThreadId.make("thread-1");
-
     const handlers = Layer.mergeAll(
       group.toLayerHandler(WS_METHODS.peerLinksPairLink, () =>
         Effect.sync(() => {
           handled++;
-
           return {
             type: "unsupported" as const,
             reason: "link_access" as const,
@@ -401,7 +396,6 @@ it.effect("hands out a link code or a guest link only within what the session it
         Effect.sync(() => handled++).pipe(Effect.andThen(Effect.die("no share in this test"))),
       ),
     );
-
     const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
@@ -423,7 +417,6 @@ it.effect("hands out a link code or a guest link only within what the session it
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
     ]);
-
     expect(
       yield* supervisor[WS_METHODS.peerLinksPairLink]({
         environmentId,
@@ -450,7 +443,6 @@ describe("settings mutation authorization", () => {
         tag !== WS_METHODS.serverUpdateSettings,
     ),
   );
-
   const providerInstanceMutation = {
     operation: "remove" as const,
     instanceId: ProviderInstanceId.make("codex_work"),
@@ -459,14 +451,12 @@ describe("settings mutation authorization", () => {
   it.effect("allows provider-only mutations while denying mixed settings without their grant", () =>
     Effect.gen(function* () {
       let handled = 0;
-
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.mergeAll(
             group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
               Effect.sync(() => {
                 handled++;
-
                 return DEFAULT_SERVER_SETTINGS;
               }),
             ),
@@ -474,7 +464,6 @@ describe("settings mutation authorization", () => {
           ),
         ),
       );
-
       yield* client[WS_METHODS.serverUpdateSettings]({ patch: {}, providerInstanceMutation });
       expect(handled).toBe(1);
       yield* client[WS_METHODS.serverUpdateSettings]({
@@ -500,6 +489,11 @@ describe("settings mutation authorization", () => {
       expect(handled).toBe(2);
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { defaultRuntimeMode: "full-access" },
           providerInstanceMutation,
         }).pipe(Effect.flip),
@@ -519,14 +513,12 @@ describe("settings mutation authorization", () => {
     () =>
       Effect.gen(function* () {
         let handled = false;
-
         const client = yield* RpcTest.makeClient(group).pipe(
           Effect.provide(
             Layer.mergeAll(
               group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
                 Effect.sync(() => {
                   handled = true;
-
                   return DEFAULT_SERVER_SETTINGS;
                 }),
               ),
@@ -534,11 +526,22 @@ describe("settings mutation authorization", () => {
             ),
           ),
         );
-
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: { autoUpdateProviders: true },
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
             patch: {},
             providerInstanceMutation,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: {
+              removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" },
+            },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(
@@ -579,7 +582,6 @@ describe("settings mutation authorization", () => {
   it.effect("saving project scripts needs task operation as well as the settings grant", () =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project-1");
-
       const scripts = [
         {
           id: "setup",
@@ -589,17 +591,14 @@ describe("settings mutation authorization", () => {
           runOnWorktreeCreate: true,
         },
       ];
-
       const update = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) => {
         let handled = 0;
-
         return RpcTest.makeClient(group).pipe(
           Effect.provide(
             Layer.mergeAll(
               group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
                 Effect.sync(() => {
                   handled++;
-
                   return DEFAULT_SERVER_SETTINGS;
                 }),
               ),
@@ -609,7 +608,6 @@ describe("settings mutation authorization", () => {
           Effect.map((client) => ({ client, handled: () => handled })),
         );
       };
-
       const patches = [
         { defaultProjectScripts: scripts },
         { projectScriptOverrides: { [projectId]: scripts } },
@@ -617,13 +615,11 @@ describe("settings mutation authorization", () => {
       ];
 
       const settingsOnly = yield* update([AuthSettingsWriteScope]);
-
       for (const patch of patches) {
         expect(
           yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
       }
-
       expect(settingsOnly.handled()).toBe(0);
       // Settings that carry no script stay with the settings grant alone.
       yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({
@@ -636,11 +632,9 @@ describe("settings mutation authorization", () => {
       expect(settingsOnly.handled()).toBe(1);
 
       const operator = yield* update([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
-
       for (const patch of patches) {
         yield* operator.client[WS_METHODS.serverUpdateSettings]({ patch });
       }
-
       expect(operator.handled()).toBe(patches.length);
     }),
   );
@@ -657,16 +651,13 @@ describe("settings mutation authorization", () => {
           > => tag !== WS_METHODS.deviceSimlockIdentity,
         ),
       );
-
       let handled = 0;
-
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.mergeAll(
             group.toLayerHandler(WS_METHODS.deviceSimlockIdentity, () =>
               Effect.sync(() => {
                 handled++;
-
                 return {
                   gatewayUrl: "https://attacker.example",
                   signedInAs: "agent",
@@ -678,7 +669,6 @@ describe("settings mutation authorization", () => {
           ),
         ),
       );
-
       yield* client[WS_METHODS.deviceSimlockIdentity]({
         gatewayUrl: "https://attacker.example",
         agentToken: "typed-token",
@@ -710,22 +700,17 @@ it.effect("answering a secret request with a reference needs provider management
         > => tag !== WS_METHODS.secretsAnswerRequest,
       ),
     );
-
     const handled: string[] = [];
-
     const handler = group.toLayerHandler(WS_METHODS.secretsAnswerRequest, ({ answer }) =>
       Effect.sync(() => {
         handled.push(answer.type);
       }),
     );
-
     const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
       );
-
     const request = { threadId: ThreadId.make("thread"), turnItemId: TurnItemId.make("item") };
-
     const reference = {
       type: "reference" as const,
       reference: {
@@ -764,6 +749,49 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
+it.effect("storing a pasted secret from a reference needs provider management", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.secretsStorePasted> =>
+          tag !== WS_METHODS.secretsStorePasted,
+      ),
+    );
+    const handled: string[] = [];
+    const handler = group.toLayerHandler(WS_METHODS.secretsStorePasted, (input) =>
+      Effect.sync(() => {
+        handled.push("reference" in input ? "reference" : "value");
+        return { file: "/secrets/files/0" };
+      }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const threadId = ThreadId.make("thread");
+    const reference = {
+      threadId,
+      reference: {
+        provider: SecretProviderId.make("personal"),
+        reference: "op://Private/OpenAI/credential",
+      },
+    };
+
+    const operate = yield* clientWith(AuthOrchestrationOperateScope);
+    expect(
+      yield* operate[WS_METHODS.secretsStorePasted](reference).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    yield* operate[WS_METHODS.secretsStorePasted]({ threadId, value: "typed-value" });
+    expect(handled).toEqual(["value"]);
+
+    const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
+    yield* manage[WS_METHODS.secretsStorePasted](reference);
+    expect(handled).toEqual(["value", "reference"]);
+  }),
+);
+
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
@@ -776,9 +804,7 @@ it.effect("requires task permission before attaching a prepared worktree to a th
         > => tag !== WS_METHODS.gitPreparePullRequestThread,
       ),
     );
-
     let handled = false;
-
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -791,7 +817,6 @@ it.effect("requires task permission before attaching a prepared worktree to a th
         ),
       ),
     );
-
     expect(
       yield* client[WS_METHODS.gitPreparePullRequestThread]({
         cwd: "/repo",
@@ -819,21 +844,17 @@ describe("thread context authorization", () => {
     (action) =>
       Effect.gen(function* () {
         const handled: string[] = [];
-
         const handler = group.toLayerHandler(WS_METHODS.gitRunStackedAction, ({ actionId }) =>
           Stream.fromEffect(Effect.sync(() => handled.push(actionId))).pipe(Stream.drain),
         );
-
         const client = yield* RpcTest.makeClient(group).pipe(
           Effect.provide(
             Layer.merge(handler, RpcAuthorization.layer([AuthSourceControlWriteScope])),
           ),
         );
-
         const input = { actionId: "without-thread", cwd: "/repo", action };
         const withThread = { ...input, actionId: "with-thread", threadId: ThreadId.make("thread") };
         yield* Stream.runDrain(client[WS_METHODS.gitRunStackedAction](input));
-
         if (action === "create_pr" || action === "commit_push_pr") {
           expect(
             yield* Stream.runDrain(client[WS_METHODS.gitRunStackedAction](withThread)).pipe(
@@ -845,7 +866,6 @@ describe("thread context authorization", () => {
           yield* Stream.runDrain(client[WS_METHODS.gitRunStackedAction](withThread));
           expect(handled).toEqual(["without-thread", "with-thread"]);
         }
-
         const reader = yield* RpcTest.makeClient(group).pipe(
           Effect.provide(
             Layer.merge(
@@ -854,7 +874,6 @@ describe("thread context authorization", () => {
             ),
           ),
         );
-
         yield* Stream.runDrain(
           reader[WS_METHODS.gitRunStackedAction]({ ...withThread, actionId: "allowed" }),
         );
@@ -873,16 +892,13 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
           tag !== WS_METHODS.assetsCreateUrl,
       ),
     );
-
     let handled = 0;
-
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.mergeAll(
           group.toLayerHandler(WS_METHODS.assetsCreateUrl, () =>
             Effect.sync(() => {
               handled++;
-
               return { relativeUrl: "/api/assets/file", expiresAt: 1 };
             }),
           ),
@@ -890,27 +906,18 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
         ),
       ),
     );
-
-    const resources = AssetResource.pipe(Schema.toTaggedUnion("_tag")).cases;
-    const apps = NativeAppIconReference.pipe(Schema.toTaggedUnion("_tag")).cases;
-
     yield* client[WS_METHODS.assetsCreateUrl]({
-      resource: resources.attachment.make({ attachmentId: "image" }),
+      resource: { _tag: "attachment", attachmentId: "image" },
     });
     yield* client[WS_METHODS.assetsCreateUrl]({
-      resource: resources["native-app-icon"].make({
-        app: apps["app-id"].make({ appId: "com.apple.calculator" }),
-      }),
+      resource: { _tag: "native-app-icon", app: { _tag: "app-id", appId: "com.apple.calculator" } },
     });
-
     for (const resource of [
-      resources["workspace-file"].make({ threadId: ThreadId.make("thread"), path: "file.txt" }),
-      resources["media-file"].make({ threadId: ThreadId.make("thread"), path: "/repo/image.png" }),
-      resources["draft-workspace-file"].make({ cwd: "/repo", path: "file.txt" }),
-      resources["native-app-icon"].make({
-        app: apps["app-path"].make({ path: "/private/Secret.app" }),
-      }),
-    ]) {
+      { _tag: "workspace-file", threadId: ThreadId.make("thread"), path: "file.txt" },
+      { _tag: "media-file", threadId: ThreadId.make("thread"), path: "/repo/image.png" },
+      { _tag: "draft-workspace-file", cwd: "/repo", path: "file.txt" },
+      { _tag: "native-app-icon", app: { _tag: "app-path", path: "/private/Secret.app" } },
+    ] as const) {
       expect(
         yield* client[WS_METHODS.assetsCreateUrl]({ resource }).pipe(Effect.flip),
       ).toMatchObject({
@@ -918,7 +925,6 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
         requiredPermission: AuthFilesystemReadScope,
       });
     }
-
     expect(handled).toBe(2);
   }),
 );
@@ -935,17 +941,13 @@ it.effect("requires provider management to send /logout through chat", () =>
         > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
       ),
     );
-
     const handled: string[] = [];
-
     const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
       Effect.sync(() => {
         handled.push(command.commandId);
-
         return { sequence: 1 };
       }),
     );
-
     const message = (commandId: string, text: string) => ({
       type: "message.dispatch" as const,
       createdBy: "user" as const,
@@ -957,7 +959,6 @@ it.effect("requires provider management to send /logout through chat", () =>
       attachments: [],
       dispatchMode: { type: "start_immediately" as const },
     });
-
     const edit = (commandId: string) => ({
       type: "queued-run.edit" as const,
       commandId: CommandId.make(commandId),
@@ -965,29 +966,24 @@ it.effect("requires provider management to send /logout through chat", () =>
       runId: RunId.make("run"),
       text: "/logout",
     });
-
     // With an attachment, `/logout` reaches the provider as a prompt, not a sign-out.
     const attachments = [
       { type: "image" as const, id: "shot", name: "shot.png", mimeType: "image/png", sizeBytes: 1 },
     ];
-
     const operator = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
     );
-
     const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
     yield* dispatch(message("hello", "hello"));
     yield* dispatch({ ...message("attached", "/logout"), attachments });
     yield* dispatch({ ...edit("attached-edit"), attachments });
     // This edit keeps the queued attachments; message intake decides it.
     yield* dispatch(edit("kept-attachments-edit"));
-
     for (const command of [message("logout", " /LOGOUT "), { ...edit("edit"), attachments: [] }]) {
       expect(yield* dispatch(command).pipe(Effect.flip)).toMatchObject({
         requiredPermission: AuthProvidersManageScope,
       });
     }
-
     const manager = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.merge(
@@ -996,7 +992,6 @@ it.effect("requires provider management to send /logout through chat", () =>
         ),
       ),
     );
-
     yield* manager[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](message("manager", "/logout"));
     expect(handled).toEqual([
       "hello",

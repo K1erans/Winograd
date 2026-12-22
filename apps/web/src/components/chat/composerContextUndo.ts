@@ -11,6 +11,10 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import {
+  getOrCreateComposerDraftPayloads,
+  markComposerDraftMounted,
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {
@@ -49,36 +53,33 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
   };
 }
 
-// Deleted chips keep their payloads until their draft's undo history ends.
-export function useRetainedContextPayloads(draftTargetKey: string): RetainedContextPayloads {
-  const [draft, setDraft] = useState(() => ({
-    targetKey: draftTargetKey,
-    payloads: createRetainedContextPayloads(),
-  }));
-
-  if (draft.targetKey !== draftTargetKey) {
-    setDraft({ targetKey: draftTargetKey, payloads: createRetainedContextPayloads() });
-  }
-
-  const retained = draft.payloads;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the retained payload maps when the draft target changes or the composer unmounts
-  useEffect(
-    () => () => {
-      for (const payloads of Object.values(retained)) payloads.clear();
-    },
-    [retained],
-  );
-
-  return retained;
+function clearRetainedContextPayloads(payloads: RetainedContextPayloads): void {
+  for (const collection of Object.values(payloads)) collection.clear();
 }
 
-interface AttachmentContextReconciliation {
-  filesToRemove: string[];
-  filesToRestore: ComposerFileAttachment[];
-  queuedAttachmentIdsToRemove: string[];
-  queuedAttachmentsToRestore: ChatAttachment[];
-  annotationIdsToRemove: string[];
-  annotationsToRestore: RetainedPreviewAnnotation[];
+// Deleted chips keep their payloads until their draft's undo history ends.
+export function useRetainedContextPayloads(draftTargetKey: string): RetainedContextPayloads {
+  const [ephemeralPayloads] = useState(createRetainedContextPayloads);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears unnamed composer payloads when the composer unmounts
+  useEffect(
+    () => () => {
+      clearRetainedContextPayloads(ephemeralPayloads);
+    },
+    [ephemeralPayloads],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
+  useEffect(
+    () => (draftTargetKey.length > 0 ? markComposerDraftMounted(draftTargetKey) : undefined),
+    [draftTargetKey],
+  );
+  if (draftTargetKey.length === 0) {
+    return ephemeralPayloads;
+  }
+  return getOrCreateComposerDraftPayloads(
+    draftTargetKey,
+    createRetainedContextPayloads,
+    clearRetainedContextPayloads,
+  );
 }
 
 export function reconcileAttachmentContextReferences(input: {
@@ -92,63 +93,54 @@ export function reconcileAttachmentContextReferences(input: {
   images: ReadonlyArray<ComposerImageAttachment>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   retained: RetainedAttachmentContextPayloads;
-}): AttachmentContextReconciliation {
+}): {
+  filesToRemove: string[];
+  filesToRestore: ComposerFileAttachment[];
+  queuedAttachmentIdsToRemove: string[];
+  queuedAttachmentsToRestore: ChatAttachment[];
+  annotationIdsToRemove: string[];
+  annotationsToRestore: RetainedPreviewAnnotation[];
+} {
   const liveFileContextIds = new Set<string>(
     input.files.map((file) => fileContextReference(file).contextId),
   );
-
   const filesToRemove: string[] = [];
-
   for (const file of input.files) {
     const contextId = fileContextReference(file).contextId;
-
     if (input.referencedContextIds.has(contextId)) continue;
     input.retained.files.set(contextId, file);
     filesToRemove.push(file.id);
   }
-
   const filesToRestore = [...input.referencedContextIds].flatMap((contextId) => {
     if (liveFileContextIds.has(contextId)) return [];
     const file = input.retained.files.get(contextId);
-
     return file ? [file] : [];
   });
 
   const isReferenced = (entry: QueuedAttachmentContextBinding) =>
     entry.contextIds.some((contextId) => input.referencedContextIds.has(contextId));
-
   const restoredImageIds = input.retained.restoredQueuedImageIds;
-
   const queuedAttachmentIdsToRemove = (input.queuedAttachments ?? []).flatMap((entry) => {
     if (entry.contextIds.length === 0 || isReferenced(entry)) return [];
-
     if (isQueuedFileAttachment(entry.attachment)) return [entry.attachment.id];
     // Like draft images, a queued image outlives its deleted chip, unless undo or redo
     // takes away a chip whose return had brought the image back.
     const wasRestored = restoredImageIds.delete(entry.attachment.id);
-
     return wasRestored && input.fromHistory ? [entry.attachment.id] : [];
   });
-
   const queuedAttachmentsToRestore = (input.removedQueuedAttachments ?? []).flatMap((entry) => {
     if (!isReferenced(entry)) return [];
-
     if (isQueuedImageAttachment(entry.attachment)) restoredImageIds.add(entry.attachment.id);
-
     return [entry.attachment];
   });
 
   const imagesById = new Map(input.images.map((image) => [image.id, image]));
-
   const liveAnnotationContextIds = new Set<string>(
     input.previewAnnotations.map((annotation) => previewAnnotationContextId(annotation.id)),
   );
-
   const annotationIdsToRemove: string[] = [];
-
   for (const annotation of input.previewAnnotations) {
     const contextId = previewAnnotationContextId(annotation.id);
-
     if (input.referencedContextIds.has(contextId)) continue;
     input.retained.previewAnnotations.set(contextId, {
       annotation,
@@ -156,11 +148,9 @@ export function reconcileAttachmentContextReferences(input: {
     });
     annotationIdsToRemove.push(annotation.id);
   }
-
   const annotationsToRestore = [...input.referencedContextIds].flatMap((contextId) => {
     if (liveAnnotationContextIds.has(contextId)) return [];
     const retained = input.retained.previewAnnotations.get(contextId);
-
     return retained ? [retained] : [];
   });
 

@@ -12,8 +12,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
-const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
-
 const layerServerConfig = () =>
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-store-test-" });
 
@@ -35,16 +33,13 @@ const layerConcurrentReadMissFileSystem = Layer.effect(
                 if (count > 2) {
                   return fileSystem.readFile(path);
                 }
-
                 return Effect.gen(function* () {
                   if (count === 2) {
                     yield* Deferred.succeed(readBarrier, void 0);
                   }
-
                   yield* Deferred.await(readBarrier);
-
                   return yield* PlatformError.systemError({
-                    _tag: NOT_FOUND,
+                    _tag: "NotFound",
                     module: "FileSystem",
                     method: "readFile",
                     pathOrDescriptor: String(path),
@@ -80,19 +75,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const value = new TextEncoder().encode("planted");
-
       for (const name of ["marker-x/../session-signing-key", "marker-x\\..\\session-signing-key"]) {
         for (const write of [secretStore.create, secretStore.set]) {
           assert.equal((yield* write(name, value).pipe(Effect.flip))._tag, "SecretStoreNameError");
         }
-
         assert.equal((yield* secretStore.get(name).pipe(Effect.flip))._tag, "SecretStoreNameError");
         assert.equal(
           (yield* secretStore.remove(name).pipe(Effect.flip))._tag,
           "SecretStoreNameError",
         );
       }
-
       assert.isTrue(Option.isNone(yield* secretStore.get("session-signing-key")));
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
@@ -121,7 +113,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         ],
         { concurrency: "unbounded" },
       );
-
       const persisted = yield* secretStore.get("session-signing-key");
       const persistedBytes = Option.getOrThrow(persisted);
 

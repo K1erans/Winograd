@@ -29,7 +29,6 @@ export function SettingsProviderRow(props: {
   };
 }) {
   const gt = useGT();
-
   const summary = (
     <View className="min-w-0 flex-1 gap-0.5">
       <View className="flex-row items-center gap-2 overflow-hidden">
@@ -60,7 +59,6 @@ export function SettingsProviderRow(props: {
       </Text>
     </View>
   );
-
   return (
     <View
       className={cn(
@@ -81,6 +79,9 @@ export function SettingsProviderRow(props: {
       ) : (
         summary
       )}
+      {props.onPress && props.toggle ? (
+        <View className="h-6 w-px bg-icon-muted opacity-60" />
+      ) : null}
       {props.toggle ? (
         <ThemedSwitch
           accessibilityLabel={props.toggle.accessibilityLabel}
@@ -90,7 +91,7 @@ export function SettingsProviderRow(props: {
           value={props.toggle.value}
         />
       ) : null}
-      {props.onPress ? (
+      {props.onPress && !props.toggle ? (
         <Pressable
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"

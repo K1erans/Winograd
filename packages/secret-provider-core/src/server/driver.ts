@@ -1,4 +1,4 @@
-import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contracts";
+import type { SecretProviderKind } from "@t3tools/contracts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -21,7 +21,7 @@ export interface SecretProviderDriver {
    * decoded with the definition's `configSchema` and every reference passed its `isReference`.
    */
   readonly read: (
-    config: SecretProviderConfig["config"],
+    config: unknown,
     references: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
 }
@@ -35,7 +35,6 @@ export const defineSecretProviderDriver = <Config>(driver: {
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
 }): SecretProviderDriver => {
   const isConfig = Schema.is(driver.definition.configSchema);
-
   return {
     kind: driver.kind,
     definition: driver.definition,

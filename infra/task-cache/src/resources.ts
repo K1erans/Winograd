@@ -9,7 +9,6 @@ const protocol = new URL("../vendor/vite-plus-remote-cache-cloudflare/", import.
 
 export const cacheName = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
-
   return stage === "prod" ? "t3-task-cache" : `t3-task-cache-${stage}`;
 });
 
@@ -59,5 +58,12 @@ export const Savings = cacheName.pipe(
       name: `${name}-savings`,
       migrations: NodeURL.fileURLToPath(new URL("../migrations/savings", import.meta.url)),
     }).pipe(retain()),
+  ),
+);
+
+// Writer and reader token digests, keyed `<role>/<name>`; administered with scripts/manage.ts.
+export const Credentials = cacheName.pipe(
+  Effect.flatMap((name) =>
+    Cloudflare.KV.Namespace("Credentials", { title: `${name}-credentials` }).pipe(retain()),
   ),
 );

@@ -4,26 +4,21 @@ import { observeSelectionActions } from "./selectionActions";
 describe("observeSelectionActions", () => {
   it("consumes Escape only while an action element is shown", () => {
     using stack = new DisposableStack();
-
     // A side chat pane listens around the viewport; the main chat listens on the window.
     const pane = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
       e.remove(),
     );
-
     const element = pane.appendChild(document.createElement("div"));
     let actionElement: HTMLElement | null = document.createElement("button");
-
     const onDismiss = vi.fn(() => {
       actionElement = null;
     });
-
     const actions = observeSelectionActions({
       element,
       getActionElement: () => actionElement,
       onSelection: () => {},
       onDismiss,
     });
-
     stack.defer(() => actions.dispose());
     const reached: string[] = [];
     const onPane = () => reached.push("pane");
@@ -34,16 +29,13 @@ describe("observeSelectionActions", () => {
       pane.removeEventListener("keydown", onPane);
       window.removeEventListener("keydown", onWindow);
     });
-
     const escape = (target: EventTarget) => {
       const event = new KeyboardEvent("keydown", {
         key: "Escape",
         bubbles: true,
         cancelable: true,
       });
-
       target.dispatchEvent(event);
-
       return event.defaultPrevented;
     };
 

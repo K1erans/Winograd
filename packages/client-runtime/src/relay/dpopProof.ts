@@ -33,7 +33,7 @@ export interface DpopProofKey {
 }
 
 const utf8 = (value: string) => new TextEncoder().encode(value);
-const encodeSegment = (value: Schema.Json) => Base64Url.encode(utf8(JSON.stringify(value)));
+const encodeSegment = (value: unknown) => Base64Url.encode(utf8(JSON.stringify(value)));
 
 const sha256Base64Url = (data: Uint8Array) =>
   Effect.flatMap(Digest.Digest, (digest) => digest.digest(Digest.sha256, data)).pipe(
@@ -51,31 +51,18 @@ export const createProof = Effect.fn("DpopProof.createProof")(function* (input: 
   readonly key: DpopProofKey;
 }) {
   const htu = normalizeDpopHtu(input.url);
-
   if (htu === null)
     return yield* new DpopProofError(translatableMessage(msg("DPoP URL is invalid.")));
   const random = yield* SecureRandom.SecureRandom;
   const header = encodeSegment({ typ: "dpop+jwt", alg: "ES256", jwk: input.key.publicJwk });
-
-  const payload = encodeSegment(
-    input.accessToken
-      ? {
-          htm: input.method.toUpperCase(),
-          htu,
-          jti: yield* random.uuidV4(),
-          iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
-          ath: yield* sha256Base64Url(utf8(input.accessToken)),
-        }
-      : {
-          htm: input.method.toUpperCase(),
-          htu,
-          jti: yield* random.uuidV4(),
-          iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
-        },
-  );
-
+  const payload = encodeSegment({
+    htm: input.method.toUpperCase(),
+    htu,
+    jti: yield* random.uuidV4(),
+    iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
+    ...(input.accessToken ? { ath: yield* sha256Base64Url(utf8(input.accessToken)) } : {}),
+  });
   const signature = yield* input.key.sign(utf8(`${header}.${payload}`));
-
   return `${header}.${payload}.${Base64Url.encode(signature)}`;
 });
 
@@ -90,7 +77,6 @@ export const layerSigner = <E, R>(options: {
       const random = yield* SecureRandom.SecureRandom;
       const digest = yield* Digest.Digest;
       const context = yield* Effect.context<R>();
-
       const keyCache = yield* Cache.makeWith(
         () =>
           options.loadOrCreateKey.pipe(
@@ -105,9 +91,7 @@ export const layerSigner = <E, R>(options: {
           timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         },
       );
-
       const loadKey = Cache.get(keyCache, undefined);
-
       return ManagedRelayDpopSigner.of({
         thumbprint: loadKey.pipe(
           Effect.map((loaded) => loaded.thumbprint),
@@ -119,9 +103,7 @@ export const layerSigner = <E, R>(options: {
         createProof: Effect.fn("managedRelayDpopSigner.createProof")(function* (input) {
           const creationError = (cause: unknown) =>
             new ManagedRelayDpopProofCreationError({ method: input.method, url: input.url, cause });
-
           const loaded = yield* loadKey.pipe(Effect.mapError(creationError));
-
           return yield* createProof({ ...input, key: loaded.key }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, random),
             Effect.provideService(Digest.Digest, digest),

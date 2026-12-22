@@ -14,7 +14,7 @@ import { MessageSquareIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
@@ -168,7 +168,7 @@ export function ProjectThreadList(props: {
                   </span>
                 ) : null}
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatRelativeTimeLabel(thread.updatedAt, props.nowMs, messages)}
+                  {formatRelativeTimeLabel(thread.updatedAt, messages, props.nowMs)}
                 </span>
               </Link>
             </li>

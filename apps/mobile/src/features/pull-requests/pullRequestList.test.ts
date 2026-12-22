@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
-  ProjectId,
   SourceControlProviderKind,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -14,21 +13,24 @@ import {
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
+  pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
+  const host = patch.host ?? "github.com";
+  const repository = patch.repository ?? "org/repo";
   return {
     number,
     provider: SourceControlProviderKind.make("github"),
-    host: "github.com",
-    repository: "org/repo",
-    projectId: ProjectId.make("project"),
+    host,
+    repository,
+    projectId: "project" as PullRequestListEntry["projectId"],
     projectTitle: "Project",
     title: `Change ${number}`,
-    url: `https://github.com/org/repo/pull/${number}`,
+    url: `https://${host}/${repository}/pull/${number}`,
     author: { login: "octocat", name: null, avatarUrl: null },
     headBranch: `branch-${number}`,
     baseBranch: "main",
@@ -45,7 +47,6 @@ function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullR
     ...patch,
   };
 }
-
 function page(
   entries: readonly PullRequestListEntry[],
   nextCursors: PullRequestListResult["nextCursors"] = {},
@@ -66,7 +67,6 @@ describe("mobile PR list pagination", () => {
       null,
       page([entry(3)], { "github.com org/repo": "opaque-boundary" }),
     );
-
     expect(
       nextPullRequestListInput(first, {
         state: "open",
@@ -81,12 +81,10 @@ describe("mobile PR list pagination", () => {
       limit: 30,
       cursors: { "github.com org/repo": "opaque-boundary" },
     });
-
     const next = appendPullRequestListPage(first, page([entry(2), entry(1)]), {
       state: "open",
       cursors: first.nextCursors,
     });
-
     expect(next.entries.map((row) => row.number)).toEqual([3, 2, 1]);
     expect(nextPullRequestListInput(next, { state: "open" })).toBeNull();
   });
@@ -101,17 +99,14 @@ describe("mobile PR list pagination", () => {
   });
   it("refreshes the head without dropping older loaded pages or rewinding their cursor", () => {
     const first = pullRequestListHead(null, page([entry(3)], { repo: "first" }));
-
     const continued = appendPullRequestListPage(first, page([entry(2)], { repo: "second" }), {
       state: "open",
       cursors: first.nextCursors,
     });
-
     const updated = pullRequestListHead(
       continued,
       page([entry(4), entry(3, { title: "New title", observedAt: 2 })], { repo: "first-new" }),
     );
-
     expect(updated.entries.map((row) => row.number)).toEqual([4, 3, 2]);
     expect(updated.entries[1]?.title).toBe("New title");
     expect(updated.nextCursors).toEqual({ repo: "second" });
@@ -125,12 +120,10 @@ describe("all-environment PR list", () => {
   it("combines independent pages, collapses duplicate PRs, and keeps their source for navigation", () => {
     const first = pullRequestListHead(null, page([entry(3), entry(1)], { repo: "cups-next" }));
     const second = pullRequestListHead(null, page([entry(2), entry(1)], { repo: "mbp-next" }));
-
     const merged = mergeEnvironmentPullRequestPages([
       { environmentId: cups, pages: first },
       { environmentId: mbp, pages: second },
     ]);
-
     const rows = filterPullRequestList(
       merged.entries,
       DEFAULT_PR_LIST_CONTROLS,
@@ -138,7 +131,6 @@ describe("all-environment PR list", () => {
       "",
       merged.localSearchHosts,
     );
-
     expect(rows.map((row) => [row.number, row.environmentId])).toEqual([
       [3, cups],
       [2, mbp],
@@ -151,12 +143,10 @@ describe("all-environment PR list", () => {
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
     });
-
     const continued = appendPullRequestListPage(first, page([entry(4)]), {
       state: "open",
       cursors: first.nextCursors,
     });
-
     expect(nextPullRequestListInput(continued, { state: "open" })).toBeNull();
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
@@ -165,6 +155,17 @@ describe("all-environment PR list", () => {
 });
 
 describe("mobile PR scan and filters", () => {
+  it("matches local-search rows typed without their accents", () => {
+    const rows = [entry(1, { title: "Fix Ren\u00e9e" }), entry(2)];
+    const filtered = filterPullRequestList(
+      rows,
+      DEFAULT_PR_LIST_CONTROLS,
+      {},
+      "Renee",
+      new Set(["github.com"]),
+    );
+    expect(filtered.map((row) => row.number)).toEqual([1]);
+  });
   it("resolves authored and author:me per host rather than mixing account identities", () => {
     const rows = [entry(1), entry(2, { host: "enterprise.test" })];
     const viewers = { "github.com": "Octocat", "enterprise.test": "someone-else" };
@@ -200,13 +201,11 @@ describe("mobile PR scan and filters", () => {
       limit: PR_LIST_PAGE_SIZE,
       query: "fix",
     });
-
     const rows = [
       entry(1, { title: "Fix parser" }),
       entry(2, { title: "Fix drafts", isDraft: true }),
       entry(3),
     ];
-
     expect(
       filterPullRequestList(
         rows,
@@ -222,14 +221,119 @@ describe("mobile PR scan and filters", () => {
       { ...entry(1), environmentId: "laptop" },
       { ...entry(1), environmentId: "server" },
     ];
-
     const pick = (connected: ReadonlySet<string>) =>
       filterPullRequestList(rows, DEFAULT_PR_LIST_CONTROLS, {}, "", new Set(), connected).map(
         (row) => row.environmentId,
       );
-
     expect(pick(new Set(["server"]))).toEqual(["server"]);
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
+
+    // An offline environment's cached rows for a repository a connected environment listed are
+    // stale (merged or closed PRs linger). Repositories that failed, live only offline, or sit in
+    // another Azure DevOps organization under the same short name keep their offline rows.
+    const connected = new Set(["desktop"]);
+    const covered = pullRequestListCoveredRepositories(
+      [
+        {
+          environmentId: "desktop",
+          head: {
+            viewers: { "github.com": "alice" },
+            providers: [
+              {
+                host: "github.com",
+                kind: SourceControlProviderKind.make("github"),
+                searchesOnHost: true,
+                projectCount: 2,
+                configured: true,
+                detail: null,
+              },
+              {
+                host: "dev.azure.com",
+                kind: SourceControlProviderKind.make("azure-devops"),
+                searchesOnHost: false,
+                projectCount: 1,
+                configured: true,
+                detail: null,
+              },
+            ],
+            errors: [
+              {
+                projectId: "desktop-errored" as PullRequestListEntry["projectId"],
+                projectTitle: "Errored",
+                message: "Rate limited",
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          id: "desktop-shared",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/shared" },
+        },
+        {
+          id: "desktop-errored",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/errored" },
+        },
+        {
+          id: "desktop-azure",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
+        },
+      ],
+      connected,
+    );
+    const azure = (number: number, organization: string) => ({
+      ...entry(number, {
+        provider: SourceControlProviderKind.make("azure-devops"),
+        host: "dev.azure.com",
+        repository: "web",
+        url: `https://dev.azure.com/${organization}/project/_git/web/pullrequest/${number}`,
+      }),
+      environmentId: "laptop",
+    });
+    const mixedRows = [
+      { ...entry(1, { repository: "org/shared" }), environmentId: "desktop" },
+      { ...entry(2, { repository: "org/shared" }), environmentId: "laptop" },
+      { ...entry(3, { repository: "org/errored" }), environmentId: "laptop" },
+      { ...entry(4, { repository: "org/only-laptop" }), environmentId: "laptop" },
+      azure(5, "org-a"),
+      azure(6, "org-b"),
+    ];
+    expect(
+      filterPullRequestList(
+        mixedRows,
+        DEFAULT_PR_LIST_CONTROLS,
+        {},
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([6, 4, 3, 1]);
+
+    // "Authored by me" depends on who the offline environment is signed in as: only rows for the
+    // same viewer are covered by the connected environment's answer.
+    const authored = (number: number, login: string, environmentId: string) => ({
+      ...entry(number, {
+        repository: "org/shared",
+        author: { login, name: null, avatarUrl: null },
+      }),
+      environmentId,
+    });
+    expect(
+      filterPullRequestList(
+        [authored(10, "alice", "laptop"), authored(11, "bob", "other-laptop")],
+        { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
+        { "laptop github.com": "alice", "other-laptop github.com": "bob" },
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([11]);
   });
 });

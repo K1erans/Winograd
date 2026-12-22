@@ -21,14 +21,11 @@ const decodeTrace = Schema.decodeUnknownEffect(Schema.NullOr(Schema.fromJsonStri
  */
 export const readFeedbackReports = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-
   const [table] = yield* sql<{ readonly count: number }>`
     SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table' AND name = 'agent_feedback'`.pipe(
     Effect.mapError((cause) => new FeedbackStorageError({ cause })),
   );
-
   if ((table?.count ?? 0) === 0) return [];
-
   const rows = yield* sql<
     Omit<FeedbackReport, "sent" | "userRequested" | "trace"> & {
       readonly sent: number;
@@ -41,7 +38,6 @@ export const readFeedbackReports = Effect.gen(function* () {
     FROM agent_feedback ORDER BY rowid DESC LIMIT ${LIST_LIMIT}`.pipe(
     Effect.mapError((cause) => new FeedbackStorageError({ cause })),
   );
-
   return yield* Effect.forEach(rows, (row) =>
     decodeTrace(row.trace).pipe(
       Effect.mapError((cause) => new FeedbackStorageError({ cause })),
@@ -55,15 +51,12 @@ export const readFeedbackReports = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("FeedbackList.readFeedbackReports"));
 
-/** The reports, or the Labs line while agent feedback is off. */
+/** List reports only while agent feedback is enabled. */
 export const listFeedbackReports = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
-
   const { agentFeedback } = yield* settings.getSettings.pipe(
     Effect.mapError((cause) => new FeedbackStorageError({ cause })),
   );
-
   if (agentFeedback.mode === "off") return yield* new FeedbackOffError({});
-
   return yield* readFeedbackReports;
 });

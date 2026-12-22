@@ -22,7 +22,6 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
-
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -93,11 +92,9 @@ describe("cooperative shell cache encoding", () => {
   // A fresh encoder per call keeps these cases cold; the cache has its own cases below.
   const encodeStoredShellSnapshot = (stored: typeof StoredOrchestrationShellSnapshot.Type) =>
     makeStoredShellSnapshotEncoder()(stored);
-
   const encodeOriginal = Schema.encodeEffect(
     Schema.fromJsonString(StoredOrchestrationShellSnapshot),
   );
-
   const stored = {
     schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
     environmentId: ENVIRONMENT_ID,
@@ -154,7 +151,6 @@ describe("cooperative shell cache encoding", () => {
       const encode = makeStoredShellSnapshotEncoder();
       yield* encode(stored);
       const [first, second, ...rest] = stored.snapshot.threads;
-
       const next = {
         ...stored,
         snapshot: {
@@ -170,7 +166,6 @@ describe("cooperative shell cache encoding", () => {
           ],
         },
       };
-
       const actual = yield* encode(next);
       expect(actual).toBe(yield* encodeOriginal(next));
       const parsed = JSON.parse(actual);

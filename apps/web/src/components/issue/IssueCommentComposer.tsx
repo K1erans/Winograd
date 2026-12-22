@@ -7,16 +7,20 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { useMessages, msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
 import { flushSync } from "react-dom";
 
-import { m } from "~/i18n/messages";
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { cn } from "~/lib/utils";
-import { issueEnvironment } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { markdownProseDirection } from "~/textDirection";
 
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
@@ -24,7 +28,6 @@ import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { Predicate } from "effect";
 
 /** The thread composer's card, floating over the issue's timeline, with a comment as its message. */
 export function IssueCommentComposer({
@@ -42,6 +45,7 @@ export function IssueCommentComposer({
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const draftAtom = issueCommentDraftAtom(environmentId, issueUrl);
@@ -50,7 +54,6 @@ export function IssueCommentComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
-
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -64,26 +67,23 @@ export function IssueCommentComposer({
   const submit = async (text: string) => {
     if (blocked !== null) return;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
-
     if (pending === null) return;
     const form = textareaRef.current?.form;
-
     if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
-
     const result = await comment({
       environmentId,
-      input: audiences
-        ? { ...reference, body: pending.body, audience: pending.audience }
-        : { ...reference, body: pending.body },
+      input: {
+        ...reference,
+        body: pending.body,
+        ...(audiences ? { audience: pending.audience } : {}),
+      },
     });
-
     flushSync(() =>
-      finishIssueCommentPost(registry, draftAtom, pending, Predicate.isTagged(result, "Success")),
+      finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
-
     if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Success") refreshIssueLists(environmentId);
+    if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
         title: m(msg("The comment could not be posted")),
@@ -94,9 +94,7 @@ export function IssueCommentComposer({
       });
     }
   };
-
   const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
-
   const submitDisabled =
     speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
 
@@ -114,31 +112,37 @@ export function IssueCommentComposer({
               submitAfterDictation();
             }}
           >
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              className={cn(
-                "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
-                // Two full lines above the audience row; the padding counts against min-height.
-                audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
-              )}
-              aria-label={gt`Add a comment`}
-              placeholder={blocked ?? gt`Leave a comment`}
-              value={body}
-              // Lock while posting because success clears the draft.
-              disabled={locked}
-              readOnly={speech.freezesEditor}
-              onChange={(event) => setBody(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
-                  event.preventDefault();
-
-                  if (!event.repeat) submitAfterDictation();
-                }
-              }}
-            />
+            <TextFieldDictationCover speech={speech}>
+              <textarea
+                ref={textareaRef}
+                dir={markdownProseDirection(body)}
+                rows={2}
+                className={cn(
+                  "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
+                  // Two full lines above the audience row; the padding counts against min-height.
+                  audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
+                )}
+                aria-label={gt`Add a comment`}
+                placeholder={blocked ?? gt`Leave a comment`}
+                value={body}
+                // Lock while posting because success clears the draft.
+                disabled={locked}
+                readOnly={speech.freezesEditor}
+                onChange={(event) => setBody(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (
+                    event.key === "Enter" &&
+                    (event.metaKey || event.ctrlKey) &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    if (!event.repeat) submitAfterDictation();
+                  }
+                }}
+              />
+            </TextFieldDictationCover>
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
               {audiences ? (
                 <Menu>

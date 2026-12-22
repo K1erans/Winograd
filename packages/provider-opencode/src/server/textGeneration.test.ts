@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import type * as Types from "effect/Types";
 import * as NetService from "@t3tools/shared/Net";
 import { beforeEach, expect } from "vite-plus/test";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -21,51 +20,29 @@ import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCodeTextGeneration from "./textGeneration.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 
-interface RuntimeMockState {
-  startCalls: string[];
-  promptUrls: string[];
-  promptParts: ReadonlyArray<unknown>[];
-  promptInputs: Array<Parameters<OpencodeClient["session"]["prompt"]>[0]>;
-  authHeaders: Array<string | null>;
-  closeCalls: string[];
-  sessionCreateCalls: number;
-  sessionCalls: string[];
-  onSessionCreate: ((signal?: AbortSignal) => Promise<never>) | undefined;
-  onPrompt:
-    | ((signal?: AbortSignal) => Promise<{ data: { parts: ReadonlyArray<unknown> } }>)
-    | undefined;
-  onAbort: ((signal?: AbortSignal) => Promise<never>) | undefined;
-  connectionError: Error | undefined;
-  sessionCreateError: unknown;
-  sessionResult: { data?: { id: string } } | undefined;
-  promptRequestError: unknown;
-  promptResult: { data?: { info?: { error?: unknown }; parts?: Array<unknown> } } | undefined;
-}
-
-const runtimeMockState: RuntimeMockState = {
-  startCalls: [],
-  promptUrls: [],
-  promptParts: [],
-  promptInputs: [],
-  authHeaders: [],
-  closeCalls: [],
-  sessionCreateCalls: 0,
-  sessionCalls: [],
-  onSessionCreate: undefined,
-  onPrompt: undefined,
-  onAbort: undefined,
-  connectionError: undefined,
-  sessionCreateError: undefined,
-  sessionResult: undefined,
-  promptRequestError: undefined,
-  promptResult: undefined,
-};
-
-// SAFETY: the test client implements only the SDK calls the text generation code makes.
-const fakeOpenCodeClient = <T extends object>(client: T) => client as OpencodeClient;
-
 const runtimeMock = {
-  state: runtimeMockState,
+  state: {
+    startCalls: [] as string[],
+    promptUrls: [] as string[],
+    promptParts: [] as ReadonlyArray<unknown>[],
+    promptInputs: [] as Array<Parameters<OpencodeClient["session"]["prompt"]>[0]>,
+    authHeaders: [] as Array<string | null>,
+    closeCalls: [] as string[],
+    sessionCreateCalls: 0,
+    sessionCalls: [] as string[],
+    onSessionCreate: undefined as ((signal?: AbortSignal) => Promise<never>) | undefined,
+    onPrompt: undefined as
+      | ((signal?: AbortSignal) => Promise<{ data: { parts: ReadonlyArray<unknown> } }>)
+      | undefined,
+    onAbort: undefined as ((signal?: AbortSignal) => Promise<never>) | undefined,
+    connectionError: undefined as Error | undefined,
+    sessionCreateError: undefined as unknown,
+    sessionResult: undefined as { data?: { id: string } } | undefined,
+    promptRequestError: undefined as unknown,
+    promptResult: undefined as
+      | { data?: { info?: { error?: unknown }; parts?: Array<unknown> } }
+      | undefined,
+  },
   reset() {
     this.state.startCalls.length = 0;
     this.state.promptUrls.length = 0;
@@ -97,27 +74,20 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           runtimeMock.state.closeCalls.push(url);
         }),
       );
-
-      const passwordInput: Types.Mutable<
-        Parameters<typeof OpenCodeRuntime.resolveOpenCodeServerPassword>[0]
-      > = { external: false };
-
-      if (serverPassword !== undefined) passwordInput.serverPassword = serverPassword;
-
-      if (environment !== undefined) passwordInput.environment = environment;
-
-      const effectiveServerPassword = OpenCodeRuntime.resolveOpenCodeServerPassword(passwordInput);
-
-      const server = {
+      const effectiveServerPassword = OpenCodeRuntime.resolveOpenCodeServerPassword({
+        external: false,
+        ...(serverPassword !== undefined ? { serverPassword } : {}),
+        ...(environment !== undefined ? { environment } : {}),
+      });
+      return {
         url,
+        ...(effectiveServerPassword !== undefined
+          ? { serverPassword: effectiveServerPassword }
+          : {}),
         version: "1.14.19",
         isRunning: Effect.succeed(true),
         exitCode: Effect.never,
       };
-
-      return effectiveServerPassword !== undefined
-        ? { ...server, serverPassword: effectiveServerPassword }
-        : server;
     }),
   connectToOpenCodeServer: ({ serverUrl, serverPassword }) =>
     runtimeMock.state.connectionError
@@ -128,25 +98,16 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
             cause: runtimeMock.state.connectionError,
           }),
         )
-      : Effect.succeed(
-          serverPassword
-            ? {
-                url: serverUrl ?? "http://127.0.0.1:4301",
-                serverPassword,
-                version: "1.14.19",
-                exitCode: null,
-                external: Boolean(serverUrl),
-              }
-            : {
-                url: serverUrl ?? "http://127.0.0.1:4301",
-                version: "1.14.19",
-                exitCode: null,
-                external: Boolean(serverUrl),
-              },
-        ),
+      : Effect.succeed({
+          url: serverUrl ?? "http://127.0.0.1:4301",
+          ...(serverPassword ? { serverPassword } : {}),
+          version: "1.14.19",
+          exitCode: null,
+          external: Boolean(serverUrl),
+        }),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
   createOpenCodeSdkClient: ({ baseUrl, serverPassword }) =>
-    fakeOpenCodeClient({
+    Effect.succeed({
       provider: {
         list: async () => ({
           data: {
@@ -155,20 +116,14 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         }),
       },
       session: {
-        create: async (
-          _input: Parameters<OpencodeClient["session"]["create"]>[0],
-          options?: { readonly signal?: AbortSignal },
-        ) => {
+        create: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
           runtimeMock.state.sessionCreateCalls += 1;
-
           if (runtimeMock.state.onSessionCreate) {
             return runtimeMock.state.onSessionCreate(options?.signal);
           }
-
           if (runtimeMock.state.sessionCreateError !== undefined) {
             throw runtimeMock.state.sessionCreateError;
           }
-
           return runtimeMock.state.sessionResult ?? { data: { id: `${baseUrl}/session` } };
         },
         abort: async (
@@ -176,14 +131,11 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           options?: { readonly signal?: AbortSignal },
         ) => {
           runtimeMock.state.sessionCalls.push(`abort ${input.sessionID}`);
-
           if (runtimeMock.state.onAbort) return runtimeMock.state.onAbort(options?.signal);
-
           return { data: true };
         },
         delete: async (input: { readonly sessionID: string }) => {
           runtimeMock.state.sessionCalls.push(`delete ${input.sessionID}`);
-
           return { data: true };
         },
         prompt: async (
@@ -196,13 +148,10 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           runtimeMock.state.authHeaders.push(
             serverPassword ? `Basic ${btoa(`opencode:${serverPassword}`)}` : null,
           );
-
           if (runtimeMock.state.onPrompt) return runtimeMock.state.onPrompt(options?.signal);
-
           if (runtimeMock.state.promptRequestError !== undefined) {
             throw runtimeMock.state.promptRequestError;
           }
-
           return (
             runtimeMock.state.promptResult ?? {
               data: {
@@ -220,7 +169,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           );
         },
       },
-    }),
+    } as unknown as OpencodeClient),
   loadOpenCodeInventory: () =>
     Effect.fail(
       new OpenCodeRuntime.OpenCodeRuntimeError({
@@ -236,7 +185,6 @@ const DEFAULT_TEST_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("opencode"),
   model: "openai/gpt-5",
 };
-
 const DEFAULT_COMMIT_MESSAGE_INPUT = {
   cwd: process.cwd(),
   branch: "feature/opencode-reuse",
@@ -268,13 +216,11 @@ const layerOpenCodeTextGenerationExistingServerTest = Layer.succeed(
 const DEFAULT_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
   binaryPath: "fake-opencode",
 });
-
 const EXISTING_SERVER_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
   binaryPath: "fake-opencode",
   serverUrl: "http://127.0.0.1:9999",
   serverPassword: "secret-password",
 });
-
 const EXTERNAL_SERVER_WITHOUT_AUTH_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
   binaryPath: "fake-opencode",
   serverUrl: "http://127.0.0.1:9999",
@@ -286,23 +232,17 @@ function withOpenCodeTextGeneration<A, E, R>(
   environment?: NodeJS.ProcessEnv,
 ) {
   return Effect.gen(function* () {
-    const serverPassword = settingsSecretLiteral(settings.serverPassword);
-
-    const ownerInput: Types.Mutable<Parameters<typeof OpenCodeServerOwner.make>[0]> = {
+    const serverOwner = yield* OpenCodeServerOwner.make({
       binaryPath: settings.binaryPath,
       directory: process.cwd(),
-    };
-
-    if (serverPassword) ownerInput.serverPassword = serverPassword;
-
-    if (environment) ownerInput.environment = environment;
-
-    const serverOwner = yield* OpenCodeServerOwner.make(ownerInput);
-
-    const textGeneration = yield* OpenCodeTextGeneration.createOpenCodeTextGeneration(
-      settings,
-    ).pipe(Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner));
-
+      ...(settingsSecretLiteral(settings.serverPassword)
+        ? { serverPassword: settingsSecretLiteral(settings.serverPassword) }
+        : {}),
+      ...(environment ? { environment } : {}),
+    });
+    const textGeneration = yield* OpenCodeTextGeneration.makeOpenCodeTextGeneration(settings).pipe(
+      Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
+    );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
@@ -349,14 +289,11 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
         runtimeMock.state.sessionResult = { data: { id: "cancelled-session" } };
         runtimeMock.state.onPrompt = (signal) => {
           Deferred.doneUnsafe(started, Effect.succeed(signal));
-
           return new Promise<never>(() => {});
         };
-
         const fiber = yield* textGeneration
           .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
           .pipe(Effect.forkChild);
-
         const signal = yield* Deferred.await(started);
 
         const otherStarted = yield* Deferred.make<AbortSignal | undefined>();
@@ -364,14 +301,11 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
         runtimeMock.state.sessionResult = { data: { id: "other-session" } };
         runtimeMock.state.onPrompt = (otherSignal) => {
           Deferred.doneUnsafe(otherStarted, Effect.succeed(otherSignal));
-
           return otherReply.promise;
         };
-
         const otherFiber = yield* textGeneration
           .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
           .pipe(Effect.forkChild);
-
         const otherSignal = yield* Deferred.await(otherStarted);
         yield* Fiber.interrupt(fiber);
 
@@ -413,20 +347,15 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
         let sessionAborts = 0;
         runtimeMock.state.onPrompt = (signal) => {
           Deferred.doneUnsafe(started, Effect.succeed(signal));
-
           return new Promise<never>(() => {});
         };
-
         runtimeMock.state.onAbort = () => {
           sessionAborts += 1;
-
           return Promise.reject(new Error("abort observed"));
         };
-
         const fiber = yield* textGeneration
           .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
           .pipe(Effect.forkChild);
-
         const signal = yield* Deferred.await(started);
         yield* TestClock.adjust(Duration.minutes(3));
 

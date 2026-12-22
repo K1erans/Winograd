@@ -1,5 +1,5 @@
 /**
- * Records an fx ACP replay transcript through the real orchestrator and FxAdapterV2.
+ * Records an fx ACP replay transcript through the real orchestrator and FxAdapter.
  * Run from apps/server with fx on PATH (or T3_FX_BIN), signed in under HOME:
  *   node scripts/record-fx-acp-replay-fixture.ts --scenario simple
  * fx 0.0.14+ saves each recorded mode as the default in ~/.fx/settings.json; restore it after.
@@ -8,7 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts";
 import { FxSettings } from "@t3tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
+import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapter } from "@t3tools/provider-fx/testing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Clock from "effect/Clock";
@@ -19,53 +19,38 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
 import { ACP_PROTOCOL } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/OrchestratorScenario.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
+import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Result from "effect/Result";
-import { Predicate } from "effect";
 
 const wallClock = Clock.Clock.defaultValue();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const HOME_PLACEHOLDER = "/home/fx-replay";
 const FX_INSTANCE_ID = ProviderInstanceId.make("fx");
 const T3_INSTRUCTIONS_BODY = /<t3_code_instructions>\n[\s\S]*?\n<\/t3_code_instructions>/u;
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu;
 const TOKEN = /\b(?:sk-|gho_|ghp_|xai-|vercel_)[A-Za-z0-9_-]{8,}\b/gu;
 
-type Json = Schema.Json;
-
 interface JsonRpcMessage {
   readonly id?: string | number | null;
   readonly method?: string;
-  readonly params?: Json;
-  readonly result?: Json;
-  readonly error?: Json;
-}
-
-interface ResponseFrame {
-  readonly kind: "response";
-  readonly method: string;
-  result?: Json;
-  error?: Json;
-}
-
-interface WireEntries {
-  readonly entries: Array<ProviderReplayEntry>;
-  readonly droppedFrames: number;
+  readonly params?: unknown;
+  readonly result?: unknown;
+  readonly error?: unknown;
 }
 
 interface WireMessage {
@@ -75,26 +60,17 @@ interface WireMessage {
 
 function readArgValues(name: string): ReadonlyArray<string> {
   const args = process.argv.slice(2);
-
   return args.flatMap((arg, index) => (arg === name && args[index + 1] ? [args[index + 1]!] : []));
 }
 
-function isRecord(value: Json | undefined): value is Schema.JsonObject {
-  return Predicate.isObject(value);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Replay entry frames are typed unknown but always hold decoded JSON.
-function isFrameRecord(value: unknown): value is Schema.JsonObject {
-  return Predicate.isObject(value);
-}
-
-function mapStrings(value: Json, map: (text: string) => string): Json {
-  if (Predicate.isString(value)) return map(value);
-
+function mapStrings(value: unknown, map: (text: string) => string): unknown {
+  if (typeof value === "string") return map(value);
   if (Array.isArray(value)) return value.map((entry) => mapStrings(entry, map));
-
   if (!isRecord(value)) return value;
-
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, mapStrings(entry, map)]),
   );
@@ -103,11 +79,9 @@ function mapStrings(value: Json, map: (text: string) => string): Json {
 const readUserSkillNames = Effect.fn("readFxUserSkillNames")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
   const entries = yield* fs
     .readDirectory(path.join(home, ".fx", "skills"))
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-
+    .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
   return entries
     .filter((name) => name.length > 0)
     .toSorted((left, right) => right.length - left.length);
@@ -117,123 +91,106 @@ const readUserSkillNames = Effect.fn("readFxUserSkillNames")(function* (home: st
 function makeWireTee() {
   const wire: Array<WireMessage> = [];
   let runtimeCount = 0;
-
   const attachRuntime = () => {
     runtimeCount += 1;
-
     if (runtimeCount > 1) {
       throw new Error("The fx recording spawned a second ACP process; replay drives one.");
     }
-
     let incomingBuffer = "";
-
     const push = (direction: WireMessage["direction"], line: string) => {
       if (line.trim().length === 0) return;
-      // SAFETY: every line on an ACP stdio stream is one JSON-RPC message.
       wire.push({ direction, message: decodeJson(line) as JsonRpcMessage });
     };
-
     return {
       logIncoming: true,
       logOutgoing: true,
       logger: (event: EffectAcpProtocol.AcpProtocolLogEvent) =>
         Effect.sync(() => {
-          if (event.stage !== "raw" || !Predicate.isString(event.payload)) return;
-
+          if (event.stage !== "raw" || typeof event.payload !== "string") return;
           if (event.direction === "outgoing") {
             for (const line of event.payload.split("\n")) push("outgoing", line);
-
             return;
           }
-
           incomingBuffer += event.payload;
           const lines = incomingBuffer.split("\n");
           incomingBuffer = lines.pop() ?? "";
-
           for (const line of lines) push("incoming", line);
         }),
     };
   };
-
   return { wire, attachRuntime };
 }
 
-function frameLabel(kind: string, method: string, params: Json | undefined): string {
+function frameLabel(kind: string, method: string, params: unknown): string {
   const update = isRecord(params) && isRecord(params.update) ? params.update : undefined;
-  const updateType = Predicate.isString(update?.sessionUpdate) ? `:${update.sessionUpdate}` : "";
-
+  const updateType = typeof update?.sessionUpdate === "string" ? `:${update.sessionUpdate}` : "";
   return `${kind}:${method}${updateType}`;
 }
 
-function wireToEntries(wire: ReadonlyArray<WireMessage>): WireEntries {
+function wireToEntries(wire: ReadonlyArray<WireMessage>): {
+  readonly entries: Array<ProviderReplayEntry>;
+  readonly droppedFrames: number;
+} {
   const entries: Array<ProviderReplayEntry> = [];
   const t3Requests = new Map<string, string>();
   const agentRequests = new Map<string, string>();
   let droppedFrames = 0;
-
   for (const { direction, message } of wire) {
     const type = direction === "outgoing" ? "expect_outbound" : "emit_inbound";
-
-    if (Predicate.isString(message.method)) {
+    if (typeof message.method === "string") {
       const isRequest = message.id !== undefined && message.id !== null;
-
       if (isRequest) {
         (direction === "outgoing" ? t3Requests : agentRequests).set(
           String(message.id),
           message.method,
         );
       }
-
       const kind = isRequest ? "request" : "notification";
       entries.push({
         type,
         label: frameLabel(kind, message.method, message.params),
-        frame:
-          message.params === undefined
-            ? { kind, method: message.method }
-            : { kind, method: message.method, params: message.params },
+        frame: {
+          kind,
+          method: message.method,
+          ...(message.params === undefined ? {} : { params: message.params }),
+        },
       });
       continue;
     }
-
     const pending = direction === "outgoing" ? agentRequests : t3Requests;
     const method = pending.get(String(message.id));
-
     if (method === undefined) {
       droppedFrames += 1;
       continue;
     }
-
     pending.delete(String(message.id));
-    const frame: ResponseFrame = { kind: "response", method };
-
-    if (message.result !== undefined) frame.result = message.result;
-
-    if (message.error !== undefined) frame.error = message.error;
-    entries.push({ type, label: `response:${method}`, frame });
+    entries.push({
+      type,
+      label: `response:${method}`,
+      frame: {
+        kind: "response",
+        method,
+        ...(message.result === undefined ? {} : { result: message.result }),
+        ...(message.error === undefined ? {} : { error: message.error }),
+      },
+    });
   }
-
   return { entries, droppedFrames };
 }
 
 /** Replaces T3-owned request content. User prompt text, clientCapabilities, and _meta stay. */
-function normalizeOutboundFrame(
-  frame: Schema.JsonObject,
-  runtimeInstructions: string,
-): Schema.JsonObject {
+function normalizeOutboundFrame(frame: Record<string, unknown>) {
   const params = isRecord(frame.params) ? frame.params : undefined;
-
   if (params === undefined) return frame;
-
   switch (frame.method) {
     case "initialize":
       return {
         ...frame,
         params: Object.fromEntries(
-          Object.entries(params).map(([key, value]) => [
+          Object.keys(params).map((key) => [
             key,
             key === "protocolVersion" || key === "clientCapabilities" || key === "_meta"
-              ? value
+              ? params[key]
               : "<any>",
           ]),
         ),
@@ -244,17 +201,22 @@ function normalizeOutboundFrame(
       return { ...frame, params: { ...params, mcpServers: "<any>" } };
     case "session/prompt": {
       if (!Array.isArray(params.prompt)) return frame;
-
       const prompt = params.prompt.filter(
-        (part) => !(isRecord(part) && part.type === "text" && part.text === runtimeInstructions),
+        // Replay rebuilds the runtime notes, which name the model and effort the prompt ran with.
+        (part) =>
+          !(
+            isRecord(part) &&
+            part.type === "text" &&
+            typeof part.text === "string" &&
+            part.text.startsWith("<runtime_info>")
+          ),
       );
-
       return {
         ...frame,
         params: {
           ...params,
           prompt: prompt.map((part) =>
-            isRecord(part) && Predicate.isString(part.text)
+            isRecord(part) && typeof part.text === "string"
               ? {
                   ...part,
                   text: part.text.replace(
@@ -267,16 +229,14 @@ function normalizeOutboundFrame(
         },
       };
     }
-
     default:
       return frame;
   }
 }
 
-function normalizeInboundFrame(frame: Schema.JsonObject): Schema.JsonObject {
+function normalizeInboundFrame(frame: Record<string, unknown>): Record<string, unknown> {
   const params = isRecord(frame.params) ? frame.params : undefined;
   const update = isRecord(params?.update) ? params.update : undefined;
-
   if (
     update?.sessionUpdate === "available_commands_update" &&
     Array.isArray(update.availableCommands)
@@ -295,30 +255,24 @@ function normalizeInboundFrame(frame: Schema.JsonObject): Schema.JsonObject {
       },
     };
   }
-
   return frame;
 }
 
 function collectSessionIds(entries: ReadonlyArray<ProviderReplayEntry>): ReadonlyArray<string> {
   const ids: Array<string> = [];
-
-  const add = (value: Json | undefined) => {
-    if (Predicate.isString(value) && value.length > 0 && !ids.includes(value)) ids.push(value);
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.length > 0 && !ids.includes(value)) ids.push(value);
   };
-
   for (const entry of entries) {
-    if (entry.type === "runtime_exit" || !isFrameRecord(entry.frame)) continue;
+    if (entry.type === "runtime_exit" || !isRecord(entry.frame)) continue;
     const frame = entry.frame;
-
     if (frame.kind === "response" && frame.method === "session/new" && isRecord(frame.result)) {
       add(frame.result.sessionId);
     }
-
     if (entry.type === "emit_inbound" && isRecord(frame.params)) {
       add(frame.params.sessionId);
     }
   }
-
   return ids;
 }
 
@@ -327,12 +281,10 @@ function normalizeEntries(input: {
   readonly workspace: string;
   readonly home: string;
   readonly user: string;
-  readonly runtimeInstructions: string;
   readonly skillNames: ReadonlyArray<string>;
   readonly gatewayApiKey?: string;
 }): Array<ProviderReplayEntry> {
   const sessionIds = collectSessionIds(input.entries);
-
   const replacements: Array<readonly [string, string]> = [
     ...sessionIds.map(
       (id, index) => [id, `fx-session-${String(index + 1).padStart(2, "0")}`] as const,
@@ -342,7 +294,6 @@ function normalizeEntries(input: {
     [input.home, HOME_PLACEHOLDER],
     ...input.skillNames.flatMap((name, index) => {
       const token = `skill-${index + 1}`;
-
       return [
         [`$${name}`, `$${token}`],
         [`/skills/${name}/`, `/skills/${token}/`],
@@ -350,37 +301,31 @@ function normalizeEntries(input: {
       ] as const;
     }),
   ];
-
   const user = /^[a-z_][a-z0-9_-]*$/iu.test(input.user) ? input.user : "";
   const userPattern = user.length === 0 ? undefined : new RegExp(`\\b${user}\\b`, "gu");
   const gatewayApiKey = input.gatewayApiKey ?? "";
-
   const replaceAll = (text: string) => {
     const withoutGatewayKey =
       gatewayApiKey.length === 0 ? text : text.replaceAll(gatewayApiKey, "<token>");
-
     const replaced = replacements.reduce(
       (current, [from, to]) => (from.length === 0 ? current : current.replaceAll(from, to)),
       withoutGatewayKey,
     );
-
     const withoutUser =
       userPattern === undefined ? replaced : replaced.replace(userPattern, "fx-replay");
-
     return withoutUser.replace(EMAIL, "user@fx-replay.example").replace(TOKEN, "<token>");
   };
-
   return input.entries.map((entry) => {
-    if (entry.type === "runtime_exit" || !isFrameRecord(entry.frame)) return entry;
-
+    if (entry.type === "runtime_exit" || !isRecord(entry.frame)) return entry;
     const frame =
       entry.type === "expect_outbound"
-        ? normalizeOutboundFrame(entry.frame, input.runtimeInstructions)
+        ? normalizeOutboundFrame(entry.frame)
         : normalizeInboundFrame(entry.frame);
-
-    return entry.label === undefined
-      ? { ...entry, frame: mapStrings(frame, replaceAll) }
-      : { ...entry, label: replaceAll(entry.label), frame: mapStrings(frame, replaceAll) };
+    return {
+      ...entry,
+      ...(entry.label === undefined ? {} : { label: replaceAll(entry.label) }),
+      frame: mapStrings(frame, replaceAll),
+    };
   });
 }
 
@@ -390,7 +335,7 @@ const RecorderEnv = Config.all({
   T3_FX_BIN: Config.String("T3_FX_BIN").pipe(Config.option, Config.map(Option.getOrUndefined)),
   HOME: Config.String("HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   USER: Config.String("USER").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  AI_GATEWAY_API_KEY: Config.String("AI_GATEWAY_API_KEY").pipe(
+  AI_GATEWAY_API_KEY: Config.Redacted("AI_GATEWAY_API_KEY").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -401,24 +346,20 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
   const recorderEnv = yield* RecorderEnv;
   const fixture = ORCHESTRATOR_REPLAY_FIXTURES.find((candidate) => candidate.name === fixtureName);
   const variant = fixture?.providers.find((provider) => provider.driver === FX_DRIVER_KIND);
-
   if (fixture === undefined || variant === undefined) {
     return yield* Effect.die(new Error(`No fx replay fixture named '${fixtureName}'.`));
   }
-
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const fixtureInput = fixture.buildInput();
   const workspace = yield* checkpointWorkspace(fixtureName, fixtureInput.workspaceFiles);
   const realWorkspace = yield* fs.realPath(workspace);
-
   const materialized = yield* materializeFixtureInput({
     scenario: fixtureName,
     fixtureInput,
     driver: FX_DRIVER_KIND,
     modelSelection: variant.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
-
   const scenario = {
     name: `${fixtureName}/fx-record`,
     commands: materialized.commands,
@@ -440,12 +381,10 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
 
   const tee = makeWireTee();
   const settings = { ...DEFAULT_FX_SETTINGS, binaryPath: recorderEnv.T3_FX_BIN ?? "fx" };
-
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const environment = yield* HostProcess.Environment;
-
-      const adapter = yield* makeFxAdapterV2({
+      const adapter = yield* makeFxAdapter({
         instanceId: FX_INSTANCE_ID,
         settings,
         environment,
@@ -458,16 +397,14 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
             environment,
           }),
       });
-
       const onWallClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.provideService(effect, Clock.Clock, wallClock);
-
       return [
         {
           ...adapter,
           openSession: (input) =>
             adapter.openSession(input).pipe(
-              Effect.map((session): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+              Effect.map((session): ProviderAdapter.ProviderAdapterSessionRuntime => ({
                 ...session,
                 startTurn: (turnInput) => onWallClock(session.startTurn(turnInput)),
                 steerTurn: (turnInput) => onWallClock(session.steerTurn(turnInput)),
@@ -482,26 +419,19 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
     }),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        TestProviderHost.layer().pipe(
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-        NodeServices.layer,
-        NodeCrypto.layer,
-        IdAllocator.layer,
+      Layer.mergeAll(TestProviderHost.layer(), IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   );
 
   let quietPolls = 0;
   let seenFrames = -1;
-
   const waitForFxIdle = Effect.sleep("1 second").pipe(
     Effect.andThen(
       Effect.sync(() => {
         quietPolls = seenFrames === tee.wire.length ? quietPolls + 1 : 0;
         seenFrames = tee.wire.length;
-
         return quietPolls >= 5;
       }),
     ),
@@ -511,45 +441,35 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
     Effect.asVoid,
     Effect.provideService(Clock.Clock, wallClock),
   );
-
   const result = yield* runOrchestratorV2Scenario(scenario, { afterSteps: waitForFxIdle }).pipe(
     Effect.provide(
-      ProviderReplayHarness.layerWithRegistry(
-        scenario,
-        layerRegistry,
-        variant.runContinuationWorker === true ? { runContinuationWorker: true } : {},
-      ),
+      ProviderReplayHarness.layerWithRegistry(scenario, layerRegistry, {
+        settings: ProviderReplayHarness.enabledInstanceSettings(variant),
+      }),
     ),
     provideDeterministicTestRuntime,
     Effect.scoped,
   );
 
   const { entries, droppedFrames } = wireToEntries(tee.wire);
-
   const closedCleanly = entries.some(
     (entry) =>
       entry.type === "expect_outbound" &&
-      isFrameRecord(entry.frame) &&
+      isRecord(entry.frame) &&
       entry.frame.method === "session/close",
   );
-
   const initialize = entries.find(
     (entry) =>
-      entry.type === "emit_inbound" &&
-      isFrameRecord(entry.frame) &&
-      entry.frame.method === "initialize",
+      entry.type === "emit_inbound" && isRecord(entry.frame) && entry.frame.method === "initialize",
   );
-
   const initializeAgent =
     initialize?.type === "emit_inbound" &&
-    isFrameRecord(initialize.frame) &&
+    isRecord(initialize.frame) &&
     isRecord(initialize.frame.result) &&
     isRecord(initialize.frame.result.agentInfo)
       ? initialize.frame.result.agentInfo
       : {};
-
   const home = recorderEnv.HOME ?? "";
-
   const transcript = {
     provider: FX_DRIVER_KIND,
     protocol: ACP_PROTOCOL,
@@ -563,51 +483,32 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
       droppedFrames,
     },
     entries: [
-      ...normalizeEntries(
-        recorderEnv.AI_GATEWAY_API_KEY === undefined
-          ? {
-              entries,
-              workspace: realWorkspace,
-              home,
-              user: recorderEnv.USER ?? "",
-              skillNames: yield* readUserSkillNames(home),
-              runtimeInstructions: buildRuntimeInstructions({
-                harness: "fx",
-                model: variant.modelSelection.model,
-              }),
-            }
-          : {
-              entries,
-              workspace: realWorkspace,
-              home,
-              user: recorderEnv.USER ?? "",
-              skillNames: yield* readUserSkillNames(home),
-              gatewayApiKey: recorderEnv.AI_GATEWAY_API_KEY,
-              runtimeInstructions: buildRuntimeInstructions({
-                harness: "fx",
-                model: variant.modelSelection.model,
-              }),
-            },
-      ),
+      ...normalizeEntries({
+        entries,
+        workspace: realWorkspace,
+        home,
+        user: recorderEnv.USER ?? "",
+        skillNames: yield* readUserSkillNames(home),
+        ...(recorderEnv.AI_GATEWAY_API_KEY === undefined
+          ? {}
+          : { gatewayApiKey: Redacted.value(recorderEnv.AI_GATEWAY_API_KEY) }),
+      }),
       { type: "runtime_exit", status: closedCleanly ? "success" : "cancelled" } as const,
     ],
   };
 
   const outputPath = readArgValues("--out")[0] ?? (yield* path.fromFileUrl(variant.transcriptFile));
   const liveFailure = Result.try(() => variant.assertOutput(result, transcript));
-
   if (Result.isFailure(liveFailure)) {
     const dumpPath = path.join(
       recorderEnv.TMPDIR ?? "/tmp",
       `fx-replay-${fixtureName}-failed.json`,
     );
-
     yield* fs.writeFileString(dumpPath, encodeJson(transcript));
     yield* Console.log(
       `Live orchestration failed ${fixtureName} assertions; left ${outputPath} unchanged. Dump: ${dumpPath}`,
       liveFailure.failure,
     );
-
     return yield* Effect.die(liveFailure.failure);
   }
 
@@ -624,11 +525,9 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
 });
 
 const scenarios = readArgValues("--scenario").flatMap((value) => value.split(","));
-
 if (scenarios.length === 0) {
   throw new Error("Pass --scenario <fixture name>[,<fixture name>...]");
 }
-
 await Effect.runPromise(
   Effect.forEach(scenarios, (name) => Effect.scoped(recordScenario(name)), {
     discard: true,

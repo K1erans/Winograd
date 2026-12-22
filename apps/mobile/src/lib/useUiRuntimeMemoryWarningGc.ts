@@ -1,13 +1,10 @@
 import { AppState } from "react-native";
 import { scheduleOnUI } from "react-native-worklets";
-import { Predicate } from "effect";
 
 function collectUiRuntimeGarbage() {
   "worklet";
-  // SAFETY: `gc` is only read and type-checked as a function below before it is called.
   const gc = (globalThis as { gc?: () => void }).gc;
-
-  if (Predicate.isFunction(gc)) gc();
+  if (typeof gc === "function") gc();
 }
 
 /**
@@ -18,11 +15,9 @@ function collectUiRuntimeGarbage() {
 export function installUiRuntimeMemoryWarningGc(): () => void {
   const collect = () => scheduleOnUI(collectUiRuntimeGarbage);
   const warning = AppState.addEventListener("memoryWarning", collect);
-
   const leave = AppState.addEventListener("change", (state) => {
     if (state === "background") collect();
   });
-
   return () => {
     warning.remove();
     leave.remove();

@@ -21,7 +21,6 @@ it.effect("names a real SQLite condition without copying query data", () =>
     yield* sql`CREATE TABLE error_test (private_column TEXT PRIMARY KEY)`;
     yield* sql`INSERT INTO error_test VALUES (${payload})`;
     const cause = yield* Effect.flip(sql`INSERT INTO error_test VALUES (${payload})`);
-
     const error = toPersistenceSqlError("OrchestrationCommandReceiptRepository.upsert:query")(
       cause,
     );
@@ -36,7 +35,6 @@ it.effect("names a real SQLite condition without copying query data", () =>
 it.effect("maps schema errors without copying rejected payloads into diagnostics", () =>
   Effect.gen(function* () {
     const rejectedPayload = "runtime-payload-secret-sentinel";
-
     const cause = yield* Effect.flip(
       decodeRuntimePayload({
         runtimePayload: {
@@ -44,7 +42,6 @@ it.effect("maps schema errors without copying rejected payloads into diagnostics
         },
       }),
     );
-
     const error = PersistenceDecodeError.fromSchemaError(
       "ProviderSessionRuntimeRepository.list:decodeRows",
       cause,

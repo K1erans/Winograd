@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as Struct from "effect/Struct";
 
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Ends a checkpoint diff the server cut off at its output size limit. */
 export const CHECKPOINT_DIFF_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -25,13 +25,12 @@ export const TurnCountRange = Schema.Struct({
 export const ThreadTurnRepositoryDiff = Schema.Struct({
   name: TrimmedNonEmptyString,
   /** The project's tracked path; matches the checkpoint scope's `repositoryPath`. */
-  repositoryPath: TrimmedNonEmptyString,
+  repositoryPath: NonBlankString,
   /** The repository folder from the thread's cwd, `/`-separated; may start with `../`. */
   relativePath: Schema.String,
   /** Paths are relative to the repository, as Git prints them. */
   diff: Schema.String,
 });
-
 export type ThreadTurnRepositoryDiff = typeof ThreadTurnRepositoryDiff.Type;
 
 export const ThreadTurnDiff = TurnCountRange.mapFields(
@@ -52,11 +51,9 @@ export const OrchestrationGetTurnDiffInput = TurnCountRange.mapFields(
   }),
   { unsafePreserveChecks: true },
 );
-
 export type OrchestrationGetTurnDiffInput = typeof OrchestrationGetTurnDiffInput.Type;
 
 export const OrchestrationGetTurnDiffResult = ThreadTurnDiff;
-
 export type OrchestrationGetTurnDiffResult = typeof OrchestrationGetTurnDiffResult.Type;
 
 export const OrchestrationGetFullThreadDiffInput = Schema.Struct({
@@ -64,11 +61,9 @@ export const OrchestrationGetFullThreadDiffInput = Schema.Struct({
   toTurnCount: NonNegativeInt,
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
 });
-
 export type OrchestrationGetFullThreadDiffInput = typeof OrchestrationGetFullThreadDiffInput.Type;
 
 export const OrchestrationGetFullThreadDiffResult = ThreadTurnDiff;
-
 export type OrchestrationGetFullThreadDiffResult = typeof OrchestrationGetFullThreadDiffResult.Type;
 
 export class OrchestrationGetTurnDiffError extends Schema.TaggedError<OrchestrationGetTurnDiffError>()(

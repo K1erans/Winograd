@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests LocalMirrorFileService, safety valve, filters, symlinks, CAS, and security invariants.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests LocalMirrorFileService, safety valve, filters, symlinks, CAS, and security invariants.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

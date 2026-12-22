@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises real child processes and isolated workspaces.
-// @effect-diagnostics globalConsole:off - emits the deployment acceptance transcript.
-// @effect-diagnostics globalFetch:off - probes the deployed Worker directly.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises real child processes and isolated workspaces.
+// oxlint-disable effecttsgo/global-console -- emits the deployment acceptance transcript.
+// oxlint-disable effecttsgo/global-fetch -- probes the deployed Worker directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -8,14 +8,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 const project = NodePath.join(import.meta.dirname, "../../..");
-
 const env = {
   ...process.env,
   T3_TASK_CACHE_TELEMETRY: "off",
   VP_REMOTE_CACHE: "read-write",
   VP_REMOTE_CACHE_URL: undefined,
 };
-
 const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-cache-probe-"));
 const name = `t3-cache-probe-${NodeCrypto.randomUUID()}`;
 
@@ -34,7 +32,6 @@ async function run(directory: string, home = NodeOS.homedir()) {
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-
     let output = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
@@ -51,24 +48,19 @@ try {
   const { endpoint } = JSON.parse(
     await NodeFSP.readFile(NodePath.join(project, ".task-cache.json"), "utf8"),
   );
-
   for (const [path, method] of [
     ["fetch", "POST"],
     ["blob/12345678-1234-1234-1234-123456789abc", "GET"],
   ] as const) {
     const response = await fetch(`${endpoint}/${path}`, { method });
     await response.body?.cancel();
-
     if (response.status !== 401)
       throw new Error(`Anonymous ${path} returned ${response.status}, expected 401.`);
   }
-
   const unauthorized = await fetch(`${endpoint}/store`, { method: "POST" });
   await unauthorized.body?.cancel();
-
   if (unauthorized.status !== 401)
     throw new Error(`Anonymous upload returned ${unauthorized.status}, expected 401.`);
-
   for (const directory of ["a", "b"]) {
     const cwd = NodePath.join(root, directory);
     await NodeFSP.mkdir(cwd);
@@ -91,26 +83,21 @@ try {
     );
     await NodeFSP.writeFile(NodePath.join(cwd, "input.txt"), "version-a");
   }
-
   console.log("First checkout:\n" + (await run("a")));
   const readerFile = NodePath.join(NodeOS.homedir(), ".config/t3-task-cache/ci-reader.json");
   let reader;
-
   try {
     reader = JSON.parse(await NodeFSP.readFile(readerFile, "utf8"));
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-
     const credentials = JSON.parse(
       await NodeFSP.readFile(
         NodePath.join(NodeOS.homedir(), ".config/t3-task-cache/credentials.json"),
         "utf8",
       ),
     );
-
     reader = credentials[endpoint];
   }
-
   const otherHome = NodePath.join(root, "other-developer");
   await NodeFSP.mkdir(NodePath.join(otherHome, ".config/t3-task-cache"), { recursive: true });
   await NodeFSP.writeFile(
@@ -121,16 +108,13 @@ try {
   );
   const second = await run("b", otherHome);
   console.log("Cold second checkout:\n" + second);
-
   if (!second.includes("remote cache hit"))
     throw new Error("Second checkout did not reuse the remote result.");
-
   if ((await NodeFSP.readFile(NodePath.join(root, "b/output.txt"), "utf8")) !== "version-a")
     throw new Error("Output was not restored.");
   await NodeFSP.writeFile(NodePath.join(root, "b/input.txt"), "version-b");
   const changed = await run("b");
   console.log("Changed input:\n" + changed);
-
   if (
     changed.includes("cache hit") ||
     (await NodeFSP.readFile(NodePath.join(root, "b/output.txt"), "utf8")) !== "version-b"

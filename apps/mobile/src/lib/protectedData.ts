@@ -7,27 +7,26 @@ const NativeControls = requireOptionalNativeModule<{
 
 let protectedDataAvailable: Promise<void> | undefined;
 
+export function isProtectedDataAvailableSync(): boolean {
+  return Platform.OS !== "ios" || AppState.currentState === "active";
+}
+
 // A locked iOS background launch cannot read startup storage. Cache readiness
 // for this launch only; later device locks do not pause an initialized runtime.
 export function whenProtectedDataAvailable(): Promise<void> {
   protectedDataAvailable ??= new Promise((resolve) => {
     const isAvailable = NativeControls?.isProtectedDataAvailable;
-
-    if (Platform.OS !== "ios" || AppState.currentState === "active") {
+    if (isProtectedDataAvailableSync()) {
       resolve();
-
       return;
     }
-
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") done();
     });
-
     function done() {
       subscription.remove();
       resolve();
     }
-
     isAvailable?.().then(
       (available) => {
         if (available) done();
@@ -37,6 +36,5 @@ export function whenProtectedDataAvailable(): Promise<void> {
       },
     );
   });
-
   return protectedDataAvailable;
 }

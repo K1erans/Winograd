@@ -58,7 +58,6 @@ describe("resolvePendingThreadCreation", () => {
       previous: null,
       detail: null,
     });
-
     expect(previous).toBe(pending);
 
     previous = resolvePendingThreadCreation({
@@ -103,7 +102,6 @@ describe("resolvePendingThreadCreation", () => {
       message: creation,
       outcome: { kind: "failed", message: creation, reason: "Checkout failed" },
     };
-
     expect(
       resolvePendingThreadCreation({
         threadKey,
@@ -126,7 +124,6 @@ describe("selectThreadCreationDetail", () => {
       queuedMessagesByThreadKey: { [threadKey]: [creation] },
       outcomes: {},
     });
-
     expect(queued).toEqual({
       pendingCreation: { message: creation, outcome: null },
       detailRef: null,
@@ -138,7 +135,6 @@ describe("selectThreadCreationDetail", () => {
       queuedMessagesByThreadKey: {},
       outcomes: { [threadKey]: { kind: "failed", message: creation, reason: "Checkout failed" } },
     });
-
     expect(failed.pendingCreation?.outcome?.kind).toBe("failed");
     expect(failed.detailRef).toBeNull();
 
@@ -148,7 +144,6 @@ describe("selectThreadCreationDetail", () => {
       queuedMessagesByThreadKey: {},
       outcomes: { [threadKey]: { kind: "delivered", message: creation } },
     });
-
     expect(delivered.pendingCreation?.outcome?.kind).toBe("delivered");
     expect(delivered.detailRef).toBe(threadRef);
   });
@@ -170,15 +165,12 @@ describe("withLaunchingThreads", () => {
   it("reads as working from Send until the thread's first run arrives", () => {
     const launch = (threads: Parameters<typeof withLaunchingThreads>[0]["threads"]) =>
       withLaunchingThreads({ threads, launches: [creation], hiddenThreadKeys: new Set() });
-
     // Before the shell arrives, and after the server commits the thread without its run.
     const created = { ...pendingThreadCreationShell(creation)!, title: "Server title" };
-
     for (const threads of [launch([]), launch([created])]) {
       expect(threads).toHaveLength(1);
       expect(isThreadWorking(threads[0]!)).toBe(true);
     }
-
     expect(launch([created])[0]!.title).toBe("Server title");
 
     const started = {
@@ -192,7 +184,6 @@ describe("withLaunchingThreads", () => {
         assistantMessageId: null,
       },
     };
-
     expect(launch([started])[0]).toBe(started);
   });
 });

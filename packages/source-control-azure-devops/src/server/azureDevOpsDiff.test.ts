@@ -87,7 +87,6 @@ describe("azureDevOpsFilePatch", () => {
   it("lists a file too far apart to diff without its hunks", () => {
     const lines = (prefix: string) =>
       Array.from({ length: MAX_FILE_DIFF_EDITS }, (_, line) => `${prefix} ${line}`).join("\n");
-
     const patch = azureDevOpsFilePatch({
       change: change({ path: "generated.ts", oldPath: "generated.ts" }),
       texts: texts(`${lines("old")}\n`, `${lines("new")}\n`),

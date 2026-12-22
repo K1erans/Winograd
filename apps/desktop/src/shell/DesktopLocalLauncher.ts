@@ -60,7 +60,10 @@ export class DesktopLocalLauncherInvalidPathError extends Schema.TaggedError<Des
 
 export class DesktopLocalLauncherTargetMissingError extends Schema.TaggedError<DesktopLocalLauncherTargetMissingError>()(
   "DesktopLocalLauncherTargetMissingError",
-  { targetKind: Lit(["file-manager", "terminal", "profile"]) },
+  {
+    targetKind: Lit(["file-manager", "terminal", "profile"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message() {
     return this.targetKind === "terminal"
@@ -343,7 +346,7 @@ const make = Effect.gen(function* () {
   const resolveDir = (target: string, targetKind: "terminal" | "profile") =>
     fs.stat(target).pipe(
       Effect.map((s) => (s.type === "Directory" ? target : path.dirname(target))),
-      Effect.mapError(() => new DesktopLocalLauncherTargetMissingError({ targetKind })),
+      Effect.mapError((cause) => new DesktopLocalLauncherTargetMissingError({ targetKind, cause })),
     );
 
   const spawnBuilt = Effect.fnUntraced(function* (

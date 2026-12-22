@@ -14,7 +14,6 @@ describe("connectAuth", () => {
       challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
       loopbackPort: 34338,
     });
-
     const parsed = new URL(url);
 
     expect(parsed.origin).toBe("https://app.t3.codes");
@@ -46,7 +45,6 @@ describe("connectAuth", () => {
       const url = new URL(
         `https://app.t3.codes/connect#state=state-1&challenge=challenge-1&port=${encodeURIComponent(port)}`,
       );
-
       expect(readConnectAuthorizeRequest(url), port).toBeNull();
     }
   });

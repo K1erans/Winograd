@@ -4,7 +4,7 @@ import {
   type BranchCheckoutRequest,
   type BranchCheckoutResult,
   branchCheckoutRequestKey,
-  createNewTaskBranchCheckouts,
+  makeNewTaskBranchCheckouts,
 } from "./new-task-branch-checkout";
 
 function request(flowKey: string, branch: string): BranchCheckoutRequest {
@@ -23,11 +23,9 @@ function setup() {
     readonly request: BranchCheckoutRequest;
     readonly settle: (result: BranchCheckoutResult) => void;
   }> = [];
-
   const holds: Array<Promise<unknown>> = [];
   const onFailure = vi.fn();
-
-  const checkouts = createNewTaskBranchCheckouts({
+  const checkouts = makeNewTaskBranchCheckouts({
     run: (input) =>
       new Promise((resolve) => {
         runs.push({ request: input, settle: resolve });
@@ -35,7 +33,6 @@ function setup() {
     holdNavigation: (operation) => holds.push(operation),
     onFailure,
   });
-
   return { checkouts, runs, holds, onFailure };
 }
 
@@ -50,15 +47,12 @@ describe("new task branch checkouts", () => {
     // A render read with no subscriber, then the node is dropped before the
     // subscription commits, then the subscription builds a fresh node.
     const tasks: Array<() => void> = [];
-
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         tasks.push(task);
-
         return () => undefined;
       },
     });
-
     const flushRemovals = () => tasks.splice(0).forEach((task) => task());
 
     registry.get(checkouts.atom(key));

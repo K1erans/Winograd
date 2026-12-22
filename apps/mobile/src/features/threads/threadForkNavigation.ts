@@ -1,5 +1,4 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Predicate } from "effect";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -13,34 +12,24 @@ export async function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean>
   const atom = environmentThreadShells.threadShellAtom(ref);
   const read = () => appAtomRegistry.get(atom) !== null;
   const deadline = Date.now() + TIMEOUT_MS;
-
   while (!read() && Date.now() < deadline) {
     await new Promise<void>((resolve) => {
       setTimeout(resolve, Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
     });
   }
-
   return read();
 }
 
 // The detail column reuses a route's key when it switches threads, so the thread ids count too.
 function shownPage() {
   const route = rootNavigationRef.isReady() ? rootNavigationRef.getCurrentRoute() : undefined;
-
   if (!route) return null;
-  const { params } = route;
-
-  return JSON.stringify([
-    route.key,
-    route.name,
-    Predicate.hasProperty(params, "environmentId") ? params.environmentId : undefined,
-    Predicate.hasProperty(params, "threadId") ? params.threadId : undefined,
-  ]);
+  const params = route.params as { environmentId?: unknown; threadId?: unknown } | undefined;
+  return JSON.stringify([route.key, route.name, params?.environmentId, params?.threadId]);
 }
 
 /** Notes the page shown now; the returned check tells whether the user is still on it. */
 export function watchShownPage(): () => boolean {
   const shown = shownPage();
-
   return () => shown !== null && shownPage() === shown;
 }

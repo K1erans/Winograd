@@ -19,18 +19,15 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-
       const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
         prefix: "merge-release-update-manifests-",
       });
-
       const fixtures = {
         "latest-mac.yml": manifest("T3-Code-1.2.3-arm64.zip"),
         "latest-mac-x64.yml": manifest("T3-Code-1.2.3-x64.zip"),
         "latest-win-arm64.yml": manifest("T3-Code-1.2.3-arm64.exe"),
         "latest-win-x64.yml": manifest("T3-Code-1.2.3-x64.exe"),
       };
-
       yield* Effect.forEach(Object.entries(fixtures), ([fileName, contents]) =>
         fs.writeFileString(path.join(releaseAssetsDir, fileName), contents),
       );
@@ -62,11 +59,9 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-
       const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
         prefix: "merge-release-update-manifests-incomplete-",
       });
-
       yield* Effect.forEach(fixtures, (fileName) =>
         fs.writeFileString(path.join(releaseAssetsDir, fileName), manifest(fileName)),
       );

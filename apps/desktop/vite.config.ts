@@ -1,6 +1,7 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
+import type { DesktopBridge } from "@t3tools/contracts";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -23,11 +24,27 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
-
+const clerkPublishableKey = repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim();
+const clerkJwtTemplate = repoEnv.T3CODE_CLERK_JWT_TEMPLATE?.trim();
+const relayUrl = repoEnv.T3CODE_RELAY_URL?.trim();
+const connectConfig: DesktopBridge["connectConfig"] =
+  clerkPublishableKey && clerkJwtTemplate && relayUrl
+    ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
+    : null;
 const publicConfigDefine = {
-  __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
-    repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
-  ),
+  __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
+  __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+};
+
+// vp pack uses Rolldown directly, without Vite's ?raw loader.
+const rawAssets: Rolldown.Plugin = {
+  name: "t3code:raw-assets",
+  async load(id) {
+    if (!id.endsWith("?raw")) return null;
+    const file = id.slice(0, -4);
+    this.addWatchFile(file);
+    return { code: await this.fs.readFile(file, { encoding: "utf8" }), moduleType: "text" };
+  },
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
@@ -86,48 +103,39 @@ export default defineConfig({
         dependsOn: ["wino#build"],
         cache: false,
       },
-      // A local tsbuildinfo is leftover build state, not a typecheck input.
-      typecheck: {
-        command: "effect-tsgo tsrs --noEmit",
-        cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-      },
     },
   },
   pack: [
-    shouldLaunchElectronAfterPack
-      ? {
-          format: "cjs",
-          outDir: "dist-electron",
-          dts: false,
-          sourcemap: true,
-          outExtensions: () => ({ js: ".cjs" }),
-          define: publicConfigDefine,
-          outputOptions: { codeSplitting: false },
-          entry: ["src/main.ts"],
-          clean: true,
-          deps: {
-            alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
-            neverBundle: isMainProcessExternal,
-            onlyBundle: false,
-          },
-          onSuccess: devElectronCommand,
-        }
-      : {
-          format: "cjs",
-          outDir: "dist-electron",
-          dts: false,
-          sourcemap: true,
-          outExtensions: () => ({ js: ".cjs" }),
-          define: publicConfigDefine,
-          outputOptions: { codeSplitting: false },
-          entry: ["src/main.ts"],
-          clean: true,
-          deps: {
-            alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
-            neverBundle: isMainProcessExternal,
-            onlyBundle: false,
-          },
+    {
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
+      // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
+      inputOptions: {
+        treeshake: {
+          moduleSideEffects: [
+            { test: /[\\/]packages[\\/]contracts[\\/]src[\\/][^\\/]+\.ts$/, sideEffects: false },
+            {
+              test: /[\\/]packages[\\/]client-runtime[\\/]src[\\/][^\\/]+[\\/]index\.ts$/,
+              sideEffects: false,
+            },
+          ],
         },
+      },
+      outputOptions: { codeSplitting: false },
+      entry: ["src/main.ts"],
+      plugins: [rawAssets],
+      clean: true,
+      deps: {
+        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+        neverBundle: isMainProcessExternal,
+        onlyBundle: false,
+      },
+      ...(shouldLaunchElectronAfterPack ? { onSuccess: devElectronCommand } : {}),
+    },
     {
       format: "cjs",
       outDir: "dist-electron",

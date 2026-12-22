@@ -1,24 +1,15 @@
 import type { EnvironmentSpeechStatus } from "@t3tools/contracts";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { useGT, useLocale } from "gt-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const languageNamesByLocale = new Map<string, Intl.DisplayNames>();
-
-export function languageLabel(code: string, locale = "en"): string {
-  let languageNames = languageNamesByLocale.get(locale);
-
-  if (!languageNames) {
-    languageNames = new Intl.DisplayNames([locale], { type: "language" });
-    languageNamesByLocale.set(locale, languageNames);
-  }
-
-  return languageNames.of(code) ?? code;
-}
-
 export function compareLanguageLabels(left: string, right: string, locale: string): number {
-  return languageLabel(left, locale).localeCompare(languageLabel(right, locale), locale);
+  return speechLanguageLabel(left, locale).localeCompare(
+    speechLanguageLabel(right, locale),
+    locale,
+  );
 }
 
 type ModelLanguages = Pick<
@@ -37,28 +28,25 @@ export function SpeechLanguageSelect({
   const locale = useLocale();
   const preference = useClientSettings((settings) => settings.speechLanguage);
   const languages = model?.languages ?? [];
-
   const resolved = model
     ? effectiveSpeechLanguage(
         { languages, supportsLanguageDetection: model.supportsLanguageDetection ?? false },
         preference,
       )
     : preference;
-
   const effectiveLabel =
-    resolved === "auto" ? (automaticLabel ?? gt`Auto-detect`) : languageLabel(resolved, locale);
-
+    resolved === "auto"
+      ? (automaticLabel ?? gt`Auto-detect`)
+      : speechLanguageLabel(resolved, locale);
   const unavailable =
     preference !== "auto" && preference !== resolved
-      ? gt`${{ language: languageLabel(preference, locale) }} unavailable`
+      ? gt`${{ language: speechLanguageLabel(preference, locale) }} unavailable`
       : null;
-
   const label = unavailable
     ? gt`${{ language: effectiveLabel }} (${{ unavailable }})`
     : preference === "auto" && resolved !== "auto"
       ? gt`Auto (${{ language: effectiveLabel }})`
       : effectiveLabel;
-
   return (
     <Select
       value={preference}
@@ -83,7 +71,7 @@ export function SpeechLanguageSelect({
           .toSorted((left, right) => compareLanguageLabels(left, right, locale))
           .map((code) => (
             <SelectItem key={code} value={code}>
-              {languageLabel(code, locale)}
+              {speechLanguageLabel(code, locale)}
             </SelectItem>
           ))}
       </SelectPopup>

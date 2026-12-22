@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -10,28 +9,23 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
 
-import type { CdpParams, CdpValue } from "./CdpRelay.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
 const decodeCdpReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
-
 const decodeScreenshotReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ id: Schema.Number, result: Schema.Struct({ data: Schema.String }) }),
   ),
 );
-
 const decodeCdpError = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ error: Schema.optional(Schema.Struct({ message: Schema.String })) }),
   ),
 );
-
 const decodeCdpMessage = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -41,14 +35,12 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
     }),
   ),
 );
-
 const key = { threadId: "thread-1", tabId: "tab-1" };
 
 /** A host whose client already draws `key` at full detail, so its screenshots go out at once. */
 const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
   Effect.sync(() => host.setCaptureDrawn(key, true)),
 );
-
 /** Sends a page command whose id the fake debugger records as it receives it. */
 const command = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
@@ -74,7 +66,7 @@ const makeDebuggee = (
     readonly capturesStall?: () => boolean;
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
-    readonly answer?: (method: string, sessionId: string | undefined) => CdpValue | undefined;
+    readonly answer?: (method: string, sessionId: string | undefined) => unknown;
   } = {},
 ) => {
   const emitter = new NodeEvents.EventEmitter();
@@ -86,7 +78,10 @@ const makeDebuggee = (
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
   const focusEmulation: Array<boolean> = [];
-
+  const focusEmulationCalls: Array<{
+    readonly enabled: boolean;
+    readonly sessionId: string | undefined;
+  }> = [];
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
@@ -96,33 +91,24 @@ const makeDebuggee = (
       new Promise((resolve, reject) => {
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
-
           return;
         }
-
         if (method === "Target.getTargetInfo") {
           resolve({ targetInfo: { targetId: "GUEST" } });
-
           return;
         }
-
         if (method === "Emulation.setFocusEmulationEnabled") {
           focusEmulation.push(params?.enabled === true);
-
+          focusEmulationCalls.push({ enabled: params?.enabled === true, sessionId });
           if (options.deferFocus) focusChanges.push(() => resolve({}));
           else resolve({});
-
           return;
         }
-
         const answer = options.answer?.(method, sessionId);
-
         if (answer !== undefined) {
           resolve(answer);
-
           return;
         }
-
         sent.push(params?.id);
         methods.push(method);
         sessionIds.push(sessionId);
@@ -131,18 +117,17 @@ const makeDebuggee = (
         sendWaiters.shift()?.();
       }),
   });
-
   let destroyed = false;
   let nativeCaptures = 0;
-
+  let reloads = 0;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    reload: () => {
+      reloads += 1;
+    },
     capturePage: () => {
       nativeCaptures += 1;
-
       if (options.capturesStall?.()) return new Promise(() => {});
-
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
-
       return Promise.resolve({});
     },
     getURL: () => "http://localhost/",
@@ -151,17 +136,27 @@ const makeDebuggee = (
     isLoadingMainFrame: () => options.loading === true,
     isDestroyed: () => destroyed,
   });
-
-  // SAFETY: the host uses only the WebContents and Debugger members these fakes define.
-  const tab = {
-    webContents: webContents as typeof webContents & Electron.WebContents,
-    debugger: debuggee as typeof debuggee & Electron.Debugger,
-  };
-
   return {
-    tab,
-    emit: (method: string, params: CdpParams) => emitter.emit("message", {}, method, params, ""),
+    tab: {
+      webContents: webContents as unknown as Electron.WebContents,
+      debugger: debuggee as unknown as Electron.Debugger,
+    },
+    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
     navigate: () => webContents.emit("did-navigate"),
+    reloads: () => reloads,
+    /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
+    blockUnload: () => {
+      let prevented = false;
+      emitter.emit("message", {}, "Page.javascriptDialogOpening", { type: "beforeunload" }, "");
+      webContents.emit("will-prevent-unload", {
+        defaultPrevented: false,
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+      emitter.emit("message", {}, "Page.javascriptDialogClosed", { result: prevented }, "");
+      return prevented;
+    },
     domReady: () => webContents.emit("dom-ready"),
     destroy: () => {
       destroyed = true;
@@ -177,6 +172,7 @@ const makeDebuggee = (
     /** Refuses the pending command the debugger received with this id. */
     refuse: (id: number) => rejects[sent.indexOf(id)]?.(),
     focusEmulation,
+    focusEmulationCalls,
     nativeCaptures: () => nativeCaptures,
     nextSend: () => new Promise<void>((resolve) => sendWaiters.push(resolve)),
     release: () => pending.splice(0).forEach((resolve) => resolve()),
@@ -214,19 +210,14 @@ const watchReplies = (
       Stream.runForEach((event) => {
         if (event.type !== "cdp") return Effect.void;
         const { id, method, sessionId } = decodeCdpMessage(event.message);
-
         if (id !== undefined) return Queue.offer(replies, id);
-
         if (method === "Page.screencastFrame") frames.push(sessionId);
-
         if (method === "Browser.downloadProgress") downloads.push(event.message);
-
         return Effect.void;
       }),
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
-
     return replies;
   });
 
@@ -259,7 +250,6 @@ const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
-
     return painting;
   });
 
@@ -274,7 +264,6 @@ const watchViewerSizes = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
-
     return sizes;
   });
 
@@ -340,7 +329,6 @@ describe("DesktopBrowserHost", () => {
         const backend = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
         yield* Effect.yieldNow;
         host.attach(key, makeDebuggee().tab);
-
         const viewerSize = (size: { width: number; height: number } | null) =>
           host.handleCommandLine(encodeJson({ type: "viewerSize", ...key, size }));
 
@@ -366,7 +354,6 @@ describe("DesktopBrowserHost", () => {
       const reader = yield* takeEvents(host, 2).pipe(Effect.forkScoped);
 
       yield* Effect.yieldNow;
-
       const command = (id: number, method: string) =>
         host.handleCommandLine(
           encodeJson({
@@ -375,7 +362,6 @@ describe("DesktopBrowserHost", () => {
             message: encodeJson({ id, method, sessionId: "t3-preview-page" }),
           }),
         );
-
       yield* command(1, "Page.captureScreenshot");
       yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
       yield* command(2, "DOM.enable");
@@ -384,7 +370,6 @@ describe("DesktopBrowserHost", () => {
       const [, reply] = yield* Fiber.join(reader);
 
       expect(reply).toMatchObject({ type: "cdp" });
-      // SAFETY: the reply was just checked to be a cdp event, which carries a message.
       expect(decodeCdpReply((reply as { message: string }).message).id).toBe(2);
     }),
   );
@@ -392,14 +377,11 @@ describe("DesktopBrowserHost", () => {
   it.effect("flattens PNG screenshots onto white and leaves JPEG ones alone", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-
       const debuggee = makeDebuggee({
         answer: (method) =>
           method === "Page.captureScreenshot" ? { data: "captured" } : undefined,
       });
-
       host.attach(key, { ...debuggee.tab, flattenScreenshot: (data) => `flattened ${data}` });
-
       const reader = yield* host.events.pipe(
         Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
         Stream.filter((event) => event.type === "cdp"),
@@ -409,8 +391,7 @@ describe("DesktopBrowserHost", () => {
       );
 
       yield* Effect.yieldNow;
-
-      const screenshot = (id: number, params: { format?: string; quality?: number }) =>
+      const screenshot = (id: number, params: Record<string, unknown>) =>
         host.handleCommandLine(
           encodeJson({
             type: "cdp",
@@ -423,12 +404,9 @@ describe("DesktopBrowserHost", () => {
             }),
           }),
         );
-
       yield* screenshot(1, { format: "png" });
       yield* screenshot(2, {});
       yield* screenshot(3, { format: "jpeg", quality: 80 });
-
-      // SAFETY: the reader keeps only cdp events, which carry a message.
       const replies = (yield* Fiber.join(reader)).map((event) =>
         decodeScreenshotReply((event as { message: string }).message),
       );
@@ -494,12 +472,10 @@ describe("DesktopBrowserHost", () => {
       let drawsWhenCaptured = true;
       let capturesStall = false;
       const host = yield* makeDrawnHost;
-
       const debuggee = makeDebuggee({
         drawsOnlyWhenCaptured: () => drawsWhenCaptured,
         capturesStall: () => capturesStall,
       });
-
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
@@ -523,7 +499,6 @@ describe("DesktopBrowserHost", () => {
       drawsWhenCaptured = false;
       yield* command(host, 4, "Page.captureScreenshot");
       yield* settle;
-
       for (const [wait, prods] of [
         ["250 millis", 2],
         ["500 millis", 3],
@@ -534,7 +509,6 @@ describe("DesktopBrowserHost", () => {
         yield* TestClock.adjust(wait);
         expect(debuggee.nativeCaptures()).toBe(prods);
       }
-
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(4);
       yield* TestClock.adjust("10 seconds");
@@ -575,6 +549,83 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.nativeCaptures()).toBe(9);
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
+  it.effect("stops prodding for a command sent to a frame that detached unanswered", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "FRAME-SESSION",
+        targetInfo: { targetId: "FRAME", type: "iframe" },
+      });
+
+      // No agent turn is running: Playwright sets up each new frame on its own.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Runtime.runIfWaitingForDebugger",
+            params: { id: 1 },
+            sessionId: "FRAME-SESSION",
+          }),
+        }),
+      );
+      yield* settle;
+      expect(debuggee.sessionIds).toEqual(["FRAME-SESSION"]);
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "FRAME-SESSION" });
+      yield* TestClock.adjust("10 seconds");
+      const afterDetach = debuggee.nativeCaptures();
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.nativeCaptures()).toBe(afterDetach);
+    }).pipe(Effect.scoped),
+  );
+
+  // Each focus hold re-took Chromium's "Capturing" wake lock, so an idle page kept the display on.
+  it.effect("leaves an idle guest unfocused while Playwright sets up targets the page starts", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+
+      // What Playwright sends, outside any turn, for a worker the page starts...
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+      yield* send(1, "Runtime.enable", "WORKER-SESSION");
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* send(3, "Runtime.runIfWaitingForDebugger", "WORKER-SESSION");
+      yield* send(4, "Target.setAutoAttach", "WORKER-SESSION");
+      // ...and for a target it does not drive, such as a service worker.
+      yield* send(5, "Runtime.runIfWaitingForDebugger", "SERVICE-WORKER-SESSION");
+      yield* send(6, "Target.detachFromTarget", "t3-preview-page");
+      yield* settle;
+      expect(debuggee.sent).toEqual([1, 2, 3, 4, 5, 6]);
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.focusEmulation).toEqual([]);
+      expect(debuggee.nativeCaptures()).toBe(0);
+
+      yield* command(host, 7, "Runtime.evaluate");
+      yield* settle;
+      expect(debuggee.focusEmulation).toEqual([true]);
     }).pipe(Effect.scoped),
   );
 
@@ -660,7 +711,6 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
-
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -715,24 +765,19 @@ describe("DesktopBrowserHost", () => {
   it.effect("types into the cross-site frame holding an unfocused guest's focus", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-
       // The page's focus is an iframe whose document it cannot read; that frame focuses a field.
       const debuggee = makeDebuggee({
         answer: (method, sessionId) => {
           if (method === "Runtime.evaluate") {
             return sessionId === undefined
-              ? { result: { type: "object", value: false, objectId: "FOCUSED-IFRAME" } }
-              : { result: { type: "undefined" } };
+              ? { result: { type: "object", objectId: "FOCUSED-IFRAME" } }
+              : { result: { type: "object", subtype: "null", value: null } };
           }
-
           if (method === "DOM.describeNode") return { node: { frameId: "FRAME" } };
-
           if (method === "Runtime.releaseObject") return {};
-
           return undefined;
         },
       });
-
       host.attach(key, debuggee.tab);
       const errors: Array<string> = [];
       yield* host.events.pipe(
@@ -741,7 +786,6 @@ describe("DesktopBrowserHost", () => {
           Effect.sync(() => {
             if (event.type !== "cdp") return;
             const { error } = decodeCdpError(event.message);
-
             if (error) errors.push(error.message);
           }),
         ),
@@ -763,7 +807,45 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.sessionIds[debuggee.methods.indexOf("Input.insertText")]).toBe(
         "FRAME-SESSION",
       );
+      expect(debuggee.focusEmulationCalls).toContainEqual({
+        enabled: true,
+        sessionId: undefined,
+      });
+      expect(debuggee.focusEmulationCalls).toContainEqual({
+        enabled: true,
+        sessionId: "FRAME-SESSION",
+      });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "emulates focus in a late cross-site frame without holding the page behind its reply",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({ deferFocus: true });
+        host.attach(key, debuggee.tab);
+
+        yield* command(host, 1, "DOM.enable");
+        yield* settle;
+        debuggee.settleFocus();
+        yield* settle;
+
+        debuggee.emit("Target.attachedToTarget", {
+          sessionId: "LATE-FRAME-SESSION",
+          targetInfo: { targetId: "LATE-FRAME", type: "iframe" },
+        });
+        debuggee.emit("Target.detachedFromTarget", { sessionId: "LATE-FRAME-SESSION" });
+        yield* settle;
+        yield* command(host, 2, "DOM.getDocument");
+        yield* settle;
+
+        expect(debuggee.focusEmulationCalls).toContainEqual({
+          enabled: true,
+          sessionId: "LATE-FRAME-SESSION",
+        });
+        expect(debuggee.sent).toContain(2);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("paints a hidden guest only while the screenshot it is taking is pending", () =>
@@ -799,8 +881,7 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
-
-      const raw = (message: CdpParams) =>
+      const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -830,10 +911,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-
-      const raw = (message: CdpParams) =>
+      const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-
       const nativeStops = () =>
         debuggee.methods.filter((method) => method === "Page.stopScreencast").length;
 
@@ -858,7 +937,6 @@ describe("DesktopBrowserHost", () => {
         params: { sessionId: "t3-preview-page-2" },
       });
       const answered = [];
-
       for (let reply = 0; reply < 4; reply++) answered.push(yield* Queue.take(replies));
       expect(answered.toSorted()).toEqual([3, 4, 5, 6]);
       yield* settle;
@@ -873,11 +951,9 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const paths: Array<string> = [];
-
-      // SAFETY: placeDownload only names the item's save path.
       const item = {
         setSavePath: (path: string) => void paths.push(path),
-      } satisfies Partial<Electron.DownloadItem> as Electron.DownloadItem;
+      } as unknown as Electron.DownloadItem;
 
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
       const sent = debuggee.nextSend();
@@ -916,7 +992,6 @@ describe("DesktopBrowserHost", () => {
 
         const copied = yield* Deferred.make<void>();
         let savePath = "";
-
         const item = Object.assign(new NodeEvents.EventEmitter(), {
           setSavePath: (path: string) => {
             savePath = path;
@@ -924,37 +999,34 @@ describe("DesktopBrowserHost", () => {
           getSavePath: () => savePath,
           getFilename: () => "r.csv",
         });
-
-        // SAFETY: placeDownload only sets the save path, reads the save path and filename, and listens for "done"; the emitter and methods above provide exactly those.
-        const downloadItem = item as Electron.DownloadItem;
-
         debuggee.emit("Page.downloadWillBegin", { guid: "human" });
         expect(
-          host.placeDownload(debuggee.tab.webContents, downloadItem, (source, name) => {
-            expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
-
-            return Deferred.await(copied);
-          }),
+          host.placeDownload(
+            debuggee.tab.webContents,
+            item as unknown as Electron.DownloadItem,
+            (source, name) => {
+              expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
+              return Deferred.await(copied);
+            },
+          ),
         ).toBe(true);
 
         const completed = { guid: "human", state: "completed" };
-
         if (first === "Electron") item.emit("done", {}, "completed");
         debuggee.emit("Page.downloadProgress", completed);
         yield* settle;
         expect(downloads, "Playwright can delete the staged download before the copy").toEqual([]);
-
         if (first === "CDP") item.emit("done", {}, "completed");
 
         // Other downloads can complete even while this copy is waiting.
         const agent = { guid: "agent", state: "completed" };
         debuggee.emit("Page.downloadWillBegin", { guid: "agent" });
-        expect(host.placeDownload(debuggee.tab.webContents, downloadItem)).toBe(true);
+        expect(
+          host.placeDownload(debuggee.tab.webContents, item as unknown as Electron.DownloadItem),
+        ).toBe(true);
         debuggee.emit("Page.downloadProgress", agent);
-
         const progress = (params: typeof completed) =>
           encodeJson({ method: "Browser.downloadProgress", params });
-
         yield* settle;
         expect(downloads).toEqual([progress(agent)]);
         yield* Deferred.succeed(copied, undefined);
@@ -994,6 +1066,72 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  const startNavigation =
+    (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
+      debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
+  it.effect.each([
+    {
+      name: "a new document starts loading",
+      before: () => {},
+      during: startNavigation(false),
+      delivered: [],
+    },
+    {
+      name: "the loading document commits",
+      before: startNavigation(false),
+      during: (debuggee: ReturnType<typeof makeDebuggee>) => debuggee.navigate(),
+      delivered: [],
+    },
+    {
+      name: "the page changes its own history",
+      before: () => {},
+      during: startNavigation(true),
+      delivered: ["Input.dispatchMouseEvent"],
+    },
+  ])(
+    "drops a press waiting on host composition only if the guest leaves its document: $name",
+    ({ before, during, delivered }) =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const dispatched: Array<string> = [];
+        const debuggee = makeDebuggee({
+          answer: (method) => {
+            if (!method.startsWith("Input.")) return undefined;
+            dispatched.push(method);
+            return {};
+          },
+        });
+        const started = Promise.withResolvers<void>();
+        const finished = Promise.withResolvers<void>();
+        Object.assign(debuggee.tab.webContents, {
+          hostWebContents: {
+            isDestroyed: () => false,
+            executeJavaScript: () => {
+              started.resolve();
+              return finished.promise;
+            },
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        before(debuggee);
+        const message = {
+          id: 1,
+          method: "Input.dispatchMouseEvent",
+          sessionId: "t3-preview-page",
+          params: { type: "mousePressed" },
+        };
+        yield* host.handleCommandLine(
+          encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
+        );
+        yield* Effect.promise(() => started.promise);
+        during(debuggee);
+        finished.resolve();
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(dispatched).toEqual(delivered);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("relays no input to a guest while the person at its window annotates it", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;
@@ -1008,17 +1146,14 @@ describe("DesktopBrowserHost", () => {
             if (event.type !== "cdp") return;
             const { id } = decodeCdpMessage(event.message);
             const { error } = decodeCdpError(event.message);
-
             if (id !== undefined && error?.message.includes("annotat")) refusals.push(id);
           }),
         ),
         Effect.forkScoped,
       );
       yield* Effect.yieldNow;
-
-      const raw = (message: CdpParams) =>
+      const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* settle;
 
@@ -1045,5 +1180,73 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.methods).toHaveLength(2);
       expect(refusals).toEqual([10, 11, 12]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "lets a viewer answer the dialog of a reload the page's unsaved-changes guard blocks",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.make;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const dialogEvents: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (event.type !== "cdp") return;
+              const { method, sessionId } = decodeCdpMessage(event.message);
+              if (method?.includes("Dialog") && sessionId === "t3-preview-page") {
+                dialogEvents.push(method.slice("Page.javascriptDialog".length));
+              }
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+        yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+        yield* settle;
+        // A streamed viewer reloads on its own session; the dialog is answered on the page's.
+        const reload = (id: number) =>
+          raw({ id, method: "Page.reload", params: {}, sessionId: "t3-preview-page-1" });
+        const answer = (id: number, accept: boolean) =>
+          raw({
+            id,
+            method: "Page.handleJavaScriptDialog",
+            params: { accept },
+            sessionId: "t3-preview-page",
+          });
+
+        // Electron closes the dialog at once; the server must still see it open.
+        yield* reload(10);
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        expect(dialogEvents).toEqual(["Opening"]);
+
+        // Stay: the dialog closes and the page is left alone.
+        yield* answer(11, false);
+        yield* settle;
+        expect(dialogEvents).toEqual(["Opening", "Closed"]);
+        expect(debuggee.reloads()).toBe(1);
+
+        // Leave: the reload is sent again and passes the guard without a second dialog.
+        yield* reload(20);
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        yield* answer(21, true);
+        yield* settle;
+        expect(dialogEvents).toEqual(["Opening", "Closed", "Opening", "Closed"]);
+        expect(debuggee.reloads()).toBe(3);
+        expect(debuggee.blockUnload()).toBe(true);
+        expect(dialogEvents).toHaveLength(4);
+
+        // An unload no server command asked for stays blocked, and its dialog closes as before.
+        expect(debuggee.blockUnload()).toBe(false);
+        expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
+        expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
+      }).pipe(Effect.scoped),
   );
 });

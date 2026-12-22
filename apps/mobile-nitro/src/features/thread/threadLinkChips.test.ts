@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
-import type { MessageResolver } from "../../i18n/messages.ts";
 import {
   mentionedSkills,
   mentionLinkPattern,
@@ -9,17 +9,16 @@ import {
 } from "./mentionLinks.logic.ts";
 import {
   liveThreadLinkMarkdown,
-  THREAD_CHIP_ICON,
+  messageChipColor,
+  messageTextColor,
+  THREAD_CHIP_ACCENT,
   threadLinkEntries,
   threadLinkKey,
   type ThreadLinkTitle,
 } from "./threadLinkChips.logic.ts";
 
 const environmentId = EnvironmentId.make("env-a");
-
-// SAFETY: String(message) gives a message's plain text, which is all liveThreadLinkMarkdown reads from a resolver here; M's overloads cannot be written as one implementation signature.
-const resolve = ((message) => String(message)) as MessageResolver;
-
+const resolve = (message: unknown) => String(message);
 const look = { color: "#009c96", fontFamily: "" };
 
 function titles(entries: Record<string, ThreadLinkTitle>) {
@@ -37,13 +36,12 @@ describe("thread link chips", () => {
       "See [old name](t3-thread://v1/t1) and <t3-thread://v1/t2>.",
       environmentId,
       titles({ t1: "Fix the build", t2: "Ship it" }),
-      resolve,
+      resolve as never,
     );
-
     expect(live).toBe("See [Fix the build](t3-thread://v1/t1) and [Ship it](t3-thread://v1/t2).");
-    expect(threadLinkEntries(live, look)).toEqual([
-      { url: "t3-thread://v1/t1", color: "#009c96", icon: THREAD_CHIP_ICON, iconTint: "#009c96" },
-      { url: "t3-thread://v1/t2", color: "#009c96", icon: THREAD_CHIP_ICON, iconTint: "#009c96" },
+    expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
+      "t3-thread://v1/t1",
+      "t3-thread://v1/t2",
     ]);
   });
 
@@ -52,21 +50,44 @@ describe("thread link chips", () => {
       "Gone: <t3-thread://v1/t9> and [docs](https://example.com).",
       environmentId,
       titles({}),
-      resolve,
+      resolve as never,
     );
-
     expect(live).not.toContain("t3-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
   });
 });
 
+describe("message chip color", () => {
+  // A light theme whose user bubble is dark with light text, like Material You's primary bubble.
+  const theme = {
+    variables: {
+      "--color-screen": "#ffffff",
+      "--color-thread-canvas": "#ffffff",
+      "--color-md-body": "#1a1a1a",
+      "--color-composer-surface": "#f4f4f4",
+      "--color-foreground": "#1a1a1a",
+      "--color-user-bubble": "#1d3b36",
+      "--color-user-bubble-foreground": "#ffffff",
+    },
+  } as never;
+
+  it("is readable on the surface the message is drawn on", () => {
+    const inBubble = messageChipColor(
+      theme,
+      THREAD_CHIP_ACCENT,
+      messageTextColor(theme, "userBubble"),
+    );
+    expect(themeColorContrastRatio(inBubble, "#1d3b36")).toBeGreaterThanOrEqual(5);
+    const onCanvas = messageChipColor(theme, THREAD_CHIP_ACCENT, messageTextColor(theme));
+    expect(themeColorContrastRatio(onCanvas, "#ffffff")).toBeGreaterThanOrEqual(5);
+  });
+});
+
 describe("mention links", () => {
   const skills = [{ name: "review", displayName: "Review", path: "/skills/review/SKILL.md" }];
-
   const models = [
     { source: "model:codex/gpt-6", label: "GPT-6", providerLabel: "Codex", driver: "codex" },
   ];
-
   const mentionLook = {
     color: (accent: string | undefined) => accent ?? "#111111",
     fontFamily: "",

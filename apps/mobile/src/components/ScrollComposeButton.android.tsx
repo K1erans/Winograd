@@ -31,16 +31,14 @@ export function ScrollComposeButton(props: {
   const scale = fabSize / nativeSize;
   const nativeIconSize = Math.round(iconSize / scale);
   const [buttonWidth, setButtonWidth] = useState(nativeSize);
-
   const rememberWidth = ({ width }: { width: number }) => {
     setButtonWidth((previous) => Math.max(previous, width));
   };
-
   return (
     <View
       pointerEvents="box-none"
       className={props.className}
-      style={[props.style, { left: 20, height: fabSize }]}
+      style={[{ left: 20 }, props.style, { height: fabSize }]}
     >
       <View
         pointerEvents="none"

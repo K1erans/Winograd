@@ -18,13 +18,11 @@ import { PersistenceDecodeError } from "./Errors.ts";
 import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
-
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
 
 const layerTest = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
-
 const layer = it.layer(layerTest);
 
 layer("OrchestrationEventStore", (it) => {
@@ -35,7 +33,6 @@ layer("OrchestrationEventStore", (it) => {
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:large-shell-body");
       const input = "x".repeat(9 * 1024 * 1024);
-
       const event: OrchestrationV2DomainEvent = {
         id: EventId.make("event:large-shell-body:replay"),
         type: "turn-item.updated",
@@ -60,18 +57,14 @@ layer("OrchestrationEventStore", (it) => {
           updatedAt: now,
         },
       };
-
       const [replayed] = yield* store.appendAgentEvents({ events: [event] });
-
       const pull = yield* Stream.toPull(
         store.streamProjectedApplicationEvents({
           afterSequence,
           project: toShellApplicationEvent,
         }),
       );
-
       assert.deepEqual(yield* pull, [{ sequence: replayed!.sequence, event: { threadId } }]);
-
       const [live] = yield* store.appendAgentEvents({
         events: [
           {
@@ -81,22 +74,16 @@ layer("OrchestrationEventStore", (it) => {
           },
         ],
       });
-
       yield* store.publishCommitted([live!]);
       assert.deepEqual(yield* pull, [{ sequence: live!.sequence, event: { threadId } }]);
-
       const durable = yield* store
         .readAgentEvents({ threadId, afterSequence })
         .pipe(Stream.runCollect);
-
       assert.lengthOf(durable, 2);
-
       for (const stored of durable) {
         assert.equal(stored.event.type, "turn-item.updated");
-
         if (stored.event.type !== "turn-item.updated") return;
         assert.equal(stored.event.payload.type, "command_execution");
-
         if (stored.event.payload.type !== "command_execution") return;
         assert.equal(stored.event.payload.input, input);
       }
@@ -114,7 +101,6 @@ layer("OrchestrationEventStore", (it) => {
       const driver = ProviderDriverKind.make("claudeAgent");
       const providerInstanceId = ProviderInstanceId.make("claudeAgent");
       const prompt = "Audit the repository. ".repeat(200);
-
       const subagent = (index: number, progress: string, nextPrompt = prompt) =>
         ({
           id: EventId.make(`event:subagent-prompt:subagent:${index}`),
@@ -144,7 +130,6 @@ layer("OrchestrationEventStore", (it) => {
             updatedAt: now,
           },
         }) satisfies OrchestrationV2DomainEvent;
-
       const item = (index: number, progress: string, nextPrompt = prompt) =>
         ({
           id: EventId.make(`event:subagent-prompt:item:${index}`),
@@ -177,7 +162,6 @@ layer("OrchestrationEventStore", (it) => {
             updatedAt: now,
           },
         }) satisfies OrchestrationV2DomainEvent;
-
       const events = [
         subagent(0, "Reading files"),
         item(0, "Reading files"),
@@ -188,42 +172,34 @@ layer("OrchestrationEventStore", (it) => {
         subagent(3, "Retrying", "Audit again."),
         item(3, "Retrying", "Audit again."),
       ];
-
       yield* store.appendAgentEvents({ events });
 
       const stored = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json FROM orchestration_events
         WHERE stream_id = ${threadId} ORDER BY sequence ASC
       `;
-
       assert.deepEqual(
         stored.map((row) => row.payload_json.includes(prompt)),
         [true, true, false, false, false, false, false, false],
       );
-
       const replayed = yield* store
         .readAgentEvents({ threadId, afterSequence })
         .pipe(Stream.runCollect);
-
       assert.deepEqual(
         replayed.map((entry) => entry.event),
         events,
       );
-
       const stats = yield* store.getAgentReplayStats({
         threadId,
         afterSequence,
         throughSequence: yield* store.latestApplicationSequence,
         maxEvents: events.length,
       });
-
       assert.isAbove(stats.rawPayloadBytes, prompt.length * 6);
-
       const applicationStats = yield* store.getReplayStats({
         afterSequence,
         throughSequence: yield* store.latestApplicationSequence,
       });
-
       assert.isAbove(applicationStats.rawPayloadBytes, prompt.length * 6);
     }),
   );
@@ -235,7 +211,6 @@ layer("OrchestrationEventStore", (it) => {
       const afterSequence = yield* store.latestApplicationSequence;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:subagent-rollback");
-
       const event = {
         id: EventId.make("event:subagent-rollback"),
         type: "subagent.updated",
@@ -264,7 +239,6 @@ layer("OrchestrationEventStore", (it) => {
           updatedAt: now,
         },
       } satisfies OrchestrationV2DomainEvent;
-
       const rolledBack = yield* sql
         .withTransaction(
           store
@@ -272,13 +246,10 @@ layer("OrchestrationEventStore", (it) => {
             .pipe(Effect.andThen(Effect.fail("rollback"))),
         )
         .pipe(Effect.flip);
-
       assert.equal(rolledBack, "rollback");
-
       const rowsAfterRollback = yield* sql`
         SELECT sequence FROM orchestration_events WHERE stream_id = ${threadId}
       `;
-
       assert.deepEqual(rowsAfterRollback, []);
 
       const events = [event, { ...event, id: EventId.make("event:subagent-after-rollback") }];
@@ -287,7 +258,6 @@ layer("OrchestrationEventStore", (it) => {
         appended.map((entry) => entry.event),
         events,
       );
-
       const stored = yield* sql<{
         readonly prompt: string | null;
         readonly prompt_sequence: number | null;
@@ -296,21 +266,18 @@ layer("OrchestrationEventStore", (it) => {
           json_extract(payload_json, '$.promptSequence') AS prompt_sequence
         FROM orchestration_events WHERE stream_id = ${threadId} ORDER BY sequence
       `;
-
       assert.deepEqual(stored, [
         { prompt: event.payload.prompt, prompt_sequence: null },
         { prompt: "", prompt_sequence: appended[0]!.sequence },
       ]);
       const replayed = yield* store.readAgentEvents({ threadId }).pipe(Stream.runCollect);
       assert.deepEqual(replayed, appended);
-
       const applicationEvents = yield* store
         .readApplicationEvents({
           afterSequence,
           throughSequence: appended[1]!.sequence,
         })
         .pipe(Stream.runCollect);
-
       assert.deepEqual(applicationEvents, [...appended]);
     }),
   );
@@ -323,7 +290,6 @@ layer("OrchestrationEventStore", (it) => {
       const unicodePayload = '{"text":"🦊"}';
       const oversizedPayload = "{" + "x".repeat(1_048_576);
       let streamVersion = 0;
-
       const insert = Effect.fn(function* (input: {
         readonly id: string;
         readonly payload: string;
@@ -341,16 +307,13 @@ layer("OrchestrationEventStore", (it) => {
             '2026-09-04T00:00:00.000Z', 'server', ${input.payload}, '{}', ${input.version ?? 2}
           ) RETURNING sequence
         `;
-
         return rows[0]!.sequence;
       });
-
       const first = yield* insert({
         id: "measured-replay-1",
         payload: unicodePayload,
         type: "thread.created",
       });
-
       yield* insert({
         id: "measured-unrelated",
         threadId: "other-replay-thread",
@@ -402,7 +365,6 @@ layer("OrchestrationEventStore", (it) => {
         const sql = yield* SqlClient.SqlClient;
         const streamId = ThreadId.make(`skip-unknown:${reader}:${aggregateKind}`);
         const now = "2026-01-05T00:00:00.000Z";
-
         const insertRow = Effect.fnUntraced(function* (
           version: number,
           eventType: string,
@@ -417,10 +379,8 @@ layer("OrchestrationEventStore", (it) => {
             ${now}, 'server', ${payload}, '{}', 2
           ) RETURNING sequence
         `;
-
           return row!.sequence;
         });
-
         const read = (
           afterSequence: number,
           throughSequence: number,
@@ -428,14 +388,13 @@ layer("OrchestrationEventStore", (it) => {
           limit?: number,
         ) => {
           const input = { afterSequence, throughSequence, skipUnknownEventTypes };
-
           return reader === "agent"
             ? store
-                .readAgentEvents(
-                  limit === undefined
-                    ? { ...input, threadId: streamId }
-                    : { ...input, threadId: streamId, limit },
-                )
+                .readAgentEvents({
+                  ...input,
+                  threadId: streamId,
+                  ...(limit === undefined ? {} : { limit }),
+                })
                 .pipe(
                   Stream.map((event) => event.sequence),
                   Stream.runCollect,
@@ -445,16 +404,13 @@ layer("OrchestrationEventStore", (it) => {
                 Stream.runCollect,
               );
         };
-
         const knownType =
           aggregateKind === "thread" ? "provider-session.detached" : "project.meta-updated";
-
         const knownPayload = JSON.stringify(
           aggregateKind === "thread"
             ? { providerSessionId: "session:known", detachedAt: now }
             : { projectId: streamId, updatedAt: now },
         );
-
         const baseline = yield* store.latestApplicationSequence;
         const before = yield* insertRow(0, knownType, knownPayload);
         yield* Effect.forEach(
@@ -472,19 +428,15 @@ layer("OrchestrationEventStore", (it) => {
         yield* insertRow(1_004, knownType, knownPayload);
         assert.deepEqual(yield* read(baseline, highWater, true), [before, after]);
         assert.isTrue(isPersistenceDecodeError(yield* read(baseline, highWater).pipe(Effect.flip)));
-
         if (reader === "agent") {
           assert.deepEqual(yield* read(baseline, highWater, true, 2), [before]);
         }
-
         const beforeBroken = yield* store.latestApplicationSequence;
-
         const broken = yield* insertRow(
           1_005,
           aggregateKind === "thread" ? "thread.metadata-updated" : "project.created",
           "{}",
         );
-
         assert.isTrue(
           isPersistenceDecodeError(yield* read(beforeBroken, broken, true).pipe(Effect.flip)),
         );

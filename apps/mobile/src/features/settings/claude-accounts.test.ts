@@ -11,7 +11,6 @@ describe("planClaudeAccountSave", () => {
     const providerInstances: ServerSettings["providerInstances"] = {
       [work]: { driver: claude, config: { homePath: "~/.claude-work" } },
     };
-
     const plan = (name: string, configDir: string) =>
       planClaudeAccountSave({
         providerInstances,
@@ -47,7 +46,6 @@ describe("planClaudeAccountSave", () => {
         config: { homePath: "~/.claude-work", binaryPath: "/opt/claude", launchArgs: "--chrome" },
       },
     };
-
     const edit = (name: string, configDir: string) =>
       planClaudeAccountSave({
         providerInstances,

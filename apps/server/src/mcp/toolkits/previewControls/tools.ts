@@ -23,7 +23,6 @@ const shared = {
     PreviewAutomationBroker.PreviewAutomationBroker,
   ],
 };
-
 const PreviewListTool = Tool.make("t3_preview_list", {
   ...shared,
   description:
@@ -40,7 +39,6 @@ const PreviewListTool = Tool.make("t3_preview_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-
 const PreviewCloseTool = Tool.make("t3_preview_close", {
   ...shared,
   description:
@@ -50,5 +48,4 @@ const PreviewCloseTool = Tool.make("t3_preview_close", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-
 export const PreviewControlsToolkit = Toolkit.make(PreviewListTool, PreviewCloseTool);

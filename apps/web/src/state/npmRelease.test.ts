@@ -14,11 +14,9 @@ import { serverEnvironment } from "./server";
 vi.mock("./server", () => ({
   serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
 }));
-
 vi.mock("./presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
 }));
-
 vi.mock("./primaryEnvironment", () => ({
   primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
 }));
@@ -35,9 +33,10 @@ const configFor = (environmentId: EnvironmentId | null, supported = true) =>
       label: environmentId,
       platform: { os: "linux", arch: "x64" },
       serverVersion: version,
-      capabilities: supported
-        ? { repositoryIdentity: true, npmReleaseLookup: true }
-        : { repositoryIdentity: true },
+      capabilities: {
+        repositoryIdentity: true,
+        ...(supported ? { npmReleaseLookup: true } : {}),
+      },
     },
     auth: {
       policy: "loopback-browser",
@@ -64,7 +63,6 @@ function setup(supported = true) {
   vi.mocked(serverEnvironment.configValueAtom)
     .mockReset()
     .mockImplementation((environmentId) => Atom.make(configFor(environmentId, supported)));
-
   return vi.mocked(serverEnvironment.npmRelease).mockReset();
 }
 
@@ -86,7 +84,6 @@ it.effect(
       );
       registry.set(primaryEnvironmentIdAtom, first);
       const unmount = registry.mount(release);
-
       try {
         expect(
           yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),

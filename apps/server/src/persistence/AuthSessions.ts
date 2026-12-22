@@ -29,7 +29,6 @@ export const AuthSessionClientMetadataRecord = Schema.Struct({
   os: Schema.NullOr(Schema.String),
   browser: Schema.NullOr(Schema.String),
 });
-
 export type AuthSessionClientMetadataRecord = typeof AuthSessionClientMetadataRecord.Type;
 
 export const AuthSessionRecord = Schema.Struct({
@@ -43,7 +42,6 @@ export const AuthSessionRecord = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 });
-
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
 export const CreateAuthSessionInput = Schema.Struct({
@@ -56,7 +54,6 @@ export const CreateAuthSessionInput = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   proofKeyThumbprint: Schema.optionalKey(Schema.String),
 });
-
 export type CreateAuthSessionInput = typeof CreateAuthSessionInput.Type;
 
 export const CreateReplacingActiveAuthSessionInput = Schema.Struct({
@@ -64,28 +61,24 @@ export const CreateReplacingActiveAuthSessionInput = Schema.Struct({
   revokedAt: Schema.DateTimeUtcFromString,
   replaceSessionId: Schema.optionalKey(AuthSessionId),
 });
-
 export type CreateReplacingActiveAuthSessionInput =
   typeof CreateReplacingActiveAuthSessionInput.Type;
 
 export const GetAuthSessionByIdInput = Schema.Struct({
   sessionId: AuthSessionId,
 });
-
 export type GetAuthSessionByIdInput = typeof GetAuthSessionByIdInput.Type;
 
 export const ListActiveAuthSessionsInput = Schema.Struct({
   now: Schema.DateTimeUtcFromString,
   connectedSessionIds: Schema.optionalKey(Schema.Array(AuthSessionId)),
 });
-
 export type ListActiveAuthSessionsInput = typeof ListActiveAuthSessionsInput.Type;
 
 export const RevokeAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
 });
-
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
 export const ExtendAuthSessionInput = Schema.Struct({
@@ -95,28 +88,24 @@ export const ExtendAuthSessionInput = Schema.Struct({
   /** When set, only a row whose expiry is at or before this is moved. */
   onlyIfExpiresBy: Schema.optional(Schema.DateTimeUtcFromString),
 });
-
 export type ExtendAuthSessionInput = typeof ExtendAuthSessionInput.Type;
 
 export const RevokeOtherAuthSessionsInput = Schema.Struct({
   currentSessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
 });
-
 export type RevokeOtherAuthSessionsInput = typeof RevokeOtherAuthSessionsInput.Type;
 
 export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
   revokedAt: Schema.DateTimeUtcFromString,
 });
-
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
 
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
   lastConnectedAt: Schema.DateTimeUtcFromString,
 });
-
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
 
 export class AuthSessionRepository extends Context.Service<
@@ -224,11 +213,11 @@ function toPersistenceSqlOrDecodeError(
   return (cause: unknown): AuthSessionRepositoryError =>
     Schema.isSchemaError(cause)
       ? PersistenceDecodeError.fromSchemaError(decodeOperation, cause, correlation)
-      : new PersistenceSqlError(
-          correlation === undefined
-            ? { operation: sqlOperation, cause }
-            : { operation: sqlOperation, correlation, cause },
-        );
+      : new PersistenceSqlError({
+          operation: sqlOperation,
+          ...(correlation === undefined ? {} : { correlation }),
+          cause,
+        });
 }
 
 /** @public */
@@ -275,7 +264,6 @@ export const make = Effect.gen(function* () {
         ${ignoreExisting ? sql`ON CONFLICT(session_id) DO NOTHING` : sql``}
       `,
     });
-
   const createSessionRow = insertSessionRow(false);
   const createSessionRowIfAbsent = insertSessionRow(true);
 

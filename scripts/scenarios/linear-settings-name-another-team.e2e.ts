@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - a fake Linear API for the server to call
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a fake Linear API for the server to call
 import * as NodeHttp from "node:http";
 
 import { expect } from "e2e";
@@ -34,9 +34,7 @@ test(
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(VIEWER));
     });
-
     await new Promise<void>((resolve) => linear.listen(SCENARIO_LINEAR_PORT, "127.0.0.1", resolve));
-
     try {
       await t3.project("demo");
       await t3.open("/settings/source-control");

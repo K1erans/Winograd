@@ -12,7 +12,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
-import { Predicate } from "effect";
 
 const DesktopBackendChildLogRecord = Schema.Struct({
   message: Schema.String,
@@ -85,11 +84,9 @@ const layerCollector = (requests: Array<ExportedRequest>) =>
         requests.push({
           url: request.url,
           headers: request.headers,
-          body: Predicate.isTagged(request.body, "Uint8Array")
-            ? new TextDecoder().decode(request.body.body)
-            : "",
+          body:
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
         });
-
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
       }),
     ),
@@ -109,13 +106,10 @@ const writeObservabilitySettings = Effect.fn(function* (
   observability: Readonly<Record<string, string>>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-
   const { path, serverSettingsPath } = yield* Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
     return environment;
   }).pipe(Effect.provide(environmentLayer));
-
   yield* fileSystem.makeDirectory(path.dirname(serverSettingsPath), { recursive: true });
   yield* fileSystem.writeFileString(
     serverSettingsPath,
@@ -127,22 +121,16 @@ describe("DesktopObservability", () => {
   it.effect("buffers backend child output and persists it only when a failure is reported", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-output-log-test-",
       });
-
       const layerEnvironment = layerEnvironmentFor(baseDir, false);
-
       const logPath = yield* Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
         return environment.path.join(environment.logDir, "server-child.log");
       }).pipe(Effect.provide(layerEnvironment));
-
       const tracePath = yield* Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
         return environment.path.join(environment.logDir, "desktop.trace.ndjson");
       }).pipe(Effect.provide(layerEnvironment));
 
@@ -197,7 +185,6 @@ describe("DesktopObservability", () => {
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => decodeTraceRecordLine(line));
-
       assert.isFalse(
         traceRecords.some(
           (record) => record.name === "desktop.observability.backendOutput.writeOutputChunk",
@@ -212,19 +199,14 @@ describe("DesktopObservability", () => {
   it.effect("retains only the last mebibyte of backend child output", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-output-bound-test-",
       });
-
       const layerEnvironment = layerEnvironmentFor(baseDir, false);
-
       const logPath = yield* Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
         return environment.path.join(environment.logDir, "server-child.log");
       }).pipe(Effect.provide(layerEnvironment));
-
       const maxBufferedBytes = 1024 * 1024;
       const discardedPrefixBytes = 128;
       const output = new Uint8Array(maxBufferedBytes + discardedPrefixBytes);
@@ -238,27 +220,22 @@ describe("DesktopObservability", () => {
           const outputLog = yield* factory.forInstance("primary");
           yield* outputLog.beginSession({ details: "pid=123" });
           const pipeReadBytes = 64 * 1024;
-
           for (let offset = 0; offset < output.length; offset += pipeReadBytes) {
             yield* outputLog.writeOutputChunk(
               "stderr",
               output.subarray(offset, offset + pipeReadBytes),
             );
           }
-
           yield* outputLog.persistFailure({ details: "code=1" });
           yield* outputLog.beginSession({ details: "pid=456" });
           yield* outputLog.writeOutputChunk("stderr", output);
           yield* outputLog.persistFailure({ details: "code=1" });
-
           const err = (...bytes: Array<number>) =>
             outputLog.writeOutputChunk("stderr", Uint8Array.of(...bytes));
-
           const out = (reads: number) =>
             outputLog
               .writeOutputChunk("stdout", Uint8Array.of(0x7a))
               .pipe(Effect.repeat({ times: reads - 1 }));
-
           yield* outputLog.beginSession({ details: "pid=789" });
           yield* Effect.all([err(0xf0), err(0x9f), out(254), err(0x98, 0x80, 0x6f, 0x6b)]);
           yield* outputLog.persistFailureSnapshot({ details: "evicted lead byte" });
@@ -273,12 +250,10 @@ describe("DesktopObservability", () => {
         (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n"),
         (line) => decodeDesktopBackendChildLogRecord(line),
       );
-
       const text = records
         .filter((record) => record.annotations.stream === "stderr")
         .map((record) => String(record.annotations.text))
         .join("");
-
       assert.equal(text.split("\n", 1)[0], "chec");
       assert.equal(new TextEncoder().encode(text).byteLength, 2 * (maxBufferedBytes - 1) + 4);
       assert.isFalse(text.includes("y"));
@@ -290,14 +265,11 @@ describe("DesktopObservability", () => {
 
   it.effect("stops every export when the OpenTelemetry SDK is disabled", () => {
     const requests: Array<ExportedRequest> = [];
-
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-observability-test-",
       });
-
       const layerEnvironment = layerEnvironmentFor(baseDir);
       yield* writeObservabilitySettings(layerEnvironment, {
         otlpTracesUrl: "https://settings.example.com/v1/traces",

@@ -1,8 +1,10 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
+import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
+  buildFileDiffEntries,
   buildFileDiffIdentityKey,
   getDiffLineStat,
   getRenderablePatch,
@@ -32,17 +34,13 @@ describe("getRenderablePatch", () => {
       "-const value = 1;",
       "+const value = 2;",
     ].join("\n");
-
     const shown = getRenderablePatch(patch, "pr", { compactPartialHunkOffsets: true });
-
     const hidden = getRenderablePatch(patch, "pr", {
       compactPartialHunkOffsets: true,
       ignoreWhitespace: true,
     });
-
     expect(shown?.kind).toBe("files");
     expect(hidden?.kind).toBe("files");
-
     if (shown?.kind !== "files" || hidden?.kind !== "files") return;
     expect(getDiffLineStat(shown.files)).toEqual({ additions: 6, deletions: 4 });
     expect(getDiffLineStat(hidden.files)).toEqual({ additions: 3, deletions: 1 });
@@ -88,7 +86,6 @@ describe("getRenderablePatch", () => {
     });
     const prefix = "unchanged\n".repeat(39);
     const gap = "unchanged\n".repeat(35);
-
     const hydrated = hydratePartialDiff("clone", file, {
       oldFile: {
         name: file.name,
@@ -99,7 +96,6 @@ describe("getRenderablePatch", () => {
         contents: prefix + file.additionLines.slice(0, 7).join("") + gap + "const value = 2;\n",
       },
     });
-
     expect(getDiffLineStat([hydrated])).toEqual({ additions: 3, deletions: 1 });
     expect(resolveDiffReviewPosition(hydrated, 43, "additions")).toEqual(
       resolveDiffReviewPosition(file, 43, "additions"),
@@ -109,6 +105,7 @@ describe("getRenderablePatch", () => {
   it.each([
     ["  const x = 1;\t", "\tconst x=1;", 0, 0],
     ["const x = 1;", "const x = 2;", 1, 1],
+    ["const x = 1;", "const\u00a0x = 1;", 1, 1],
   ])("filters whitespace in %j to %j", (before, after, additions, deletions) => {
     const patch = [
       "diff --git a/example.ts b/example.ts",
@@ -119,12 +116,31 @@ describe("getRenderablePatch", () => {
       ...after.split("\n").map((line) => `+${line}`),
       "",
     ].join("\n");
-
     const filtered = getRenderablePatch(patch, "pr", { ignoreWhitespace: true });
     expect(filtered?.kind).toBe("files");
-
     if (filtered?.kind !== "files") return;
     expect(getDiffLineStat(filtered.files)).toEqual({ additions, deletions });
+  });
+
+  it("keeps a pure insertion where git placed it when hiding whitespace", () => {
+    const patch = [
+      "diff --git a/example.ts b/example.ts",
+      "--- a/example.ts",
+      "+++ b/example.ts",
+      "@@ -1,5 +1,8 @@",
+      " function f() {",
+      "   if (a) {",
+      "     b();",
+      "+    if (c) {",
+      "+      d();",
+      "+    }",
+      "   }",
+      " }",
+    ].join("\n");
+    const shown = getRenderablePatch(patch, "pr");
+    const hidden = getRenderablePatch(patch, "pr", { ignoreWhitespace: true });
+    if (shown?.kind !== "files" || hidden?.kind !== "files") throw new Error("expected files");
+    expect(hidden.files[0]!.hunks[0]!.hunkContent).toEqual(shown.files[0]!.hunks[0]!.hunkContent);
   });
 
   it.each([
@@ -144,13 +160,10 @@ describe("getRenderablePatch", () => {
         "+after",
       ].join("\n"),
     );
-
     expect(parsed?.kind).toBe("files");
-
     if (parsed?.kind !== "files") return;
     const file = parsed.files[0];
     expect(file).toBeDefined();
-
     if (!file) return;
     expect(resolveFileDiffPath(file)).toBe(path);
     expect(resolveFileDiffPreviousPath(file)).toBe(previousPath);
@@ -179,9 +192,7 @@ describe("getRenderablePatch", () => {
     const parsed = getRenderablePatch(patch, "review", {
       compactPartialHunkOffsets: true,
     });
-
     expect(parsed?.kind).toBe("files");
-
     if (parsed?.kind !== "files") return;
 
     const file = parsed.files[0];
@@ -206,9 +217,59 @@ describe("getRenderablePatch", () => {
 
     const parsed = getRenderablePatch(patch, "checkpoint");
     expect(parsed?.kind).toBe("files");
-
     if (parsed?.kind !== "files") return;
     expect(parsed.files[0]?.hunks[0]?.unifiedLineStart).toBe(47);
+  });
+
+  it("caches parsed file patches by scope and options without caching raw fallbacks", () => {
+    const patch = [
+      "diff --git a/cached.ts b/cached.ts",
+      "--- a/cached.ts",
+      "+++ b/cached.ts",
+      "@@ -1 +1 @@",
+      "-const a = 1;",
+      "+const a = 2;",
+    ].join("\n");
+
+    const first = getRenderablePatch(patch, "cache-scope");
+    const second = getRenderablePatch(patch, "cache-scope");
+    const differentScope = getRenderablePatch(patch, "other-scope");
+    const differentOption = getRenderablePatch(patch, "cache-scope", { ignoreWhitespace: true });
+
+    expect(first?.kind).toBe("files");
+    expect(second).toEqual(first);
+    expect(differentScope).not.toEqual(first);
+    expect(differentOption).not.toEqual(first);
+
+    if (first?.kind === "files" && second?.kind === "files") {
+      expect(second.sourceFiles).toBe(first.sourceFiles);
+      expect(second.files[0]).not.toBe(first.files[0]);
+      const firstEntries = buildFileDiffEntries(first.files);
+      const secondEntries = buildFileDiffEntries(second.files);
+      expect(firstEntries[0]?.fileDiff).toBe(first.files[0]);
+      expect(secondEntries[0]?.fileDiff).toBe(second.files[0]);
+      expect(secondEntries[0]?.fileKey).toBe(firstEntries[0]?.fileKey);
+      expect(secondEntries[0]?.fileVersion).toBe(firstEntries[0]?.fileVersion);
+      const originalCacheKey = first.files[0]?.cacheKey;
+      first.files[0]!.cacheKey = "mutated:hydrated";
+      expect(second.files[0]?.cacheKey).toBe(originalCacheKey);
+      const third = getRenderablePatch(patch, "cache-scope");
+      expect(third?.kind === "files" ? third.files[0]?.cacheKey : null).toBe(originalCacheKey);
+      const preHydrateVersion = buildFileDiffContentVersion(first.files[0]!);
+      hydratePartialDiff("merge", first.files[0]!, {
+        oldFile: { name: "cached.ts", contents: "const a = 1;\n" },
+        newFile: { name: "cached.ts", contents: "const a = 2;\n" },
+      });
+      expect(buildFileDiffContentVersion(first.files[0]!)).not.toBe(preHydrateVersion);
+      expect(buildFileDiffContentVersion(second.files[0]!)).toBe(preHydrateVersion);
+    }
+
+    const resolveA = (() => "reason-a") as MessageResolver;
+    const resolveB = (() => "reason-b") as MessageResolver;
+    const rawA = getRenderablePatch("not a diff", "raw-scope", {}, resolveA);
+    const rawB = getRenderablePatch("not a diff", "raw-scope", {}, resolveB);
+    expect(rawA).toEqual({ kind: "raw", text: "not a diff", reason: "reason-a" });
+    expect(rawB).toEqual({ kind: "raw", text: "not a diff", reason: "reason-b" });
   });
 });
 
@@ -229,12 +290,10 @@ describe("diff file reconciliation", () => {
         "-old",
         `+${secondLine}`,
       ].join("\n");
-
     const before = getRenderablePatch(patch("new"), "before");
     const after = getRenderablePatch(patch("newer"), "after");
     expect(before?.kind).toBe("files");
     expect(after?.kind).toBe("files");
-
     if (before?.kind !== "files" || after?.kind !== "files") return;
 
     const [beforeUnchanged, beforeChanged] = before.files;
@@ -243,7 +302,6 @@ describe("diff file reconciliation", () => {
     expect(beforeChanged).toBeDefined();
     expect(afterUnchanged).toBeDefined();
     expect(afterChanged).toBeDefined();
-
     if (!beforeUnchanged || !beforeChanged || !afterUnchanged || !afterChanged) return;
 
     expect(buildFileDiffIdentityKey(afterUnchanged)).toBe(
@@ -275,13 +333,10 @@ describe("a file whose name a patch header cannot carry plainly", () => {
   const pathOf = (patch: string) => {
     const parsed = getRenderablePatch(patch, "review");
     expect(parsed?.kind).toBe("files");
-
     if (parsed?.kind !== "files") throw new Error("patch did not parse as files");
     const file = parsed.files[0];
     expect(file).toBeDefined();
-
     if (!file) throw new Error("patch carried no file");
-
     return resolveFileDiffPath(file);
   };
 
@@ -311,9 +366,7 @@ describe("getRenderablePatchSections", () => {
       ],
       "turn",
     );
-
     expect(parsed?.kind).toBe("files");
-
     if (parsed?.kind !== "files") return;
     expect(parsed.files.map(resolveFileDiffPath)).toEqual([
       "README.md",

@@ -8,7 +8,6 @@ const STABLE = "0.1.3";
 /** Like the desktop app, saving a track re-checks the feed and reports what it offers. */
 function fakeBridge(offer: string | null | Error) {
   const saved: DesktopUpdateChannel[] = [];
-
   const base: DesktopUpdateState = {
     enabled: true,
     status: "up-to-date",
@@ -27,15 +26,12 @@ function fakeBridge(offer: string | null | Error) {
     errorContext: null,
     canRetry: false,
   };
-
   return {
     saved,
     bridge: {
       setUpdateChannel: async (channel: DesktopUpdateChannel) => {
         saved.push(channel);
-
         if (offer instanceof Error) throw offer;
-
         return {
           ...base,
           channel,

@@ -2,10 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { DeviceServiceState, EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
 import { secretSettingsFields } from "./settings.ts";
-
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const decodeState = Schema.decodeUnknownSync(DeviceServiceState);
-
 // The host summary as clients decoded it before Expo hosts existed.
 const decodeOlderState = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -29,7 +27,6 @@ describe("device state for clients from before Expo hosts", () => {
     hubInstalled: true,
     agentDeviceInstalled: true,
   };
-
   const state = {
     hosts: [
       { ...summary, id: "local", kind: "local" as const },

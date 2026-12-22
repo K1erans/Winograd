@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  codexMcpToolApprovalKey,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -7,12 +8,13 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
-  isUnconfiguredDefaultInstanceEnabled,
+  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
-  resolveProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type McpServerName,
+  type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -22,7 +24,6 @@ import {
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
-  type SourceControlHostSettings,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -52,19 +53,7 @@ export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  const generator = textGeneratorForSelection(settings, selection.instanceId);
-
-  if (generator !== undefined) return generator.enabled;
-
-  const instanceConfig = Object.hasOwn(settings.providerInstances, selection.instanceId)
-    ? settings.providerInstances[selection.instanceId]
-    : undefined;
-
-  if (instanceConfig !== undefined) {
-    return resolveProviderInstanceEnabled(instanceConfig);
-  }
-
-  return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+  return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
@@ -162,18 +151,29 @@ export function resolveSourceControlWriterModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+function isReviewGuideTargetUsable(
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: ProviderInstanceId,
+): boolean {
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  return (
+    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
+  );
+}
+
 export function resolveReviewGuideModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
 ): ModelSelection {
   const selection = settings.reviewGuideModelSelection;
-
-  // Text generators cannot investigate a checkout, so they never write review guides.
+  // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -298,9 +298,12 @@ function mergeSkillToggles(
 }
 
 // Secret persistence keys tokens by trimmed, lowercased host, so merge on the same key.
-const byHost = (tokens: SourceControlHostSettings | undefined) =>
+const byHost = (tokens: unknown) =>
   Object.fromEntries(
-    Object.entries(tokens ?? {}).map(([host, token]) => [host.trim().toLowerCase(), token]),
+    Object.entries(Predicate.isObject(tokens) ? tokens : {}).map(([host, token]) => [
+      host.trim().toLowerCase(),
+      token,
+    ]),
   );
 
 const knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields));
@@ -473,9 +476,32 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
-type IntervalOverrides = Types.Mutable<
-  Pick<ServerSettingsPatch, "automaticGitFetchInterval" | "providerHealthRefreshInterval">
->;
+/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
+export function setProjectMcpServer(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+): ServerSettings {
+  const entry = settings.projectSettingsOverrides[projectId];
+  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
+  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: {
+        ...entry,
+        mcpServers: server === null ? others : { ...others, [name]: server },
+      },
+    },
+  };
+}
+
+function setMembership(names: readonly string[], name: string, include: boolean) {
+  if (names.includes(name) === include) return names;
+  return include ? [...names, name] : names.filter((entry) => entry !== name);
+}
 
 export function applyServerSettingsPatch(
   current: ServerSettings,
@@ -483,7 +509,6 @@ export function applyServerSettingsPatch(
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
-
   const {
     migrateModelPreferences,
     setModelFavorites,
@@ -504,6 +529,11 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    removeProjectMcpServer,
+    rememberCodexMcpToolApproval,
+    revokeCodexMcpToolApprovals,
+    setAgentMcpServerOff,
+    setMcpServerEager,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -511,82 +541,80 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
-
+  let codexMcpToolApprovals = current.codexMcpToolApprovals;
+  if (rememberCodexMcpToolApproval !== undefined) {
+    const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
+    if (!codexMcpToolApprovals.some((approval) => codexMcpToolApprovalKey(approval) === key)) {
+      codexMcpToolApprovals = [...codexMcpToolApprovals, rememberCodexMcpToolApproval];
+    }
+  }
+  if (revokeCodexMcpToolApprovals !== undefined) {
+    const revoked = new Set(revokeCodexMcpToolApprovals.map(codexMcpToolApprovalKey));
+    codexMcpToolApprovals = codexMcpToolApprovals.filter(
+      (approval) => !revoked.has(codexMcpToolApprovalKey(approval)),
+    );
+  }
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
-
-  const hasIntervalOverride =
-    automaticGitFetchInterval !== undefined || providerHealthRefreshInterval !== undefined;
-
-  const intervalOverrides: IntervalOverrides = {};
-
-  if (automaticGitFetchInterval !== undefined) {
-    intervalOverrides.automaticGitFetchInterval = automaticGitFetchInterval;
-  }
-
-  if (providerHealthRefreshInterval !== undefined) {
-    intervalOverrides.providerHealthRefreshInterval = providerHealthRefreshInterval;
-  }
-
   const backgroundActivityPatch =
     backgroundActivityProfile !== undefined
-      ? hasIntervalOverride
-        ? {
-            schemaVersion: 1 as const,
-            profile: "custom" as const,
-            baseProfile: backgroundActivityProfile,
-            overrides: intervalOverrides,
-          }
-        : {
-            schemaVersion: 1 as const,
-            profile: backgroundActivityProfile,
-            overrides: intervalOverrides,
-          }
-      : hasIntervalOverride
+      ? {
+          schemaVersion: 1 as const,
+          profile:
+            automaticGitFetchInterval !== undefined || providerHealthRefreshInterval !== undefined
+              ? ("custom" as const)
+              : backgroundActivityProfile,
+          ...(automaticGitFetchInterval !== undefined || providerHealthRefreshInterval !== undefined
+            ? { baseProfile: backgroundActivityProfile }
+            : {}),
+          overrides: {
+            ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
+            ...(providerHealthRefreshInterval !== undefined
+              ? { providerHealthRefreshInterval }
+              : {}),
+          },
+        }
+      : automaticGitFetchInterval !== undefined || providerHealthRefreshInterval !== undefined
         ? {
             schemaVersion: 1 as const,
             profile: "custom" as const,
             baseProfile: getBackgroundActivityBaseProfile(currentBackgroundActivity),
-            overrides:
-              currentBackgroundActivity.profile === "custom"
-                ? { ...currentBackgroundActivity.overrides, ...intervalOverrides }
-                : { ...intervalOverrides },
+            overrides: {
+              ...(currentBackgroundActivity.profile === "custom"
+                ? currentBackgroundActivity.overrides
+                : {}),
+              ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
+              ...(providerHealthRefreshInterval !== undefined
+                ? { providerHealthRefreshInterval }
+                : {}),
+            },
           }
         : undefined;
-
   const initialFavorites =
     patch.favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null;
-
   const favorites =
     setModelFavorites?.reduce(
       (current, change) => {
         const exists = current.some(
           (favorite) => favorite.provider === change.provider && favorite.model === change.model,
         );
-
         if (change.favorite) {
           if (!exists) current.push({ provider: change.provider, model: change.model });
-
           return current;
         }
-
         return current.filter(
           (favorite) => favorite.provider !== change.provider || favorite.model !== change.model,
         );
       },
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
-
   const initialModelPreferences =
     providerModelPreferences ??
     current.providerModelPreferences ??
     migrateModelPreferences?.providerModelPreferences ??
     null;
-
   let nextModelPreferences = initialModelPreferences;
-
   if (setModelsHidden?.length) {
     const updated = { ...initialModelPreferences };
-
     for (const change of setModelsHidden) {
       const preferences = (Object.hasOwn(updated, change.provider)
         ? updated[change.provider]
@@ -594,22 +622,17 @@ export function applyServerSettingsPatch(
         hiddenModels: [],
         modelOrder: [],
       };
-
       const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
-
       if (change.hidden) hiddenModels.push(change.model);
       updated[change.provider] = { ...preferences, hiddenModels };
     }
-
     nextModelPreferences = updated;
   }
-
   if (setProviderModelOrder) {
     const preferences = nextModelPreferences?.[setProviderModelOrder.provider] ?? {
       hiddenModels: [],
       modelOrder: [],
     };
-
     nextModelPreferences = {
       ...nextModelPreferences,
       [setProviderModelOrder.provider]: {
@@ -618,221 +641,221 @@ export function applyServerSettingsPatch(
       },
     };
   }
-
   const next = deepMerge(current, patchForMerge);
-
-  const nextWithReplacementsBase: Types.Mutable<typeof next> = {
+  const nextWithReplacementsBase = {
     ...next,
+    disabledAgentMcpServers: setAgentMcpServerOff
+      ? setMembership(
+          next.disabledAgentMcpServers,
+          setAgentMcpServerOff.name,
+          setAgentMcpServerOff.off,
+        )
+      : next.disabledAgentMcpServers,
+    eagerMcpServers: setMcpServerEager
+      ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
+      : next.eagerMcpServers,
     favorites,
     providerModelPreferences: nextModelPreferences,
-  };
-
-  if (worktreeCleanupPatch !== undefined) {
-    nextWithReplacementsBase.worktreeCleanup =
-      worktreeCleanupPatch?.mode === "custom"
-        ? {
-            mode: "custom" as const,
-            rules:
-              current.worktreeCleanup?.mode === "custom"
-                ? {
-                    ...current.worktreeCleanup.rules,
-                    ...worktreeCleanupPatch.rules,
-                  }
-                : {
+    ...(worktreeCleanupPatch === undefined
+      ? {}
+      : {
+          worktreeCleanup:
+            worktreeCleanupPatch?.mode === "custom"
+              ? {
+                  mode: "custom" as const,
+                  rules: {
                     worktreeKeepWhen: next.storageCleanup.worktreeKeepWhen,
                     worktreeAfterDays: next.storageCleanup.worktreeAfterDays,
                     worktreeSettledAfterDays: next.storageCleanup.worktreeSettledAfterDays,
                     worktreeOnMerge: next.storageCleanup.worktreeOnMerge,
                     worktreeOnDelete: next.storageCleanup.worktreeOnDelete,
                     worktreeUnchanged: next.storageCleanup.worktreeUnchanged,
+                    ...(current.worktreeCleanup?.mode === "custom"
+                      ? current.worktreeCleanup.rules
+                      : {}),
                     ...worktreeCleanupPatch.rules,
                   },
-          }
-        : worktreeCleanupPatch;
-  }
-
-  nextWithReplacementsBase.backgroundActivity =
-    backgroundActivity !== undefined
-      ? backgroundActivity.overrides !== undefined
-        ? {
-            ...deepMerge(currentBackgroundActivity, backgroundActivity),
-            overrides: backgroundActivity.overrides,
-          }
-        : { ...deepMerge(currentBackgroundActivity, backgroundActivity) }
-      : currentBackgroundActivity;
-
-  if (backgroundActivity === undefined && backgroundActivityPatch !== undefined) {
-    nextWithReplacementsBase.backgroundActivity = backgroundActivityPatch;
-  }
-
-  if (patch.providerInstances !== undefined) {
-    nextWithReplacementsBase.providerInstances = patch.providerInstances;
-  }
-
-  if (
-    patch.worktreesDirectory !== undefined &&
-    patch.worktreesDirectory !== current.worktreesDirectory
-  ) {
-    nextWithReplacementsBase.previousWorktreesDirectories = [
-      ...current.previousWorktreesDirectories.filter(
-        (directory) => directory !== patch.worktreesDirectory,
-      ),
-      ...(current.worktreesDirectory !== "" &&
-      !current.previousWorktreesDirectories.includes(current.worktreesDirectory)
-        ? [current.worktreesDirectory]
-        : []),
-    ];
-  }
-
-  // Per host, a patched field replaces the saved one: deepMerge would keep a cleared account pin.
-  if (sourceControlHostsPatch !== undefined) {
-    nextWithReplacementsBase.sourceControlHosts = {
-      ...current.sourceControlHosts,
-      ...Object.fromEntries(
-        Object.entries(sourceControlHostsPatch).map(([kind, fields]) => {
-          const saved = current.sourceControlHosts[kind];
-          const merged = { ...saved, ...fields };
-
-          // Older clients send the whole token map; a host missing from it keeps its saved
-          // token. An empty map still clears them all.
-          return [
-            kind,
-            Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
-              ? {
-                  ...merged,
-                  tokens: {
-                    ...byHost(Predicate.isObject(saved?.tokens) ? saved.tokens : undefined),
-                    ...byHost(fields.tokens),
-                  },
                 }
-              : merged,
-          ];
+              : worktreeCleanupPatch,
         }),
-      ),
-    };
-  }
-
-  if (projectSettingsOverridesPatch !== undefined) {
-    nextWithReplacementsBase.projectSettingsOverrides = Object.fromEntries(
-      Object.entries(
-        mergeProjectSettingsOverridesPatch(
-          current.projectSettingsOverrides,
-          projectSettingsOverridesPatch,
-        ),
-      ).filter(([, entry]) => Object.keys(entry).length > 0),
-    );
-  }
-
-  if (patch.defaultModelSelection !== undefined) {
-    nextWithReplacementsBase.defaultModelSelection = patch.defaultModelSelection;
-  }
-
-  if (patch.fallbackModelSelection !== undefined) {
-    nextWithReplacementsBase.fallbackModelSelection = patch.fallbackModelSelection;
-  }
-
-  if (patch.speechPostProcessingModelSelection !== undefined) {
-    nextWithReplacementsBase.speechPostProcessingModelSelection =
-      patch.speechPostProcessingModelSelection;
-  }
-
-  if (patch.defaultProjectScripts !== undefined) {
-    nextWithReplacementsBase.defaultProjectScripts = patch.defaultProjectScripts;
-  }
-
-  if (usageLimitSourcesPatch !== undefined) {
-    nextWithReplacementsBase.usageLimitSources = mergeSettingsEntries(
-      current.usageLimitSources,
-      usageLimitSourcesPatch,
-    );
-  }
-
-  if (skillTogglesPatch !== undefined) {
-    nextWithReplacementsBase.skillToggles = mergeSkillToggles(
-      current.skillToggles,
-      skillTogglesPatch,
-    );
-  }
-
-  if (textGeneratorsPatch !== undefined) {
-    nextWithReplacementsBase.textGenerators = mergeSettingsEntries(
-      current.textGenerators,
-      textGeneratorsPatch,
-    );
-  }
-
-  if (secretProvidersPatch !== undefined) {
-    nextWithReplacementsBase.secretProviders = mergeSettingsEntries(
-      current.secretProviders,
-      secretProvidersPatch,
-    );
-  }
-
-  if (usagePriceOverridesPatch !== undefined) {
-    nextWithReplacementsBase.usagePriceOverrides = mergeSettingsEntries(
-      current.usagePriceOverrides,
-      usagePriceOverridesPatch,
-    );
-  }
-
-  if (usageModelAliasesPatch !== undefined) {
-    nextWithReplacementsBase.usageModelAliases = mergeSettingsEntries(
-      current.usageModelAliases,
-      usageModelAliasesPatch,
-    );
-  }
-
-  // Each server is replaced whole: deepMerge would mix a stdio and an http
-  // transport, or keep a variable the client removed.
-  if (mcpServersPatch !== undefined) {
-    nextWithReplacementsBase.mcpServers = mergeSettingsEntries(current.mcpServers, mcpServersPatch);
-  }
-
-  if (patch.disabledSkills !== undefined) {
-    nextWithReplacementsBase.disabledSkills = patch.disabledSkills;
-  }
-
-  if (patch.sourceControlWriterModelSelection !== undefined) {
-    nextWithReplacementsBase.sourceControlWriterModelSelection =
-      patch.sourceControlWriterModelSelection;
-  }
-
-  if (patch.reviewGuideModelSelection !== undefined) {
-    nextWithReplacementsBase.reviewGuideModelSelection = patch.reviewGuideModelSelection;
-  }
-
-  if (automaticGitFetchInterval !== undefined) {
-    nextWithReplacementsBase.automaticGitFetchInterval = automaticGitFetchInterval;
-  }
-
-  if (providerHealthRefreshInterval !== undefined) {
-    nextWithReplacementsBase.providerHealthRefreshInterval = providerHealthRefreshInterval;
-  }
-
+    ...(backgroundActivity !== undefined
+      ? {
+          backgroundActivity: {
+            ...deepMerge(currentBackgroundActivity, backgroundActivity),
+            ...(backgroundActivity.overrides !== undefined
+              ? { overrides: backgroundActivity.overrides }
+              : {}),
+          },
+        }
+      : { backgroundActivity: currentBackgroundActivity }),
+    ...(backgroundActivity === undefined && backgroundActivityPatch !== undefined
+      ? { backgroundActivity: backgroundActivityPatch }
+      : {}),
+    ...(patch.providerInstances !== undefined
+      ? { providerInstances: patch.providerInstances }
+      : {}),
+    // A set layout replaces the old one whole, so `{}` restores the stock layout.
+    ...(patch.defaultSidebarRowLayout !== undefined
+      ? { defaultSidebarRowLayout: patch.defaultSidebarRowLayout }
+      : {}),
+    ...(patch.worktreesDirectory !== undefined &&
+    patch.worktreesDirectory !== current.worktreesDirectory
+      ? {
+          previousWorktreesDirectories: [
+            ...current.previousWorktreesDirectories.filter(
+              (directory) => directory !== patch.worktreesDirectory,
+            ),
+            ...(current.worktreesDirectory !== "" &&
+            !current.previousWorktreesDirectories.includes(current.worktreesDirectory)
+              ? [current.worktreesDirectory]
+              : []),
+          ],
+        }
+      : {}),
+    // Per host, a patched field replaces the saved one: deepMerge would keep a cleared account pin.
+    ...(sourceControlHostsPatch !== undefined
+      ? {
+          sourceControlHosts: {
+            ...current.sourceControlHosts,
+            ...Object.fromEntries(
+              Object.entries(sourceControlHostsPatch).map(([kind, fields]) => {
+                const saved = current.sourceControlHosts[kind];
+                return [
+                  kind,
+                  {
+                    ...saved,
+                    ...fields,
+                    // Older clients send the whole token map; a host missing from it keeps its saved
+                    // token. An empty map still clears them all.
+                    ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
+                      ? {
+                          tokens: {
+                            ...byHost(saved?.tokens),
+                            ...byHost(fields.tokens),
+                          },
+                        }
+                      : {}),
+                  },
+                ];
+              }),
+            ),
+          },
+        }
+      : {}),
+    ...(projectSettingsOverridesPatch !== undefined
+      ? {
+          projectSettingsOverrides: Object.fromEntries(
+            Object.entries(
+              mergeProjectSettingsOverridesPatch(
+                current.projectSettingsOverrides,
+                projectSettingsOverridesPatch,
+              ),
+            ).filter(([, entry]) => Object.keys(entry).length > 0),
+          ),
+        }
+      : {}),
+    ...(patch.defaultModelSelection !== undefined
+      ? { defaultModelSelection: patch.defaultModelSelection }
+      : {}),
+    ...(patch.fallbackModelSelection !== undefined
+      ? { fallbackModelSelection: patch.fallbackModelSelection }
+      : {}),
+    ...(patch.speechPostProcessingModelSelection !== undefined
+      ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
+      : {}),
+    ...(patch.defaultProjectScripts !== undefined
+      ? { defaultProjectScripts: patch.defaultProjectScripts }
+      : {}),
+    ...(usageLimitSourcesPatch !== undefined
+      ? {
+          usageLimitSources: mergeSettingsEntries(
+            current.usageLimitSources,
+            usageLimitSourcesPatch,
+          ),
+        }
+      : {}),
+    ...(textGeneratorsPatch !== undefined
+      ? {
+          textGenerators: mergeSettingsEntries(
+            current.textGenerators,
+            Object.fromEntries(
+              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
+                entry === null || !("update" in entry)
+                  ? [[id, entry]]
+                  : Object.hasOwn(current.textGenerators, id)
+                    ? [[id, entry.update]]
+                    : [],
+              ),
+            ),
+          ),
+        }
+      : {}),
+    ...(skillTogglesPatch !== undefined
+      ? { skillToggles: mergeSkillToggles(current.skillToggles, skillTogglesPatch) }
+      : {}),
+    ...(secretProvidersPatch !== undefined
+      ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
+      : {}),
+    ...(usagePriceOverridesPatch !== undefined
+      ? {
+          usagePriceOverrides: mergeSettingsEntries(
+            current.usagePriceOverrides,
+            usagePriceOverridesPatch,
+          ),
+        }
+      : {}),
+    ...(usageModelAliasesPatch !== undefined
+      ? {
+          usageModelAliases: mergeSettingsEntries(
+            current.usageModelAliases,
+            usageModelAliasesPatch,
+          ),
+        }
+      : {}),
+    // Each server is replaced whole: deepMerge would mix a stdio and an http
+    // transport, or keep a variable the client removed.
+    ...(mcpServersPatch !== undefined
+      ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
+      : {}),
+    ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
+    ...(patch.sourceControlWriterModelSelection !== undefined
+      ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
+      : {}),
+    ...(patch.reviewGuideModelSelection !== undefined
+      ? { reviewGuideModelSelection: patch.reviewGuideModelSelection }
+      : {}),
+    ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
+    ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
+  };
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
   );
-
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-
-  const nextWithReplacements = {
+  const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
+    codexMcpToolApprovals,
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-
+  const nextWithReplacements = removeProjectMcpServer
+    ? setProjectMcpServer(
+        updated,
+        removeProjectMcpServer.projectId,
+        removeProjectMcpServer.name,
+        null,
+      )
+    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }
 
   const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
   const model = selectionPatch.model ?? current.textGenerationModelSelection.model;
-
   const options = shouldReplaceTextGenerationModelSelection(selectionPatch)
     ? selectionPatch.options
     : mergeModelSelectionOptionsById({
@@ -857,23 +880,62 @@ export function resolveModelPreferences(
   };
 }
 
-type ModelPreferencesMigration = Types.Mutable<
-  NonNullable<ServerSettingsPatch["migrateModelPreferences"]>
->;
+type ModelFavorite = ModelPreferences["favorites"][number];
+type FavoriteCatalog = ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>;
 
-function migrationEntries(
-  favorites: ModelPreferences["favorites"] | undefined,
-  providerModelPreferences: ModelPreferences["providerModelPreferences"] | undefined,
-): ModelPreferencesMigration {
-  const migration: ModelPreferencesMigration = {};
+// A provider's model list is replaced, never changed, so each list is indexed once.
+const slugsByModelName = new WeakMap<ServerProvider["models"], Map<string, string>>();
 
-  if (favorites !== undefined) migration.favorites = favorites;
-
-  if (providerModelPreferences !== undefined) {
-    migration.providerModelPreferences = providerModelPreferences;
+/**
+ * The catalog slug of the row a saved favorite sits on. Older mobile builds saved a favorite
+ * under an alias of its model, such as Antigravity's default. An exact slug wins over an alias,
+ * and a model the instance does not list keeps its saved name.
+ */
+export function resolveModelFavoriteSlug(
+  providers: FavoriteCatalog,
+  favorite: ModelFavorite,
+): string {
+  const models = providers.find((provider) => provider.instanceId === favorite.provider)?.models;
+  if (!models) return favorite.model;
+  let slugs = slugsByModelName.get(models);
+  if (!slugs) {
+    slugs = new Map();
+    for (const model of models) {
+      for (const alias of model.aliases ?? []) {
+        if (!slugs.has(alias)) slugs.set(alias, model.slug);
+      }
+    }
+    for (const model of models) slugs.set(model.slug, model.slug);
+    slugsByModelName.set(models, slugs);
   }
+  return slugs.get(favorite.model) ?? favorite.model;
+}
 
-  return migration;
+/**
+ * The `setModelFavorites` changes that star or unstar the catalog row `row.model`. A star saves
+ * the slug. An unstar also names each saved alias of the row, because the server removes by exact
+ * model.
+ */
+export function modelFavoriteChanges(
+  providers: FavoriteCatalog,
+  favorites: ReadonlyArray<ModelFavorite>,
+  row: ModelFavorite,
+  favorite: boolean,
+): NonNullable<ServerSettingsPatch["setModelFavorites"]> {
+  const saved = favorite
+    ? []
+    : favorites
+        .filter(
+          (candidate) =>
+            candidate.provider === row.provider &&
+            resolveModelFavoriteSlug(providers, candidate) === row.model,
+        )
+        .map((candidate) => candidate.model);
+  return [...new Set([row.model, ...saved])].map((model) => ({
+    provider: row.provider,
+    model,
+    favorite,
+  }));
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */
@@ -885,14 +947,17 @@ export function modelPreferencesMigrationPatch(
     settings.favorites === null && (legacy.favorites?.length ?? 0) > 0
       ? legacy.favorites
       : undefined;
-
   const providerModelPreferences =
     settings.providerModelPreferences === null &&
     Object.keys(legacy.providerModelPreferences ?? {}).length > 0
       ? legacy.providerModelPreferences
       : undefined;
-
   return favorites === undefined && providerModelPreferences === undefined
     ? null
-    : { migrateModelPreferences: migrationEntries(favorites, providerModelPreferences) };
+    : {
+        migrateModelPreferences: {
+          ...(favorites === undefined ? {} : { favorites }),
+          ...(providerModelPreferences === undefined ? {} : { providerModelPreferences }),
+        },
+      };
 }

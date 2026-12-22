@@ -4,22 +4,22 @@ import { cn } from "~/lib/utils";
 
 const skeletonVariants = cva("bg-muted-foreground/15 motion-safe:animate-skeleton", {
   variants: {
-    variant: {
+    shape: {
       block: "rounded-sm",
       card: "rounded-lg",
       pill: "rounded-full",
     },
   },
-  defaultVariants: { variant: "block" },
+  defaultVariants: { shape: "block" },
 });
 
 function Skeleton({
   className,
-  variant,
+  shape,
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof skeletonVariants>) {
   return (
-    <div className={cn(skeletonVariants({ variant }), className)} data-slot="skeleton" {...props} />
+    <div className={cn(skeletonVariants({ shape }), className)} data-slot="skeleton" {...props} />
   );
 }
 

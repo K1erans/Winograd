@@ -29,17 +29,14 @@ function LoadedMediaVideo(props: {
   const [attempt, setAttempt] = useState(0);
   // Expo's Android player also reports completed playback as idle.
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
-
   const player = useVideoPlayer(null, (player) => {
     player.staysActiveInBackground = false;
+    player.preservesPitch = true;
     player.bufferOptions = { preferredForwardBufferDuration: 5 };
   });
-
   const playback = createAudioPlaybackSession(player, true);
-
   const { active, fullscreen, createPlayRequest, onFullscreenEnter, onFullscreenExit } =
     useMediaVideoPlayback(player, props, playback);
-
   const previousPlaybackRequested = useRef(false);
   const onPlaybackStart = useEffectEvent(() => props.onPlaybackStart?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native video player events to keep the shared audio session in step
@@ -48,11 +45,9 @@ function LoadedMediaVideo(props: {
       if (isPlaying && !active.current && !fullscreen.current) playback.pause();
       else playback.playingChanged(isPlaying);
     });
-
     const requested = player.addListener("playbackRequestedChange", ({ isPlaybackRequested }) => {
       const wasPlaybackRequested = previousPlaybackRequested.current;
       previousPlaybackRequested.current = isPlaybackRequested;
-
       if (!isPlaybackRequested) {
         if (playback.requested) playback.pause();
       } else if (!active.current && !fullscreen.current) playback.pause();
@@ -61,13 +56,10 @@ function LoadedMediaVideo(props: {
         playback.playingChanged(true);
       }
     });
-
     const ended = player.addListener("playToEnd", () => playback.pause());
-
     const failed = player.addListener("statusChange", ({ status }) => {
       if (status === "error") playback.pause();
     });
-
     return () => {
       subscription.remove();
       requested.remove();
@@ -78,18 +70,14 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
-
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
-
     if (signal.aborted) return;
-
     if (uri === null) throw new Error("Video unavailable");
     playback.pause();
     previousPlaybackRequested.current = false;
     await player.replaceAsync({ uri, contentType: "progressive" });
-
     if (!signal.aborted && props.playRequested) await playIfUninterrupted();
   });
 
@@ -107,7 +95,6 @@ function LoadedMediaVideo(props: {
         if (!controller.signal.aborted) setLoadState("error");
       },
     );
-
     return () => controller.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
@@ -180,11 +167,9 @@ function VideoActionBar(props: {
   const { media } = props;
   const saveToLibrary = media.actions.find(({ id }) => id === "save-to-library");
   const shareAction = media.actions.find(({ id }) => id === "save");
-
   const hasMoreActions =
     !props.hideMoreActions &&
     media.actions.some(({ id }) => id !== "save-to-library" && id !== "save");
-
   if (!saveToLibrary && !shareAction && !hasMoreActions) return null;
 
   const savedAccessibilityLabel =
@@ -324,14 +309,11 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const mediaActions = useMediaActions(props.actionsSource);
   const isFocused = useIsFocused();
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
-
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
-
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
-
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
   const sizeSource = props.fitToVideo && isFocused && videoSize === null ? props.uri : null;
@@ -350,10 +332,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
         setVideoSize({ width: thumbnail.width, height: thumbnail.height });
       }
     });
-
     return () => controller.abort();
   }, [props.thumbnailKey, sizeSource]);
-
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
 
@@ -428,9 +408,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       )}
     </View>
   );
-
   const showActionBar = !props.expanded && mediaActions.actions.length > 0;
-
   const actionBar = showActionBar ? (
     <VideoActionBar
       media={mediaActions}
@@ -438,7 +416,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       align={props.fitToVideo ? "end" : "start"}
     />
   ) : null;
-
   if (!props.fitToVideo) {
     return actionBar ? (
       <View style={{ width: "100%", maxWidth: 480 }}>
@@ -449,7 +426,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       frame
     );
   }
-
   return (
     <View className="flex-1 items-center justify-center self-stretch">
       <View

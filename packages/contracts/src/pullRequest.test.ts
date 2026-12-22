@@ -1,4 +1,3 @@
-import { ProjectId } from "./baseSchemas.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
 import * as Exit from "effect/Exit";
 import * as Rpc from "effect/rpc/Rpc";
@@ -16,17 +15,9 @@ import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 const decodeDetailExit = Schema.decodeUnknownSync(
   Schema.toCodecJson(Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsDetail)!)),
 );
-
-const encodeWireExit = Schema.encodeSync(
-  Schema.toCodecJson(Schema.Exit(Schema.Unknown, Schema.Never, Schema.Never)),
-);
-
-const decodeDetail = <T>(value: T): PullRequestDetail => {
-  const exit = decodeDetailExit(encodeWireExit(Exit.succeed(value)));
-
+const decodeDetail = (value: unknown): PullRequestDetail => {
+  const exit = decodeDetailExit({ _tag: "Success", value });
   if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");
-
-  // SAFETY: pullRequestsDetail RPC success payload decodes to PullRequestDetail.
   return exit.value as PullRequestDetail;
 };
 
@@ -54,7 +45,7 @@ const LIST_RESULT: PullRequestListResult = {
     {
       provider: SourceControlProviderKind.make("github"),
       host: "github.com",
-      projectId: ProjectId.make("project-1"),
+      projectId: "project-1" as PullRequestListResult["entries"][number]["projectId"],
       projectTitle: "t3code",
       repository: "pingdotgg/t3code",
       number: 1,
@@ -111,7 +102,6 @@ describe("PullRequestCapabilities", () => {
       verdicts: ["request-changes", "block", "approve"],
       updateMethods: ["rebase", "fast-forward", "merge"],
     };
-
     const detail = {
       ...LIST_RESULT.entries[0],
       workspaceRoot: "/workspace/t3code",
@@ -131,7 +121,6 @@ describe("PullRequestCapabilities", () => {
       },
       viewerPermissions: { ...options, comment: true, resolve: true, requestReviewers: true },
     };
-
     const decoded = decodeDetail(detail);
 
     expect(decoded.capabilities).toEqual({

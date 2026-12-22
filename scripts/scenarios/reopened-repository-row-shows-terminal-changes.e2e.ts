@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Reopening a repository row picks up changes made while it was closed",
@@ -43,7 +43,7 @@ test(
       );
 
       const added = await runPromise(
-        createState(T3_HOME).cli([
+        makeState(T3_HOME).cli([
           "project",
           "add",
           project,

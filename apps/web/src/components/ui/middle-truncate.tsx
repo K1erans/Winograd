@@ -1,7 +1,8 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 export function MiddleTruncate({
   value,
@@ -16,23 +17,23 @@ export function MiddleTruncate({
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
 }) {
-  const raw = splitForMiddleTruncate(value, tail);
+  const direction = textDirection(value);
+  // A head/tail split lays out left to right, so right-to-left text keeps one end-cut span.
+  const raw = direction === "rtl" ? null : splitForMiddleTruncate(value, tail);
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
-
     // A new head can keep the same box size, so refit here, not only on resize.
     if (!element || head === undefined) return;
     scheduleFit(element);
-
     return observeResize(element, () => scheduleFit(element));
   }, [head]);
-
   return (
     <span
+      onCopy={copyWithoutSegmentBreak}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
@@ -55,12 +56,25 @@ export function MiddleTruncate({
         </>
       ) : (
         // Keyed so React does not reuse the head node and its imperative clip.
-        <span key="whole" className="min-w-0 truncate">
+        <span key="whole" className="min-w-0 truncate" dir={direction}>
           {value}
         </span>
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous
@@ -79,49 +93,43 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
-
+  // Measure without the tail's ellipsis, which would keep a head that now fits overflowing.
+  heads.forEach((head) => head.removeAttribute("data-overflow"));
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
-
   heads.forEach((head, index) => head.toggleAttribute("data-overflow", overflowing[index]));
   const slacks = heads.map((head, index) => (overflowing[index] ? measureSlack(head) : 0));
   heads.forEach((head, index) => {
     const slack = slacks[index]!;
     head.style.clipPath = slack > 0 ? `inset(-0.25em ${slack}px -0.25em 0)` : "";
     const tail = head.nextElementSibling;
-
     if (tail instanceof HTMLElement) tail.style.translate = slack > 0 ? `-${slack}px 0` : "";
   });
 }
 
 function measureSlack(head: HTMLElement) {
-  // SAFETY: each head span renders only its text, so its first child is that Text node.
   const text = head.firstChild as Text;
   const range = document.createRange();
-  const left = head.getBoundingClientRect().left;
-  const width = head.clientWidth;
-
+  // Range rects are visual, so an opening popup's scale shrinks them; measure in that
+  // space and convert the slack back to layout pixels, since the scale ends without a resize.
+  const { left, width } = head.getBoundingClientRect();
+  const scale = width / head.clientWidth;
+  if (!(scale > 0)) return 0;
   const widthTo = (end: number) => {
     range.setStart(text, 0);
     range.setEnd(text, end);
-
     return range.getBoundingClientRect().right - left;
   };
-
   let fits = 0;
   let over = text.length;
-
   while (over - fits > 1) {
     const mid = (fits + over) >> 1;
-
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-
-  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
-
-  return Math.max(0, width - widthTo(fits));
+  fits = snapToGraphemeStart(text.data, fits);
+  return Math.max(0, width - widthTo(fits)) / scale;
 }
 
 // The segments render pre so the space at the cut survives, so collapse here what CSS
@@ -131,7 +139,6 @@ function collapseSegments(split: { head: string; tail: string }) {
   const collapse = (text: string) => text.replace(/[ \t\n\r\f]+/g, " ");
   const head = collapse(split.head).replace(/^ /, "");
   const tail = collapse(split.tail).replace(/ $/, "");
-
   return { head, tail: head.endsWith(" ") ? tail.replace(/^ /, "") : tail };
 }
 
@@ -139,11 +146,6 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
-
-// Unicode 17 Indic_Conjunct_Break=Linker.
-const INDIC_LINKER =
-  /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
-
 let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
@@ -153,32 +155,26 @@ export function splitForMiddleTruncate(
   // Split by code point to avoid cutting surrogate pairs into broken glyphs.
   const chars = Array.from(value);
   let keep = tail ?? DEFAULT_TAIL;
-
   if (tail === undefined) {
     const slash = chars.lastIndexOf("/");
-
     if (slash > 0 && slash < chars.length - 1) {
       const segment = chars.length - slash - 1;
       keep = segment <= MAX_SEGMENT_TAIL ? segment : DEFAULT_TAIL;
     }
   }
-
   if (keep <= 0 || chars.length <= keep + 4) return null;
   let cut = chars.length - keep;
-
   // Start an automatic tail on a word ("machine", not "er-machine"). A shorter tail is
   // preferred so the head stays readable; a longer one is the fallback.
   if (tail === undefined && !WORD_BREAK.test(chars[cut - 1]!)) {
     const startsWord = (index: number) => WORD_BREAK.test(chars[index - 1]!);
     let snapped = -1;
-
     for (let index = cut + 1; index <= chars.length - MIN_WORD_TAIL; index++) {
       if (startsWord(index)) {
         snapped = index;
         break;
       }
     }
-
     for (
       let index = cut - 1;
       snapped < 0 && index >= chars.length - MAX_SEGMENT_TAIL && index > 4;
@@ -186,36 +182,22 @@ export function splitForMiddleTruncate(
     ) {
       if (startsWord(index)) snapped = index;
     }
-
     if (snapped > 0) cut = snapped;
   }
-
-  // Never start the tail on a combining mark cut off its base letter.
-  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
-
-  // Regional indicators pair up from the start of their run, so an odd count
-  // before the cut means it would split a flag.
-  if (/\p{RI}/u.test(chars[cut] ?? "")) {
-    let pairedIndicators = 0;
-
-    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
-      pairedIndicators += 1;
-    }
-
-    cut -= pairedIndicators % 2;
-  }
-
-  let boundary = chars.slice(0, cut).join("").length;
-
-  if (INDIC_LINKER.test(value)) {
-    graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-    const cluster = graphemes.segment(value).containing(boundary);
-
-    if (cluster && cluster.index < boundary && INDIC_LINKER.test(cluster.segment)) {
-      if (cluster.index === 0) return null;
-      boundary = cluster.index;
-    }
-  }
-
+  const boundary = snapToGraphemeStart(value, chars.slice(0, cut).join("").length);
+  if (boundary === 0) return null;
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
+}
+
+function snapToGraphemeStart(text: string, index: number) {
+  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
+  if (!/[^\x20-\x7E]/.test(text)) return index;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const segments = graphemes.segment(text);
+  let boundary = segments.containing(index)!.index;
+  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
+  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
+    boundary = segments.containing(boundary - 1)!.index;
+  }
+  return boundary;
 }

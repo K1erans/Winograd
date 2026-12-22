@@ -2,21 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PREVIEW_WEBVIEW_PREFERENCES } from "./WebviewPreferences.ts";
 
-function parseWebPreferences(input: string): ReadonlyMap<string, string | undefined> {
-  const out = new Map<string, string | undefined>();
-
+function parseWebPreferences(input: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
   for (const pair of input.split(",")) {
     if (pair !== pair.trim()) {
-      out.set(pair, pair.split("=")[1]);
+      out[pair] = pair.split("=")[1];
       continue;
     }
-
     const [key, value] = pair.split("=");
-
     if (!key) continue;
-    out.set(key, value);
+    out[key] = value;
   }
-
   return out;
 }
 
@@ -24,10 +20,10 @@ describe("PREVIEW_WEBVIEW_PREFERENCES", () => {
   const parsed = parseWebPreferences(PREVIEW_WEBVIEW_PREFERENCES);
 
   it("keeps the page out of the picker preload's JavaScript world", () => {
-    expect(parsed.get("contextIsolation")).toBe("true");
+    expect(parsed["contextIsolation"]).toBe("true");
   });
 
   it("keeps the renderer sandbox enabled (so the page cannot reach Node APIs)", () => {
-    expect(parsed.get("sandbox")).toBe("true");
+    expect(parsed["sandbox"]).toBe("true");
   });
 });

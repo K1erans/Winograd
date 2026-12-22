@@ -33,7 +33,6 @@ export function getFileMetadataQueryAtom(
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = literal ? path : splitFilePathPosition(path).path;
-
   const targetPath = normalizeFileMetadataPath(
     uri
       ? safeDecodeURIComponent(uri.path)
@@ -46,9 +45,7 @@ export function getFileMetadataQueryAtom(
             : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
           : resolvePathLinkTarget(hostPath, cwd),
   );
-
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
-
   return (
     // Servers stat what they are asked about, and a network path leaks the
     // Windows user's NTLM credentials to its host before any chip is clicked.
@@ -57,10 +54,10 @@ export function getFileMetadataQueryAtom(
       targetPath.length <= FILESYSTEM_METADATA_PATH_MAX_LENGTH
       ? projectEnvironment.fileMetadata({
           environmentId,
-          input:
-            threadRef?.environmentId === environmentId
-              ? { path: targetPath, threadId: threadRef.threadId }
-              : { path: targetPath },
+          input: {
+            path: targetPath,
+            ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
+          },
         })
       : null
   );
@@ -73,7 +70,6 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-
   // Data only: a message can hold dozens of file links, and the full result re-renders each
   // one on every refetch's `waiting` and `timestamp` change.
   return useEnvironmentQueryData(

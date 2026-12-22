@@ -7,7 +7,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-// SAFETY: setup() assigns full settings before render; the empty defaults are never read.
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
@@ -18,11 +17,9 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const report = Atom.make(() => AsyncResult.success(state.report));
+  const { Atom } = await import("effect/reactivity");
+  const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
   const allowed = Atom.make(true);
-
-  // SAFETY: the fake atoms yield the report and permission values the sections read.
   return {
     ...actual,
     serverEnvironment: {
@@ -35,14 +32,10 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-
-// SAFETY: every command in these sections settles through the shared run spy.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.run) as never,
 }));
-
-// SAFETY: the sections read only the scope kind, environments, and targets given here.
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -60,7 +53,6 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         },
       },
     }));
-
     return {
       scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
       environment: environments.length === 1 ? environments[0]! : null,
@@ -71,8 +63,6 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-
-// SAFETY: setup() assigns full server settings to state.settings.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
@@ -81,8 +71,6 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
-
-// SAFETY: these stand-ins render the props the sections pass to the layout components.
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsPageContainer: (({ children }: { children: ReactNode }) => children) as never,
@@ -103,10 +91,8 @@ vi.mock(import("./settingsLayout"), async (original) => ({
   ),
   SettingResetButton: (() => null) as never,
 }));
-
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
-
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
@@ -149,7 +135,6 @@ const rule = "Delete old browser artifacts";
 const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
 const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
-
 const withSavedAge = (days: number) => {
   state.settings = {
     ...state.settings,
@@ -175,7 +160,6 @@ it("saves a newly enabled retention rule only once its age is committed", async 
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   setup();
   withSavedAge(30);
-
   await using _screen = await render(
     <RegistryProvider>
       <AppRouteModal label="Settings">
@@ -184,7 +168,6 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
     </RegistryProvider>,
     { router: "/settings/storage" },
   );
-
   const settings = page.getByRole("dialog", { name: "Settings" });
   const input = page.getByLabelText(`${rule} in days`);
   await expect.element(settings).toHaveFocus();
@@ -229,6 +212,41 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
   await expect.element(input).toHaveValue("30");
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("keeps Settings and the typed age open on an IME Escape", async () => {
+  setup();
+  withSavedAge(30);
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.fill(input, "5");
+
+  for (const composition of [
+    { isComposing: true, keyCode: 27 },
+    { isComposing: false, keyCode: 229 },
+  ]) {
+    await act(() =>
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          ...composition,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await expect.element(settings).toHaveAttribute("data-open");
+    await expect.element(input).toHaveValue("5");
+  }
   expect(state.update).not.toHaveBeenCalled();
 });
 

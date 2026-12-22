@@ -14,7 +14,6 @@ describe("device CLI environment", () => {
         },
       },
     );
-
     expect(environment).toEqual({
       PATH: "/t3/device/bin:/provider/bin:/usr/bin",
       PROVIDER_KEY: "fixture",

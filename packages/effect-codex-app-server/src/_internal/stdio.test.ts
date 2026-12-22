@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -11,11 +12,11 @@ import * as CodexError from "../errors.ts";
 import * as CodexProtocol from "../protocol.ts";
 import {
   appendStderrTail,
-  createChildStdio,
-  createStderrTail,
-  createTerminationError,
-  makeInMemoryStdio,
+  makeTerminationError,
   stderrExcerpt,
+  makeInMemoryStdio,
+  makeStderrTail,
+  makeChildStdio,
 } from "./stdio.ts";
 
 describe("Codex App Server child process termination", () => {
@@ -23,18 +24,15 @@ describe("Codex App Server child process termination", () => {
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const captured = yield* Deferred.make<void>();
-
       const stderr = Stream.make(new TextEncoder().encode("Error: invalid config\n")).pipe(
         Stream.concat(Stream.fromEffect(Deferred.succeed(captured, undefined)).pipe(Stream.drain)),
         Stream.concat(Stream.never),
       );
-
-      const tail = yield* createStderrTail(stderr);
+      const tail = yield* makeStderrTail(stderr);
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-
       const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio: createChildStdio({ stdout: stdio.stdin, stdin: stdio.stdout() }, tail.awaitDrained),
-        terminationError: createTerminationError(
+        stdio: makeChildStdio({ stdout: stdio.stdin, stdin: stdio.stdout() }, tail.awaitDrained),
+        terminationError: makeTerminationError(
           {
             pid: ChildProcessSpawner.ProcessId(55),
             exitCode: Deferred.await(exited),
@@ -42,7 +40,6 @@ describe("Codex App Server child process termination", () => {
           tail.read,
         ),
       });
-
       const pending = yield* transport.request("thread/read", {}).pipe(
         Effect.match({
           onFailure: (error) => error,
@@ -50,7 +47,6 @@ describe("Codex App Server child process termination", () => {
         }),
         Effect.forkScoped,
       );
-
       yield* Queue.take(output);
       yield* Deferred.await(captured);
       yield* Queue.end(input);
@@ -68,7 +64,7 @@ describe("Codex App Server child process termination", () => {
 
   it.effect("keeps the bare exit message when stderr is empty", () =>
     Effect.gen(function* () {
-      const error = yield* createTerminationError(
+      const error = yield* makeTerminationError(
         {
           pid: ChildProcessSpawner.ProcessId(54),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
@@ -79,6 +75,58 @@ describe("Codex App Server child process termination", () => {
       assert.instanceOf(error, CodexError.CodexAppServerProcessExitedError);
       assert.isUndefined(error.stderr);
       assert.equal(error.message, "Codex App Server process exited with code 1");
+    }),
+  );
+
+  it.effect("preserves signal and stderr when the process exits from a signal", () =>
+    Effect.gen(function* () {
+      const cause = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "ChildProcess",
+        method: "exitCode",
+        cause: new Error("Process interrupted due to receipt of signal: 'SIGKILL'"),
+      });
+      const error = yield* makeTerminationError(
+        {
+          pid: ChildProcessSpawner.ProcessId(56),
+          exitCode: Effect.fail(cause),
+        },
+        Effect.succeed("Error: codex crashed: out of memory\n"),
+      );
+
+      assert.instanceOf(error, CodexError.CodexAppServerProcessExitedError);
+      assert.isUndefined(error.code);
+      assert.equal(error.signal, "SIGKILL");
+      assert.equal(error.pid, ChildProcessSpawner.ProcessId(56));
+      assert.equal(error.stderr, "Error: codex crashed: out of memory");
+      assert.strictEqual(error.cause, cause);
+      assert.equal(
+        error.message,
+        "Codex App Server process exited after signal SIGKILL: Error: codex crashed: out of memory",
+      );
+    }),
+  );
+
+  it.effect("keeps transport error for non-signal exit status failures", () =>
+    Effect.gen(function* () {
+      const cause = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "ChildProcess",
+        method: "exitCode",
+        cause: new Error("waitpid failed"),
+      });
+      const error = yield* makeTerminationError(
+        {
+          pid: ChildProcessSpawner.ProcessId(58),
+          exitCode: Effect.fail(cause),
+        },
+        Effect.succeed("Error: ignored\n"),
+      );
+
+      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
+      assert.equal(error.operation, "read-process-exit-status");
+      assert.equal(error.pid, ChildProcessSpawner.ProcessId(58));
+      assert.strictEqual(error.cause, cause);
     }),
   );
 });

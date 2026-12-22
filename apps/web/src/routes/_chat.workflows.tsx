@@ -1,58 +1,46 @@
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 import { readWorkflowPane } from "../components/workflows/workflowPane.logic";
 import { WorkflowsPage, type WorkflowsSearch } from "../components/workflows/WorkflowsPage";
-import { Predicate, type Types } from "effect";
 
-const decodeSearchString = Schema.decodeUnknownOption(Schema.String);
+const PARAM_MAX = 200;
+const paramGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-const sliceParam = (value: Option.Option<string>) => {
-  if (Option.isNone(value)) return undefined;
-  const sliced = value.value.slice(0, splitsSurrogatePair(value.value, 200) ? 199 : 200);
-
+const sliceParam = (value: unknown) => {
+  if (typeof value !== "string") return undefined;
+  let sliced = value;
+  if (value.length > PARAM_MAX) {
+    // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+    let end = 0;
+    for (const { index, segment } of paramGraphemes.segment(value)) {
+      if (index + segment.length > PARAM_MAX) break;
+      end = index + segment.length;
+    }
+    // A blank whole-cluster prefix falls back to the code-point cut, so a nonblank explicit env stays explicit.
+    if (!value.slice(0, end).trim()) {
+      end = splitsSurrogatePair(value, PARAM_MAX) ? PARAM_MAX - 1 : PARAM_MAX;
+    }
+    sliced = value.slice(0, end);
+  }
   return sliced.trim() ? sliced : undefined;
 };
 
-/** The address values this route reads, still unparsed. */
-interface WorkflowsSearchInput {
-  readonly env?: unknown;
-  readonly run?: unknown;
-  readonly pane?: unknown;
-  readonly tab?: unknown;
-  readonly view?: unknown;
-  readonly detail?: unknown;
-  readonly definitions?: unknown;
-  readonly file?: unknown;
-}
-
-function validateWorkflowsSearch(raw: WorkflowsSearchInput): WorkflowsSearch {
-  const pane = readWorkflowPane(raw.pane, raw.tab);
-
-  const search: Types.Mutable<WorkflowsSearch> = {
-    // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
-    env: sliceParam(decodeSearchString(raw.env)),
-    run: sliceParam(decodeSearchString(raw.run)),
-    pane: pane.pane,
-    tab: pane.tab,
-    // Kept whole: a cut name would open, and save over, a different file.
-    file: Predicate.isString(raw.file) && raw.file.trim() ? raw.file : undefined,
-  };
-
-  if (raw.view === "queue") {
-    search.view = "queue";
-
-    if (raw.detail === "run") search.detail = "run";
-  }
-
-  if (raw.definitions === true || raw.definitions === "true") search.definitions = true;
-
-  return search;
-}
-
 export const Route = createFileRoute("/_chat/workflows")({
-  validateSearch: validateWorkflowsSearch,
+  validateSearch: (raw: Record<string, unknown>): WorkflowsSearch => ({
+    // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
+    env: sliceParam(raw.env),
+    run: sliceParam(raw.run),
+    ...readWorkflowPane(raw.pane, raw.tab),
+    ...(raw.view === "queue" ? { view: "queue" as const } : {}),
+    ...(raw.view === "queue" && raw.detail === "run" ? { detail: "run" as const } : {}),
+    ...(raw.definitions === "all"
+      ? { definitions: "all" as const }
+      : raw.definitions === true || raw.definitions === "true"
+        ? { definitions: true }
+        : {}),
+    // Kept whole: a cut name would open, and save over, a different file.
+    file: typeof raw.file === "string" && raw.file.trim() ? raw.file : undefined,
+  }),
   component: WorkflowsPage,
 });

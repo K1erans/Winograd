@@ -12,7 +12,6 @@ import {
   type UsageAccessRequest,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Predicate } from "effect";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -23,7 +22,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -41,12 +40,10 @@ const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${pro
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();
-
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
     reportDefect: false,
   });
-
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
@@ -57,24 +54,18 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     const configs = prompts.map((prompt) =>
       appAtomRegistry.get(serverEnvironment.configValueAtom(prompt.environmentId)),
     );
-
     // A save rewrites the instance from its saved settings, so it waits until they have loaded.
     if (configs.some((config) => config === null)) {
       setError(gt`Could not save usage access`);
-
       return;
     }
-
     setSaving(true);
     setError(null);
-
     const results = await Promise.all(
       prompts.map((prompt, index) => {
         const access: ProviderUsageAccess =
           allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-
         const config = configs[index];
-
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
           input: {
@@ -92,18 +83,15 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
         });
       }),
     );
-
     setSaving(false);
-
     const failure = results.find(
-      (result) => Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result),
+      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
     );
-
-    if (failure !== undefined && Predicate.isTagged(failure, "Failure")) {
+    if (failure !== undefined && failure._tag === "Failure") {
       const cause = squashAtomCommandFailure(failure);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`Could not save usage access`,
       );
     }
@@ -122,17 +110,13 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
         >
           {prompts.map((prompt) => {
             const key = promptKey(prompt);
-
             const snapshot = providersByEnvironment
               .get(prompt.environmentId)
               ?.find((provider) => provider.instanceId === prompt.instanceId);
-
             const label = resolveProviderInstanceDisplayName(
               snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
             );
-
             const allowed = !declined.has(key);
-
             return (
               <ListRowLayout
                 key={key}
@@ -155,10 +139,8 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
                     onValueChange={(value) =>
                       setDeclined((current) => {
                         const next = new Set(current);
-
                         if (value) next.delete(key);
                         else next.add(key);
-
                         return next;
                       })
                     }

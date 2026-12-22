@@ -1,3 +1,4 @@
+import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 
 import type {
@@ -5,8 +6,6 @@ import type {
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
-
-export const SCRATCH_PROJECT_TITLE = "Chats";
 
 const SCRATCH_PROJECT_ICON = {
   kind: "lucide",
@@ -22,8 +21,11 @@ export function scopeProjectSettingsGroup(
     members.find(
       (member) => member.environmentId === group.environmentId && member.id === group.id,
     ) ?? members[0]!;
-
-  return { ...group, ...representative, memberProjects: members };
+  const displayName =
+    members.length === group.memberProjects.length
+      ? group.displayName
+      : deriveProjectGroupLabel({ groupKey: group.projectKey, representative, members });
+  return { ...group, ...representative, displayName, memberProjects: members };
 }
 
 export function projectGroupTitleNeedsUpdate(

@@ -5,7 +5,6 @@ import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
-import { Predicate } from "effect";
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 
@@ -24,8 +23,7 @@ export async function mintPairingCodeOn(
     { environmentId, input: access },
     { reportFailure: false },
   );
-
-  return Predicate.isTagged(result, "Success")
+  return result._tag === "Success"
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }

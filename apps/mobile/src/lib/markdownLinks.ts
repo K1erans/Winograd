@@ -6,7 +6,6 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import type * as Types from "effect/Types";
 
 import type { MARKDOWN_FILE_ICON_SOURCES } from "./markdownFileIcons.generated";
 
@@ -41,10 +40,8 @@ export function normalizeNativeMarkdownUrl(value: string): string {
 
 export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPresentation {
   const normalized = normalizeMarkdownLinkDestination(href);
-
   try {
     const parsed = new URL(normalizeNativeMarkdownUrl(normalized));
-
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
       return {
         kind: "external",
@@ -55,21 +52,16 @@ export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPrese
   } catch {}
 
   const target = parseMarkdownFileLink(normalized);
-
   if (target) {
-    const file: Types.Mutable<Extract<MarkdownLinkPresentation, { readonly kind: "file" }>> = {
+    return {
       kind: "file",
       href: normalized,
       icon: resolveMarkdownFileIcon(target.path),
       label: fileLinkLabel(target, new Map()),
       path: target.path,
+      ...(target.line ? { line: target.line } : {}),
+      ...(target.column ? { column: target.column } : {}),
     };
-
-    if (target.line) file.line = target.line;
-
-    if (target.column) file.column = target.column;
-
-    return file;
   }
 
   return {
@@ -85,9 +77,7 @@ export function resolveMarkdownInlineCodePresentation(
   content: string,
 ): Extract<MarkdownLinkPresentation, { readonly kind: "file" }> | null {
   const candidate = inlineCodeFilePathCandidate(content);
-
   if (candidate === null) return null;
   const presentation = resolveMarkdownLinkPresentation(candidate);
-
   return presentation.kind === "file" ? presentation : null;
 }

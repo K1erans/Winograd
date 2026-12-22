@@ -9,17 +9,13 @@ import {
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
-import type * as Types from "effect/Types";
 
 import { foldLatinDiacritics } from "./path.ts";
-import { Match } from "effect";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
-
 const TEMP_WORKTREE_UUID_V4_TOKEN =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-
 const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
   `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
@@ -45,9 +41,7 @@ export function sanitizeBranchFragment(raw: string): string {
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
   if (naming?.mode === "custom") return raw.trim();
   const branch = sanitizeBranchFragment(raw);
-
   if (naming?.mode !== "static") return branch;
-
   const prefix = naming.prefix
     .split("/")
     .map((part) =>
@@ -58,48 +52,69 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
     )
     .filter(Boolean)
     .join("/");
-
   return prefix ? `${prefix}/${branch}` : branch;
+}
+
+const BRANCH_FROM_TITLE_MAX_LENGTH = 40;
+
+/** Names a branch after a title, cut after a whole word. Null when the title has letters that the name would lose. */
+export function branchNameFromTitle(title: string): string | null {
+  const letters = foldLatinDiacritics(title).toLowerCase().match(/\p{L}/gu);
+  if (!letters?.every((letter) => /[a-z]/.test(letter))) return null;
+  const name = sanitizeBranchFragment(title).replaceAll("/", "-");
+  if (name.length <= BRANCH_FROM_TITLE_MAX_LENGTH) return name;
+  return name
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH + 1)
+    .replace(/-[^-]*$/, "")
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH);
 }
 
 export function sanitizeFeatureBranchName(raw: string): string {
   const sanitized = sanitizeBranchFragment(raw);
-
   return sanitized.includes("/") ? sanitized : `feature/${sanitized}`;
 }
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
+
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
+export function resolveBranchNameSuffix(
+  existingRefs: ReadonlySet<string>,
+  base: string,
+  isLeaf = true,
+): string {
+  const nestedParents = isLeaf ? nestedRefParentsUnder(existingRefs, base) : undefined;
+  let candidate = base;
+  for (let suffix = 2; existingRefs.has(candidate) || nestedParents?.has(candidate); suffix++) {
+    candidate = `${base}-${suffix}`;
+  }
+  return candidate;
+}
 
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
 ): string {
   const preferred = preferredBranch?.trim();
-
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
-    let candidate = base;
-    let suffix = 2;
-
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
-      candidate = `${base}-${suffix}`;
-      suffix += 1;
-    }
-
-    resolved = candidate;
+    resolved = resolveBranchNameSuffix(existingRefs, base, index === parts.length - 1);
   }
 
   return resolved;
@@ -113,13 +128,10 @@ export function deriveLocalBranchNameFromRemoteRef(
   if (remoteName && branchName.startsWith(`${remoteName}/`)) {
     return branchName.slice(remoteName.length + 1);
   }
-
   const firstSeparatorIndex = branchName.indexOf("/");
-
   if (firstSeparatorIndex <= 0 || firstSeparatorIndex === branchName.length - 1) {
     return branchName;
   }
-
   return branchName.slice(firstSeparatorIndex + 1);
 }
 
@@ -130,7 +142,6 @@ export function buildTemporaryWorktreeBranchName(
     .toLowerCase()
     .replace(/[^0-9a-f]/g, "")
     .slice(0, 8);
-
   return `${WORKTREE_BRANCH_PREFIX}/${token}`;
 }
 
@@ -139,7 +150,6 @@ export function flattenTemporaryWorktreeBranchName(refName: string): string {
   const normalized = refName.trim().toLowerCase();
   const tokenStart = normalized.search(/[-/]/) + 1;
   const token = normalized.slice(tokenStart, tokenStart + 8);
-
   return `${WORKTREE_BRANCH_PREFIX}-${token}`;
 }
 
@@ -173,6 +183,16 @@ function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
   return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
 }
 
+/** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
+function asciiHost(host: string): string {
+  try {
+    const decoded = decodeURIComponent(host);
+    return /[^\p{ASCII}]/u.test(decoded) ? new URL(`https://${decoded}`).hostname : host;
+  } catch {
+    return host;
+  }
+}
+
 /**
  * The host and repository path a remote names, lower case and without a port, or null for a
  * remote that names no host, such as a local path or a helper's `<helper>::<address>`. Most hosts
@@ -193,10 +213,9 @@ export function parseGitRemoteRepository(
       const url = new URL(value.trim().toLowerCase());
       const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
-
       if (url.hostname && repositorySegments.length > 1) {
         return {
-          host: url.hostname,
+          host: asciiHost(url.hostname),
           path: dropSuffix(repositorySegments.join("/")).replace(/\/+$/, ""),
         };
       }
@@ -211,19 +230,14 @@ export function parseGitRemoteRepository(
     : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i.exec(
         normalized,
       );
-
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
-
   if (!scpHost || !scpPath) return null;
-
   const path = dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
     /\/+$/,
     "",
   );
-
-  if (!scpHost.startsWith("[")) return { host: scpHost, path };
-
+  if (!scpHost.startsWith("[")) return { host: asciiHost(scpHost), path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
     return { host: new URL(`ssh://${scpHost}`).hostname, path };
@@ -240,31 +254,26 @@ export function parseGitRemoteRepository(
 export function normalizeGitRemoteUrl(value: string): string {
   // Key a helper's address, which may carry a login, under the helper.
   const helper = GIT_REMOTE_HELPER.exec(value);
-
   if (helper) return `${helper[1]!.toLowerCase()}::${normalizeGitRemoteUrl(helper[2]!)}`;
   const repository = parseGitRemoteRepository(value);
-
   if (repository !== null) return `${repository.host}/${repository.path}`;
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = lowerCaseRemote(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-
   if (url === null) return remote;
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
-
   return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
 }
 
 function* gitConfigLines(configText: string) {
   let pending = "";
   let quoted = false;
-
-  for (const line of configText.split(/\r?\n/)) {
+  // Git accepts one UTF-8 BOM at the start of a config file.
+  for (const line of configText.replace(/^\uFEFF/u, "").split(/\r?\n/)) {
     let continued = false;
-
     if (line.endsWith("\\") || pending.length > 0) {
       for (const [token] of line.matchAll(/\\[\s\S]?|["#;]/g)) {
         if (token === '"') quoted = !quoted;
@@ -272,79 +281,70 @@ function* gitConfigLines(configText: string) {
         else if (token === "\\") continued = true;
       }
     }
-
     if (continued) {
       pending += line.slice(0, -1);
       continue;
     }
-
     if (!quoted) yield pending + line;
     pending = "";
     quoted = false;
   }
-
   if (pending.length > 0 && !quoted) yield pending;
 }
 
+// Mirrors Git's parse_value: unquoted whitespace is dropped at the edges and written as one
+// space per character between other characters, which includes `""` and escapes.
 function parseGitConfigValue(raw: string): string {
   let out = "";
+  let pendingSpaces = 0;
   let quoted = false;
-
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
-
+    if (!quoted && GIT_WHITESPACE.has(char)) {
+      if (out.length > 0) pendingSpaces += 1;
+      continue;
+    }
+    if (!quoted && (char === "#" || char === ";")) break;
+    out += " ".repeat(pendingSpaces);
+    pendingSpaces = 0;
     if (char === "\\" && index + 1 < raw.length) {
-      out += raw[index + 1];
+      const escape = raw[index + 1]!;
+      out += escape === "t" ? "\t" : escape === "n" ? "\n" : escape === "b" ? "\b" : escape;
       index += 1;
       continue;
     }
-
     if (char === '"') {
       quoted = !quoted;
       continue;
     }
-
-    if (!quoted && (char === "#" || char === ";")) break;
     out += char;
   }
-
-  return trimGitWhitespace(out);
+  return out;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-function trimGitWhitespace(value: string): string {
+// Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
+function trimGitWhitespaceStart(value: string): string {
   let start = 0;
-  let end = value.length;
-
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
-
-  return value.slice(start, end);
+  while (start < value.length && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  return value.slice(start);
 }
 
 const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
-  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(value);
-
+  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(
+    trimGitWhitespaceStart(value),
+  );
   if (numeric === null) return false;
   const digits = numeric[2]!;
-
   const magnitude = digits.startsWith("0x")
     ? Number.parseInt(digits.slice(2), 16)
     : Number.parseInt(digits, digits.startsWith("0") ? 8 : 10);
-
-  const scale = Match.value(numeric[3]).pipe(
-    Match.when("k", () => 1024),
-    Match.when("m", () => 1024 ** 2),
-    Match.when("g", () => 1024 ** 3),
-    Match.orElse(() => 1),
-  );
-
+  const scale =
+    numeric[3] === "k" ? 1024 : numeric[3] === "m" ? 1024 ** 2 : numeric[3] === "g" ? 1024 ** 3 : 1;
   const number = magnitude * scale * (numeric[1] === "-" ? -1 : 1);
-
   // Git's boolean parser accepts integers only within its signed 32-bit range.
   return number !== 0 && number >= -2147483648 && number <= 2147483647;
 }
@@ -352,70 +352,85 @@ function isTrueGitConfigValue(value: string): boolean {
 export function isBareGitConfig(configText: string): boolean {
   let inCore = false;
   let bare = false;
-
   for (const rawLine of gitConfigLines(configText)) {
     let line = rawLine.trim();
     // Git accepts the first setting on the section header's own line.
-    const header = /^\[\s*([^\]]*?)\s*\](.*)$/.exec(line);
-
+    const header = /^\[\s*([^\]]*?)\s*\](.*)$/s.exec(line);
     if (header !== null) {
       inCore = header[1]!.toLowerCase() === "core";
       line = header[2]!.trim();
     }
-
     if (!inCore) continue;
-    const match = /^bare\s*(?:=(.*)|[#;].*)?$/i.exec(line);
-
+    const match = /^bare\s*(?:=(.*)|[#;].*)?$/is.exec(line);
     if (match === null) continue;
     const value = match[1] === undefined ? "true" : parseGitConfigValue(match[1]).toLowerCase();
     bare = isTrueGitConfigValue(value);
   }
-
   return bare;
 }
 
 export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
-  let originUrl: string | null = null;
-  let firstRemoteUrl: string | null = null;
-
+  const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine);
-
+    let line = trimGitWhitespaceStart(rawLine);
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
     const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
-
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!);
+      line = trimGitWhitespaceStart(header[3]!);
     } else if (line.startsWith("[")) {
       section = null;
       continue;
     }
-
     if (section === null) continue;
-    const match = /^url\s*=\s*(.*)$/is.exec(line);
-
+    const match = /^url\s*=(.*)$/is.exec(line);
     if (!match) continue;
-    const url = parseGitConfigValue(match[1] ?? "");
-
-    if (url.length === 0) continue;
-
-    if (section === "origin") {
-      originUrl ??= url;
-    } else {
-      firstRemoteUrl ??= url;
+    const raw = match[1]!;
+    // Only a genuinely empty value resets the list. Normalizing first loses quoted spaces.
+    if (/^(?:[ \t\r]|"")*(?:[#;]|$)/.test(raw)) {
+      fetchUrls.delete(section);
+    } else if (!fetchUrls.has(section)) {
+      const url = parseGitConfigValue(raw);
+      if (url.length > 0) fetchUrls.set(section, url);
     }
   }
-
-  return originUrl ?? firstRemoteUrl;
+  const url = fetchUrls.get("origin") ?? fetchUrls.values().next().value;
+  // Git keeps a whitespace-only URL, but it names no repository and would key unrelated projects alike.
+  return url === undefined || trimGitWhitespaceStart(url).length === 0 ? null : url;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
-export function foldRefSearchText(value: string): string {
+function foldRefSearchText(value: string): string {
   return value.toLowerCase().replace(/ς/g, "σ");
+}
+
+export function refSearchMatches(name: string, query: string): boolean {
+  return refSearchMatcher(query)(name);
+}
+
+const ASCII_TEXT = /^[\x00-\x7f]*$/;
+
+// NFD makes composed and decomposed accents equal, but its mark reordering can split a
+// literal match (`café` in `café` + U+0327), so both comparisons count.
+export function refSearchMatcher(query: string): (name: string) => boolean {
+  const literal = foldRefSearchText(query);
+  const decomposed = foldRefSearchText(query.normalize("NFD"));
+  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
+  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  return (name) => {
+    if (ASCII_TEXT.test(name)) {
+      if (asciiFolds.length === 0) return false;
+      const lower = name.toLowerCase();
+      return asciiFolds.some((fold) => lower.includes(fold));
+    }
+    return (
+      foldRefSearchText(name).includes(literal) ||
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+    );
+  };
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
@@ -432,15 +447,17 @@ export function dedupeRemoteBranchesWithLocalMatches(
     ),
   );
 
-  return refs.filter((refName) => {
-    if (!refName.isRemote || refName.remoteName !== "origin") {
-      return true;
-    }
+  return refs.filter((refName) => !isOriginRefShadowedByLocal(refName, localBranchNames));
+}
 
-    const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
-
-    return localBranchName.length === 0 || !localBranchNames.has(localBranchName);
-  });
+// A checkout of origin's short name resolves to the local branch, so the remote ref is hidden.
+export function isOriginRefShadowedByLocal(
+  refName: VcsRef,
+  localBranchNames: ReadonlySet<string>,
+): boolean {
+  if (!refName.isRemote || refName.remoteName !== "origin") return false;
+  const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
+  return localBranchName.length > 0 && localBranchNames.has(localBranchName);
 }
 
 const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {
@@ -462,53 +479,44 @@ export function mergeGitStatusParts(
 }
 
 function toRemoteStatusPart(status: VcsStatusResult): VcsStatusRemoteResult {
-  const remote: Types.Mutable<VcsStatusRemoteResult> = {
+  return {
     hasUpstream: status.hasUpstream,
     aheadCount: status.aheadCount,
     behindCount: status.behindCount,
+    ...(status.aheadOfDefaultCount === undefined
+      ? {}
+      : { aheadOfDefaultCount: status.aheadOfDefaultCount }),
     pr: status.pr,
+    ...(status.refsRevision === undefined ? {} : { refsRevision: status.refsRevision }),
   };
-
-  if (status.aheadOfDefaultCount !== undefined) {
-    remote.aheadOfDefaultCount = status.aheadOfDefaultCount;
-  }
-
-  if (status.refsRevision !== undefined) remote.refsRevision = status.refsRevision;
-
-  return remote;
 }
 
 function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
-  let part: VcsStatusLocalResult = {
+  return {
     isRepo: status.isRepo,
+    ...(status.sourceControlProvider
+      ? { sourceControlProvider: status.sourceControlProvider }
+      : {}),
     hasPrimaryRemote: status.hasPrimaryRemote,
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
+    ...(status.headSha ? { headSha: status.headSha } : {}),
     hasWorkingTreeChanges: status.hasWorkingTreeChanges,
     workingTree: status.workingTree,
+    ...(status.branchChanges ? { branchChanges: status.branchChanges } : {}),
   };
-
-  if (status.sourceControlProvider) {
-    part = { ...part, sourceControlProvider: status.sourceControlProvider };
-  }
-
-  if (status.branchChanges) {
-    part = { ...part, branchChanges: status.branchChanges };
-  }
-
-  return part;
 }
 
 export function applyGitStatusStreamEvent(
   current: VcsStatusResult | null,
   event: VcsStatusStreamEvent,
 ): VcsStatusResult {
-  return Match.value(event).pipe(
-    Match.tag("snapshot", ({ local, remote }) => mergeGitStatusParts(local, remote)),
-    Match.tag("localUpdated", ({ local }) =>
-      mergeGitStatusParts(local, current ? toRemoteStatusPart(current) : null),
-    ),
-    Match.tag("remoteUpdated", ({ remote }) => {
+  switch (event._tag) {
+    case "snapshot":
+      return mergeGitStatusParts(event.local, event.remote);
+    case "localUpdated":
+      return mergeGitStatusParts(event.local, current ? toRemoteStatusPart(current) : null);
+    case "remoteUpdated":
       if (current === null) {
         return mergeGitStatusParts(
           {
@@ -519,12 +527,9 @@ export function applyGitStatusStreamEvent(
             hasWorkingTreeChanges: false,
             workingTree: { files: [], insertions: 0, deletions: 0 },
           },
-          remote,
+          event.remote,
         );
       }
-
-      return mergeGitStatusParts(toLocalStatusPart(current), remote);
-    }),
-    Match.exhaustive,
-  );
+      return mergeGitStatusParts(toLocalStatusPart(current), event.remote);
+  }
 }

@@ -22,7 +22,7 @@ import {
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
-import { msg, T, useMessages, type Msg } from "gt-react";
+import { type M, mSource, msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
 import { GaugeIcon } from "lucide-react";
 import {
@@ -36,13 +36,12 @@ import {
 } from "../ui/menu";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
 
@@ -54,20 +53,18 @@ export type PromptUltrathink = "none" | "prefix" | "body";
 
 export function readPromptUltrathink(prompt: string): PromptUltrathink {
   if (!isClaudeUltrathinkPrompt(prompt)) return "none";
-
   return isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, "")) ? "body" : "prefix";
 }
 
-const SAVED_OPTION_LABELS: ReadonlyMap<string, string | Msg> = new Map<string, string | Msg>([
-  ["agent", msg({ context: "model option name" })`Agent`],
-  ["effort", msg({ context: "model option name" })`Effort`],
-  ["reasoningEffort", msg("Reasoning effort")],
-  ["variant", msg({ context: "model option name" })`Reasoning`],
-]);
+const SAVED_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
+  agent: msg({ context: "model option name" })`Agent`,
+  effort: msg({ context: "model option name" })`Effort`,
+  reasoningEffort: msg("Reasoning effort"),
+  variant: msg({ context: "model option name" })`Reasoning`,
+};
 
 function savedOptionLabel(id: string, resolve: MessageResolver): string {
-  const saved = SAVED_OPTION_LABELS.get(id);
-
+  const saved = SAVED_OPTION_LABELS[id];
   return saved !== undefined
     ? resolve(saved)
     : id
@@ -80,7 +77,7 @@ function buildUnavailableModelOptionDescriptors(
   resolve: MessageResolver,
 ): ReadonlyArray<ProviderOptionDescriptor> {
   return (selections ?? []).map((selection) =>
-    Predicate.isBoolean(selection.value)
+    typeof selection.value === "boolean"
       ? {
           id: selection.id,
           label: savedOptionLabel(selection.id, resolve),
@@ -127,14 +124,12 @@ function getSelectedTraits(
   modelOptions: ProviderOptions | null | undefined,
   allowPromptInjectedEffort: boolean,
   includePlanAgent: boolean | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
-
   const modelIsUnavailable =
     keepsUnavailableModelOptions(provider, model) &&
     resolveSelectableModel(provider, model, models) === null;
-
   const descriptors = modelIsUnavailable
     ? buildUnavailableModelOptionDescriptors(
         includePlanAgent
@@ -146,27 +141,20 @@ function getSelectedTraits(
         caps,
         selections: modelOptions,
       });
-
   const selectDescriptors = descriptors.filter(
     (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
       descriptor.type === "select",
   );
-
   const booleanDescriptors = descriptors.filter(
     (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> =>
       descriptor.type === "boolean",
   );
-
   const primarySelectDescriptor = selectDescriptors[0] ?? null;
-
   const contextWindowDescriptor =
     selectDescriptors.find((descriptor) => descriptor.id === "contextWindow") ?? null;
-
   const agentDescriptor = selectDescriptors.find((descriptor) => descriptor.id === "agent") ?? null;
-
   const fastModeDescriptor =
     booleanDescriptors.find((descriptor) => descriptor.id === "fastMode") ?? null;
-
   const thinkingDescriptor =
     booleanDescriptors.find((descriptor) => descriptor.id === "thinking") ?? null;
 
@@ -174,21 +162,15 @@ function getSelectedTraits(
     allowPromptInjectedEffort &&
     (primarySelectDescriptor?.promptInjectedValues?.length ?? 0) > 0 &&
     promptUltrathink !== "none";
-
   const ultrathinkInBodyText = ultrathinkPromptControlled && promptUltrathink === "body";
-
   const effort =
     (ultrathinkPromptControlled
       ? "ultrathink"
       : getDescriptorStringValue(primarySelectDescriptor)) ?? null;
-
-  const thinkingEnabled = Predicate.isBoolean(thinkingDescriptor?.currentValue)
-    ? thinkingDescriptor.currentValue
-    : null;
-
+  const thinkingEnabled =
+    typeof thinkingDescriptor?.currentValue === "boolean" ? thinkingDescriptor.currentValue : null;
   const contextWindow = getDescriptorStringValue(contextWindowDescriptor);
   const selectedAgent = getDescriptorStringValue(agentDescriptor);
-
   const selectedAgentLabel = agentDescriptor
     ? getProviderOptionCurrentLabel(agentDescriptor)
     : null;
@@ -263,17 +245,20 @@ export function getTraitsSectionVisibility(input: {
  * `withImplicitFastModeDefault`) so the persisted selection matches what the
  * picker would write.
  */
-export function getReasoningTraitStep(input: {
-  provider: ProviderDriverKind;
-  instanceId: ProviderInstanceId;
-  model: string;
-  models: ReadonlyArray<ServerProviderModel>;
-  modelOptions: ProviderOptions | undefined;
-  reportedModelSelection: ModelSelection | null | undefined;
-  prompt: string;
-  includePlanAgent?: boolean | undefined;
-  direction: 1 | -1;
-}) {
+export function getReasoningTraitStep(
+  input: {
+    provider: ProviderDriverKind;
+    instanceId: ProviderInstanceId;
+    model: string;
+    models: ReadonlyArray<ServerProviderModel>;
+    modelOptions: ProviderOptions | undefined;
+    reportedModelSelection: ModelSelection | null | undefined;
+    prompt: string;
+    includePlanAgent?: boolean | undefined;
+    direction: 1 | -1;
+  },
+  m: M,
+) {
   const selected = getSelectedTraits(
     input.provider,
     input.models,
@@ -282,15 +267,13 @@ export function getReasoningTraitStep(input: {
     input.modelOptions,
     true,
     input.includePlanAgent,
+    m,
   );
-
   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
   const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
-
   if (!descriptor || choices.length < 2) return null;
   const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
-
   const current =
     isPrimary && selected.ultrathinkPromptControlled
       ? "ultrathink"
@@ -299,21 +282,16 @@ export function getReasoningTraitStep(input: {
           { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
           input.reportedModelSelection,
         );
-
   // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
   const ordered = input.direction > 0 ? descriptor.options : descriptor.options.toReversed();
-
   const position =
     [current, getDescriptorStringValue(descriptor)]
       .map((value) => ordered.findIndex((option) => option.id === value))
       .find((index) => index >= 0) ?? -1;
-
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
     (option) => choices.includes(option),
   );
-
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-
   return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
 }
 
@@ -351,32 +329,24 @@ export function useTraitsSelection({
 }: TraitsSelectionInput) {
   const modelSelection =
     instanceId && model ? { instanceId, model, options: modelOptions ?? [] } : null;
-
   const setProviderModelOptions = useComposerDraftStore((store) => store.setProviderModelOptions);
   const resolve = useMessages();
-
   const updateModelOptions = (nextOptions: ProviderOptions | undefined) => {
     if ("onModelOptionsChange" in persistence) {
       persistence.onModelOptionsChange(nextOptions);
-
       return;
     }
-
     const threadTarget = persistence.threadRef ?? persistence.draftId;
-
     if (!threadTarget) {
       return;
     }
-
-    setProviderModelOptions(
-      threadTarget,
-      provider,
-      nextOptions,
-      instanceId ? { instanceId, model, persistSticky: true } : { model, persistSticky: true },
-    );
+    setProviderModelOptions(threadTarget, provider, nextOptions, {
+      ...(instanceId ? { instanceId } : {}),
+      model,
+      persistSticky: true,
+    });
     persistence.onDraftModelOptionsChange?.();
   };
-
   const selected = getTraitsSectionVisibility({
     provider,
     models,
@@ -387,7 +357,6 @@ export function useTraitsSelection({
     includePlanAgent,
     resolve,
   });
-
   return {
     ...selected,
     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
@@ -403,7 +372,6 @@ export function useTraitsSelection({
     ) => {
       // Whether a pick applies, and the options it writes, do not depend on the prompt text.
       const change = getTraitSelectChange(selected, descriptor, "", value);
-
       if (!change) return;
       onPromptEdit?.(
         (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
@@ -424,10 +392,14 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+type TraitsPickerProps = TraitsSelectionInput & { closeOnClick?: boolean };
+
+const TraitsMenuContent = memo(function TraitsMenuContentImpl({
+  closeOnClick = true,
+  ...props
+}: TraitsPickerProps) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-
   const {
     descriptors,
     selectDescriptors,
@@ -447,9 +419,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
       <>
         {descriptors.map((descriptor, index) => {
           const value = traits.currentLabel(descriptor);
-
           if (!value) return null;
-
           return (
             <div key={descriptor.id}>
               {index > 0 ? <MenuDivider /> : null}
@@ -489,7 +459,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   key={option.id}
                   value={option.id}
                   hideIndicator
-                  closeOnClick
+                  closeOnClick={closeOnClick}
                   disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
                 >
                   <span className="flex w-full min-w-0 flex-col">
@@ -521,7 +491,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
               onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
             >
               {(["on", "off"] as const).map((value) => (
-                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick>
+                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick={closeOnClick}>
                   <span className="flex w-full min-w-0 items-center justify-between gap-3">
                     <span>
                       {value === "on" ? (
@@ -546,7 +516,7 @@ export const TraitsPicker = memo(function TraitsPicker({
   hidden = false,
   disabled = false,
   ...props
-}: TraitsSelectionInput & {
+}: TraitsPickerProps & {
   size?: ComposerControlSize;
   hidden?: boolean;
   disabled?: boolean;
@@ -554,11 +524,9 @@ export const TraitsPicker = memo(function TraitsPicker({
   const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
-
   if (!traits.hasAnyControls) {
     return null;
   }
-
   const { label: triggerLabel } = buildTraitsTriggerDisplay(
     {
       descriptors: traits.descriptors,
@@ -572,7 +540,6 @@ export const TraitsPicker = memo(function TraitsPicker({
     },
     resolve,
   );
-
   const isCodexStyle = props.provider === "codex";
 
   return (

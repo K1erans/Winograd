@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   type PullRequestRef,
   type PullRequestReviewGuide,
 } from "@t3tools/contracts";
@@ -10,9 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
-
 vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
-
 vi.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({
     files: guideDiffFiles,
@@ -21,7 +18,6 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
     retry: () => {},
   }),
 }));
-
 import { render } from "../../../test/render";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
@@ -37,7 +33,7 @@ const reference: PullRequestRef = {
 const threeStopGuide: PullRequestReviewGuide = {
   headSha: "head",
   generatedAt: "2026-11-07T00:00:00.000Z",
-  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" },
+  modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" } as never,
   stops: ["First", "Second", "Third"].map((title) => ({
     title,
     summary: `Prose for the ${title.toLowerCase()} stop.`,
@@ -71,27 +67,23 @@ function ChatBeside({
     }),
     threadFindActive: false,
     composerRef: {
-      // SAFETY: the shortcuts only call insertTextAtEnd on the composer.
       current: {
         insertTextAtEnd: (key: string) => {
           composerKeys.push(key);
-
           return true;
         },
-      } as ChatComposerHandle,
+      } as Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
     commands: {},
     fallback: () => undefined,
   });
-
   return <div data-chat-column-maximized-away={maximizedAway ? "true" : "false"} />;
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
   vi.mocked(useReviewGuideWriter).mockReturnValue({
-    // SAFETY: the guide tab reads only isPending and error from the query view.
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
     running: false,
@@ -119,7 +111,6 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
       />
     </>
   );
-
   await using screen = await render(tree(true));
 
   await userEvent.keyboard("j");

@@ -4,21 +4,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { connectDeviceApprovalPrompts, createApprovalPromptQueue } from "./connectDeviceApproval";
 
-const link = (
-  id: string,
-  createdAtMs: number,
-  request?: AuthPairingLink["connectDeviceRequest"],
-): AuthPairingLink => {
-  const base: AuthPairingLink = {
+const link = (id: string, createdAtMs: number, request?: AuthPairingLink["connectDeviceRequest"]) =>
+  ({
     id,
     scopes: [],
     subject: "cloud-connect",
     createdAt: DateTime.makeUnsafe(createdAtMs),
     expiresAt: DateTime.makeUnsafe(createdAtMs + 600_000),
-  };
-
-  return request ? { ...base, connectDeviceRequest: request } : base;
-};
+    ...(request ? { connectDeviceRequest: request } : {}),
+  }) as unknown as AuthPairingLink;
 
 describe("connectDeviceApprovalPrompts", () => {
   it("prompts once per waiting device, oldest first, and skips ordinary pairing links", () => {
@@ -47,7 +41,6 @@ describe("createApprovalPromptQueue", () => {
   it("shows one prompt at a time and offers a failed one again before the rest", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
-
     const queue = createApprovalPromptQueue<{ pairingLinkId: string }>((prompt, answer) => {
       shown.push(prompt.pairingLinkId);
       answers.push(answer);

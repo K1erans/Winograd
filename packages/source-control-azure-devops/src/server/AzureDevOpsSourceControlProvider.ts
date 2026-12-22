@@ -15,7 +15,6 @@ import {
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
-import { Predicate } from "effect";
 
 function parseAzureAuth(input: SourceControlAuthProbeInput) {
   const account = input.stdout.trim().split(/\r?\n/)[0]?.trim();
@@ -48,7 +47,9 @@ export const discovery = {
   kind: SourceControlProviderKind.make("azure-devops"),
   label: "Azure DevOps",
   executable: "az",
-  versionArgs: ["--version"],
+  // `az --version` asks the network whether a newer CLI exists (~2 s); `az version` stays local
+  // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
+  versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
   probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
@@ -63,14 +64,11 @@ export const discovery = {
 function repositoryNameFromRemote(remoteUrl: string): string | null {
   const path = URL.parse(remoteUrl.trim())?.pathname ?? remoteUrl.trim();
   const encoded = path.replace(/\/+$/u, "").split(/[/:]/u).at(-1);
-
   if (!encoded) return null;
   let name = encoded;
-
   try {
     name = decodeURIComponent(encoded);
   } catch {}
-
   // `az` replaces any argument value starting with `@` by the contents of that local file.
   return name.startsWith("@") ? null : name;
 }
@@ -80,29 +78,21 @@ const remoteOf = (input: { readonly context?: { readonly remoteUrl: string } | u
   input.context === undefined ? {} : { remoteUrl: input.context.remoteUrl };
 
 function toChangeRequest(summary: NormalizedAzureDevOpsPullRequestRecord): ChangeRequest {
-  let changeRequest: ChangeRequest = {
+  return {
     provider: SourceControlProviderKind.make("azure-devops"),
     number: summary.number,
     title: summary.title,
     url: summary.url,
     baseRefName: summary.baseRefName,
     headRefName: summary.headRefName,
+    ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
     state: summary.state,
+    ...(summary.isDraft === true ? { isDraft: true } : {}),
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
     updatedAt: summary.updatedAt,
     isCrossRepository: summary.isCrossRepository,
   };
-
-  if (summary.headSha !== undefined) {
-    changeRequest = { ...changeRequest, headSha: summary.headSha };
-  }
-
-  if (summary.isDraft === true) {
-    changeRequest = { ...changeRequest, isDraft: true };
-  }
-
-  return changeRequest;
 }
 
 export const make = Effect.gen(function* () {
@@ -122,13 +112,11 @@ export const make = Effect.gen(function* () {
       function* ({ cwd }) {
         // Azure uses the repository default branch even when the PR targets another branch.
         const remoteName = yield* git.resolvePrimaryRemoteName(cwd);
-
         const defaultRef = yield* git.execute({
           operation: "AzureDevOpsSourceControlProvider.resolveDefaultBranch",
           cwd,
           args: ["symbolic-ref", `refs/remotes/${remoteName}/HEAD`],
         });
-
         return yield* AzureDevOpsChangeRequestTemplate.detect(
           cwd,
           defaultRef.stdout.replace(/\r?\n$/, ""),
@@ -140,39 +128,32 @@ export const make = Effect.gen(function* () {
     listChangeRequests: Effect.fn("AzureDevOpsSourceControlProvider.listChangeRequests")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-
-        let request: Parameters<typeof azure.listPullRequests>[0] = {
-          cwd: input.cwd,
-          ...remoteOf(input),
-          headSelector: input.headSelector,
-          state: input.state,
-        };
-
-        if (source !== undefined) {
-          request = { ...request, source };
-        }
-
-        if (input.limit !== undefined) {
-          request = { ...request, limit: input.limit };
-        }
-
-        return azure.listPullRequests(request).pipe(
-          Effect.map((items) => items.map(toChangeRequest)),
-          Effect.mapError(
-            (error) =>
-              new SourceControlProviderError({
-                provider: SourceControlProviderKind.make("azure-devops"),
-                operation: "listChangeRequests",
-                command: error.command,
-                cwd: input.cwd,
-                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                  input.headSelector,
-                ),
-                detail: error.detail,
-                cause: error,
-              }),
-          ),
-        );
+        return azure
+          .listPullRequests({
+            cwd: input.cwd,
+            ...remoteOf(input),
+            headSelector: input.headSelector,
+            ...(source !== undefined ? { source } : {}),
+            state: input.state,
+            ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          })
+          .pipe(
+            Effect.map((items) => items.map(toChangeRequest)),
+            Effect.mapError(
+              (error) =>
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("azure-devops"),
+                  operation: "listChangeRequests",
+                  command: error.command,
+                  cwd: input.cwd,
+                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                    input.headSelector,
+                  ),
+                  detail: error.detail,
+                  cause: error,
+                }),
+            ),
+          );
       },
     ),
     getChangeRequest: Effect.fn("AzureDevOpsSourceControlProvider.getChangeRequest")(
@@ -202,44 +183,34 @@ export const make = Effect.gen(function* () {
     createChangeRequest: Effect.fn("AzureDevOpsSourceControlProvider.createChangeRequest")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-
-        let request: Parameters<typeof azure.createPullRequest>[0] = {
-          cwd: input.cwd,
-          ...remoteOf(input),
-          baseBranch: input.baseRefName,
-          headSelector: input.headSelector,
-          title: input.title,
-          bodyFile: input.bodyFile,
-        };
-
-        if (source !== undefined) {
-          request = { ...request, source };
-        }
-
-        if (input.target !== undefined) {
-          request = { ...request, target: input.target };
-        }
-
-        if (input.draft === true) {
-          request = { ...request, draft: true };
-        }
-
-        return azure.createPullRequest(request).pipe(
-          Effect.mapError(
-            (error) =>
-              new SourceControlProviderError({
-                provider: SourceControlProviderKind.make("azure-devops"),
-                operation: "createChangeRequest",
-                command: error.command,
-                cwd: input.cwd,
-                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                  input.headSelector,
-                ),
-                detail: error.detail,
-                cause: error,
-              }),
-          ),
-        );
+        return azure
+          .createPullRequest({
+            cwd: input.cwd,
+            ...remoteOf(input),
+            baseBranch: input.baseRefName,
+            headSelector: input.headSelector,
+            ...(source !== undefined ? { source } : {}),
+            ...(input.target !== undefined ? { target: input.target } : {}),
+            title: input.title,
+            bodyFile: input.bodyFile,
+            ...(input.draft === true ? { draft: true } : {}),
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("azure-devops"),
+                  operation: "createChangeRequest",
+                  command: error.command,
+                  cwd: input.cwd,
+                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                    input.headSelector,
+                  ),
+                  detail: error.detail,
+                  cause: error,
+                }),
+            ),
+          );
       },
     ),
     getRepositoryCloneUrls: Effect.fn("AzureDevOpsSourceControlProvider.getRepositoryCloneUrls")(
@@ -292,9 +263,7 @@ export const make = Effect.gen(function* () {
       function (input) {
         const remoteUrl = input.context?.remoteUrl;
         const repository = remoteUrl === undefined ? null : repositoryNameFromRemote(remoteUrl);
-
         if (remoteUrl === undefined || repository === null) return Effect.succeed(null);
-
         return azure.getDefaultBranch({ cwd: input.cwd, repository, remoteUrl }).pipe(
           Effect.mapError(
             (error) =>
@@ -319,7 +288,6 @@ export const make = Effect.gen(function* () {
           reference: input.reference,
           ...remoteOf(input),
         });
-
         if (pullRequest.isCrossRepository)
           return yield* new SourceControlProviderError({
             provider: SourceControlProviderKind.make("azure-devops"),
@@ -329,13 +297,11 @@ export const make = Effect.gen(function* () {
             detail: "Checking out an Azure DevOps pull request from a fork is not supported.",
           });
         const branch = pullRequest.headRefName;
-
         const remoteBranch = {
           cwd: input.cwd,
           remoteName: input.context?.remoteName ?? "origin",
           remoteBranch: branch,
         };
-
         // An existing branch is only switched to; the caller advances it without losing commits.
         if ((yield* git.listLocalBranchNames(input.cwd)).includes(branch))
           yield* git.fetchRemoteTrackingBranch(remoteBranch);
@@ -345,7 +311,7 @@ export const make = Effect.gen(function* () {
       (effect, input) =>
         effect.pipe(
           Effect.mapError((error) =>
-            Predicate.isTagged(error, "SourceControlProviderError")
+            error._tag === "SourceControlProviderError"
               ? error
               : new SourceControlProviderError({
                   provider: SourceControlProviderKind.make("azure-devops"),

@@ -23,10 +23,9 @@ import type {
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { msg, part, plural, T, useGT } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import {
   organizeEnvironment,
@@ -110,6 +109,7 @@ function RunAgainDialog(props: {
 /** The board of one environment: what a sweep sends, its progress, the proposals and the done groups. */
 export function OrganizeWorkspace(props: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId } = props;
   const board = useOrganizeBoard(environmentId);
   const boardFailed = useOrganizeBoardFailed(environmentId);

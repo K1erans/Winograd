@@ -7,11 +7,9 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
-  PreviewViewportSetting,
+  type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
@@ -31,26 +29,23 @@ const APPEARANCES = [
   { id: "dark", title: msg({ context: "appearance option" })`Dark` },
 ] as const;
 
-const PresetPreviewViewportSetting = PreviewViewportSetting.members[2];
-
 const VIEWPORTS = [
   { id: "fill", title: msg("Fit to screen"), setting: FILL_PREVIEW_VIEWPORT },
   ...(["Phone", "Tablet", "Desktop"] as const).flatMap((category) => {
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.category === category);
-
     if (!preset) return [];
-
-    const setting: PreviewViewportSetting = PresetPreviewViewportSetting.make(
-      { presetId: preset.id, width: preset.width, height: preset.height },
-      { disableChecks: true },
-    );
-
-    const title = Match.value(category).pipe(
-      Match.when("Phone", () => msg`Phone (${{ device: preset.label }})`),
-      Match.when("Tablet", () => msg`Tablet (${{ device: preset.label }})`),
-      Match.orElse(() => msg`Desktop (${{ device: preset.label }})`),
-    );
-
+    const setting: PreviewViewportSetting = {
+      _tag: "preset",
+      presetId: preset.id,
+      width: preset.width,
+      height: preset.height,
+    };
+    const title =
+      category === "Phone"
+        ? msg`Phone (${{ device: preset.label }})`
+        : category === "Tablet"
+          ? msg`Tablet (${{ device: preset.label }})`
+          : msg`Desktop (${{ device: preset.label }})`;
     return [{ id: `preset:${preset.id}`, title, setting }];
   }),
 ];
@@ -73,49 +68,41 @@ export function BrowserTabMenu(props: {
   const m = useMessages();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const canClose = useAtomValue(previewEnvironment.close.permissionAtom(environmentId));
-  // SAFETY: a snapshot's threadId is the ThreadId its session was opened with (PreviewOpenInput); the schema only types it as a trimmed non-empty string, without the ThreadId brand.
   const target = { threadId: tab.threadId as PreviewAdjustInput["threadId"], tabId: tab.tabId };
   const colorScheme = tab.colorScheme ?? "system";
   const zoomFactor = tab.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
   const zoomIndex = PREVIEW_ZOOM_LEVELS.indexOf(zoomFactor);
-
   const zoomTo = (step: -1 | 1) =>
     PREVIEW_ZOOM_LEVELS[
       Math.min(Math.max((zoomIndex < 0 ? 7 : zoomIndex) + step, 0), PREVIEW_ZOOM_LEVELS.length - 1)
     ]!;
-
   const viewportId =
-    tab.viewport === undefined || Predicate.isTagged(tab.viewport, "fill")
+    tab.viewport === undefined || tab.viewport._tag === "fill"
       ? "fill"
-      : Predicate.isTagged(tab.viewport, "preset")
+      : tab.viewport._tag === "preset"
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
   const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
-
   const item = (
     group: string,
     id: string,
     title: string,
     extra: Partial<Pick<MenuItem, "systemImage" | "destructive" | "disabled" | "on">> = {},
   ): MenuItem => ({ group, id, title, on: false, ...extra });
-
   const close = item("", "close", m(msg("Close tab")), {
     systemImage: "xmark",
     destructive: true,
     disabled: !canClose,
   });
-
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice = deviceUrl
     ? [item("", "open-on-device", m(msg("Open on this device")), { systemImage: "iphone" })]
     : [];
-
   const appearanceGroup = m(msg("Appearance"));
   const zoomGroup = m(msg`Zoom (${{ percent: Math.round(zoomFactor * 100) }}%)`);
   const viewportGroup = m(msg("Viewport"));
   const siteDataGroup = m(msg("Site data"));
-
   const items: MenuItem[] = streaming
     ? [
         ...openOnDevice,
@@ -154,9 +141,7 @@ export function BrowserTabMenu(props: {
       environmentId,
       input: { ...target, ...change },
     });
-
-    if (Predicate.isTagged(result, "Failure"))
-      alert(resolveNow(msg("Could not change this browser tab")), "");
+    if (result._tag === "Failure") alert(resolveNow(msg("Could not change this browser tab")), "");
   };
 
   const onSelect = (id: string) => {
@@ -165,49 +150,33 @@ export function BrowserTabMenu(props: {
         environmentId,
         input: target,
       }).then((result) => {
-        if (Predicate.isTagged(result, "Failure"))
+        if (result._tag === "Failure")
           alert(resolveNow(msg("Could not close this browser tab")), "");
       });
-
       return;
     }
-
     if (id === "open-on-device" && deviceUrl) return props.onOpenOnDevice(deviceUrl);
-
     if (id === "paste") return onPaste?.();
-
     if (id === "release-control") return onReleaseControl?.();
-
     if (id === "hard-reload") return void adjust({ hardReload: true });
-
     if (id === "zoom:in") return void adjust({ zoomFactor: zoomTo(1) });
-
     if (id === "zoom:out") return void adjust({ zoomFactor: zoomTo(-1) });
-
     if (id === "zoom:reset") return void adjust({ zoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR });
-
     if (id === "clear:cookies") return void adjust({ clear: "cookies" });
-
     if (id === "clear:cache") return void adjust({ clear: "cache" });
-
     if (id.startsWith("appearance:")) {
       const option = APPEARANCES.find((candidate) => `appearance:${candidate.id}` === id);
-
       if (option) void adjust({ colorScheme: option.id });
-
       return;
     }
-
     if (id.startsWith("viewport:")) {
       const option = VIEWPORTS.find((candidate) => `viewport:${candidate.id}` === id);
-
       if (!option) return;
       void runAtomCommand(appAtomRegistry, previewEnvironment.resize, {
         environmentId,
         input: { ...target, viewport: option.setting },
       }).then((result) => {
-        if (Predicate.isTagged(result, "Failure"))
-          alert(resolveNow(msg("Could not change the viewport")), "");
+        if (result._tag === "Failure") alert(resolveNow(msg("Could not change the viewport")), "");
       });
     }
   };

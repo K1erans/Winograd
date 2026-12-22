@@ -15,7 +15,6 @@ import { WorkflowInbox } from "./WorkflowInbox";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
-
 const run = (runId: string, title: string): WorkflowRun => ({
   runId,
   workflow: "issue-triage",
@@ -33,7 +32,6 @@ const run = (runId: string, title: string): WorkflowRun => ({
   updatedAt: at(0),
   endedAt: null,
 });
-
 const question = (runId: string, minute: number): WorkflowQuestion => ({
   runId,
   name: "triage",
@@ -42,22 +40,13 @@ const question = (runId: string, minute: number): WorkflowQuestion => ({
   thread: null,
 });
 
-interface WorkflowSnapshotDouble {
-  workflows: ReadonlyArray<unknown>;
-  runs: ReadonlyArray<{ readonly runId?: string }>;
-  questions: ReadonlyArray<unknown>;
-}
-
-interface QueryRequestDouble {
-  readonly query?: string;
-  readonly runId?: string;
-}
-
-// SAFETY: every assertion here only widens an empty array, empty record or null to the type of the
-// field it initializes; each test assigns a value of that type before the field is read.
 const state = vi.hoisted(() => ({
   live: { query: "live" },
-  snapshot: { workflows: [], runs: [], questions: [] } as WorkflowSnapshotDouble,
+  snapshot: { workflows: [], runs: [], questions: [] } as {
+    workflows: ReadonlyArray<unknown>;
+    runs: ReadonlyArray<unknown>;
+    questions: ReadonlyArray<unknown>;
+  },
   /** Runs the list leaves out, as the server reads one on its own. */
   unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
   /** Set when reading a run on its own fails other than with the server's answer. */
@@ -70,14 +59,10 @@ const state = vi.hoisted(() => ({
   // Holds the answer's reply until it settles, as on a slow connection.
   reply: null as Promise<void> | null,
 }));
-
 const canOperate = Atom.make(true);
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-
-  // SAFETY: the doubles replace atoms the component only passes through to the mocked
-  // `useEnvironmentQuery`, which reads them as the plain request objects returned here.
   return {
     ...actual,
     serverEnvironment: {
@@ -92,37 +77,22 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-
-// SAFETY: WorkflowInbox reads only `data`, `error` and, after a failed single-run read, `failure` from
-// a query result, and the double returns each of them (with `isPending` and `refresh` as a real result has).
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: QueryRequestDouble | null) => {
-    const answered = <Data,>(data: Data) => ({
-      data,
-      error: null,
-      isPending: false,
-      refresh: vi.fn(),
-    });
-
+  useEnvironmentQuery: ((request: unknown) => {
+    const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
     if (request === null) return answered(null);
-
     if (request === state.live) return answered(state.snapshot);
-    const runId = request.runId ?? "";
-
-    if (state.snapshot.runs.some((listed) => listed.runId === runId)) {
+    const runId = (request as { runId?: string }).runId ?? "";
+    if (state.snapshot.runs.some((listed) => (listed as { runId?: string }).runId === runId)) {
       return answered({ run: null, steps: [], references: state.references[runId] ?? [] });
     }
-
     // A run the list leaves out is read on its own; the server has no run a stale link names.
     const unlisted = state.unlisted[runId];
-
     if (unlisted !== undefined) {
       return answered({ ...unlisted, steps: [], references: state.references[runId] ?? [] });
     }
-
     const message = `Workflow run ${runId} was not found.`;
-
     return {
       data: null,
       error: state.lookupError ?? message,
@@ -133,25 +103,18 @@ vi.mock(import("../../state/query"), async (original) => ({
     };
   }) as never,
 }));
-
-// SAFETY: the component only calls the returned function with a command and awaits its result,
-// and the double returns a promise of an `AsyncResult` with that shape.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
-
     if (state.fail === null) state.onAnswer?.();
-
     const result =
       state.fail === null
         ? AsyncResult.success(undefined)
         : AsyncResult.failure(Cause.fail({ problem: state.fail }));
-
     return (state.reply ?? Promise.resolve()).then(() => result);
   }) as never,
 }));
-
 // Doubles for the Issues and Pull requests pages' own views: no tracker is read or written.
 vi.mock("../issue/IssueDetailPanel", () => ({
   IssueDetailPanel: ({ reference }: { readonly reference: { scope: string; key: string } }) => (
@@ -161,7 +124,6 @@ vi.mock("../issue/IssueDetailPanel", () => ({
     </div>
   ),
 }));
-
 vi.mock("../pullRequest/PullRequestDetailPanel", () => ({
   PullRequestDetailPanel: ({
     reference,
@@ -175,30 +137,21 @@ vi.mock("../pullRequest/PullRequestDetailPanel", () => ({
     </div>
   ),
 }));
-
 vi.mock("./WorkflowThreadPane", () => ({
   default: () => null,
   WorkflowThreadTabLabel: () => "Agent",
   useOpenThreadPage: () => vi.fn(),
 }));
-
-// SAFETY: `useWorkflowThreadOpen` only calls `.get(environmentId)` on the result, which an empty map answers.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
   useLinkedEnvironments: (() => new Map()) as never,
 }));
-
-// SAFETY: `useWorkflowThreadOpen` only reads whether the environment is `null` and its `label`, and the
-// double returns both.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
+  useEnvironmentLabel: ((id: EnvironmentId | null) =>
+    id === environmentId ? "Laptop" : null) as never,
 }));
-
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
-// SAFETY: the double renders from the `node`, `onDecide`, `context` and `referencesAfter` props
-// that WorkflowInbox passes to the feed, which are the only props this test relies on.
 vi.mock(import("./WorkflowRunFeed"), async (original) => ({
   ...(await original()),
   WorkflowRunFeed: (({
@@ -222,7 +175,6 @@ vi.mock(import("./WorkflowRunFeed"), async (original) => ({
     </div>
   )) as never,
 }));
-
 vi.mock("../ChatMarkdown", () => ({
   default: ({ text }: { readonly text: string }) => <div>{text}</div>,
 }));
@@ -231,7 +183,6 @@ async function desktop() {
   const width = window.innerWidth;
   const height = window.innerHeight;
   await browserPage.viewport(1280, 800);
-
   return { [Symbol.asyncDispose]: () => browserPage.viewport(width, height) };
 }
 
@@ -259,7 +210,6 @@ describe("WorkflowInbox", () => {
     };
     state.commands = [];
     state.fail = "This question is no longer open";
-
     await using screen = await render(
       <WorkflowInbox
         environmentId={environmentId}
@@ -276,7 +226,6 @@ describe("WorkflowInbox", () => {
         onOpenDefinitions={vi.fn()}
       />,
     );
-
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
 
     // A number arms the choice; nothing is sent until Enter.

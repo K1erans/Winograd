@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export const CODE_BLOCK_LANGUAGES = [
   { id: "", label: msg("Plain text") },
@@ -52,26 +52,27 @@ export const CODE_BLOCK_LANGUAGES = [
 
 export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 
-const LANGUAGE_ALIASES = new Map<string, string>([
-  ["assembly", "asm"],
-  ["cs", "csharp"],
-  ["c++", "cpp"],
-  ["js", "javascript"],
-  ["md", "markdown"],
-  ["plaintext", ""],
-  ["py", "python"],
-  ["rb", "ruby"],
-  ["rs", "rust"],
-  ["s", "asm"],
-  ["sh", "bash"],
-  ["shell", "bash"],
-  ["sv", "systemverilog"],
-  ["system-verilog", "systemverilog"],
-  ["text", ""],
-  ["ts", "typescript"],
-  ["txt", ""],
-  ["yml", "yaml"],
-]);
+const LANGUAGE_ALIASES: Record<string, string> = {
+  assembly: "asm",
+  cs: "csharp",
+  "c#": "csharp",
+  "c++": "cpp",
+  js: "javascript",
+  md: "markdown",
+  plaintext: "",
+  py: "python",
+  rb: "ruby",
+  rs: "rust",
+  s: "asm",
+  sh: "bash",
+  shell: "bash",
+  sv: "systemverilog",
+  "system-verilog": "systemverilog",
+  text: "",
+  ts: "typescript",
+  txt: "",
+  yml: "yaml",
+};
 
 export function languageOfInfoString(info: string): string {
   return info.trim().split(/\s+/, 1)[0] ?? "";
@@ -81,16 +82,13 @@ export function languageOfInfoString(info: string): string {
 export function withInfoStringLanguage(info: string, language: string): string {
   const leading = /^\s*/.exec(info)![0];
   const rest = info.slice(leading.length + languageOfInfoString(info).length);
-
   if (language) return `${leading}${language}${rest}`;
-
   return rest.trim() ? `${leading}text${rest}` : "";
 }
 
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
   const key = language.toLowerCase();
-  const id = LANGUAGE_ALIASES.get(key) ?? key;
-
+  const id = (Object.hasOwn(LANGUAGE_ALIASES, key) ? LANGUAGE_ALIASES[key] : undefined) ?? key;
   return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id) ?? null;
 }
 
@@ -100,22 +98,18 @@ export function filterCodeLanguages<T extends CodeBlockLanguage>(
   query: string,
 ): readonly T[] {
   const needle = query.trim().toLowerCase();
-
   if (!needle) return items;
   const aliasId = codeLanguageEntry(needle)?.id;
   const aliased = items.find((entry) => entry.id === aliasId);
-
   const matches = items.filter(
     (entry) =>
       entry !== aliased &&
       (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
   );
-
   return aliased ? [aliased, ...matches] : matches;
 }
 
-export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {
+export function codeLanguageLabel(language: string, resolve: MessageResolver = mSource): string {
   const label = codeLanguageEntry(language)?.label;
-
   return label === undefined ? language : resolve(label);
 }

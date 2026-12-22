@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Predicate from "effect/Predicate";
 
-import { decodeSourceMap, symbolicateStack } from "./sourceMap.ts";
+import { decodeSourceMap, symbolicateStack, type CompactSourceMap } from "./sourceMap.ts";
 
 // Real `hermesc -O -output-source-map` output and the stack its VM printed: a frame's column is the
 // map's 0-based generated column. In `t.js`, alpha throws at 2:18, beta calls it at 5:19, gamma calls
@@ -13,7 +12,6 @@ const HERMES_MAP = {
     "AAAA,iBAAA,OAAA,MAAA,KAAA,MAAA,KAAA,MASA,OAAK,IAAE,EATP,EACY,MAAK,KAAA,WAAA,IAAA,IAAf,EAEF,EACa,OAAK,OAAT,IAAP,EAEF,AACE,EAAM,OAAI,IAAI,EAAE,IAAY,MAAO,OAAF,KAAW,EAC9C;",
   x_hermes_function_offsets: { "0": [0, 65, 99, 121] },
 };
-
 const HERMES_STACK = [
   "Error: boom",
   "    at alpha (address at t.hbc:1:89)",
@@ -24,18 +22,12 @@ const HERMES_STACK = [
 
 describe("symbolicateStack", () => {
   it("rewrites Hermes bundle frames to their original locations and keeps the rest", () => {
-    const map = decodeSourceMap(HERMES_MAP);
-
-    if (Predicate.isString(map)) {
-      throw new Error(`Expected decoded source map, received ${map}`);
-    }
-
+    const map = decodeSourceMap(HERMES_MAP) as CompactSourceMap;
     const result = symbolicateStack(
       `${HERMES_STACK}\n    at apply (native)\n    at tryCallOne (address at InternalBytecode.js:1:89)`,
       map,
       Number.POSITIVE_INFINITY,
     );
-
     expect(result).toEqual({
       stack: [
         "Error: boom",

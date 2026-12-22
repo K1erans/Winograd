@@ -36,23 +36,31 @@ export function trimNonEmpty(value: string | undefined): string | null {
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
-
     return url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
   }
 }
 
+function resolveConnectConfig() {
+  const clerkPublishableKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
+  const clerkJwtTemplate = trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE);
+  const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);
+
+  // Keep each deployment's Clerk identity and relay together, even with a partial override.
+  if (!clerkPublishableKey && !clerkJwtTemplate && !relayUrl && typeof window !== "undefined") {
+    const bundled = window.desktopBridge?.connectConfig;
+    if (bundled) return bundled;
+  }
+  return { clerkPublishableKey, clerkJwtTemplate, relayUrl };
+}
+
 export function resolveCloudPublicConfig(): CloudPublicConfig {
-  // SAFETY: Vite exposes each VITE_* variable as a string, or undefined when it is unset.
+  const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveConnectConfig();
   return {
-    clerkPublishableKey: trimNonEmpty(
-      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
-    ),
-    clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
-    relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-    ),
+    clerkPublishableKey,
+    clerkJwtTemplate,
+    relayUrl: normalizeSecureRelayUrl(relayUrl ?? ""),
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
@@ -74,13 +82,10 @@ export function setServerRelayTelemetry(allowed: boolean | null): void {
 
 export function relayTelemetryEnabled(): boolean | null {
   if (typeof window === "undefined") return true;
-
   if (window.desktopBridge) {
     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
-
     return desktopRelayTelemetry;
   }
-
   return serverRelayTelemetry ?? (isHostedStaticApp() ? true : null);
 }
 
@@ -89,9 +94,7 @@ export function resolveRelayTracingConfig() {
   if (relayTelemetryEnabled() === false) {
     return null;
   }
-
   const { relayTracing } = resolveCloudPublicConfig();
-
   return relayTracing.tracesUrl && relayTracing.tracesDataset && relayTracing.tracesToken
     ? {
         tracesUrl: relayTracing.tracesUrl,
@@ -101,9 +104,7 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
-export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-
+export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;
   }
@@ -123,9 +124,7 @@ export function hasCloudPublicConfig(): boolean {
       /^clerk\./u,
       "",
     );
-
     const { hostname, protocol, port } = window.location;
-
     return (
       protocol === "https:" &&
       port === "" &&
@@ -138,10 +137,8 @@ export function hasCloudPublicConfig(): boolean {
 
 export function resolveRelayClerkTokenOptions() {
   const { clerkJwtTemplate } = resolveCloudPublicConfig();
-
   if (!clerkJwtTemplate) {
     throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
   }
-
   return relayClerkTokenOptions(clerkJwtTemplate);
 }

@@ -52,7 +52,6 @@ describe("descriptor helpers", () => {
 
   it("dispatches an old Ultracode effort as Extra High with the Ultracode toggle", () => {
     const legacy = [{ id: "effort", value: "ultracode" }];
-
     const descriptors = getProviderOptionDescriptors({
       caps: createModelCapabilities({
         optionDescriptors: [
@@ -82,7 +81,6 @@ describe("descriptor helpers", () => {
       { id: "reasoningEffort", value: "high" },
       { id: "fastMode", value: true },
     ]);
-
     const reordered = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
       { id: "fastMode", value: true },
       { id: "reasoningEffort", value: "high" },
@@ -103,7 +101,6 @@ describe("descriptor helpers", () => {
 
   it("keeps the options when the current model is picked again", () => {
     const codex = ProviderInstanceId.make("codex");
-
     const current = createModelSelection(codex, "gpt-5.4", [
       { id: "reasoningEffort", value: "high" },
     ]);
@@ -142,6 +139,17 @@ describe("applyClaudePromptEffortPrefix", () => {
     expect(applyClaudePromptEffortPrefix("/deploy.prod to staging", "ultrathink")).toBe(
       "/deploy.prod to staging",
     );
+  });
+
+  it("keeps the first line's indentation when more lines follow", () => {
+    const fragment = '    if ready:\n        print("go")';
+    expect(applyClaudePromptEffortPrefix(`\n${fragment}\n\n`, null)).toBe(fragment);
+    expect(applyClaudePromptEffortPrefix(fragment, "ultrathink")).toBe(`Ultrathink:\n${fragment}`);
+    expect(applyClaudePromptEffortPrefix("  /compact\n  keep errors", "ultrathink")).toBe(
+      "/compact\n  keep errors",
+    );
+    expect(applyClaudePromptEffortPrefix("\r\n  a:\r\n    b\r\n", null)).toBe("  a:\r\n    b");
+    expect(applyClaudePromptEffortPrefix("  one line  ", null)).toBe("one line");
   });
 
   it("still adds the ultrathink prefix to ordinary prompts", () => {

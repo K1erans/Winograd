@@ -34,16 +34,12 @@ const alertVariants = cva("relative rounded-xl border px-3.5 py-3 text-card-fore
 });
 
 function alertChildSlot(child: React.ReactElement): string | undefined {
-  // SAFETY: element props are an object; a missing or non-string data-slot falls through as falsy.
   const propsSlot = (child.props as Record<string, string | undefined>)["data-slot"];
-
   if (propsSlot) {
     return propsSlot;
   }
 
-  // SAFETY: React element types are strings or components; both fields read undefined on a string.
   const type = child.type as { displayName?: string; name?: string };
-
   switch (type.displayName ?? type.name) {
     case "AlertAction":
       return "alert-action";
@@ -75,12 +71,9 @@ function Alert({
   Children.forEach(children, (child) => {
     if (!isValidElement(child)) {
       content.push(child);
-
       return;
     }
-
     const slot = alertChildSlot(child);
-
     if (slot === "alert-action") {
       action.push(child);
     } else if (slot === "alert-title" || slot === "alert-description") {
@@ -119,8 +112,9 @@ function Alert({
             {icon}
           </div>
         )}
+        {/* max-w-max: in a w-fit alert, a basis wider than short text would wrap the action. */}
         {content.length > 0 && (
-          <div className="flex min-w-0 grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
+          <div className="flex min-w-0 max-w-max grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
             {content}
           </div>
         )}
@@ -158,9 +152,7 @@ function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 AlertTitle.displayName = "AlertTitle";
-
 AlertDescription.displayName = "AlertDescription";
-
 AlertAction.displayName = "AlertAction";
 
 export { Alert, AlertTitle, AlertDescription, AlertAction };

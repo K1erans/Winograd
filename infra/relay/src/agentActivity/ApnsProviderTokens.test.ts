@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
@@ -29,24 +29,20 @@ const decodeJwtPayload = Schema.decodeEffect(
 describe("ApnsProviderTokens", () => {
   it.effect("derives the byte-identical token across isolates within a window", () => {
     ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
-
     return Effect.gen(function* () {
       const tokens = yield* ApnsProviderTokens.ApnsProviderTokens;
       const first = yield* tokens.getJwt({ ...signingInput, issuedAtUnixSeconds: WINDOW + 10 });
 
       ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
-
       const second = yield* tokens.getJwt({
         ...signingInput,
         issuedAtUnixSeconds: WINDOW * 2 - 1,
       });
-
       expect(second).toBe(first);
 
       const payload = yield* decodeJwtPayload(
         Buffer.from(first.split(".")[1]!, "base64url").toString("utf8"),
       );
-
       expect(payload.iat).toBe(WINDOW);
       ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
     }).pipe(Effect.provide(ApnsProviderTokens.layer));
@@ -54,7 +50,6 @@ describe("ApnsProviderTokens", () => {
 
   it.effect("rolls to a new token at the window boundary", () => {
     ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
-
     return Effect.gen(function* () {
       const tokens = yield* ApnsProviderTokens.ApnsProviderTokens;
       const first = yield* tokens.getJwt({ ...signingInput, issuedAtUnixSeconds: WINDOW + 10 });

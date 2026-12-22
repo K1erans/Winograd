@@ -7,14 +7,12 @@ import {
   type ProjectId,
   type WorktreeLayoutCommand,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
-import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { filesystemEnvironment } from "./state/filesystem";
 import { environmentPresentations } from "./state/presentation";
 import { readEnvironmentScope } from "./state/session";
-import { Predicate } from "effect";
 
 export interface WorktreeLayoutApprovalRequest {
   /** Names this request, so an answer reaches only the request whose commands were on screen. */
@@ -37,7 +35,6 @@ const listeners = new Set<() => void>();
 
 function publish(next: WorktreeLayoutApprovalState): void {
   state = next;
-
   for (const listener of listeners) listener();
 }
 
@@ -48,10 +45,8 @@ export function readWorktreeLayoutApprovalState(): WorktreeLayoutApprovalState {
 /** Only the dialog host subscribes; when it unmounts, an open question resolves as declined. */
 export function subscribeWorktreeLayoutApprovalHost(listener: () => void): () => void {
   listeners.add(listener);
-
   return () => {
     if (!listeners.delete(listener) || listeners.size > 0) return;
-
     if (state.request !== null) respondToWorktreeLayoutApproval(state.request.id, false);
   };
 }
@@ -61,7 +56,6 @@ export function respondToWorktreeLayoutApproval(requestId: number, approved: boo
   if (state.request?.id !== requestId) return;
   const resolve = resolvePending;
   resolvePending = null;
-
   if (state.open) publish({ ...state, open: false });
   resolve?.(approved);
 }
@@ -73,7 +67,6 @@ function requestWorktreeLayoutApproval(
   if (listeners.size === 0) return Promise.resolve(false);
   resolvePending?.(false);
   const request = { ...input, id: ++lastRequestId };
-
   return new Promise((resolve) => {
     resolvePending = resolve;
     publish({ request, open: true });
@@ -96,30 +89,24 @@ export async function ensureWorktreeLayoutApproved(input: {
   readonly projectId: ProjectId;
   readonly projectTitle: string;
 }): Promise<WorktreeLayoutApprovalOutcome> {
+  const m = await getMessages();
   const { environmentId, projectId } = input;
-
   if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return { status: "proceed" };
-
   const read = await runAtomCommand(
     appAtomRegistry,
     filesystemEnvironment.readLayoutCommands,
     { environmentId, input: { projectId } },
     { reportFailure: false, reportDefect: false },
   );
-
-  if (!Predicate.isTagged(read, "Success")) return { status: "proceed" };
+  if (read._tag !== "Success") return { status: "proceed" };
   const commands = read.value.commands.filter((command) => !command.approved);
-
   if (commands.length === 0) return { status: "proceed" };
-
   // An approval would change nothing; the server's refusal names the policy.
   const policy = appAtomRegistry
     .get(environmentPresentations.serverConfigsAtom)
     .get(environmentId)?.managedPolicy;
-
   if (managedCapabilityDenial(policy, "worktreeLayoutCommands", m) !== undefined)
     return { status: "proceed" };
-
   if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
     return {
       status: "blocked",
@@ -130,11 +117,9 @@ export async function ensureWorktreeLayoutApproved(input: {
       ),
     };
   }
-
   if (!(await requestWorktreeLayoutApproval({ projectTitle: input.projectTitle, commands }))) {
     return { status: "cancelled" };
   }
-
   const approved = await runAtomCommand(
     appAtomRegistry,
     filesystemEnvironment.approveLayoutCommands,
@@ -147,10 +132,8 @@ export async function ensureWorktreeLayoutApproved(input: {
     },
     { reportFailure: false },
   );
-
-  if (!Predicate.isTagged(approved, "Success")) {
+  if (approved._tag !== "Success") {
     const error = squashAtomCommandFailure(approved);
-
     return {
       status: "blocked",
       message:
@@ -159,6 +142,5 @@ export async function ensureWorktreeLayoutApproved(input: {
           : m(msg("Could not approve the worktree layout command.")),
     };
   }
-
   return { status: "proceed" };
 }

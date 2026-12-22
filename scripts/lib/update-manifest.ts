@@ -1,5 +1,3 @@
-import { Predicate } from "effect";
-
 export interface UpdateManifestFile {
   readonly url: string;
   readonly sha512: string;
@@ -25,7 +23,6 @@ function stripSingleQuotes(value: string): string {
   if (value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1).replace(/''/g, "'");
   }
-
   return value;
 }
 
@@ -38,17 +35,15 @@ function parseFileRecord(
   if (currentFile === null) {
     return null;
   }
-
   if (
-    !Predicate.isString(currentFile.url) ||
-    !Predicate.isString(currentFile.sha512) ||
-    !Predicate.isNumber(currentFile.size)
+    typeof currentFile.url !== "string" ||
+    typeof currentFile.sha512 !== "string" ||
+    typeof currentFile.size !== "number"
   ) {
     throw new Error(
       `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: incomplete file entry.`,
     );
   }
-
   return {
     url: currentFile.url,
     sha512: currentFile.sha512,
@@ -60,17 +55,12 @@ function parseScalarValue(rawValue: string): UpdateManifestScalar {
   const trimmed = rawValue.trim();
   const isQuoted = trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2;
   const value = isQuoted ? trimmed.slice(1, -1).replace(/''/g, "'") : trimmed;
-
   if (isQuoted) return value;
-
   if (value === "true") return true;
-
   if (value === "false") return false;
-
   if (/^-?\d+(?:\.\d+)?$/.test(value)) {
     return Number(value);
   }
-
   return value;
 }
 
@@ -90,14 +80,11 @@ export function parseUpdateManifest(
   for (const [index, rawLine] of lines.entries()) {
     const lineNumber = index + 1;
     const line = rawLine.trimEnd();
-
     if (line.length === 0) continue;
 
     const fileUrlMatch = line.match(/^  - url:\s*(.+)$/);
-
     if (fileUrlMatch?.[1]) {
       const finalized = parseFileRecord(currentFile, sourcePath, lineNumber, platformLabel);
-
       if (finalized) files.push(finalized);
       currentFile = { url: stripSingleQuotes(fileUrlMatch[1].trim()) };
       inFiles = true;
@@ -105,27 +92,23 @@ export function parseUpdateManifest(
     }
 
     const fileShaMatch = line.match(/^    sha512:\s*(.+)$/);
-
     if (fileShaMatch?.[1]) {
       if (currentFile === null) {
         throw new Error(
           `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: sha512 without a file entry.`,
         );
       }
-
       currentFile.sha512 = stripSingleQuotes(fileShaMatch[1].trim());
       continue;
     }
 
     const fileSizeMatch = line.match(/^    size:\s*(\d+)$/);
-
     if (fileSizeMatch?.[1]) {
       if (currentFile === null) {
         throw new Error(
           `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: size without a file entry.`,
         );
       }
-
       currentFile.size = Number(fileSizeMatch[1]);
       continue;
     }
@@ -137,15 +120,12 @@ export function parseUpdateManifest(
 
     if (inFiles && currentFile !== null) {
       const finalized = parseFileRecord(currentFile, sourcePath, lineNumber, platformLabel);
-
       if (finalized) files.push(finalized);
       currentFile = null;
     }
-
     inFiles = false;
 
     const topLevelMatch = line.match(/^([A-Za-z][A-Za-z0-9]*):\s*(.+)$/);
-
     if (!topLevelMatch?.[1] || topLevelMatch[2] === undefined) {
       throw new Error(
         `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: unsupported line '${line}'.`,
@@ -156,23 +136,21 @@ export function parseUpdateManifest(
     const value = parseScalarValue(rawValue);
 
     if (key === "version") {
-      if (!Predicate.isString(value)) {
+      if (typeof value !== "string") {
         throw new Error(
           `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: version must be a string.`,
         );
       }
-
       version = value;
       continue;
     }
 
     if (key === "releaseDate") {
-      if (!Predicate.isString(value)) {
+      if (typeof value !== "string") {
         throw new Error(
           `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: releaseDate must be a string.`,
         );
       }
-
       releaseDate = value;
       continue;
     }
@@ -185,19 +163,16 @@ export function parseUpdateManifest(
   }
 
   const finalized = parseFileRecord(currentFile, sourcePath, lines.length, platformLabel);
-
   if (finalized) files.push(finalized);
 
   if (!version) {
     throw new Error(`Invalid ${platformLabel} update manifest at ${sourcePath}: missing version.`);
   }
-
   if (!releaseDate) {
     throw new Error(
       `Invalid ${platformLabel} update manifest at ${sourcePath}: missing releaseDate.`,
     );
   }
-
   if (files.length === 0) {
     throw new Error(`Invalid ${platformLabel} update manifest at ${sourcePath}: missing files.`);
   }
@@ -214,18 +189,16 @@ function mergeExtras(
   primary: Readonly<Record<string, UpdateManifestScalar>>,
   secondary: Readonly<Record<string, UpdateManifestScalar>>,
   platformLabel: string,
-) {
-  const merged = { ...primary };
+): Record<string, UpdateManifestScalar> {
+  const merged: Record<string, UpdateManifestScalar> = { ...primary };
 
   for (const [key, value] of Object.entries(secondary)) {
     const existing = merged[key];
-
     if (existing !== undefined && existing !== value) {
       throw new Error(
         `Cannot merge ${platformLabel} update manifests: conflicting '${key}' values ('${existing}' vs '${value}').`,
       );
     }
-
     merged[key] = value;
   }
 
@@ -244,16 +217,13 @@ export function mergeUpdateManifests(
   }
 
   const filesByUrl = new Map<string, UpdateManifestFile>();
-
   for (const file of [...primary.files, ...secondary.files]) {
     const existing = filesByUrl.get(file.url);
-
     if (existing && (existing.sha512 !== file.sha512 || existing.size !== file.size)) {
       throw new Error(
         `Cannot merge ${platformLabel} update manifests: conflicting file entry for ${file.url}.`,
       );
     }
-
     filesByUrl.set(file.url, file);
   }
 
@@ -271,10 +241,9 @@ function quoteYamlString(value: string): string {
 }
 
 function serializeScalarValue(value: UpdateManifestScalar): string {
-  if (Predicate.isString(value)) {
+  if (typeof value === "string") {
     return quoteYamlString(value);
   }
-
   return String(value);
 }
 
@@ -294,18 +263,15 @@ export function serializeUpdateManifest(
 
   for (const key of Object.keys(manifest.extras).toSorted()) {
     const value = manifest.extras[key];
-
     if (value === undefined) {
       throw new Error(
         `Cannot serialize ${options.platformLabel} update manifest: missing value for '${key}'.`,
       );
     }
-
     lines.push(`${key}: ${serializeScalarValue(value)}`);
   }
 
   lines.push(`releaseDate: ${quoteYamlString(manifest.releaseDate)}`);
   lines.push("");
-
   return lines.join("\n");
 }

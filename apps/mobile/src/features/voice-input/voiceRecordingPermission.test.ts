@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo-audio", () => ({ requestRecordingPermissionsAsync: mocks.request }));
-
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },
   AppState: {
@@ -16,7 +15,6 @@ vi.mock("react-native", () => ({
     },
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mocks.listeners.add(listener);
-
       return { remove: () => mocks.listeners.delete(listener) };
     },
   },
@@ -35,10 +33,8 @@ it("keeps dictation alive while Android's permission activity backgrounds the ap
   const interrupted = vi.fn();
   const recording = createVoiceRecordingPermission(interrupted);
   let settled = false;
-
   const result = recording.requestPermission().then((value) => {
     settled = true;
-
     return value;
   });
 

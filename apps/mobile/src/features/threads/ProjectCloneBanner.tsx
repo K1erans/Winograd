@@ -18,7 +18,6 @@ export function ProjectCloneBanner(props: {
   const m = useMessages();
   const { clone } = props;
   const name = projectCloneDisplayName(clone);
-
   if (clone.phase === "running") {
     return (
       <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3">
@@ -37,9 +36,7 @@ export function ProjectCloneBanner(props: {
       </View>
     );
   }
-
   const cancelled = clone.phase === "cancelled";
-
   return (
     <View
       className={cn(

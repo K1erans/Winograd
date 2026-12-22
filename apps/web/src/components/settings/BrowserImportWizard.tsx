@@ -4,8 +4,8 @@ import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-la
 import type { BROWSER_IMPORT_FAILURE_COPY, BrowserImportSource } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import * as Match from "effect/Match";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { cn, randomUUID } from "~/lib/utils";
@@ -72,15 +72,12 @@ export function BrowserImportWizard({
   const gt = useGT();
   const [source, setSource] = useState(initialSource);
   const [step, setStep] = useState<WizardStep>(() => initialWizardStep(initialSource));
-
   const [sourceProfileDirectory, setSourceProfileDirectory] = useState(
     () => initialSource.profiles[0]?.directory ?? "",
   );
-
   const [target, setTarget] = useState<WizardTargetSelection>(() =>
     initialTargetSelection(canCreateProfile, targetProfiles),
   );
-
   const [targetError, setTargetError] = useState<string>();
   const newProfileId = useRef(`profile-${randomUUID()}`);
   // Guard synchronously so a second click's refusal cannot leave the importing step during the first write.
@@ -89,16 +86,13 @@ export function BrowserImportWizard({
   const runImport = () => {
     if (importInFlight.current) return;
     const chosen = resolveWizardTarget(target, newProfileId.current, targetProfiles);
-
     if (chosen === undefined) {
       setTargetError(
         gt`That profile is no longer available. Choose where to import these cookies.`,
       );
       setStep({ step: "configure" });
-
       return;
     }
-
     setTargetError(undefined);
     importInFlight.current = true;
     setStep({ step: "importing" });
@@ -123,81 +117,70 @@ export function BrowserImportWizard({
             refreshedSourceProfileDirectory(current, refreshed),
           );
         }
-
         setStep(nextStep(refreshed));
       })
       .catch(() => setStep({ step: "blocked", reason: "readFailed" }));
   };
-
   const recheckAfterQuit = () => recheckSource("browser", refreshedSourceStep);
   const recheckFullDiskAccess = () => recheckSource("fullDiskAccess", fullDiskAccessRecheckStep);
 
   return (
     <Dialog open onOpenChange={(open) => (open || !canCloseWizard(step) ? undefined : onClose())}>
       <DialogPopup className="max-w-lg" showCloseButton={canCloseWizard(step)}>
-        {Match.value(step).pipe(
-          Match.when({ step: "quit" }, () => (
-            <QuitStep source={source} onCancel={onClose} onRechecked={recheckAfterQuit} />
-          )),
-          Match.when({ step: "fullDiskAccess" }, (fullDiskAccess) => (
-            <FullDiskAccessStep
-              source={source}
-              onCancel={onClose}
-              onOpenSettings={onOpenFullDiskAccessSettings}
-              onCheck={
-                onCheckFullDiskAccess ??
-                (async () => {
-                  const refreshed = await onRefreshSource();
-
-                  return refreshed !== undefined && refreshed.unavailable === undefined;
-                })
-              }
-              onGranted={fullDiskAccess.resume === "import" ? runImport : recheckFullDiskAccess}
-              stillRequired={fullDiskAccess.checked === true}
-            />
-          )),
-          Match.when({ step: "importing" }, () => <ImportingStep />),
-          Match.when({ step: "checking" }, (checking) => (
-            <CheckingStep sourceName={source.name} check={checking.check} />
-          )),
-          Match.when({ step: "done" }, (done) => (
-            <DoneStep
-              {...done}
-              destinationEnvironmentName={destinationEnvironmentName}
-              onClose={onClose}
-            />
-          )),
-          Match.when({ step: "blocked" }, (blocked) => (
-            <BlockedStep
-              source={source}
-              reason={blocked.reason}
-              message={blocked.message}
-              onClose={onClose}
-              onRetry={
-                blocked.message === undefined && isRetryableReason(blocked.reason)
-                  ? runImport
-                  : undefined
-              }
-            />
-          )),
-          Match.orElse(() => (
-            <ConfigureStep
-              source={source}
-              destinationEnvironmentName={destinationEnvironmentName}
-              targetProfiles={targetProfiles}
-              canCreateProfile={canCreateProfile}
-              sourceProfileDirectory={sourceProfileDirectory}
-              onSourceProfileChange={setSourceProfileDirectory}
-              target={target}
-              onTargetChange={(selection) => {
-                setTarget(selection);
-                setTargetError(undefined);
-              }}
-              targetError={targetError}
-              onCancel={onClose}
-              onImport={runImport}
-            />
-          )),
+        {step.step === "quit" ? (
+          <QuitStep source={source} onCancel={onClose} onRechecked={recheckAfterQuit} />
+        ) : step.step === "fullDiskAccess" ? (
+          <FullDiskAccessStep
+            source={source}
+            onCancel={onClose}
+            onOpenSettings={onOpenFullDiskAccessSettings}
+            onCheck={
+              onCheckFullDiskAccess ??
+              (async () => {
+                const refreshed = await onRefreshSource();
+                return refreshed !== undefined && refreshed.unavailable === undefined;
+              })
+            }
+            onGranted={step.resume === "import" ? runImport : recheckFullDiskAccess}
+            stillRequired={step.checked === true}
+          />
+        ) : step.step === "importing" ? (
+          <ImportingStep />
+        ) : step.step === "checking" ? (
+          <CheckingStep sourceName={source.name} check={step.check} />
+        ) : step.step === "done" ? (
+          <DoneStep
+            {...step}
+            destinationEnvironmentName={destinationEnvironmentName}
+            onClose={onClose}
+          />
+        ) : step.step === "blocked" ? (
+          <BlockedStep
+            source={source}
+            reason={step.reason}
+            message={step.message}
+            onClose={onClose}
+            onRetry={
+              step.message === undefined && isRetryableReason(step.reason) ? runImport : undefined
+            }
+          />
+        ) : (
+          <ConfigureStep
+            source={source}
+            destinationEnvironmentName={destinationEnvironmentName}
+            targetProfiles={targetProfiles}
+            canCreateProfile={canCreateProfile}
+            sourceProfileDirectory={sourceProfileDirectory}
+            onSourceProfileChange={setSourceProfileDirectory}
+            target={target}
+            onTargetChange={(selection) => {
+              setTarget(selection);
+              setTargetError(undefined);
+            }}
+            targetError={targetError}
+            onCancel={onClose}
+            onImport={runImport}
+          />
         )}
       </DialogPopup>
     </Dialog>
@@ -240,17 +223,19 @@ function QuitStep({
   );
 }
 
-function cookieCountLabel(count: number | undefined, resolve: MessageResolver): string | undefined {
+function cookieCountLabel(
+  count: number | undefined,
+  resolve: MessageResolver,
+  formatCount: (value: number) => string,
+): string | undefined {
   if (count === undefined) return undefined;
-
   if (count === 0) return resolve(msg("no cookies"));
-
   return resolve(
     msg`${plural(
       { count },
       {
-        one: part`${{ formatted: count.toLocaleString() }} cookie`,
-        other: part`${{ formatted: count.toLocaleString() }} cookies`,
+        one: part`${{ formatted: formatCount(count) }} cookie`,
+        other: part`${{ formatted: formatCount(count) }} cookies`,
       },
     )}`,
   );
@@ -288,11 +273,9 @@ function FullDiskAccessStep({
   const gt = useGT();
   const [opening, setOpening] = useState(false);
   const [openingError, setOpeningError] = useState<string | null>(null);
-
   const permission = usePermissionStatus(async () => ({ fullDiskAccess: await onCheck() }), {
     fullDiskAccess: false,
   });
-
   const allow = () => {
     if (opening) return;
     setOpening(true);
@@ -302,7 +285,6 @@ function FullDiskAccessStep({
       .catch(() => setOpeningError(gt`Could not open System Settings. Try Allow again.`))
       .finally(() => setOpening(false));
   };
-
   return (
     <>
       <DialogHeader>
@@ -366,7 +348,6 @@ function FullDiskAccessStep({
     </>
   );
 }
-
 function ConfigureStep({
   source,
   destinationEnvironmentName,
@@ -382,13 +363,11 @@ function ConfigureStep({
 }: ConfigureStepProps) {
   const gt = useGT();
   const m = useMessages();
-
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
-
   const targetUncreatable = target.kind === "new" && !canCreateProfile;
-
   const targetFeedback =
     targetError ??
     (targetMissing
@@ -396,7 +375,6 @@ function ConfigureStep({
       : targetUncreatable
         ? gt`You've reached the profile limit. Choose an existing profile to import into.`
         : undefined);
-
   return (
     <>
       <DialogHeader>
@@ -422,7 +400,7 @@ function ConfigureStep({
                 key={profile.directory}
                 selected={sourceProfileDirectory === profile.directory}
                 title={profile.name}
-                subtitle={cookieCountLabel(profile.cookieCount, m)}
+                subtitle={cookieCountLabel(profile.cookieCount, m, formatCount)}
                 onSelect={() => onSourceProfileChange(profile.directory)}
               />
             ))}
@@ -549,7 +527,6 @@ function CheckingStep({
   readonly check: "browser" | "fullDiskAccess";
 }) {
   const gt = useGT();
-
   return (
     <>
       <DialogHeader>
@@ -593,8 +570,8 @@ function DoneStep({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environment = destinationEnvironmentName;
-
   return (
     <>
       <DialogHeader>
@@ -603,16 +580,16 @@ function DoneStep({
             ? gt`${plural(
                 { count: imported },
                 {
-                  one: part`Imported ${{ formatted: imported.toLocaleString() }} cookie`,
-                  other: part`Imported ${{ formatted: imported.toLocaleString() }} cookies`,
+                  one: part`Imported ${{ formatted: formatCount(imported) }} cookie`,
+                  other: part`Imported ${{ formatted: formatCount(imported) }} cookies`,
                 },
               )}`
             : skipped > 0
               ? gt`${plural(
                   { count: skipped },
                   {
-                    one: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookie`,
-                    other: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookies`,
+                    one: part`Skipped ${{ formatted: formatCount(skipped) }} cookie`,
+                    other: part`Skipped ${{ formatted: formatCount(skipped) }} cookies`,
                   },
                 )}`
               : gt`No cookies found`}
@@ -623,8 +600,8 @@ function DoneStep({
               ? gt`${plural(
                   { count: skipped },
                   {
-                    one: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookie skipped.`,
-                    other: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookies skipped.`,
+                    one: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookie skipped.`,
+                    other: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookies skipped.`,
                   },
                 )}`
               : gt`Added to ${{ target: targetName }} for ${{ environment }}.`
@@ -664,7 +641,6 @@ function BlockedStep({
   readonly onRetry: (() => void) | undefined;
 }) {
   const messages = useMessages();
-
   return (
     <>
       <DialogHeader>

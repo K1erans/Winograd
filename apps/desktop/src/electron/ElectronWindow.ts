@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only service resolves its bundled helper beside the Electron entrypoint.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only service resolves its bundled helper beside the Electron entrypoint.
 
 import * as NodePath from "node:path";
 
@@ -36,11 +36,9 @@ async function isWindowsBrowserWindowForeground(window: Electron.BrowserWindow):
   const foreground = await loadWindowsForegroundApi()
     .then((api) => api.getForegroundWindow())
     .catch(() => undefined);
-
   if (window.isDestroyed() || foreground === undefined || foreground === 0n) return false;
   const handle = window.getNativeWindowHandle();
   const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
-
   return foreground === hwnd;
 }
 
@@ -84,12 +82,10 @@ export class ElectronWindowCreateError extends Schema.TaggedError<ElectronWindow
 ) {
   override get message(): string {
     const title = this.options.title === null ? "" : ` "${this.options.title}"`;
-
     const dimensions =
       this.options.width === null || this.options.height === null
         ? ""
         : ` (${this.options.width}x${this.options.height})`;
-
     return `Failed to create Electron BrowserWindow${title}${dimensions}.`;
   }
 }
@@ -107,7 +103,6 @@ export class ElectronWindowOperationError extends Schema.TaggedError<ElectronWin
   override get message(): string {
     const window = this.windowId === null ? "" : ` for window ${this.windowId}`;
     const channel = this.channel === null ? "" : ` on channel ${JSON.stringify(this.channel)}`;
-
     return `Electron window operation ${JSON.stringify(this.operation)} failed${window}${channel} on ${this.platform}.`;
   }
 }
@@ -143,15 +138,12 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   // Lazy-load native accessibility on capture reveal to avoid startup cost for other users.
   let windowsForegroundFocus: ReturnType<typeof startWindowsForegroundFocusThread> | undefined;
-
   const ensureWindowsForegroundFocus = () => {
     windowsForegroundFocus ??= startWindowsForegroundFocusThread(
       NodePath.join(__dirname, "electron", "WindowsForegroundFocusWorker.cjs"),
     );
-
     return windowsForegroundFocus;
   };
-
   const captureRevealWindows = new Set<number>();
   yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
@@ -185,17 +177,14 @@ export const make = Effect.gen(function* () {
 
   const liveMain = Effect.gen(function* () {
     const main = yield* Ref.get(mainWindowRef);
-
     if (Option.isNone(main) || (yield* isWindowDestroyed(main.value))) {
       return Option.none<Electron.BrowserWindow>();
     }
-
     return main;
   });
 
   const currentMainOrFirst = Effect.gen(function* () {
     const main = yield* liveMain;
-
     if (Option.isSome(main)) {
       return main;
     }
@@ -203,11 +192,9 @@ export const make = Effect.gen(function* () {
     const first = Option.fromNullishOr(
       (yield* listWindows).find((window) => !auxiliaryWindows.has(window)) ?? null,
     );
-
     if (Option.isNone(first) || (yield* isWindowDestroyed(first.value))) {
       return Option.none<Electron.BrowserWindow>();
     }
-
     return first;
   });
 
@@ -223,18 +210,15 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     }).pipe(Effect.orDie);
-
     if (Option.isSome(focused) && !(yield* isWindowDestroyed(focused.value))) {
       return focused;
     }
-
     return yield* currentMainOrFirst;
   });
 
   return ElectronWindow.of({
     create: Effect.fn("ElectronWindow.create")(function (options, behavior) {
       const webPreferences = options.webPreferences;
-
       const diagnosticOptions = {
         title: options.title ?? null,
         width: options.width ?? null,
@@ -260,13 +244,10 @@ export const make = Effect.gen(function* () {
       return Effect.try({
         try: () => {
           const window = new Electron.BrowserWindow(options);
-
           if (behavior?.auxiliary === true) auxiliaryWindows.add(window);
-
           if (options.titleBarOverlay !== undefined && options.titleBarOverlay !== false) {
             titleBarOverlayWindows.add(window);
           }
-
           return window;
         },
         catch: (cause) => new ElectronWindowCreateError({ options: diagnosticOptions, cause }),
@@ -283,11 +264,9 @@ export const make = Effect.gen(function* () {
         if (Option.isNone(current)) {
           return current;
         }
-
         if (Option.isSome(window) && current.value !== window.value) {
           return current;
         }
-
         return Option.none();
       });
     }),
@@ -296,9 +275,7 @@ export const make = Effect.gen(function* () {
         if (platform !== "win32" || window.isDestroyed()) {
           return false;
         }
-
         captureRevealWindows.add(window.id);
-
         return ensureWindowsForegroundFocus()
           .prepare(windowsForegroundFocusTarget(window))
           .catch(() => false);
@@ -312,7 +289,6 @@ export const make = Effect.gen(function* () {
           }
 
           const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);
-
           const shellHostedForeground =
             captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
@@ -344,18 +320,15 @@ export const make = Effect.gen(function* () {
                 ?.focus(windowsForegroundFocusTarget(window))
                 .catch(() => false);
             }
-
             try {
               await activateWindowsForeground(window.getNativeWindowHandle());
             } catch {
               const needsFocus = !(await isWindowsBrowserWindowForeground(window));
-
               if (needsFocus && !window.isDestroyed()) {
                 await windowsForegroundFocus
                   ?.focus(windowsForegroundFocusTarget(window))
                   .catch(() => false);
               }
-
               if (!window.isDestroyed()) {
                 await activateWindowsForeground(window.getNativeWindowHandle());
               }
@@ -379,7 +352,6 @@ export const make = Effect.gen(function* () {
           if (yield* isWindowDestroyed(window)) {
             continue;
           }
-
           yield* Effect.try({
             try: () => window.webContents.send(channel, ...args),
             catch: (cause) =>
@@ -395,7 +367,6 @@ export const make = Effect.gen(function* () {
       }),
     destroyAll: Effect.gen(function* () {
       let firstFailure: Cause.Cause<never> | undefined;
-
       for (const window of yield* listWindows) {
         const exit = yield* Effect.exit(
           Effect.try({
@@ -410,12 +381,10 @@ export const make = Effect.gen(function* () {
               }),
           }).pipe(Effect.orDie),
         );
-
         if (Exit.isFailure(exit)) {
           firstFailure ??= exit.cause;
         }
       }
-
       if (firstFailure !== undefined) {
         return yield* Effect.failCause(firstFailure);
       }
@@ -427,12 +396,10 @@ export const make = Effect.gen(function* () {
       ) => Effect.Effect<void, E, R>,
     ) {
       const windows = yield* listWindows;
-
       for (const window of windows) {
         if (yield* isWindowDestroyed(window)) {
           continue;
         }
-
         yield* sync(window, { titleBarOverlay: titleBarOverlayWindows.has(window) });
       }
     }),

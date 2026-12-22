@@ -5,7 +5,7 @@ import {
   RouterProvider,
   type AnyRouter,
 } from "@tanstack/react-router";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { setLocale, GTProvider } from "gt-react";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
@@ -23,7 +23,6 @@ declare global {
 export async function act<T>(callback: () => T | Promise<T>): Promise<T> {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
   try {
     return await reactAct(async () => await callback());
   } finally {
@@ -89,25 +88,20 @@ export async function render(
   const router = path === false ? undefined : createTestRouter(path);
   // The router element is created once so a rerender updates the tree instead of remounting it.
   const routerElement = router && <RouterProvider router={router} />;
-
   // Loaded first, so GT's provider renders the language at once instead of its fallback.
-  if (locale !== false) await getTranslationsSnapshot(locale);
-
+  if (locale !== false) await setLocale(locale);
   const wrap = (node: ReactNode) => {
     const routed = routerElement ? <RoutedUi value={node}>{routerElement}</RoutedUi> : node;
-
     // GT's hooks need its provider, as in the app.
-    return locale === false ? routed : <GTProvider locale={locale}>{routed}</GTProvider>;
+    return locale === false ? routed : <GTProvider>{routed}</GTProvider>;
   };
 
   let mounted = true;
-
   const unmount = async () => {
     if (!mounted) return;
     mounted = false;
     await act(() => root.unmount());
   };
-
   const screen: Screen = {
     ...utils.getElementLocatorSelectors(container),
     container,
@@ -130,19 +124,17 @@ export async function render(
     await screen[Symbol.asyncDispose]();
     throw error;
   }
-
   return screen;
 }
 
 /** Fake timers for one test: `using _timers = fakeTimers()`. */
 export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Disposable {
   vi.useFakeTimers(config);
-
   return { [Symbol.dispose]: () => void vi.useRealTimers() };
 }
 
 /** Replaces one global for one test and restores exactly that global on dispose. */
-export function stubGlobal<T>(name: string, value: T): Disposable {
+export function stubGlobal(name: string, value: unknown): Disposable {
   const original = Object.getOwnPropertyDescriptor(globalThis, name);
   Object.defineProperty(globalThis, name, {
     value,
@@ -150,7 +142,6 @@ export function stubGlobal<T>(name: string, value: T): Disposable {
     enumerable: true,
     writable: true,
   });
-
   return {
     [Symbol.dispose]() {
       if (original) Object.defineProperty(globalThis, name, original);

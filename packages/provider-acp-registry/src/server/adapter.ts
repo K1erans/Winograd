@@ -1,28 +1,26 @@
-import {
-  extractClaudeSubagentUpdate,
-  extractClaudeSubagentSessionEvent,
-  isClaudeProvisionalSubagentTool,
-} from "./claudeAcp.ts";
+import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
 import {
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
   devinAnswerablePermissionOptions,
+  rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
-import { createKimiPromptOutcomeWatch } from "./kimiAcp.ts";
+import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
+import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
   isCopilotLostSessionError,
-  createCopilotSubagentRouting,
+  makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { AcpRegistrySettings } from "../settings.ts";
+import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -60,34 +58,32 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2ExtensionContext,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
-import { Match } from "effect";
 
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
-const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({});
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-export interface AcpRegistryAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface AcpRegistryAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly makeRuntime?: (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   >;
-  readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
+  readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
@@ -101,7 +97,7 @@ const MistralVibeSessionRetrying = Schema.Struct({
 });
 
 /** Mistral Vibe (v2.25.5) reports SDK backoff through this ACP extension. */
-export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionContext) {
+export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionContext) {
   return context.runtime.handleExtNotification(
     "_session/retrying",
     MistralVibeSessionRetrying,
@@ -110,11 +106,12 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
         sessionId: notice.sessionId,
         failure: makeProviderFailure({
           message: notice.detail,
-          class: Match.value(notice.category).pipe(
-            Match.when("rate_limited", () => "usage_limit" as const),
-            Match.when("unknown", () => "provider_error" as const),
-            Match.orElse(() => "transport_error" as const),
-          ),
+          class:
+            notice.category === "rate_limited"
+              ? "usage_limit"
+              : notice.category === "unknown"
+                ? "provider_error"
+                : "transport_error",
           retryable: true,
         }),
       }),
@@ -138,11 +135,11 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
 }
 
 function makeAcpRegistryRuntime(
-  options: AcpRegistryAdapterV2Options,
+  options: AcpRegistryAdapterOptions,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
   return (
-    input: AcpAdapterV2RuntimeInput,
+    input: AcpAdapterRuntimeInput,
   ): Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
@@ -150,7 +147,6 @@ function makeAcpRegistryRuntime(
   > =>
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
-
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -162,40 +158,23 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
-
       const context = yield* Layer.build(
-        AcpSessionRuntime.layer(
-          options.settings.authMethodId
-            ? {
-                ...runtimeInput,
-                spawn:
-                  processEnvironment === undefined
-                    ? resolved.spawn
-                    : {
-                        ...resolved.spawn,
-                        env: { ...resolved.spawn.env, ...processEnvironment },
-                      },
-                authMethodId: options.settings.authMethodId,
-                customModels: readCustomModelEntries(options.settings.customModels).map(
-                  (entry) => entry.slug,
-                ),
-              }
-            : {
-                ...runtimeInput,
-                spawn:
-                  processEnvironment === undefined
-                    ? resolved.spawn
-                    : {
-                        ...resolved.spawn,
-                        env: { ...resolved.spawn.env, ...processEnvironment },
-                      },
-                customModels: readCustomModelEntries(options.settings.customModels).map(
-                  (entry) => entry.slug,
-                ),
-              },
-        ),
+        AcpSessionRuntime.layer({
+          ...runtimeInput,
+          clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
+          spawn:
+            processEnvironment === undefined
+              ? resolved.spawn
+              : {
+                  ...resolved.spawn,
+                  env: { ...resolved.spawn.env, ...processEnvironment },
+                },
+          ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
+          customModels: readCustomModelEntries(options.settings.customModels).map(
+            (entry) => entry.slug,
+          ),
+        }),
       );
-
       return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
@@ -206,32 +185,25 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
-export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(function* (
-  options: AcpRegistryAdapterV2Options,
+export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
+  options: AcpRegistryAdapterOptions,
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
-
   const runtimeCoordinator = Option.getOrUndefined(
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
   );
-
   const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
-
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
-
   const isDevin = registryAgentId === "devin";
-
   const isAntigravityCli =
     options.settings.source === "local" &&
     /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
-
   const isOmp =
     options.settings.source === "local" &&
     /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
-
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -239,46 +211,33 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       /^opencode(?:-v2)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-
   // Local installs launch the `copilot` binary directly with no registry id.
   const isCopilot =
     registryAgentId === "github-copilot-cli" ||
     (options.settings.source === "local" &&
       /^copilot(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
-
   const isKimi =
     registryAgentId === "kimi-code" ||
     (options.settings.source === "local" &&
       /^kimi(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
-
   const isClaude =
     registryAgentId === "claude-acp" ||
     (options.settings.source === "local" &&
       /^claude-agent-acp(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-
   const isDroid =
     registryAgentId === "factory-droid" ||
     (options.settings.source === "local" &&
       /^(?:factory-)?droid(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-
-  const isGlm =
-    registryAgentId === "glm-acp-agent" ||
-    (options.settings.source === "local" &&
-      /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i.test(
-        options.settings.commandPath.split(/[\\/]/).pop() ?? "",
-      ));
-
   const isVibe =
     registryAgentId === "mistral-vibe" ||
     (options.settings.source === "local" &&
       /^(?:mistral-)?vibe(?:-acp)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
-
   const runtimeOptions = isClaude
     ? {
         ...options,
@@ -289,32 +248,62 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         },
       }
     : options;
-
   const watchKimiPromptOutcome = isKimi
-    ? yield* createKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
+    ? yield* makeKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
     : undefined;
-
-  const copilotRouting = isCopilot ? createCopilotSubagentRouting() : undefined;
-
+  const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
   // the unquoted "Winograd (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
-
-  let flavor: AcpAdapterV2Flavor = {
+  const flavor: AcpAdapterFlavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot
       ? {
-          ...AcpProviderCapabilitiesV2,
-          turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
+          ...AcpProviderCapabilities,
+          turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
         }
-      : AcpProviderCapabilitiesV2,
+      : AcpProviderCapabilities,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
+    ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
+    ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
     promptFailure: (cause) =>
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
+    ...(isDroid
+      ? { extractElicitationForm: extractDroidElicitationForm }
+      : isOmp
+        ? { extractElicitationForm: extractOmpElicitationForm }
+        : isOpenCode
+          ? { extractElicitationForm: extractOpenCodeElicitationForm }
+          : {}),
+    ...(watchKimiPromptOutcome === undefined
+      ? {}
+      : {
+          watchPromptOutcome: (sessionId: string) =>
+            Effect.map(
+              watchKimiPromptOutcome(sessionId),
+              (check) => (result: EffectAcpSchema.PromptResponse) =>
+                Effect.map(check(result), (failure) =>
+                  failure === undefined
+                    ? undefined
+                    : { failure, threadDisposition: "reusable" as const },
+                ),
+            ),
+        }),
+    ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    // Both take effect only when the agent negotiates ACP v2.
+    followAgentWorkState: true,
+    extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
+    ...(isClaude
+      ? {
+          extractSubagentUpdate: extractClaudeSubagentUpdate,
+          isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
+        }
+      : {}),
     // Hermes replies on the root session when a background process it started exits; no
     // prompt response follows, so the continuation ends on the deferred-finalize debounce.
     // Hermes is not in the public registry and may run through a wrapper, so only its
@@ -323,199 +312,135 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       isAntigravityCli || isHermes(initializeResult),
     deferFinalizeForBackgroundWork: (initializeResult) =>
       isAntigravityCli || isHermes(initializeResult),
+    ...(isDevin
+      ? {
+          clientCapabilitiesMeta: {
+            "cognition.ai/subagentSupport": true,
+            "cognition.ai/messageGrouping": true,
+          },
+          normalizeSessionUpdate: normalizeDevinSessionUpdate,
+          normalizeToolCall: normalizeDevinToolCall,
+          extractSubagentUpdate: extractDevinSubagentUpdate,
+          answerablePermissionOptions: devinAnswerablePermissionOptions,
+        }
+      : {}),
+    ...(copilotRouting === undefined
+      ? {}
+      : {
+          clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
+          deferMcpTools: true,
+          registerExtensions: copilotRouting.registerExtensions,
+          normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
+          extractSubagentUpdate: extractCopilotSubagentUpdate,
+          restartRuntimeAfterPromptError: isCopilotLostSessionError,
+          // A finished background agent wakes the root after assistant.idle settled the run.
+          enablePostSettleContinuation: true,
+          // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
+          alwaysSetModel: true,
+        }),
     mcpOverHttp: useHttpMcpServers,
     makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
-  };
-
-  if (isAntigravityCli) {
-    flavor = {
-      ...flavor,
-      wakeOnDetachedRequest: true,
-      replyEndsWithUsageUpdate: true,
-      deferMcpTools: "proxy",
-    };
-  }
-
-  const extractElicitationForm = isDroid
-    ? extractDroidElicitationForm
-    : isOmp
-      ? extractOmpElicitationForm
-      : isOpenCode
-        ? extractOpenCodeElicitationForm
-        : undefined;
-
-  if (extractElicitationForm !== undefined) {
-    flavor = { ...flavor, extractElicitationForm };
-  }
-
-  // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
-  if (isGlm) {
-    flavor = { ...flavor, reportsPerTurnPromptUsage: true };
-  }
-
-  if (watchKimiPromptOutcome !== undefined) {
-    flavor = {
-      ...flavor,
-      watchPromptOutcome: (sessionId: string) =>
-        Effect.map(
-          watchKimiPromptOutcome(sessionId),
-          (check) => (result: EffectAcpSchema.PromptResponse) =>
-            Effect.map(check(result), (failure) =>
-              failure === undefined
-                ? undefined
-                : { failure, threadDisposition: "reusable" as const },
+    ...(runtimeCoordinator === undefined
+      ? {}
+      : {
+          onAvailableCommandsUpdate: (commands) =>
+            runtimeCoordinator.publishAvailableCommands(
+              options.instanceId,
+              normalizeAcpRegistryCommands(commands),
             ),
-        ),
-    };
-  }
-
-  if (isVibe) {
-    flavor = { ...flavor, registerExtensions: registerMistralVibeAcpExtensions };
-  }
-
-  if (isClaude) {
-    flavor = {
-      ...flavor,
-      followAgentWorkState: true,
-      extractSubagentUpdate: extractClaudeSubagentUpdate,
-      isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
-      extractSubagentSessionEvent: extractClaudeSubagentSessionEvent,
-    };
-  }
-
-  if (isDevin) {
-    flavor = {
-      ...flavor,
-      clientCapabilitiesMeta: {
-        "cognition.ai/subagentSupport": true,
-        "cognition.ai/messageGrouping": true,
-      },
-      normalizeSessionUpdate: normalizeDevinSessionUpdate,
-      normalizeToolCall: normalizeDevinToolCall,
-      extractSubagentUpdate: extractDevinSubagentUpdate,
-      answerablePermissionOptions: devinAnswerablePermissionOptions,
-    };
-  }
-
-  if (copilotRouting !== undefined) {
-    flavor = {
-      ...flavor,
-      clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
-      deferMcpTools: true,
-      registerExtensions: copilotRouting.registerExtensions,
-      normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
-      extractSubagentUpdate: extractCopilotSubagentUpdate,
-      restartRuntimeAfterPromptError: isCopilotLostSessionError,
-      // A finished background agent wakes the root after assistant.idle settled the run.
-      enablePostSettleContinuation: true,
-      // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
-      alwaysSetModel: true,
-    };
-  }
-
-  if (runtimeCoordinator !== undefined) {
-    flavor = {
-      ...flavor,
-      onAvailableCommandsUpdate: (commands) =>
-        runtimeCoordinator.publishAvailableCommands(
-          options.instanceId,
-          normalizeAcpRegistryCommands(commands),
-        ),
-      onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
-        const normalized = normalizeAcpRegistryLiveConfiguration(
-          configOptions,
-          modeState,
-          modelState,
-        );
-
-        const catalogKey = acpRegistryLiveCatalogKey(normalized);
-
-        const includeCatalog =
-          catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
-
-        const published = includeCatalog
-          ? normalized
-          : normalizeAcpRegistryLiveConfiguration(configOptions, modeState, modelState, {
-              includeCatalog: false,
+          ...(isDevin
+            ? {
+                rewriteUserText: (text) =>
+                  runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
+                    Effect.map(
+                      Option.match({
+                        onNone: () => text,
+                        onSome: ({ skills }) =>
+                          rewriteDevinSkillMentions(
+                            text,
+                            new Set(skills.map((skill) => skill.name)),
+                          ),
+                      }),
+                    ),
+                  ),
+              }
+            : {}),
+          // A new Copilot session starts at its own effort, not the one the composer shows.
+          ...(isCopilot
+            ? {
+                unsetOptionDefaults: runtimeCoordinator
+                  .getLiveConfiguration(options.instanceId)
+                  .pipe(
+                    Effect.map(
+                      Option.match({
+                        onNone: () => [],
+                        onSome: ({ configOptions }) =>
+                          configOptions.flatMap((descriptor) =>
+                            descriptor.type === "select" &&
+                            descriptor.role === "reasoning" &&
+                            descriptor.currentValue !== undefined
+                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
+                              : [],
+                          ),
+                      }),
+                    ),
+                  ),
+              }
+            : {}),
+          onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
+            const normalized = normalizeAcpRegistryLiveConfiguration(
+              configOptions,
+              modeState,
+              modelState,
+            );
+            const catalogKey = acpRegistryLiveCatalogKey(normalized);
+            const includeCatalog =
+              catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
+            return runtimeCoordinator
+              .publishLiveConfiguration(options.instanceId, {
+                ...normalized,
+                ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
+                supportsAudioInput: updateOptions?.supportsAudioInput === true,
+              })
+              .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
+          },
+          onUrlElicitation: ({ elicitationId, url, message }) => {
+            const normalizedUrl = normalizeAcpRegistryWebUrl(url);
+            if (normalizedUrl === undefined || elicitationId.trim().length === 0) {
+              return Effect.succeed(false);
+            }
+            return runtimeCoordinator.requestUrlAuthentication(options.instanceId, {
+              elicitationId: elicitationId.trim().slice(0, 256),
+              url: normalizedUrl,
+              message: message.trim().slice(0, 1_024),
             });
-
-        return runtimeCoordinator
-          .publishLiveConfiguration(options.instanceId, published)
-          .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
-      },
-      onUrlElicitation: ({ elicitationId, url, message }) => {
-        const normalizedUrl = normalizeAcpRegistryWebUrl(url);
-
-        if (normalizedUrl === undefined || elicitationId.trim().length === 0) {
-          return Effect.succeed(false);
-        }
-
-        return runtimeCoordinator.requestUrlAuthentication(options.instanceId, {
-          elicitationId: elicitationId.trim().slice(0, 256),
-          url: normalizedUrl,
-          message: message.trim().slice(0, 1_024),
-        });
-      },
-      withRuntimeStartup: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        runtimeCoordinator.withForegroundStartup(startupKey, effect),
-    };
-
-    // A new Copilot session starts at its own effort, not the one the composer shows.
-    if (isCopilot) {
-      flavor = {
-        ...flavor,
-        unsetOptionDefaults: runtimeCoordinator.getLiveConfiguration(options.instanceId).pipe(
-          Effect.map(
-            Option.match({
-              onNone: () => [],
-              onSome: ({ configOptions }) =>
-                configOptions.flatMap((descriptor) =>
-                  descriptor.type === "select" &&
-                  descriptor.role === "reasoning" &&
-                  descriptor.currentValue !== undefined
-                    ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                    : [],
-                ),
-            }),
-          ),
-        ),
-      };
-    }
-  }
-
-  if (options.assertComplete !== undefined) {
-    flavor = { ...flavor, assertComplete: options.assertComplete };
-  }
-
-  let adapterOptions: Parameters<typeof makeAcpAdapterV2>[0] = {
+          },
+          withRuntimeStartup: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            runtimeCoordinator.withForegroundStartup(startupKey, effect),
+        }),
+    ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
+  };
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor,
     selfInvocation: options.selfInvocation,
-  };
-
-  if (options.continuationRequests !== undefined) {
-    adapterOptions = { ...adapterOptions, continuationRequests: options.continuationRequests };
-  }
-
-  // Devin runs commands through client terminals and has no ask mode over ACP to fall back on.
-  if (isDevin) {
-    adapterOptions = {
-      ...adapterOptions,
-      clientTerminals: {
-        environment: options.environment,
-        shellCommands: true,
-      },
-    };
-  }
-
-  if (options.nativeLogging !== undefined) {
-    adapterOptions = { ...adapterOptions, nativeLogging: options.nativeLogging };
-  }
-
-  return yield* makeAcpAdapterV2(adapterOptions);
+    ...(options.continuationRequests === undefined
+      ? {}
+      : { continuationRequests: options.continuationRequests }),
+    // Devin runs commands through client terminals and has no ask mode over ACP to fall back on.
+    ...(isDevin
+      ? {
+          clientTerminals: {
+            environment: options.environment,
+            shellCommands: true,
+          },
+        }
+      : {}),
+    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
+  });
 });
 
-export type AcpRegistryAdapterV2DriverEnv =
+export type AcpRegistryAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -526,21 +451,17 @@ export type AcpRegistryAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
+export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
   AcpRegistrySettings,
-  AcpRegistryAdapterV2DriverEnv
+  AcpRegistryAdapterDriverEnv
 > = {
-  driverKind: ACP_REGISTRY_PROVIDER,
-  configSchema: AcpRegistrySettings,
-  defaultConfig: (): AcpRegistrySettings => DEFAULT_ACP_REGISTRY_SETTINGS,
-  create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
+  create: Effect.fn("AcpRegistryAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-
-      return yield* makeAcpRegistryAdapterV2({
+      return yield* makeAcpRegistryAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

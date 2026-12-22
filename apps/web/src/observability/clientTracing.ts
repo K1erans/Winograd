@@ -3,20 +3,21 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Scope from "effect/Scope";
 import { HttpClient } from "effect/http";
-import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
+import { OtlpExporter, OtlpSerialization } from "effect/observability";
 
 import { settleAsyncResult, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
 import { releaseChannelOf, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
+import { browserTraceUploadAtom } from "../state/browserTraceUpload";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { makeBrowserTraceExporter } from "./browserTraceExporter";
 import * as ClientTracer from "./clientTracer";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { isElectron } from "../env";
 import { APP_VERSION } from "~/branding";
-import { Predicate } from "effect";
 
 const DEFAULT_EXPORT_INTERVAL_MS = 1_000;
-
 interface NavigatorUserAgentData {
   readonly platform: string;
   readonly mobile: boolean;
@@ -28,21 +29,10 @@ interface NavigatorUserAgentData {
  * resource detector reports. `userAgentData` exists only in Chromium, which
  * includes the desktop app.
  */
-type BrowserResourceAttributes = {
-  readonly "user_agent.original"?: string;
-  readonly "browser.language"?: string;
-  readonly "browser.platform"?: string;
-  readonly "browser.mobile"?: boolean;
-  readonly "browser.brands"?: ReadonlyArray<string>;
-};
-
-const browserResourceAttributes = (): BrowserResourceAttributes => {
+const browserResourceAttributes = (): Record<string, unknown> => {
   if (typeof navigator === "undefined") return {};
-
-  // SAFETY: `userAgentData` is a Chromium-only API absent from lib.dom; it stays optional here.
   const userAgentData = (navigator as Navigator & { userAgentData?: NavigatorUserAgentData })
     .userAgentData;
-
   return {
     "user_agent.original": navigator.userAgent,
     "browser.language": navigator.language,
@@ -61,7 +51,6 @@ const RELEASE_CHANNEL =
     : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
       ? "preview"
       : releaseChannelOf(APP_VERSION);
-
 const CLIENT_TRACING_RESOURCE = {
   serviceName: "t3code-web",
   attributes: {
@@ -91,9 +80,7 @@ export function configureClientTracing(): Promise<void> {
   if (activeConfigKey !== null) {
     return pendingConfiguration;
   }
-
   pendingConfiguration = pendingConfiguration.finally(() => applyClientTracingConfig());
-
   return pendingConfiguration;
 }
 
@@ -123,16 +110,28 @@ async function applyClientTracingConfig(): Promise<void> {
   const delegateResult = await settleAsyncResult(() =>
     runtime.runPromiseExit(
       Scope.provide(scope)(
-        OtlpTracer.make({
+        makeBrowserTraceExporter({
           url: otlpTracesUrl,
-          exportInterval: `${exportIntervalMs} millis`,
+          exportIntervalMs,
+          subscribe: (update) =>
+            appAtomRegistry.subscribe(browserTraceUploadAtom, update, { immediate: true }),
+          subscribePageHidden: (update) => {
+            const hide = () => update(true);
+            const show = () => update(false);
+            window.addEventListener("pagehide", hide);
+            window.addEventListener("pageshow", show);
+            return () => {
+              window.removeEventListener("pagehide", hide);
+              window.removeEventListener("pageshow", show);
+            };
+          },
+          storage: window.sessionStorage,
           resource: CLIENT_TRACING_RESOURCE,
         }),
       ),
     ),
   );
-
-  if (Predicate.isTagged(delegateResult, "Failure")) {
+  if (delegateResult._tag === "Failure") {
     await disposeTracerRuntime(runtime, scope);
 
     const error = squashAtomCommandFailure(delegateResult);
@@ -144,7 +143,6 @@ async function applyClientTracingConfig(): Promise<void> {
       exportIntervalMs,
       ...safeErrorLogAttributes(error),
     });
-
     return;
   }
 

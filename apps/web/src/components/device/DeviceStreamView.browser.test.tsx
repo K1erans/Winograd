@@ -3,6 +3,7 @@ import { AtomRegistry } from "effect/reactivity";
 import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
@@ -10,16 +11,12 @@ vi.mock(import("~/state/device"), async (original) => ({
   ...(await original()),
   useDeviceHubAccess: () => access,
 }));
-
 vi.mock(import("./DevicePhoneViewport"), () => ({
   DevicePhoneViewport: () => <></>,
 }));
-
 import { DeviceStreamView } from "./DeviceStreamView";
-import { Predicate } from "effect";
 
 const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, credentials: true };
-
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
@@ -28,18 +25,14 @@ function setup() {
   const decoder = stubGlobal("VideoDecoder", undefined);
   Reflect.deleteProperty(globalThis, "VideoDecoder");
   const fetch = stubGlobal("fetch", () => Promise.resolve(new Response("prime")));
-
   // The client opens its input socket only after the MJPEG prime resolves.
   type InputSocket = {
     onmessage?: (event: { data: ArrayBuffer }) => void;
   };
-
   let open!: (socket: InputSocket) => void;
-
   const opened = new Promise<InputSocket>((resolve) => {
     open = resolve;
   });
-
   const socket = stubGlobal(
     "WebSocket",
     class {
@@ -50,14 +43,13 @@ function setup() {
       }
       onmessage?: (event: { data: ArrayBuffer }) => void;
       send(message: string | Uint8Array) {
-        if (!Predicate.isString(message) && message[0] === 0x03) {
+        if (typeof message !== "string" && message[0] === 0x03) {
           touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
         }
       }
       close() {}
     },
   );
-
   return {
     view: () => (
       <RegistryContext.Provider value={registry}>
@@ -76,7 +68,6 @@ function setup() {
       const json = new TextEncoder().encode(
         JSON.stringify({ width: 400, height: 800, orientation: "portrait", inputUnavailable }),
       );
-
       const packet = new Uint8Array(1 + json.length);
       packet[0] = 0x82;
       packet.set(json, 1);
@@ -112,10 +103,8 @@ function flatPointer(container: HTMLElement) {
   const surface = container.querySelector("canvas")!.parentElement!.parentElement!;
   // Synthetic IDs exercise concurrent touches independently of the browser's capture state.
   surface.setPointerCapture = () => {};
-
   const rect = new DOMRect(0, 0, 400, 800);
   surface.getBoundingClientRect = () => rect;
-
   return {
     send(type: string, pointerId: number, x = 0.25, y = 0.25) {
       surface.dispatchEvent(
@@ -160,3 +149,24 @@ it.each(["pointerup"])(
     ]);
   },
 );
+
+it("lets Tab and Shift+Tab leave the screen while input is unavailable", async () => {
+  using input = setup();
+  await using screen = await render(
+    <>
+      <button type="button">Before</button>
+      {input.view()}
+      <button type="button">After</button>
+    </>,
+    options,
+  );
+  await act(() => input.configure(true));
+  await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
+  const deviceScreen = screen.getByRole("application");
+  deviceScreen.element().focus();
+  await userEvent.tab();
+  await expect.element(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  deviceScreen.element().focus();
+  await userEvent.tab({ shift: true });
+  await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});

@@ -14,6 +14,7 @@ import {
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned?: boolean;
 }
 
 export function isProviderSettingsEnvironmentAvailable(input: {
@@ -23,27 +24,37 @@ export function isProviderSettingsEnvironmentAvailable(input: {
   return input.connectionPhase === "connected" && input.hasServerConfig;
 }
 
+export function compareProviderEnvironmentBaseOrder(
+  left: ProviderEnvironmentOptionLike,
+  right: ProviderEnvironmentOptionLike,
+  primaryEnvironmentId: EnvironmentId | null,
+): number {
+  const leftIsPrimary = left.environmentId === primaryEnvironmentId;
+  const rightIsPrimary = right.environmentId === primaryEnvironmentId;
+  if (leftIsPrimary !== rightIsPrimary) {
+    return leftIsPrimary ? -1 : 1;
+  }
+  return (
+    left.label.localeCompare(right.label) ||
+    String(left.environmentId).localeCompare(String(right.environmentId))
+  );
+}
+
 export function buildProviderEnvironmentOptions<T extends ProviderEnvironmentOptionLike>(
   environments: ReadonlyArray<T>,
   primaryEnvironmentId: EnvironmentId | null,
   environmentIds?: readonly EnvironmentId[],
 ): ReadonlyArray<T> {
   const allowed = environmentIds ? new Set(environmentIds) : null;
-
   return environments
     .filter((environment) => !allowed || allowed.has(environment.environmentId))
     .toSorted((left, right) => {
-      const leftIsPrimary = left.environmentId === primaryEnvironmentId;
-      const rightIsPrimary = right.environmentId === primaryEnvironmentId;
-
-      if (leftIsPrimary !== rightIsPrimary) {
-        return leftIsPrimary ? -1 : 1;
+      const leftPinned = left.pinned === true;
+      const rightPinned = right.pinned === true;
+      if (leftPinned !== rightPinned) {
+        return leftPinned ? -1 : 1;
       }
-
-      return (
-        left.label.localeCompare(right.label) ||
-        String(left.environmentId).localeCompare(String(right.environmentId))
-      );
+      return compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId);
     });
 }
 
@@ -58,15 +69,17 @@ export function resolveSelectedProviderEnvironmentId(
   ) {
     return selectedEnvironmentId;
   }
-
   if (
     primaryEnvironmentId !== null &&
     environments.some((environment) => environment.environmentId === primaryEnvironmentId)
   ) {
     return primaryEnvironmentId;
   }
-
-  return environments[0]?.environmentId ?? null;
+  return (
+    environments.toSorted((left, right) =>
+      compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
+    )[0]?.environmentId ?? null
+  );
 }
 
 export type ProviderEnvironmentAccess =
@@ -84,9 +97,7 @@ export function resolveRemoteOperateAccess(input: {
   readonly hasError: boolean;
 }): ProviderOperateAccess {
   if (input.hasError) return "denied";
-
   if (input.session === null) return input.isPending ? "pending" : "denied";
-
   return sessionGrantsScope(input.session, AuthProvidersManageScope) ? "granted" : "denied";
 }
 
@@ -98,13 +109,10 @@ export function providerInstanceFieldsDropped(
   saved: ProviderInstanceConfig | undefined,
 ): boolean {
   if (saved === undefined) return false;
-
   return Object.entries(sent).some(
     ([key, value]) =>
       key !== "config" &&
       value !== undefined &&
-      // SAFETY: `key` comes from the entries of `sent`, a ProviderInstanceConfig, so it names one
-      // of its fields; a name `saved` lacks reads as undefined, which is how a dropped field shows.
       saved[key as keyof ProviderInstanceConfig] === undefined,
   );
 }
@@ -116,15 +124,12 @@ export function buildProviderInstanceOverridePatch(
   value: boolean | undefined,
 ): Record<ProjectId, ProjectSettingsOverrides | null> {
   const patch: Record<ProjectId, ProjectSettingsOverrides | null> = {};
-
   for (const projectId of projectIds) {
     const current = settings.projectSettingsOverrides[projectId];
     const instances = { ...current?.providerInstances };
     const instance = { ...instances[instanceId] };
-
     if (value === undefined) delete instance.enabled;
     else instance.enabled = value;
-
     if (Object.keys(instance).length > 0) instances[instanceId] = instance;
     else delete instances[instanceId];
 
@@ -133,7 +138,6 @@ export function buildProviderInstanceOverridePatch(
     patch[projectId] =
       Object.keys(rest).length === 0 && Object.keys(instances).length === 0 ? null : nextEntry;
   }
-
   return patch;
 }
 
@@ -145,22 +149,17 @@ export function classifyProviderEnvironmentAccess(input: {
   if (input.connectionPhase === "error") {
     return { kind: "error" };
   }
-
   if (input.connectionPhase !== "connected") {
     return { kind: "unavailable" };
   }
-
   if (!input.hasServerConfig) {
     return { kind: "loading", reason: "config" };
   }
-
   if (input.operateAccess === "pending") {
     return { kind: "loading", reason: "permissions" };
   }
-
   if (input.operateAccess === "denied") {
     return { kind: "read-only" };
   }
-
   return { kind: "editable" };
 }

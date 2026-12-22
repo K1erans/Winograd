@@ -14,18 +14,7 @@ import {
 const REST_URL =
   "https://dev.azure.com/acme/_apis/git/repositories/6f9c9b7f-0000-0000-0000-000000000000/pullRequests/42";
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue };
-
-type JsonRecord = { readonly [key: string]: JsonValue };
-
-function pullRequest(overrides: JsonRecord = {}) {
+function pullRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     pullRequestId: 42,
     title: "Add the change requests page",
@@ -45,13 +34,11 @@ function pullRequest(overrides: JsonRecord = {}) {
 
 function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   expect(Result.isSuccess(result)).toBe(true);
-
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
-
   return result.success;
 }
 
-const asJson = (value: JsonValue) => JSON.stringify(value);
+const asJson = (value: unknown) => JSON.stringify(value);
 
 describe("decodePullRequestListJson", () => {
   it("reads a pull request as a change request", () => {
@@ -297,15 +284,14 @@ describe("what az devops invoke answers with", () => {
 describe("decodePolicyChecksJson", () => {
   const BUILD_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
   const STATUS_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
-
   const CONFIGURATION_URL =
     "https://dev.azure.com/acme/6f9c9b7f-0000-0000-0000-000000000000/_apis/policy/configurations/54";
 
   const evaluation = (
     status: string,
-    context: JsonRecord | null,
-    settings: JsonRecord = { displayName: "PR validation" },
-    configuration: JsonRecord = {},
+    context: Record<string, unknown> | null,
+    settings: Record<string, unknown> = { displayName: "PR validation" },
+    configuration: Record<string, unknown> = {},
   ) => ({
     status,
     context,
@@ -318,7 +304,7 @@ describe("decodePolicyChecksJson", () => {
     },
   });
 
-  const decodeOne = (value: JsonValue, isDraft = false) =>
+  const decodeOne = (value: unknown, isDraft = false) =>
     expectSuccess(decodePolicyChecksJson(asJson([value]), { isDraft })).checks[0];
 
   it.each([["approved", "success"]])("reads a build evaluation %s as %s", (status, expected) => {

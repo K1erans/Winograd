@@ -10,8 +10,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
-import * as Predicate from "effect/Predicate";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
@@ -34,7 +32,6 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import type { WslDistro } from "../wsl/wslPathParsing.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
@@ -130,7 +127,6 @@ const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 const nodeBinDirOf = (nodePath: string): string => {
   const lastSlash = nodePath.lastIndexOf("/");
-
   return lastSlash > 0 ? nodePath.slice(0, lastSlash) : "/usr/bin";
 };
 
@@ -139,7 +135,6 @@ const backendChildEnvPatch = (): Record<string, string | undefined> =>
 
 const getWslEnvEntryName = (entry: string): string => {
   const slashIndex = entry.indexOf("/");
-
   return slashIndex === -1 ? entry : entry.slice(0, slashIndex);
 };
 
@@ -160,7 +155,6 @@ const mergeWslEnv = (
 
   // Preserve empty segments and duplicates in the user's WSLENV; only append required variables.
   const parts = [existing, ...additions].filter((part) => part.length > 0);
-
   return parts.length > 0 ? parts.join(":") : undefined;
 };
 
@@ -169,7 +163,6 @@ const logBackendObservabilitySettingsReadFailure = (
   cause: PlatformError.PlatformError,
 ) => {
   const error = new DesktopBackendObservabilitySettingsReadError({ settingsPath, cause });
-
   return Effect.logWarning(error).pipe(
     Effect.annotateLogs({
       component: "desktop-backend-configuration",
@@ -188,7 +181,6 @@ const resolveResourceMonitorPath = Effect.fn(
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const binaryName = resourceMonitorBinaryName(environment.platform);
-
   const candidates = environment.isDevelopment
     ? [
         environment.path.join(
@@ -220,25 +212,22 @@ const resolveResourceMonitorPath = Effect.fn(
 const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
   const raw = yield* fileSystem.readFileString(environment.serverSettingsPath).pipe(
     Effect.asSome,
     Effect.catchTags({
       PlatformError: (cause) =>
-        Predicate.isTagged(cause.reason, "NotFound")
+        cause.reason._tag === "NotFound"
           ? Effect.succeedNone
           : logBackendObservabilitySettingsReadFailure(environment.serverSettingsPath, cause).pipe(
               Effect.as(Option.none()),
             ),
     }),
   );
-
   if (Option.isNone(raw)) {
     return emptyBackendObservabilitySettings;
   }
 
   const parsed = parsePersistedServerObservabilitySettings(raw.value);
-
   return {
     otlpTracesUrl: Option.fromNullishOr(parsed.otlpTracesUrl),
     otlpMetricsUrl: Option.fromNullishOr(parsed.otlpMetricsUrl),
@@ -249,7 +238,6 @@ const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
 const readBackendObservabilitySettings = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const persisted = yield* readPersistedBackendObservabilitySettings;
-
   return {
     otlpTracesUrl: Option.orElse(environment.otlpTracesUrl, () => persisted.otlpTracesUrl),
     otlpMetricsUrl: Option.orElse(environment.otlpMetricsUrl, () => persisted.otlpMetricsUrl),
@@ -279,11 +267,9 @@ const readOrCreateHostScope = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const random = yield* SecureRandom.SecureRandom;
   const scopePath = environment.path.join(environment.stateDir, HOST_SCOPE_FILE_NAME);
-
   const existing = (yield* fileSystem
     .readFileString(scopePath)
     .pipe(Effect.orElseSucceed(() => ""))).trim();
-
   if (HOST_SCOPE_PATTERN.test(existing)) return existing;
   const scope = Hex.encode(yield* random.randomBytes(16).pipe(Effect.orDie));
   yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true }).pipe(
@@ -292,7 +278,6 @@ const readOrCreateHostScope = Effect.gen(function* () {
       Effect.logWarning("Could not persist the desktop host scope.", { cause }),
     ),
   );
-
   return scope;
 });
 
@@ -308,30 +293,22 @@ type WslPreflightRuntime =
       readonly linuxEntryPath: string;
     };
 
-type WslPreflight = Data.TaggedEnum<{
-  Ready: {
-    readonly runningDistro: string;
-    readonly windowsEntryPath: string;
-    readonly runtime: WslPreflightRuntime;
-    readonly resolvedPath: string;
-    readonly t3Home: string | null;
-    readonly runtimeId?: string | undefined;
-  };
-  Failed: {
-    readonly reason: string;
-    readonly fatal: boolean;
-    readonly retryLimit?: number | undefined;
-  };
-}>;
+interface WslPreflightSuccess {
+  readonly _tag: "Ready";
+  readonly runningDistro: string;
+  readonly windowsEntryPath: string;
+  readonly runtime: WslPreflightRuntime;
+  readonly resolvedPath: string;
+  readonly t3Home: string | null;
+  readonly runtimeId?: string;
+}
 
-const WslPreflight = Data.taggedEnum<WslPreflight>();
-
-type DistroProbe = Data.TaggedEnum<{
-  Success: { readonly distros: ReadonlyArray<WslDistro> };
-  Failure: { readonly error: DesktopWslEnvironment.DesktopWslDistroListError };
-}>;
-
-const DistroProbe = Data.taggedEnum<DistroProbe>();
+interface WslPreflightFailure {
+  readonly _tag: "Failed";
+  readonly reason: string;
+  readonly fatal: boolean;
+  readonly retryLimit?: number;
+}
 
 const WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT = 12;
 const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
@@ -340,7 +317,6 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
 
 const parseWslRuntimeArchiveHash = (value: string): string | null => {
   const trimmed = value.trim();
-
   return SHA256_HEX_PATTERN.test(trimmed) ? trimmed.toLowerCase() : null;
 };
 
@@ -354,7 +330,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
   readonly allowBuild: boolean;
 }): Effect.fn.Return<
-  WslPreflight,
+  WslPreflightSuccess | WslPreflightFailure,
   never,
   | DesktopEnvironment.DesktopEnvironment
   | DesktopWslEnvironment.DesktopWslEnvironment
@@ -366,68 +342,57 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const fileSystem = yield* FileSystem.FileSystem;
 
-  const wslAvailable = yield* wslEnv.isAvailable;
-
-  if (!wslAvailable) {
-    return WslPreflight.Failed({ reason: "WSL is not available on this system", fatal: false });
-  }
-
   const distroProbe = yield* wslEnv.probeDistros.pipe(
-    Effect.map((distros) => DistroProbe.Success({ distros })),
-    Effect.catch((error) => Effect.succeed(DistroProbe.Failure({ error }))),
+    Effect.map((distros) => ({ _tag: "Success", distros }) as const),
+    Effect.catch((error) => Effect.succeed({ _tag: "Failure", error } as const)),
   );
-
-  if (DistroProbe.$is("Failure")(distroProbe)) {
-    return WslPreflight.Failed({
+  if (distroProbe._tag === "Failure") {
+    return {
+      _tag: "Failed",
       reason: `Unable to list WSL distributions: ${distroProbe.error.message}`,
       fatal: false,
-    });
+    } as const;
   }
 
   const installedDistros = distroProbe.distros;
-
   const runningDistro = input.distro
     ? (installedDistros.find(
         (installed) => installed.name.toLowerCase() === input.distro?.toLowerCase(),
       )?.name ?? null)
     : (installedDistros.find((installed) => installed.isDefault)?.name ?? null);
-
   if (runningDistro === null) {
-    return WslPreflight.Failed({
+    return {
+      _tag: "Failed",
       reason: input.distro
         ? `WSL distro is not installed: ${input.distro}`
         : installedDistros.length === 0
           ? "WSL has no installed distributions"
           : "WSL has no default distribution",
       fatal: true,
-    });
+    } as const;
   }
 
   const nodePtyOptions = {
     allowBuild: input.allowBuild,
     nodeEngineRange: serverPackageJson.engines.node,
   };
-
   const failedNodePty = (result: FailedNodePtyResult) =>
-    WslPreflight.Failed({
+    ({
+      _tag: "Failed",
       reason: `WSL node-pty unavailable: ${result.reason}`,
       fatal: result.fatal,
-      retryLimit: result.retryLimit,
-    });
+      ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
+    }) as const;
 
   const resolveMountedAppRoot = Effect.gen(function* () {
     const serverTree = yield* wslServerTree.ensure;
-
     if (!serverTree.ok) {
       return { ok: false, reason: serverTree.reason, fatal: serverTree.fatal } as const;
     }
-
     const windowsEntryPath = environment.path.join(serverTree.root, "apps/server/dist/bin.mjs");
-
     const entryExists = yield* fileSystem
       .exists(windowsEntryPath)
       .pipe(Effect.orElseSucceed(() => false));
-
     if (!entryExists) {
       return {
         ok: false,
@@ -435,9 +400,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         fatal: true,
       } as const;
     }
-
     const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
-
     return Option.isNone(mountedAppRoot)
       ? ({
           ok: false,
@@ -448,35 +411,35 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   });
 
   let stagedFailure: { readonly reason: string } | undefined;
-
   const failedStaged = (failure: { readonly reason: string }) =>
-    WslPreflight.Failed({ reason: `WSL runtime unavailable: ${failure.reason}`, fatal: true });
+    ({
+      _tag: "Failed",
+      reason: `WSL runtime unavailable: ${failure.reason}`,
+      fatal: true,
+    }) as const;
 
   if (input.runtimeArchive !== null) {
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
     // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
-
     if (stagedProbe.ok) {
       const runtime = yield* wslEnv.prepareRuntime(
         runningDistro,
         input.runtimeArchive,
         stagedProbe.t3Home,
       );
-
       if (runtime.ok) {
         yield* wslServerTree.cleanupLegacy;
-
-        return WslPreflight.Ready({
+        return {
+          _tag: "Ready",
           runningDistro,
           windowsEntryPath: environment.backendEntryPath,
           runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/wino` },
           resolvedPath: stagedProbe.resolvedPath,
           t3Home: stagedProbe.t3Home,
           runtimeId: input.runtimeArchive.runtimeId,
-        });
+        } as const;
       }
-
       stagedFailure = { reason: runtime.reason };
       yield* Effect.logWarning(
         "Could not stage the WSL runtime; launching from the mounted server tree instead.",
@@ -492,11 +455,10 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   }
 
   const mounted = yield* resolveMountedAppRoot;
-
   if (!mounted.ok) {
     return stagedFailure && mounted.fatal
       ? failedStaged(stagedFailure)
-      : WslPreflight.Failed({ reason: mounted.reason, fatal: mounted.fatal });
+      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
   }
 
   const nodePtyResult = yield* wslEnv.ensureNodePty(
@@ -504,7 +466,6 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     mounted.linuxAppRoot,
     nodePtyOptions,
   );
-
   if (!nodePtyResult.ok) {
     // Only substitute a staged failure for a fatal mounted failure; transient /mnt failures must remain retryable.
     return stagedFailure && nodePtyResult.fatal
@@ -512,7 +473,8 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       : failedNodePty(nodePtyResult);
   }
 
-  return WslPreflight.Ready({
+  return {
+    _tag: "Ready",
     runningDistro,
     windowsEntryPath: mounted.windowsEntryPath,
     runtime: {
@@ -522,23 +484,19 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     },
     resolvedPath: nodePtyResult.resolvedPath,
     t3Home: nodePtyResult.t3Home,
-  });
+  } as const;
 });
 
 // In WSL2 mirrored mode, eth0 matches a host IP; use loopback for the renderer.
 const isLocalHostIpv4 = (ip: string): boolean => {
   const interfaces = NodeOS.networkInterfaces();
-
   for (const list of Object.values(interfaces)) {
     if (!list) continue;
-
     for (const entry of list) {
       const family = String(entry.family);
-
       if ((family === "IPv4" || family === "4") && entry.address === ip) return true;
     }
   }
-
   return false;
 };
 
@@ -635,6 +593,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly port: number;
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
+    readonly hostTailscaleServe?: DesktopBackendManager.DesktopBackendStartConfig["hostTailscaleServe"];
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
@@ -668,7 +627,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   };
 
   const archivePath = environment.path.join(environment.resourcesPath, WSL_RUNTIME_ARCHIVE_NAME);
-
   const archiveHashPath = environment.path.join(
     environment.resourcesPath,
     WSL_RUNTIME_ARCHIVE_HASH_NAME,
@@ -677,14 +635,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const hasArchive = environment.isPackaged
     ? yield* fileSystem.exists(archivePath).pipe(Effect.orElseSucceed(() => false))
     : false;
-
   const archiveHash = hasArchive
     ? yield* fileSystem.readFileString(archiveHashPath).pipe(
         Effect.map(parseWslRuntimeArchiveHash),
         Effect.orElseSucceed(() => null),
       )
     : null;
-
   if (hasArchive && archiveHash === null) {
     yield* Effect.logWarning(
       "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
@@ -692,43 +648,48 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     );
   }
 
-  const preflight = yield* runWslPreflight({
-    distro: input.distro,
-    runtimeArchive:
-      archiveHash === null
-        ? null
-        : {
-            windowsPath: archivePath,
-            runtimeId: `sha256-${archiveHash}`,
-            sha256: archiveHash,
-          },
-    allowBuild: !environment.isPackaged,
-  });
+  // Rechecked on every start: each step below runs wsl.exe, which prompts to install a missing WSL.
+  const wslAvailable = yield* wslEnvironment.recheckAvailability;
+  const preflight = wslAvailable
+    ? yield* runWslPreflight({
+        distro: input.distro,
+        runtimeArchive:
+          archiveHash === null
+            ? null
+            : {
+                windowsPath: archivePath,
+                runtimeId: `sha256-${archiveHash}`,
+                sha256: archiveHash,
+              },
+        allowBuild: !environment.isPackaged,
+      })
+    : ({
+        _tag: "Failed",
+        reason: "WSL is not available on this system",
+        fatal: false,
+      } satisfies WslPreflightFailure);
 
   // Pin the preflight distro so a default change cannot race backend startup.
-  const runningDistro = WslPreflight.$is("Ready")(preflight) ? preflight.runningDistro : null;
+  const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
   const distroForConfig = runningDistro ?? input.distro;
 
-  const distroIp = yield* wslEnvironment.getDistroIp(distroForConfig);
-
+  const distroIp = wslAvailable
+    ? yield* wslEnvironment.getDistroIp(distroForConfig)
+    : Option.none<string>();
   const usesSharedNetworkStack = Option.match(distroIp, {
     onNone: () => false,
     onSome: (ip) => isLocalHostIpv4(ip),
   });
-
   const rendererHost = usesSharedNetworkStack
     ? "127.0.0.1"
     : Option.getOrElse(distroIp, () => "127.0.0.1");
-
   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
-  const forwardedEnv: NodeJS.ProcessEnv = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
+  const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
   const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
-
   for (const name of WSL_FORWARDED_ENV_NAMES) {
     const value = env[name];
-
     if (value !== undefined && value.length > 0) {
       forwardedEnv[name] = value;
       forwardedEnvNames.push(name);
@@ -736,29 +697,23 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   }
 
   const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
-
   for (const [key, value] of Object.entries(env)) {
     if (key === "T3CODE_HOME") continue;
     parentEnvWithoutT3Home[key] = value;
   }
-
   const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);
-
-  const childEnv: NodeJS.ProcessEnv = {
-    ...parentEnvWithoutT3Home,
-    ...backendChildEnvPatch(),
-    ...forwardedEnv,
-  };
-
-  if (wslEnv !== undefined) childEnv.WSLENV = wslEnv;
 
   const baseConfig = {
     executablePath: "wsl.exe",
-    entryPath: WslPreflight.$is("Ready")(preflight)
-      ? preflight.windowsEntryPath
-      : environment.backendEntryPath,
+    entryPath:
+      preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
     cwd: environment.backendCwd,
-    env: childEnv,
+    env: {
+      ...parentEnvWithoutT3Home,
+      ...backendChildEnvPatch(),
+      ...forwardedEnv,
+      ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
+    },
     // env already excludes T3CODE_HOME; merging the host env would restore it.
     extendEnv: false,
     bootstrap,
@@ -766,39 +721,39 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     httpBaseUrl,
     // wsl.exe carries no control channel, so the backend proves over HTTP that it is this launch.
     readinessProbe: input.readiness.probe,
+    ...(input.hostTailscaleServe === undefined
+      ? {}
+      : { hostTailscaleServe: input.hostTailscaleServe }),
     captureOutput: true,
-    runningDistro: runningDistro ?? undefined,
+    ...(runningDistro !== null ? { runningDistro } : {}),
   };
 
   // Explicit --dev-url keeps WSL state in dev/ rather than userdata/.
   const devUrlArgs = Option.match(environment.devServerUrl, {
-    onNone: (): ReadonlyArray<string> => [],
+    onNone: () => [] as ReadonlyArray<string>,
     onSome: (url) => ["--dev-url", url.href],
   });
 
-  if (WslPreflight.$is("Failed")(preflight)) {
+  if (preflight._tag === "Failed") {
     const retryLimit =
       preflight.retryLimit ?? (preflight.fatal ? undefined : WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT);
-
     return {
       ...baseConfig,
       args: [...distroArgs, "--", "node", "--version"],
       preflightFailure: Option.some({
         reason: preflight.reason,
         fatal: preflight.fatal,
-        retryLimit,
+        ...(retryLimit === undefined ? {} : { retryLimit }),
       }),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
   }
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
-
   const launchPath =
     runtime.kind === "executable"
       ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
       : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
-
   const command =
     runtime.kind === "executable"
       ? [runtime.entryPath]
@@ -812,7 +767,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--cd",
       "~",
       "--exec",
+      // Older wsl.exe builds set SHELL to the exec'd program (env); unset it so the server reads the account's shell.
       "env",
+      "-u",
+      "SHELL",
       `PATH=${launchPath}`,
       ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
       ...command,
@@ -821,8 +779,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       ...devUrlArgs,
     ],
     preflightFailure: Option.none(),
-    wslRuntimeId: preflight.runtimeId,
-    wslT3Home: preflight.runtimeId === undefined ? undefined : preflight.t3Home,
+    ...(preflight.runtimeId === undefined
+      ? {}
+      : { wslRuntimeId: preflight.runtimeId, wslT3Home: preflight.t3Home }),
   } satisfies DesktopBackendManager.DesktopBackendStartConfig;
 });
 
@@ -840,7 +799,6 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   // Random generation yields; serialize it so concurrent backends cannot capture distinct bootstrap secrets.
   const secretRef = yield* SynchronizedRef.make(Option.none<string>());
-
   const hostScope = yield* Effect.cached(
     readOrCreateHostScope.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -848,7 +806,6 @@ export const make = Effect.gen(function* () {
       Effect.provideService(SecureRandom.SecureRandom, random),
     ),
   );
-
   const getOrCreateBootstrapSecret = SynchronizedRef.modifyEffect(secretRef, (current) =>
     Option.match(current, {
       onSome: (secret) => Effect.succeed([secret, current] as const),
@@ -856,7 +813,6 @@ export const make = Effect.gen(function* () {
         random.randomBytes(32).pipe(
           Effect.map((bytes) => {
             const secret = Hex.encode(bytes);
-
             return [secret, Option.some(secret)] as const;
           }),
         ),
@@ -866,10 +822,8 @@ export const make = Effect.gen(function* () {
   // A secret per launch: only the backend started with it can pass that launch's probe.
   const makeLaunchReadiness = Effect.gen(function* () {
     const secret = Hex.encode(yield* random.randomBytes(32));
-
     const probe = Effect.gen(function* () {
       const challenge = Hex.encode(yield* random.randomBytes(16).pipe(Effect.orDie));
-
       return {
         path: `${DESKTOP_READINESS_PROOF_PATH}?${DESKTOP_READINESS_CHALLENGE_PARAM}=${challenge}`,
         accept: (body: string) =>
@@ -878,23 +832,19 @@ export const make = Effect.gen(function* () {
           ),
       };
     });
-
     return { secret, probe } satisfies LaunchReadiness;
   });
 
   const sharedInputs = Effect.gen(function* () {
     const bootstrapSecret = yield* getOrCreateBootstrapSecret;
-
     const bootstrapToken = yield* currentDesktopBootstrapToken(
       bootstrapSecret,
       yield* Clock.currentTimeMillis,
     ).pipe(Effect.provideService(Mac.Mac, mac));
-
     const observabilitySettings = yield* readBackendObservabilitySettings.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-
     return {
       bootstrapToken,
       bootstrapSecret,
@@ -907,13 +857,18 @@ export const make = Effect.gen(function* () {
     const backendExposure = yield* serverExposure.backendConfig;
     const persistedSettings = yield* settings.get;
     const shared = yield* sharedInputs;
-    yield* wslEnvironment.preWarm(persistedSettings.wslDistro);
-
+    if (yield* wslEnvironment.recheckAvailability) {
+      yield* wslEnvironment.preWarm(persistedSettings.wslDistro);
+    }
     return yield* resolveWslStartConfig({
       ...shared,
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
       readiness: yield* makeLaunchReadiness,
+      hostTailscaleServe: {
+        tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
+        tailscaleServePort: backendExposure.tailscaleServePort,
+      },
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
@@ -924,19 +879,15 @@ export const make = Effect.gen(function* () {
 
   const buildWindowsPrimaryConfig = Effect.gen(function* () {
     const shared = yield* sharedInputs;
-
     const resourceMonitorPath = yield* resolveResourceMonitorPath().pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-
     const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
-
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
@@ -955,13 +906,11 @@ export const make = Effect.gen(function* () {
     const wslRequested = persistedSettings.wslOnly && persistedSettings.wslBackendEnabled;
     // When WSL is unavailable its controls are hidden; fall back to Windows to keep recovery possible.
     const useWsl = wslRequested && (yield* wslEnvironment.isAvailable);
-
     return { useWsl, wslRequested, distro: persistedSettings.wslDistro };
   });
 
   const currentBootstrapToken = Effect.gen(function* () {
     const secret = yield* getOrCreateBootstrapSecret;
-
     return yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
       Effect.provideService(Mac.Mac, mac),
     );
@@ -971,26 +920,21 @@ export const make = Effect.gen(function* () {
     currentBootstrapToken,
     resolvePrimary: Effect.gen(function* () {
       const { useWsl, wslRequested } = yield* describePrimary;
-
       if (useWsl) {
         return yield* buildWslPrimaryConfig;
       }
-
       if (wslRequested) {
         yield* Effect.logWarning(
           "WSL-only backend requested but WSL is unavailable; starting the Windows primary instead.",
         );
       }
-
       return yield* buildWindowsPrimaryConfig;
     }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimary")),
     resolvePrimaryLabel: Effect.gen(function* () {
       const { useWsl, distro } = yield* describePrimary;
-
       if (!useWsl) {
         return environment.platform === "win32" ? "Windows" : "Local environment";
       }
-
       return distro ? `WSL (${distro})` : "WSL";
     }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel")),
     // The span options depend on each request's port and distro.
@@ -998,7 +942,6 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const shared = yield* sharedInputs;
         const readiness = yield* makeLaunchReadiness;
-
         return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),

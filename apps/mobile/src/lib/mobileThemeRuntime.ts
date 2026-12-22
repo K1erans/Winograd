@@ -70,7 +70,6 @@ export function createMobileThemeRuntimeOperations(
       ...resolveTextScaleVariables(next.baseFontSize),
       ...resolveFontFamilyVariables(next.fontId, next.monoFontId),
     };
-
     for (const themeName of UNIWIND_THEME_NAMES) {
       operations.push({ kind: "update-text-variables", themeName, variables });
     }

@@ -15,7 +15,8 @@ import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import {
   executeEnvironmentHttpRequest,
-  createEnvironmentHttpApiGroupClient,
+  hedgeIdempotentRequest,
+  makeEnvironmentHttpApiGroupClient,
   RemoteEnvironmentAuthUndeclaredStatusError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
@@ -113,7 +114,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly dpopProof: string;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   const response = yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
@@ -151,7 +152,7 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
@@ -185,7 +186,7 @@ export const fetchRemoteSessionState = Effect.fn(
   readonly bearerToken: string;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/api/auth/session"),
@@ -230,16 +231,20 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly use?: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const headers = { authorization: `Bearer ${input.bearerToken}` };
 
   return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
     executeEnvironmentHttpRequest(
       environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
       input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-      use === undefined
-        ? client.webSocketTicket({ headers })
-        : client.webSocketTicketFor({ headers, params: { use } }),
+      // Bearer tickets are stateless and short-lived, so an unused duplicate is harmless.
+      // DPoP tickets are not hedged: the server rejects a replayed proof.
+      hedgeIdempotentRequest(
+        use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } }),
+      ),
     ),
   );
 });
@@ -255,7 +260,7 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   readonly fallbackProof?: Effect.Effect<string, E>;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
 
   return yield* issueWebSocketTicketWithFallback(
@@ -290,22 +295,20 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
   return url;
 }
 
-export const resolveDirectBearerWebSocketConnection = Effect.fn(
-  "clientRuntime.authorization.resolveDirectBearerWebSocketConnection",
-)(function* (input: {
+export const resolveDirectBearerWebSocketConnection = (input: {
   readonly wsBaseUrl: string;
   readonly bearerToken: string;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: ClientConnectionMethod;
-}) {
-  const url = rpcSocketUrl(input.wsBaseUrl);
-  appendClientConnectionParams(url, input.clientMetadata, input.connectionMethod);
-
-  return {
-    socketUrl: url.toString(),
-    socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
-  };
-});
+}) =>
+  Effect.sync(() => {
+    const url = rpcSocketUrl(input.wsBaseUrl);
+    appendClientConnectionParams(url, input.clientMetadata, input.connectionMethod);
+    return {
+      socketUrl: url.toString(),
+      socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
+    };
+  }).pipe(Effect.withSpan("clientRuntime.authorization.resolveDirectBearerWebSocketConnection"));
 
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",

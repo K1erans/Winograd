@@ -2,10 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
+  isFileReviewSectionId,
 } from "@t3tools/shared/reviewCommentFormat";
-import * as Match from "effect/Match";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -13,6 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -36,7 +38,6 @@ export function ReviewCommentScreen() {
   const theme = useTheme();
   const dark = theme.appearance === "dark";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only presented as the ThreadReviewComment detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
   const [comment, setComment] = useState("");
@@ -58,7 +59,6 @@ export function ReviewCommentScreen() {
   const lines = getSelectedReviewCommentLines(target);
   const first = lines[0] === undefined ? null : getReviewUnifiedLineNumber(lines[0]);
   const last = lines.at(-1) === undefined ? null : getReviewUnifiedLineNumber(lines.at(-1)!);
-
   const selectionLabel =
     lines.length === 1
       ? first !== null
@@ -69,30 +69,37 @@ export function ReviewCommentScreen() {
         : m(
             msg`${plural({ count: lines.length }, { one: part`${{ count: lines.length }} lines selected`, other: part`${{ count: lines.length }} lines selected` })}`,
           );
-
+  const isFileTarget = isFileReviewSectionId(target.sectionId);
   const canSubmit = comment.trim().length > 0;
+  const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
 
-  const submit = () => {
-    if (!canSubmit) return;
+  const commit = (text: string) => {
     dismissKeyboard();
-
-    if (!addReviewComment(params, target, comment)) {
+    if (!addReviewComment(params, target, text)) {
       alert(
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );
-
       return;
     }
-
     appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
     navigation.goBack();
+  };
+
+  const submit = () => {
+    if (!canSubmit) return;
+    commit(comment);
+  };
+
+  const quote = () => {
+    commit(comment);
   };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Add comment")), subtitle: selectionLabel }} />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -117,11 +124,13 @@ export function ReviewCommentScreen() {
             <View
               key={line.id}
               layout={{ flexDirection: "row", gap: 8, paddingLeft: 10, paddingRight: 10 }}
-              style={Match.value(line.change).pipe(
-                Match.when("add", () => ({ background: diffTheme.addBackground })),
-                Match.when("delete", () => ({ background: diffTheme.deleteBackground })),
-                Match.orElse(() => ({})),
-              )}
+              style={
+                line.change === "add"
+                  ? { background: diffTheme.addBackground }
+                  : line.change === "delete"
+                    ? { background: diffTheme.deleteBackground }
+                    : {}
+              }
             >
               <Text
                 fontSize={12}
@@ -131,12 +140,16 @@ export function ReviewCommentScreen() {
               >
                 {String(getReviewUnifiedLineNumber(line) ?? "")}
               </Text>
-              <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
-                {`${Match.value(line.change).pipe(
-                  Match.when("add", () => "+"),
-                  Match.when("delete", () => "-"),
-                  Match.orElse(() => " "),
-                )} ${line.content}`}
+              <Text
+                fontSize={12}
+                color={diffTheme.text}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
+                {isFileTarget
+                  ? line.content
+                  : `${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
               </Text>
             </View>
           ))}
@@ -168,12 +181,25 @@ export function ReviewCommentScreen() {
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
           />
         </View>
-        <PrimaryButton
-          key="submit"
-          label={m(msg({ context: "verb, submit button" })`Comment`)}
-          enabled={canSubmit}
-          onPress={submit}
-        />
+        <View key="actions" layout={{ flexDirection: "row", gap: 8 }}>
+          <View layout={{ flex: 1 }}>
+            <Button
+              label={m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`)}
+              icon={quoteIcon}
+              tone="secondary"
+              fullWidth
+              onPress={quote}
+            />
+          </View>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              tone="primary"
+              label={m(msg({ context: "verb, submit button" })`Comment`)}
+              enabled={canSubmit}
+              onPress={submit}
+            />
+          </View>
+        </View>
       </ScrollPage>
     </View>
   );

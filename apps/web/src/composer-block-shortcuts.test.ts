@@ -1,6 +1,6 @@
 import { Editor, type Extensions } from "@tiptap/core";
 import { redo, undo } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -12,7 +12,7 @@ import {
   ComposerTaskItemExtension,
   ComposerTaskListExtension,
   serializeEditorDoc,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 
@@ -21,8 +21,7 @@ function chord(spec: string) {
   const key = parts.pop()!;
   const has = (name: string) => parts.includes(name);
   const base = key.length === 1 ? key.toUpperCase() : key;
-
-  const event = {
+  return {
     key: has("Shift") && /^\d$/.test(key) ? "!@#$%^&*("[Number(key) - 1]! : key,
     keyCode: base.length === 1 ? base.charCodeAt(0) : 0,
     shiftKey: has("Shift"),
@@ -31,10 +30,7 @@ function chord(spec: string) {
     ctrlKey: has("Mod") && !mac,
     preventDefault() {},
     stopPropagation() {},
-  } satisfies Partial<KeyboardEvent>;
-
-  // SAFETY: the keymap handlers under test read only the key, modifier and cancel members set above.
-  return event as KeyboardEvent;
+  } as unknown as KeyboardEvent;
 }
 
 function createEditor(value: string, extra: Extensions = []) {
@@ -60,41 +56,33 @@ function createEditor(value: string, extra: Extensions = []) {
     ],
     content: buildDocJson(value, (name) => ({ label: name, description: null })),
   });
-
   // Headless editors need the plugins installed explicitly because there is no mounted view.
   editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
   onTestFinished(() => editor.destroy());
-
   return editor;
 }
 
 function expectViewMatchesMarkdown(editor: Editor) {
   const markdown = serializeEditorDoc(editor.state.doc).value;
-
   const rebuilt = editor.schema.nodeFromJSON(
     buildDocJson(markdown, (name) => ({ label: name, description: null })),
   );
-
   expect(editor.state.doc.toString()).toBe(rebuilt.toString());
 }
 
 function press(value: string, spec: string, caret?: number) {
   const editor = createEditor(value);
-
   if (caret !== undefined) {
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
     );
   }
-
   const event = chord(spec);
   const before = editor.state.doc;
-
   const handled = editor.extensionManager.plugins.some((plugin) =>
     plugin.props.handleKeyDown?.call(plugin, editor.view, event),
   );
-
   return {
     handled,
     changed: !editor.state.doc.eq(before),
@@ -145,12 +133,10 @@ describe("composer list normalization", () => {
 
   it("keeps the dash gesture available until a task marker is complete", () => {
     const editor = createEditor("");
-
     for (const ch of "- [x]") {
       editor.view.dispatch(editor.state.tr.insertText(ch));
       expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     }
-
     editor.view.dispatch(editor.state.tr.insertText(" "));
     expect(editor.state.doc.firstChild?.type.name).toBe("taskList");
     expect(editor.state.doc.firstChild?.firstChild?.attrs.checked).toBe(true);
@@ -187,16 +173,13 @@ describe("composer list normalization", () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-
     for (const plugin of editor.state.plugins) {
       plugin.props.handleDOMEvents?.compositionend?.call(
         plugin,
         editor.view,
-        // SAFETY: Node has no CompositionEvent; the handler reads no composition-specific fields.
         new Event("compositionend") as CompositionEvent,
       );
     }
-
     vi.runAllTimers();
     expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
     expect(serializeEditorDoc(editor.state.doc).value).toBe("- 確定");
@@ -211,18 +194,14 @@ describe("composer list normalization", () => {
     ["1. ", "orderedList"],
   ])("keeps the typed %j when Backspace follows its list shortcut", (marker, list) => {
     const editor = createEditor("");
-
     for (const char of marker) {
       const { from, to } = editor.state.selection;
       const insert = () => editor.state.tr.insertText(char, from, to);
-
       const handled = editor.state.plugins.some((plugin) =>
         plugin.props.handleTextInput?.call(plugin, editor.view, from, to, char, insert),
       );
-
       if (!handled) editor.view.dispatch(editor.state.tr.insertText(char, from, to));
     }
-
     expect(editor.state.doc.firstChild?.type.name).toBe(list);
     const backspace = chord("Backspace");
     expect(
@@ -232,5 +211,22 @@ describe("composer list normalization", () => {
     ).toBe(true);
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(marker);
+  });
+
+  it("forgets pending list positions when the editor switches to another draft", () => {
+    const editor = createEditor("12345678901234567\n");
+    editor.view.dispatch(editor.state.tr.insertText("-"));
+    editor.view.updateState(
+      EditorState.create({
+        doc: editor.schema.nodeFromJSON(
+          buildDocJson("", (name) => ({ label: name, description: null })),
+        ),
+        plugins: editor.state.plugins,
+      }),
+    );
+    expect(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    }).not.toThrow();
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
   });
 });

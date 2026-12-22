@@ -10,13 +10,12 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useMessages, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { m } from "../../i18n/messages";
 
 /** The description with checkbox ticks shown before the host confirms them. */
 export function usePullRequestDescription(
@@ -24,6 +23,7 @@ export function usePullRequestDescription(
   pr: PullRequestDetail | null,
   canEdit: boolean,
 ) {
+  const m = useMessages();
   const target = pullRequestTarget(params);
   const gt = useGT();
   const update = useAtomCommand(composerPullRequests.update, { reportFailure: false });
@@ -32,10 +32,8 @@ export function usePullRequestDescription(
   const savesRunning = useRef(0);
   const [draft, setDraft] = useState<DescriptionDraft | null>(null);
   const kept = descriptionDraftInForce(draft, pr?.url ?? "", reading);
-
   if (kept !== draft) setDraft(kept);
   const body = kept?.body ?? pr?.body ?? "";
-
   const save = async (detail: PullRequestDetail, next: string) => {
     setDraft((current) =>
       startDescriptionSave(current, { url: detail.url, observedAt: reading }, next),
@@ -45,7 +43,6 @@ export function usePullRequestDescription(
     savesRunning.current -= 1;
     const saved = !AsyncResult.isFailure(response);
     setDraft((current) => settleDescriptionSave(current, detail.url, saved));
-
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
@@ -53,10 +50,8 @@ export function usePullRequestDescription(
         cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
-
     if (savesRunning.current === 0) refreshDetail();
   };
-
   return {
     body,
     /** The edit screen starts from the host's copy, so it waits for a reading with the ticks. */
@@ -65,10 +60,8 @@ export function usePullRequestDescription(
       canEdit && pr !== null
         ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
             const next = setMarkdownTaskChecked(body, markerOffset, checked);
-
             if (next === body) return false;
             void save(pr, next);
-
             return true;
           }
         : undefined,

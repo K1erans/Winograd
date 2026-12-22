@@ -1,10 +1,9 @@
-import { AssetResource, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMediaSource } from "./mediaSource.ts";
 
 const threadId = ThreadId.make("thread-1");
-const MediaFileResource = AssetResource.members[1];
 
 describe("resolveMediaSource", () => {
   describe("direct URLs", () => {
@@ -81,11 +80,7 @@ describe("resolveMediaSource", () => {
         },
         srcFragment: "#mark",
         access: "environment",
-        resource: MediaFileResource.make({
-          threadId,
-          path: "/repo/screens/logo.svg",
-          hostOnly: true,
-        }),
+        resource: { _tag: "media-file", threadId, path: "/repo/screens/logo.svg", hostOnly: true },
       });
     });
   });

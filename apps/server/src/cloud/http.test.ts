@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpServer } from "effect/http";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -33,7 +34,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectHttp from "./http.ts";
@@ -44,7 +45,6 @@ import * as ServerSettings from "../serverSettings.ts";
 
 const DESKTOP_BOOTSTRAP_TOKEN = "test-desktop-bootstrap-token";
 const NON_LOOPBACK_ORIGIN = "http://172.24.162.233:3773";
-
 const proofRequest: RelayLinkProofRequest = {
   challenge: "test-challenge",
   relayIssuer: "https://relay.example.test",
@@ -55,7 +55,6 @@ const proofRequest: RelayLinkProofRequest = {
   },
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
 };
-
 const decodeLinkProofPayload = Schema.decodeUnknownEffect(RelayEnvironmentLinkProofPayload);
 
 class LinkProofTestApi extends HttpApi.make("environment").add(
@@ -67,7 +66,6 @@ const layerConfig = Layer.effect(
   ServerConfig.ServerConfig,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-
     return {
       ...config,
       mode: "desktop" as const,
@@ -83,34 +81,50 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
   Layer.provide(ServerHttp.layerApiBodyLimit),
-  Layer.provide(CloudLink.layer),
+  Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
   Layer.provide(EnvironmentKeys.layer),
-  Layer.provide(
-    Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
-  ),
+  Layer.provide(ConnectReachability.layer),
+  Layer.provide(CliTokenManager.layer),
+  Layer.provide(ExternalLauncher.layer),
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
     ManagedPolicy.layerTest(),
     SqlitePersistence.layerMemory,
     ServerEnvironment.layerIdentity,
-    Layer.mock(ServerEnvironment.ServerEnvironment)({
-      getDescriptor: Effect.succeed({
-        environmentId: EnvironmentId.make("wsl-environment"),
-        label: "WSL",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0-test",
-        capabilities: { repositoryIdentity: false },
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("wsl-environment"),
+          label: "WSL",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: false },
+        }),
       }),
-    }),
-    Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-      withLinkStateLock: (effect) => effect,
-    }),
-    Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
-    Layer.mock(HttpServer.HttpServer)({
-      address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
-    }),
+    ),
+    Layer.succeed(
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+        applyConfig: () => Effect.succeed({ status: "disabled" }),
+        inspectConnector: Effect.succeed(null),
+        readinessChanged: Stream.never,
+        recoveryRequests: Stream.never,
+        requestRecovery: () => Effect.void,
+        restartConnector: () => Effect.succeed(false),
+        tunnelConnected: Stream.never,
+        withLinkStateLock: (effect) => effect,
+      }),
+    ),
+    Layer.succeed(
+      HttpServer.HttpServer,
+      HttpServer.HttpServer.of({
+        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
+        serve: () => Effect.void,
+      }),
+    ),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make(() => Effect.die("Unexpected relay call")),
@@ -122,9 +136,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-// SAFETY: each caller names the JSON body shape the route under test returns; a mismatch fails its assertions.
-const responseJson = <T = unknown>(response: Response) =>
-  Effect.promise(() => response.json() as Promise<T>);
+const responseJson = (response: Response) => Effect.promise(() => response.json());
 
 // Scoped: the web handler and its layer are disposed when the test's scope closes.
 const linkProofClient = Effect.gen(function* () {
@@ -132,54 +144,35 @@ const linkProofClient = Effect.gen(function* () {
     Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
     (web) => Effect.promise(() => web.dispose()),
   );
-
-  const post = <Body>(
-    path: string,
-    payload: Body,
-    headers?: Record<string, string>,
-    origin = NON_LOOPBACK_ORIGIN,
-  ) =>
+  const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
     Effect.promise(() =>
       handler(
-        new Request(`${origin}${path}`, {
+        new Request(`${NON_LOOPBACK_ORIGIN}${path}`, {
           method: "POST",
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify(payload),
         }),
       ),
     );
-
   const exchange = Effect.fnUntraced(function* (credential: string, scope?: string) {
     const response = yield* Effect.promise(() =>
       handler(
         new Request(`${NON_LOOPBACK_ORIGIN}/oauth/token`, {
           method: "POST",
-          body: new URLSearchParams(
-            scope
-              ? {
-                  grant_type: AuthTokenExchangeGrantType,
-                  subject_token: credential,
-                  subject_token_type: AuthEnvironmentBootstrapTokenType,
-                  requested_token_type: AuthAccessTokenType,
-                  scope,
-                }
-              : {
-                  grant_type: AuthTokenExchangeGrantType,
-                  subject_token: credential,
-                  subject_token_type: AuthEnvironmentBootstrapTokenType,
-                  requested_token_type: AuthAccessTokenType,
-                },
-          ),
+          body: new URLSearchParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            ...(scope ? { scope } : {}),
+          }),
         }),
       ),
     );
-
     expect(response.status).toBe(200);
-    const payload = yield* responseJson<{ access_token: string }>(response);
-
+    const payload = (yield* responseJson(response)) as { access_token: string };
     return payload.access_token;
   });
-
   const linkableHere = (token: string) =>
     Effect.promise(() =>
       handler(
@@ -188,10 +181,9 @@ const linkProofClient = Effect.gen(function* () {
         }),
       ),
     ).pipe(
-      Effect.flatMap((response) => responseJson<{ linkableHere?: boolean }>(response)),
-      Effect.map((state) => state.linkableHere),
+      Effect.flatMap(responseJson),
+      Effect.map((state) => (state as { linkableHere?: boolean }).linkableHere),
     );
-
   return { post, exchange, linkableHere };
 });
 
@@ -202,34 +194,27 @@ describe("link proof over a non-loopback transport", () => {
       Effect.gen(function* () {
         const { post, exchange } = yield* linkProofClient;
         const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
-
         const paired = yield* post(
           "/api/auth/pairing-token",
           { scopes: ["relay:read", "relay:configure"] },
           { authorization: `Bearer ${admin}` },
         );
-
         expect(paired.status).toBe(200);
-        const { credential } = yield* responseJson<{ credential: string }>(paired);
+        const { credential } = (yield* responseJson(paired)) as { credential: string };
         const token = yield* exchange(credential);
-
         // The caller's origin and forwarding headers must not steer the tunnel elsewhere.
         const response = yield* post(
           "/api/connect/link-proof",
           { ...proofRequest, origin: { localHttpHost: "172.24.162.233", localHttpPort: 5432 } },
           { authorization: `Bearer ${token}`, "x-forwarded-host": "evil.example.test" },
         );
-
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("no-store");
-        const proof = yield* responseJson<string>(response);
-
+        const proof = (yield* responseJson(response)) as string;
         const unverified = yield* decodeRelayJwt(proof).pipe(
           Effect.flatMap(decodeLinkProofPayload),
         );
-
         yield* TestClock.setTime(unverified.iat * 1_000);
-
         const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
           publicKey: unverified.environmentPublicKey,
           token: proof,
@@ -237,7 +222,6 @@ describe("link proof over a non-loopback transport", () => {
           issuer: "t3-env:wsl-environment",
           audience: proofRequest.relayIssuer,
         });
-
         expect(verified).toMatchObject({
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
           endpoint: proofRequest.endpoint,
@@ -250,13 +234,11 @@ describe("link proof over a non-loopback transport", () => {
     Effect.gen(function* () {
       const { post, exchange, linkableHere } = yield* linkProofClient;
       const desktop = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
-
       const pair = (scopes: ReadonlyArray<string>) =>
         post("/api/auth/pairing-token", { scopes }, { authorization: `Bearer ${desktop}` }).pipe(
-          Effect.flatMap((response) => responseJson<{ credential: string }>(response)),
-          Effect.flatMap((paired) => exchange(paired.credential)),
+          Effect.flatMap(responseJson),
+          Effect.flatMap((paired) => exchange((paired as { credential: string }).credential)),
         );
-
       expect(yield* linkableHere(desktop)).toBe(true);
       const remote = yield* pair(["relay:read", "relay:write", "relay:configure"]);
       expect(yield* linkableHere(remote)).toBe(true);
@@ -269,11 +251,9 @@ describe("link proof over a non-loopback transport", () => {
     Effect.gen(function* () {
       const { post, exchange } = yield* linkProofClient;
       const token = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
-
       const response = yield* post("/api/connect/link-proof", proofRequest, {
         authorization: `Bearer ${token}`,
       });
-
       expect(response.status).toBe(403);
       expect(yield* responseJson(response)).toMatchObject({
         code: "insufficient_scope",
@@ -303,17 +283,14 @@ describe("link proof over a non-loopback transport", () => {
     Effect.gen(function* () {
       const { post, exchange } = yield* linkProofClient;
       const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
-
       const paired = yield* post(
         "/api/auth/pairing-token",
         {},
         { authorization: `Bearer ${admin}` },
       );
-
       expect(paired.status).toBe(200);
-      const { credential } = yield* responseJson<{ credential: string }>(paired);
+      const { credential } = (yield* responseJson(paired)) as { credential: string };
       const token = yield* exchange(credential);
-
       const response = yield* post(
         "/api/connect/relay-config",
         {
@@ -325,7 +302,6 @@ describe("link proof over a non-loopback transport", () => {
         },
         { authorization: `Bearer ${token}` },
       );
-
       expect(response.status).toBe(403);
       expect(yield* responseJson(response)).toMatchObject({
         code: "insufficient_scope",

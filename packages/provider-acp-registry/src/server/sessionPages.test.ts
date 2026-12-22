@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 
 const cwd = "/workspace/demo";
-
 const range = (first: number, last: number) =>
   Array.from({ length: last - first + 1 }, (_, index) => `native-${first + index}`);
 
@@ -32,14 +31,11 @@ const agentPage = (
 
 const makeAgent = (pages: Record<string, AcpRegistryListSessionsResult>) => {
   const requested: Array<string | undefined> = [];
-
   const fetch = (cursor: string | undefined) => {
     requested.push(cursor);
     const page = pages[cursor ?? ""];
-
     return page === undefined ? Effect.die(`unexpected cursor ${cursor}`) : Effect.succeed(page);
   };
-
   return { requested, fetch };
 };
 
@@ -49,27 +45,22 @@ const listAll = Effect.fn(function* (
 ) {
   const listed: Array<ReadonlyArray<string>> = [];
   let cursor: string | undefined;
-
   do {
-    const page = yield* pages.list(cursor === undefined ? { cwd } : { cwd, cursor }, fetch);
+    const page = yield* pages.list({ cwd, ...(cursor === undefined ? {} : { cursor }) }, fetch);
     listed.push(page.sessions.map(({ sessionId }) => sessionId));
     cursor = page.nextCursor ?? page.longNextCursor ?? undefined;
   } while (cursor !== undefined && listed.length < 10);
-
   assert.isUndefined(cursor);
-
   return listed;
 });
 
 it.effect("passes agent pages and their cursors through exactly, even ones shaped like ours", () =>
   Effect.gen(function* () {
     const pages = yield* makeAcpRegistrySessionPages;
-
     const agent = makeAgent({
       "": agentPage(range(1, 257), "t3-sessions-native-page-2"),
       "t3-sessions-native-page-2": agentPage(["native-258"], null),
     });
-
     assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [
       range(1, 256),
       ["native-257"],

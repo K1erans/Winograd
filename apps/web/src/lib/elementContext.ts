@@ -8,7 +8,6 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { Predicate } from "effect";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;
 const ELEMENT_CONTEXT_STYLES_LIMIT = 4000;
@@ -24,10 +23,9 @@ export interface ElementContextSelection {
   styles: string;
 }
 
-function truncateString(value: string, limit: number): string {
+export function truncateString(value: string, limit: number): string {
   if (value.length <= limit) return value;
   const cut = Math.max(0, limit - 1);
-
   return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;
 }
 
@@ -43,12 +41,11 @@ export function clampPageTitle(pageTitle: string | null): string | null {
 
 export function clampOptionalShortString(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
-
   return trimmed ? truncateString(trimmed, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS) : null;
 }
 
 function normalizeNonNegativeInt(value: number | null | undefined): number | null {
-  return Predicate.isNumber(value) && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function normalizeText(value: string): string {
@@ -61,13 +58,10 @@ export function normalizeElementContextSelection(
 ): ElementContextSelection | null {
   const pageUrl = raw.pageUrl.trim();
   const tagName = raw.tagName.trim().toLowerCase();
-
   if (pageUrl.length === 0 || tagName.length === 0) {
     return null;
   }
-
   const stackFrame = raw.source ?? raw.stack[0] ?? null;
-
   return {
     pageUrl: clampPageUrl(pageUrl),
     pageTitle: clampPageTitle(raw.pageTitle?.trim() ?? null),

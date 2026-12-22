@@ -14,16 +14,15 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
-import { ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
+import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  // SAFETY: EnvironmentScreen is mounted only as the "Environment" route in SettingsTab, and every push to it supplies { environmentId }.
   const { environmentId } = useRoute().params as SettingsRoutes["Environment"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
@@ -38,19 +37,16 @@ export function EnvironmentScreen() {
       </View>
     );
   }
-
   const entry = presentation.entry;
   const connected = entry.enabled && presentation.connection.phase === "connected";
   const outdated = entry.serverUpdateRequired === true;
   const failed = AsyncResult.isFailure(sessionResult);
   const session = AsyncResult.getOrElse(sessionResult, () => null);
-
   const allowed =
     !failed &&
     connected &&
     session?.authenticated === true &&
     sessionGrantsScope(session, AuthEnvironmentMaintainScope);
-
   const permissionNotice = outdated
     ? null
     : !connected
@@ -76,6 +72,12 @@ export function EnvironmentScreen() {
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
           onRemoved={() => navigation.goBack()}
+        />
+        <ToggleRow
+          title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
+          description={m(msg("Pinned environments come first in environment pickers."))}
+          value={entry.pinned === true}
+          onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
       <RoutesSection environmentId={environmentId} />

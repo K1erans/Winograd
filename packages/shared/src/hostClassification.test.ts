@@ -39,7 +39,6 @@ describe("isPublicFaviconHost", () => {
     for (const host of ["100.64.0.1", "100.100.100.100", "100.126.17.15", "100.127.255.255"]) {
       expect(isPublicFaviconHost(host), host).toBe(false);
     }
-
     expect(isPublicFaviconHost("100.63.255.255")).toBe(true);
     expect(isPublicFaviconHost("100.128.0.1")).toBe(true);
   });

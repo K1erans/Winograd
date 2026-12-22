@@ -1,6 +1,4 @@
-// @effect-diagnostics globalTimers:off - Initial shortcut sync defers past cold launch.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
@@ -25,22 +23,18 @@ const RecentThreadShortcutSchema = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
 });
-
 const ShortcutsFileSchema = Schema.Struct({
   version: Schema.Literal(1),
   recents: Schema.Array(RecentThreadShortcutSchema),
 });
-
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(ShortcutsFileSchema));
 const encodeFile = Schema.encodeSync(Schema.fromJsonString(ShortcutsFileSchema));
 
 async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadShortcut>> {
   const raw = await t3Platform().readCacheFile(SHORTCUTS_FILE);
-
   if (raw === undefined) return [];
   const parsed = decodeFile(raw);
-
-  return Option.isSome(parsed) ? parsed.value.recents : [];
+  return parsed._tag === "Some" ? parsed.value.recents : [];
 }
 
 async function saveRecentThreadShortcuts(
@@ -58,11 +52,9 @@ export function republishAppShortcuts(): void {
 
 const activeThreadShortcutAtom = Atom.make((get): RecentThreadShortcut | null => {
   const activeRoute = get(activeNavigationRouteAtom);
-
   if (activeRoute.name !== "Thread" || activeRoute.threadRef === null) return null;
   const ref = activeRoute.threadRef;
   const title = get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
-
   return { environmentId: ref.environmentId, threadId: ref.threadId, title };
 }).pipe(
   Atom.withEquality(
@@ -82,14 +74,11 @@ const activeThreadShortcutAtom = Atom.make((get): RecentThreadShortcut | null =>
  */
 export function installAppShortcuts(): () => void {
   const platform = t3Platform();
-
   try {
     platform.setAppShortcutListener((rawHref) => {
       const href = shortcutHref(rawHref);
-
       if (href === null) return;
       const link = parseAppLink(href);
-
       if (link !== null) openAppLink(link);
     });
   } catch {}
@@ -126,11 +115,9 @@ export function installAppShortcuts(): () => void {
 
   return () => {
     clearTimeout(initTimer);
-
     if (installedRecents === recents) installedRecents = null;
     unsubscribeThread?.();
     unsubscribeCatalog?.();
-
     try {
       platform.setAppShortcutListener(undefined);
     } catch {}

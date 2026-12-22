@@ -1,4 +1,3 @@
-import * as Match from "effect/Match";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -13,7 +12,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" }
 >;
 
-/** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
+/** Only skills, the model picker and /secret work inside a message. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -21,14 +20,10 @@ export function slashCommandItemsForPromptPosition(
   if (isAtPromptStart) {
     return [...items];
   }
-
   return items.filter(
     (item) =>
       item.type === "skill" ||
-      (item.type === "slash-command" &&
-        item.command !== "side" &&
-        item.command !== "btw" &&
-        item.command !== "clear"),
+      (item.type === "slash-command" && (item.command === "model" || item.command === "secret")),
   );
 }
 
@@ -37,14 +32,11 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     if (query === "skill") {
       return 0;
     }
-
     const skillQuery = query.startsWith("skill:") ? query.slice("skill:".length) : query;
     const skillScore = skillQuery ? scoreProviderSkill(item.skill, skillQuery) : 0;
-
     if (skillScore !== null) {
       return skillScore;
     }
-
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
 
@@ -52,7 +44,6 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     item.type === "slash-command"
       ? item.command.toLowerCase()
       : item.command.name.normalize("NFC").toLowerCase();
-
   const description = item.description.normalize("NFC").toLowerCase();
   const commandQuery = query.normalize("NFC");
 
@@ -89,7 +80,6 @@ export function searchSlashCommandItems(
   query: string,
 ): SlashSearchItem[] {
   const normalizedQuery = normalizeSearchQuery(query, { trimLeadingPattern: /^\/+/ });
-
   if (!normalizedQuery) {
     return [...items];
   }
@@ -102,7 +92,6 @@ export function searchSlashCommandItems(
 
   for (const item of items) {
     const score = scoreSlashCommandItem(item, normalizedQuery);
-
     if (score === null) {
       continue;
     }
@@ -112,14 +101,12 @@ export function searchSlashCommandItems(
       {
         item,
         score,
-        tieBreaker: Match.value(item).pipe(
-          Match.when({ type: "slash-command" }, ({ command }) => `0\u0000${command}`),
-          Match.when(
-            { type: "provider-slash-command" },
-            ({ command, provider }) => `1\u0000${command.name}\u0000${provider}`,
-          ),
-          Match.orElse(({ skill, provider }) => `2\u0000${skill.name}\u0000${provider}`),
-        ),
+        tieBreaker:
+          item.type === "slash-command"
+            ? `0\u0000${item.command}`
+            : item.type === "provider-slash-command"
+              ? `1\u0000${item.command.name}\u0000${item.provider}`
+              : `2\u0000${item.skill.name}\u0000${item.provider}`,
       },
       Number.POSITIVE_INFINITY,
     );

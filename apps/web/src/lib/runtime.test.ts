@@ -13,7 +13,6 @@ afterEach(() => {
 
 const answers = (...values: Array<boolean | null>) => {
   let call = 0;
-
   return () => values[Math.min(call++, values.length - 1)] ?? null;
 };
 
@@ -64,11 +63,9 @@ describe("web runtime relay telemetry policy", () => {
     // Re-import after setting runtime policy: static initialization creates the exporter layer.
     const { runtime: freshRuntime } = await import("./runtime");
     const { setDelegate } = await import("../observability/clientTracer");
-
     if ("server" in surface) {
       (await import("../cloud/publicConfig")).setServerRelayTelemetry(surface.server);
     }
-
     const userSpans: Array<string> = [];
 
     try {
@@ -85,7 +82,6 @@ describe("web runtime relay telemetry policy", () => {
         Tracer.make({
           span(options) {
             userSpans.push(options.name);
-
             return new Tracer.NativeSpan(options);
           },
         }),
@@ -101,7 +97,6 @@ describe("web runtime relay telemetry policy", () => {
     if (exports) {
       expect(fetchFn).toHaveBeenCalledOnce();
       expect(String(fetchFn.mock.calls[0]?.[0])).toBe("https://telemetry.example.test/v1/traces");
-      // SAFETY: the OTLP exporter posts its encoded spans as a Uint8Array body.
       const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
       expect(payload).toContain('"name":"relay.first-operation"');
     } else {

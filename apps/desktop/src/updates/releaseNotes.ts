@@ -1,8 +1,6 @@
 import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t3tools/contracts";
 
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { Predicate } from "effect";
-import type * as Types from "effect/Types";
 
 interface ElectronReleaseNoteInfo {
   readonly version: string;
@@ -10,13 +8,11 @@ interface ElectronReleaseNoteInfo {
 }
 
 function isElectronReleaseNoteInfo(value: unknown): value is ElectronReleaseNoteInfo {
-  if (!Predicate.isObjectOrArray(value)) return false;
-  // SAFETY: both fields stay optional and unknown until checked below.
+  if (typeof value !== "object" || value === null) return false;
   const candidate = value as { readonly version?: unknown; readonly note?: unknown };
-
   return (
-    Predicate.isString(candidate.version) &&
-    (Predicate.isString(candidate.note) || candidate.note === null || candidate.note === undefined)
+    typeof candidate.version === "string" &&
+    (typeof candidate.note === "string" || candidate.note === null || candidate.note === undefined)
   );
 }
 
@@ -37,23 +33,18 @@ function decodeCodePoint(codePoint: number, entity: string): string {
   if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
     return `&${entity};`;
   }
-
   return String.fromCodePoint(codePoint);
 }
 
 function decodeHtmlEntity(entity: string): string {
   const named = HTML_ENTITY_REPLACEMENTS.get(entity);
-
   if (named) return named;
-
   if (entity.startsWith("#x")) {
     return decodeCodePoint(Number.parseInt(entity.slice(2), 16), entity);
   }
-
   if (entity.startsWith("#")) {
     return decodeCodePoint(Number.parseInt(entity.slice(1), 10), entity);
   }
-
   return `&${entity};`;
 }
 
@@ -71,16 +62,14 @@ function stripMarkup(input: string, keepBold = false): string {
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<[^>]*>/g, "")
+      .replace(/<(?=[a-z!/])[^>]*>/gi, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
   );
-
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
 function truncateReleaseNoteItem(item: string): string {
   if (item.length <= MAX_RELEASE_NOTE_ITEM_LENGTH) return item;
-
   return `${item
     .slice(0, MAX_RELEASE_NOTE_ITEM_LENGTH - 3)
     .replace(/\p{Surrogate}$/u, "")
@@ -96,7 +85,6 @@ function normalizeReleaseNoteLine(line: string): string {
 
 function isIgnoredReleaseNoteLine(line: string): boolean {
   const normalized = normalizeReleaseNoteLine(line);
-
   return (
     normalized === "" ||
     normalized === "what's changed" ||
@@ -116,47 +104,35 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
   let footer: string | undefined;
   const intro: string[] = [];
   const items: string[] = [];
-
   for (const rawLine of stripMarkup(summary, true).split("\n")) {
     const line = rawLine
       .trim()
       .replace(/\s+/g, " ")
       .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
       .trim();
-
     const plain = line.replace(/\*\*([^*]+)\*\*/g, "$1");
-
     if (/^### Plus \d+ more /.test(plain)) {
       footer = plain.slice(4);
       continue;
     }
-
     if (plain === "" || /^#{1,6}\s+/.test(plain)) continue;
-
     if (stats === undefined && /^v\S+ · /.test(plain)) {
       stats = plain.slice(plain.indexOf(" · ") + 3);
       continue;
     }
-
     if (/^[-*]\s+/.test(line)) {
       items.push(line.replace(/^[-*]\s+/, ""));
     } else {
       intro.push(plain);
     }
   }
-
-  const extracted: Types.Mutable<ExtractedReleaseNoteItems> = {
+  return {
     items,
     totalItems: items.length + intro.length,
+    ...(intro.length > 0 ? { intro: intro.join(" ") } : {}),
+    ...(stats ? { stats } : {}),
+    ...(footer ? { footer } : {}),
   };
-
-  if (intro.length > 0) extracted.intro = intro.join(" ");
-
-  if (stats) extracted.stats = stats;
-
-  if (footer) extracted.footer = footer;
-
-  return extracted;
 }
 
 function extractReleaseNoteItems(note: string | null | undefined): ExtractedReleaseNoteItems {
@@ -164,31 +140,23 @@ function extractReleaseNoteItems(note: string | null | undefined): ExtractedRele
 
   // Generated summaries fold GitHub's full list under this exact <details> block.
   const summaryEnd = note.search(/<details>\s*<summary>\s*Full changelog\s*<\/summary>/i);
-
   if (summaryEnd >= 0) return extractReleaseNoteSummary(note.slice(0, summaryEnd));
   const items: string[] = [];
   let totalItems = 0;
-
   for (const rawLine of stripMarkup(note).split("\n")) {
     const item = rawLine
       .trim()
       .replace(/^[-*]\s+/, "")
       .replace(/^\d+[.)]\s+/, "")
       .replace(/\s+/g, " ");
-
     const normalized = normalizeReleaseNoteLine(item);
-
     if (normalized === "new contributors" || normalized === "full changelog") break;
-
     if (/^#{1,6}\s+/.test(item)) continue;
-
     if (isIgnoredReleaseNoteLine(item)) continue;
     totalItems += 1;
     items.push(truncateReleaseNoteItem(item));
-
     if (items.length > MAX_RELEASE_NOTE_ITEMS_PER_GROUP) items.shift();
   }
-
   return { items: items.toReversed(), totalItems };
 }
 
@@ -198,7 +166,6 @@ const PRERELEASE_BUILD_DAY = /-(?:nightly|preview)\.(\d{4})(\d{2})(\d{2})\.\d+$/
 function resolveReleasedAt(version: string, offeredVersion: string, releaseDate?: string) {
   if (version === offeredVersion && releaseDate) return releaseDate;
   const day = PRERELEASE_BUILD_DAY.exec(version);
-
   return day ? `${day[1]}-${day[2]}-${day[3]}` : undefined;
 }
 
@@ -213,14 +180,13 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
  * Untagged notes come from the feed entry named by releaseName, which is the newest entry when the
  * offered release is not on the feed's first page. Keep them only when that entry is the offered one.
  */
-export function releaseNotesOfOfferedVersion<Notes>(info: {
+export function releaseNotesOfOfferedVersion(info: {
   readonly version: string;
-  readonly releaseNotes?: Notes;
+  readonly releaseNotes?: unknown;
   readonly releaseName?: string | null | undefined;
-}): Notes | undefined {
-  if (!Predicate.isString(info.releaseNotes) || !info.releaseName) return info.releaseNotes;
+}): unknown {
+  if (typeof info.releaseNotes !== "string" || !info.releaseName) return info.releaseNotes;
   const namesVersion = new RegExp(`(?:^|[^\\w.-])v?${escapeRegExp(info.version)}(?![\\w.-])`);
-
   return namesVersion.test(info.releaseName) ? info.releaseNotes : undefined;
 }
 
@@ -232,7 +198,7 @@ export function normalizeDesktopUpdateReleaseNotes(
   releaseDate?: string,
 ): NormalizedDesktopUpdateReleaseNotes {
   const rawNotes = (
-    Predicate.isString(releaseNotes)
+    typeof releaseNotes === "string"
       ? [{ version: fallbackVersion, note: releaseNotes }]
       : Array.isArray(releaseNotes)
         ? releaseNotes.filter(isElectronReleaseNoteInfo)
@@ -241,14 +207,14 @@ export function normalizeDesktopUpdateReleaseNotes(
 
   const normalizedNotes = rawNotes.flatMap((entry) => {
     const note = extractReleaseNoteItems(entry.note);
-
     if (note.totalItems === 0 && !note.stats) return [];
     const releasedAt = resolveReleasedAt(entry.version, fallbackVersion, releaseDate);
-
     return [
-      releasedAt
-        ? { version: entry.version, ...note, releasedAt }
-        : { version: entry.version, ...note },
+      {
+        version: entry.version,
+        ...note,
+        ...(releasedAt ? { releasedAt } : {}),
+      },
     ];
   });
 

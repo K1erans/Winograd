@@ -9,9 +9,8 @@ import type {
   PullRequestRef,
 } from "@t3tools/contracts";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   pullRequestEnvironment,
@@ -27,7 +26,6 @@ import {
   type FileViewedOverlay,
   type FileViewedPress,
 } from "./pullRequestFilesViewed.logic";
-import { Predicate } from "effect";
 
 export interface FilesViewedTarget {
   readonly environmentId: EnvironmentId;
@@ -90,7 +88,6 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const publish = (scope: FilesViewedScope, overlay: FileViewedOverlay) => {
     if (overlay === scope.overlay) return;
     scope.overlay = overlay;
-
     for (const listener of scope.listeners) listener();
   };
 
@@ -100,13 +97,11 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     if (answer === null) return;
     const pending = new Set([...scope.queued.keys(), ...scope.sentBy.keys()]);
     const answered = new Set<string>();
-
     for (const path of scope.answeredFrom) {
       if (pending.has(path)) continue;
       answered.add(path);
       scope.answeredFrom.delete(path);
     }
-
     publish(
       scope,
       settleFileViewedOverlay(scope.overlay, toFileViewedStates(answer), pending, answered),
@@ -116,41 +111,32 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const flush = (key: string, scope: FilesViewedScope) => {
     scope.timer = null;
     const batch = toFileViewedBatch(scope.queued);
-
     if (batch.length === 0) return;
     scope.queued = new Map();
     const request = ++scope.requests;
-
     for (const file of batch) scope.sentBy.set(file.path, request);
     void deps.send(scope.target, batch).then((result) => {
       const mine = batch
         .map((file) => file.path)
         .filter((path) => scope.sentBy.get(path) === request);
-
       for (const path of mine) scope.sentBy.delete(path);
-
       if (!isLive(key, scope)) {
         // The overlay this press stood in is gone, but the cached answer still predates the
         // write, and a reader coming back to this change request would be shown that.
-        if (Predicate.isTagged(result, "Success") || !isAtomCommandInterrupted(result)) {
+        if (result._tag === "Success" || !isAtomCommandInterrupted(result)) {
           deps.refresh(scope.target);
         }
-
         return;
       }
-
-      if (Predicate.isTagged(result, "Failure")) {
+      if (result._tag === "Failure") {
         const owned = new Set(mine.filter((path) => !scope.queued.has(path)));
         publish(scope, revertFileViewedOverlay(scope.overlay, batch, owned));
-
         if (owned.size > 0 && !isAtomCommandInterrupted(result)) {
           deps.reportFailure();
           deps.refresh(scope.target);
         }
-
         return;
       }
-
       // Answered for from the next read on, whatever it says. A push landing between the write
       // and that read comes back as `dismissed`, and the press must not stand over it.
       for (const path of mine) scope.answeredFrom.add(path);
@@ -169,15 +155,12 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     // subscribe-release-subscribe, so later renders keep returning it.
     if (!handles.has(key)) handles.set(key, handle);
     let scope = scopes.get(key);
-
     if (scope === undefined) {
       const listeners = new Set<() => void>();
       let created: FilesViewedScope | undefined;
-
       const unsubscribeAnswers = deps.subscribeAnswers(target, (answer) => {
         if (created !== undefined) settle(created, answer);
       });
-
       created = {
         target,
         listeners,
@@ -192,20 +175,16 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
       scope = created;
       scopes.set(key, scope);
     }
-
     const owned = scope;
     owned.listeners.add(listener);
-
     return () => {
       if (!owned.listeners.delete(listener) || owned.listeners.size > 0) return;
-
       // Leaving a change request, the environment it lives on, or the page itself records what
       // was pressed and then drops the rest, sending those last presses to the scope being left.
       if (owned.timer !== null) {
         clearTimeout(owned.timer);
         flush(key, owned);
       }
-
       scopes.delete(key);
       handles.delete(key);
       owned.unsubscribeAnswers();
@@ -220,25 +199,20 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     scope(target: FilesViewedTarget): FilesViewedScopeHandle {
       const key = filesViewedScopeKey(target);
       const cached = handles.get(key);
-
       if (cached !== undefined) return cached;
       const owned = { environmentId: target.environmentId, reference: { ...target.reference } };
-
       const handle: FilesViewedScopeHandle = {
         subscribe: (listener) => acquire(key, owned, handle, listener),
         getSnapshot: () => scopes.get(key)?.overlay ?? NO_OVERLAY,
         setViewed: (path, viewed, revision) => {
           const scope = scopes.get(key);
-
           if (scope === undefined) return;
           scope.queued.set(path, { viewed, revision });
           publish(scope, new Map(scope.overlay).set(path, viewed));
-
           if (scope.timer !== null) clearTimeout(scope.timer);
           scope.timer = setTimeout(() => flush(key, scope), deps.flushDelayMs);
         },
       };
-
       return handle;
     },
   };
@@ -272,7 +246,9 @@ const filesViewedStore = createFilesViewedStore({
     ),
   refresh: (target) => appAtomRegistry.refresh(filesViewedAtom(target)),
   reportFailure: () =>
-    toastManager.add({ type: "error", title: m(msg("Could not update viewed files")) }),
+    void getMessages().then((m) =>
+      toastManager.add({ type: "error", title: m(msg("Could not update viewed files")) }),
+    ),
 });
 
 export function filesViewedScope(target: FilesViewedTarget): FilesViewedScopeHandle {

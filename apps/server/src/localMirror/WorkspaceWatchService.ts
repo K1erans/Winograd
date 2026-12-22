@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses NodeFSP.lstat for watch event inspection alongside fenced file handles.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses NodeFSP.lstat for watch event inspection alongside fenced file handles.
 import * as NodeFSP from "node:fs/promises";
 
 import * as C from "@t3tools/contracts";

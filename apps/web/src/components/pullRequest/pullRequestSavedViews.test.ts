@@ -32,12 +32,10 @@ describe("saved PR views", () => {
       selectedEnvironmentId: EnvironmentId.make("other"),
       selectedProjectId: ProjectId.make("other"),
     };
-
     const restored = {
       ...current,
       ...pullRequestSavedViewPatch({ involvement: "all", state: "merged" }),
     };
-
     expect(pullRequestListPreferences(restored)).toEqual({ involvement: "all", state: "merged" });
     expect(restored).toMatchObject({
       repository: "org/repo",

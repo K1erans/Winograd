@@ -4,14 +4,12 @@ import { showContextMenuFallback } from "./contextMenuFallback";
 
 type FakeListener = (event: FakeDomEvent) => void;
 
-type FakeEventInit = MouseEventInit & KeyboardEventInit;
-
 class FakeDomEvent {
   defaultPrevented = false;
 
   constructor(
     readonly type: string,
-    init: FakeEventInit = {},
+    init: Record<string, unknown> = {},
   ) {
     Object.assign(this, init);
   }
@@ -38,18 +36,15 @@ class FakeElement {
 
   get isConnected() {
     let current: FakeElement | null = this;
-
     while (current?.parent) {
       current = current.parent;
     }
-
     return current?.tagName === "body";
   }
 
   appendChild(child: FakeElement) {
     child.parent = this;
     this.children.push(child);
-
     return child;
   }
 
@@ -57,13 +52,10 @@ class FakeElement {
     if (!this.parent) {
       return;
     }
-
     const index = this.parent.children.indexOf(this);
-
     if (index >= 0) {
       this.parent.children.splice(index, 1);
     }
-
     this.parent = null;
   }
 
@@ -81,15 +73,14 @@ class FakeElement {
     for (const listener of this.listeners.get(event.type) ?? []) {
       listener(event);
     }
-
     return true;
   }
 
   focus() {
+    const fakeDocument = document as unknown as FakeDocument;
     if (fakeDocument.activeElement === this) {
       return;
     }
-
     fakeDocument.activeElement?.blur();
     fakeDocument.activeElement = this;
     this.focused = true;
@@ -97,10 +88,10 @@ class FakeElement {
   }
 
   blur() {
+    const fakeDocument = document as unknown as FakeDocument;
     if (fakeDocument.activeElement === this) {
       fakeDocument.activeElement = null;
     }
-
     this.focused = false;
     this.dispatchEvent(new FakeDomEvent("blur"));
   }
@@ -115,15 +106,12 @@ class FakeElement {
 
   querySelectorAll(tagName: string): FakeElement[] {
     const matches: FakeElement[] = [];
-
     if (this.tagName === tagName) {
       matches.push(this);
     }
-
     for (const child of this.children) {
       matches.push(...child.querySelectorAll(tagName));
     }
-
     return matches;
   }
 
@@ -132,7 +120,6 @@ class FakeElement {
     const top = Number.parseInt(this.style.top ?? "0", 10) || 0;
     const width = this.tagName === "div" ? 180 : 140;
     const height = this.tagName === "div" ? 120 : 28;
-
     return {
       left,
       top,
@@ -178,13 +165,10 @@ class FakeDocument {
 
   removeEventListener(type: string, listener: FakeListener) {
     const existing = this.listeners.get(type);
-
     if (!existing) {
       return;
     }
-
     const index = existing.indexOf(listener);
-
     if (index >= 0) {
       existing.splice(index, 1);
     }
@@ -196,16 +180,13 @@ class FakeDocument {
 }
 
 function findButton(label: string): FakeElement | undefined {
-  return fakeDocument
+  return (document as unknown as FakeDocument)
     .querySelectorAll("button")
     .find((button) => button.textContent.includes(label));
 }
 
-let fakeDocument: FakeDocument;
-
 beforeEach(() => {
-  fakeDocument = new FakeDocument();
-  vi.stubGlobal("document", fakeDocument);
+  vi.stubGlobal("document", new FakeDocument());
   vi.stubGlobal("HTMLElement", FakeElement);
   vi.stubGlobal("window", {
     innerWidth: 1280,
@@ -215,13 +196,12 @@ beforeEach(() => {
   });
   vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
     callback(0);
-
     return 0;
   });
   vi.stubGlobal(
     "MouseEvent",
     class extends FakeDomEvent {
-      constructor(type: string, init: FakeEventInit = {}) {
+      constructor(type: string, init: Record<string, unknown> = {}) {
         super(type, init);
       }
     },
@@ -229,7 +209,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "KeyboardEvent",
     class extends FakeDomEvent {
-      constructor(type: string, init: FakeEventInit = {}) {
+      constructor(type: string, init: Record<string, unknown> = {}) {
         super(type, init);
       }
     },
@@ -245,7 +225,6 @@ describe("showContextMenuFallback", () => {
     let enablePointerSelection: ((time: number) => void) | undefined;
     vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
       enablePointerSelection = callback;
-
       return 0;
     });
 

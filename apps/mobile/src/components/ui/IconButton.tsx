@@ -14,7 +14,6 @@ const VARIANT_CLASS_NAMES = {
 export function IconButton(props: IconButtonProps) {
   const variant = props.variant ?? "standard";
   const [containerClassName, iconTintClassName] = VARIANT_CLASS_NAMES[variant];
-
   return (
     <Pressable
       onPress={props.onPress}

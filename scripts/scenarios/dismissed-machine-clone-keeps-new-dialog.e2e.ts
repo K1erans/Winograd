@@ -1,11 +1,10 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture holds Git's HTTP request open.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture holds Git's HTTP request open.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 
 import { startSecondServer } from "./second-server.ts";
 import { test, WEB } from "./t3.ts";
-import { Predicate } from "effect";
 
 test(
   "A dismissed clone start leaves the next Add to another machine dialog open",
@@ -14,17 +13,13 @@ test(
     const remote = NodeHttp.createServer();
     await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
     const second = startSecondServer(app.baseUrl ?? "");
-
     try {
       const address = remote.address();
-
-      if (!address || Predicate.isString(address)) throw new Error("No Git fixture port");
-
+      if (!address || typeof address === "string") throw new Error("No Git fixture port");
       const seedProject = (name: string) =>
         t3.project(name, {
           ".git/config": `[remote "origin"]\nurl = http://127.0.0.1:${address.port}/scenario/${name}.git\n`,
         });
-
       const first = await seedProject("first-repository");
       await seedProject("second-repository");
 
@@ -37,16 +32,12 @@ test(
             typeof data === "string" && data.includes("projectClone.start")
               ? JSON.parse(data)
               : null;
-
           if (request?._tag === "Request" && request.tag === "projectClone.start") {
             startRequests.set(this, String(request.id));
           }
-
           return send.call(this, data);
         };
-
         const listen = WebSocket.prototype.addEventListener;
-        // SAFETY: Overloaded DOM method signature cannot be implemented directly without narrowing.
         WebSocket.prototype.addEventListener = function (
           this: WebSocket,
           type: string,
@@ -56,20 +47,12 @@ test(
           if (type !== "message" || typeof listener !== "function") {
             return listen.call(this, type, listener, options);
           }
-
           return listen.call(
             this,
             type,
             (event: Event) => {
-              if (!(event instanceof MessageEvent)) {
-                listener.call(this, event);
-
-                return;
-              }
-
-              const { data } = event;
+              const { data } = event as MessageEvent;
               const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
               if (
                 wire.some(
                   (message) =>
@@ -109,7 +92,6 @@ test(
       await app.open("/");
       const projectPicker = browser.locator("[data-draft-project-trigger]");
       const dialog = screen.getByRole("dialog", "Add to another machine");
-
       const openFor = async (name: string) => {
         await projectPicker.tap();
         await screen.getByRole("option", name, { exact: true }).tap();
@@ -122,7 +104,6 @@ test(
           })
           .waitFor();
       };
-
       await openFor("first-repository");
       await dialog.getByRole("textbox", /^Folder on/).fill(`${first}/../first-copy`);
       await dialog.getByRole("button", /^Clone to/).tap();
@@ -136,7 +117,6 @@ test(
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
-
         return null;
       });
       await app.screenshot("dialog-after-dismissed-clone-start-returns");

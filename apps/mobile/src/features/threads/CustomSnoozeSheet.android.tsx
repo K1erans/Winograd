@@ -53,7 +53,6 @@ const modes = [
   { value: "date", label: msg("Date and time") },
   { value: "duration", label: msg("Duration") },
 ] as const;
-
 const units = [
   { value: "minutes", label: msg("Minutes") },
   { value: "hours", label: msg("Hours") },
@@ -75,7 +74,6 @@ export function CustomSnoozeSheet(props: Props) {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") setIs24Hour(systemUses24HourClock());
     });
-
     return () => subscription.remove();
   }, []);
   const titleTypography = useScaledTextRole("title");
@@ -88,29 +86,23 @@ export function CustomSnoozeSheet(props: Props) {
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
   const pickerLabels = snoozePickerLabels(date, locale, is24Hour);
-
   const submit = () => {
     const input: CustomSnoozeInput =
       mode === "date"
         ? { mode, date: localSnoozeDate(date), time: localSnoozeTime(date) }
         : { mode, amount: String(amount), unit };
-
     const snoozedUntil = resolveCustomSnooze(input, new Date());
-
     if (!snoozedUntil) {
       setError(
         mode === "date"
           ? gt`Choose a date and time in the future.`
           : gt`Enter a positive duration.`,
       );
-
       return;
     }
-
     props.onSnooze(snoozedUntil);
     props.onClose();
   };
-
   const pickerColors = {
     containerColor: colors["--color-card-alt"],
     titleContentColor: colors["--color-foreground-secondary"],
@@ -140,7 +132,6 @@ export function CustomSnoozeSheet(props: Props) {
     timeSelectorUnselectedContainerColor: colors["--color-card"],
     timeSelectorUnselectedContentColor: colors["--color-foreground"],
   };
-
   return (
     // Recycled thread rows can detach a zero-sized native dialog host.
     <OverlayPortal>
@@ -297,7 +288,6 @@ function SnoozeDateTimePicker(props: {
   const [initialDate] = useState(() =>
     props.picker === "date" ? snoozeDateToPickerDate(props.date) : props.date.toISOString(),
   );
-
   return (
     <DateTimePicker
       initialDate={initialDate}

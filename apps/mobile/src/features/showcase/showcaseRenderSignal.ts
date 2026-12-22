@@ -7,7 +7,6 @@ export type ShowcaseRenderSignal = Readonly<{
 }>;
 
 const listeners = new Set<() => void>();
-
 export type ShowcaseRenderSnapshot = Readonly<{
   signal: ShowcaseRenderSignal | null;
   // A redraw can repeat the same scene and theme; counting reports lets it restart the settle delay.
@@ -22,20 +21,17 @@ export function getShowcaseRenderSnapshot(): ShowcaseRenderSnapshot {
 
 export function subscribeToShowcaseRenderSignal(listener: () => void): () => void {
   listeners.add(listener);
-
   return () => listeners.delete(listener);
 }
 
 export function reportShowcaseSceneRendered(signal: ShowcaseRenderSignal): void {
   snapshot = { signal, reports: snapshot.reports + 1 };
-
   for (const listener of listeners) listener();
 }
 
 export function clearShowcaseRenderSignal(): void {
   if (snapshot.signal === null) return;
   snapshot = { signal: null, reports: snapshot.reports + 1 };
-
   for (const listener of listeners) listener();
 }
 
@@ -45,6 +41,5 @@ export function isShowcaseNativeContentReady(input: {
   readonly renderSignal: ShowcaseRenderSignal | null;
 }): boolean {
   if (input.scene !== "review") return true;
-
   return input.renderSignal?.scene === "review" && input.renderSignal.themeId === input.themeId;
 }

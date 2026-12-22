@@ -7,7 +7,6 @@ const rule = createOxlintRuleHarness(RULE, { filename: "fixture.test.ts" });
 
 const assertTimeoutMessage = (output: string) =>
   assert.match(output, /project timeout is the ceiling/);
-
 const assertSkipMessage = (output: string) => assert.match(output, /quarantine: #1234/);
 
 describe(RULE, () => {

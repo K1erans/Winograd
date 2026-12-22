@@ -25,7 +25,6 @@ const stateByEnvironment = Atom.family((environmentId: EnvironmentId) =>
     persistedCacheReadable: true,
   }).pipe(Atom.keepAlive, Atom.withLabel(`environment-data:vcs:list-refs-state:${environmentId}`)),
 );
-
 const persistenceLock = PartitionedSemaphore.makeUnsafe<EnvironmentId>({ permits: 1 });
 
 export function vcsRefsCacheStateAtom(target: VcsRefsInvalidationTarget) {
@@ -77,7 +76,6 @@ const clearCachedVcsRefs = Effect.fn("VcsRefsState.invalidateCached")(function* 
           ),
         ),
       );
-
       updateDigests();
       invalidateVcsRefs(registry, target, persistedCacheReadable);
     }),
@@ -109,11 +107,9 @@ export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalida
     startedAtRevision?: number,
   ) {
     const digestsAtom = refsDigestsByEnvironment(target.environmentId);
-
     const isStale = () =>
       startedAtRevision !== undefined &&
       registry.get(vcsRefsCacheStateAtom(target)).revision !== startedAtRevision;
-
     if (
       refsDigest !== undefined &&
       registry.get(digestsAtom).get(target.cwd) === refsDigest &&
@@ -121,14 +117,11 @@ export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalida
     ) {
       return;
     }
-
     yield* clearCachedVcsRefs(registry, target, () => {
       registry.update(digestsAtom, (digests) => {
         const next = new Map(digests);
-
         if (refsDigest === undefined || isStale()) next.delete(target.cwd);
         else next.set(target.cwd, refsDigest);
-
         return next;
       });
     });

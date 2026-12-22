@@ -54,21 +54,16 @@ export function trackPendingDraftCheckout(
 ) {
   const { promise: settled, resolve } = Promise.withResolvers<CheckoutOutcome>();
   const isCurrent = () => pendingCheckouts.get(draftId) === settled;
-
   const release = (outcome: CheckoutOutcome) => {
     unsubscribe();
-
     if (isCurrent()) pendingCheckouts.delete(draftId);
     resolve(outcome);
   };
-
   const unsubscribe = useComposerDraftStore.subscribe((state) => {
     if (!isInProject(state.getDraftSession(draftId), projectRef)) release("moved");
   });
-
   pendingCheckouts.set(draftId, settled);
   checkoutReady.then(release, () => release(false));
-
   return isCurrent;
 }
 
@@ -77,13 +72,10 @@ export function readPendingWorkspaceDefault(
   draftId: DraftId,
 ): Promise<CheckoutOutcome | void> | null {
   const checkout = pendingCheckouts.get(draftId);
-
   if (checkout) return checkout;
   const pending = pendingDefaults.get(draftId);
-
   if (!pending) return null;
   const draft = useComposerDraftStore.getState().getDraftSession(draftId);
-
   return acceptsWorkspaceDefault(draft, pending) ? pending.settled : null;
 }
 
@@ -95,14 +87,11 @@ export function trackPendingWorkspaceDefault(
   resolution: Promise<DraftWorkspaceDefault>,
 ) {
   const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
-
   const settled = resolution
     .then((resolved) => {
       const draft = getDraftSession(draftId);
-
       if (pendingDefaults.get(draftId) !== pending || !acceptsWorkspaceDefault(draft, pending))
         return;
-
       if (
         resolved.envMode === workspace.envMode &&
         resolved.startFromOrigin === workspace.startFromOrigin
@@ -110,24 +99,22 @@ export function trackPendingWorkspaceDefault(
         return;
       // A send waiting on this promise must see the resolved workspace when it resumes.
       flushSync(() =>
-        setDraftThreadContext(
-          draftId,
-          draft.startFromOrigin === workspace.startFromOrigin
-            ? { envMode: resolved.envMode, startFromOrigin: resolved.startFromOrigin }
-            : { envMode: resolved.envMode },
-        ),
+        setDraftThreadContext(draftId, {
+          envMode: resolved.envMode,
+          ...(draft.startFromOrigin === workspace.startFromOrigin
+            ? { startFromOrigin: resolved.startFromOrigin }
+            : {}),
+        }),
       );
     })
     .finally(() => {
       if (pendingDefaults.get(draftId) === pending) pendingDefaults.delete(draftId);
     });
-
   const pending = {
     projectRef,
     workspace,
     openedManual: getDraftSession(draftId)?.environmentSelection === "manual",
     settled,
   };
-
   pendingDefaults.set(draftId, pending);
 }

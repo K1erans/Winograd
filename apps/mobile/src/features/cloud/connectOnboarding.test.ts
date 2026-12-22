@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 const navigation = vi.hoisted(() => ({
   navigate: vi.fn(),
   ready: true,
-  // SAFETY: only types the empty queue the navigation mock appends deferred callbacks to.
   queue: [] as Array<() => void>,
 }));
-
 const optOut = vi.hoisted(() => ({ optedOut: new Set<string>() }));
 
 vi.mock("../../lib/rootNavigation", () => ({
@@ -14,7 +12,6 @@ vi.mock("../../lib/rootNavigation", () => ({
   whenRootNavigationReady: (navigate: () => void) =>
     navigation.ready ? navigate() : navigation.queue.push(navigate),
 }));
-
 vi.mock("./connectOnboardingOptOut", () => ({
   isConnectOnboardingOptedOut: (accountId: string) =>
     Promise.resolve(optOut.optedOut.has(accountId)),

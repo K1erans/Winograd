@@ -7,14 +7,15 @@ import * as Layer from "effect/Layer";
 import * as HostProcess from "./HostProcess.ts";
 
 /**
- * One comma-separated list, such as `tanstack_source,github_app_client_id=Iv23…`. A bare name
+ * One comma-separated list, such as `secret_providers,github_app_client_id=Iv23…`. A bare name
  * turns a flag on. Read once when the server starts; changing it takes a restart.
  */
 const VARIABLE = "T3CODE_FEATURE_FLAGS";
 
 const config = Config.all({
   secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
-  tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
+  /** Agent-made phone Home Screen widgets, which only the unreleased Nitro app can place yet. */
+  homeWidgets: Config.Boolean("home_widgets").pipe(Config.withDefault(false)),
   /** The public client ID of the Winograd for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
 });
@@ -25,24 +26,19 @@ export class FeatureFlags extends Context.Service<FeatureFlags, FeatureFlagValue
   "@t3tools/shared/FeatureFlags",
 ) {}
 
-type FeatureFlagRecord = Record<string, string>;
-
 /** The `name=value` pairs of a flags list, with a bare name read as `true`. */
-function parseList(list: string | undefined): FeatureFlagRecord {
-  const entries = new Map<string, string>();
-
+function parseList(list: string | undefined): Record<string, string> {
+  const record: Record<string, string> = {};
   for (const entry of (list ?? "").split(",")) {
     const separator = entry.indexOf("=");
     const name = (separator === -1 ? entry : entry.slice(0, separator)).trim();
-
     if (name === "") continue;
-    entries.set(name, separator === -1 ? "true" : entry.slice(separator + 1).trim());
+    record[name] = separator === -1 ? "true" : entry.slice(separator + 1).trim();
   }
-
-  return Object.fromEntries(entries);
+  return record;
 }
 
-const parse = (record: FeatureFlagRecord) => config.parse(ConfigProvider.fromUnknown(record));
+const parse = (record: Record<string, string>) => config.parse(ConfigProvider.fromUnknown(record));
 
 export const resolve = Effect.fn("FeatureFlags.resolve")(function* (list: string | undefined) {
   return yield* parse(parseList(list)).pipe(

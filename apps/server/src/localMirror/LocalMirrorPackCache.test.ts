@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests LocalMirrorPackCache against real temporary workspaces on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests LocalMirrorPackCache against real temporary workspaces on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

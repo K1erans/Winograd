@@ -36,13 +36,10 @@ it.each([false, true])(
     const probe = Promise.withResolvers<boolean>();
     mocks.checkAvailability.mockReturnValue(probe.promise);
     let settled = false;
-
     const result = Promise.resolve(getLocalVoiceTranscriber()).then((transcriber) => {
       settled = true;
-
       return transcriber;
     });
-
     await Promise.resolve();
     expect(settled).toBe(false);
     probe.resolve(supported);
@@ -64,16 +61,13 @@ it.each([
   (phase === "preparation" ? mocks.prepare : mocks.transcribe).mockRejectedValue(rejection);
   const transcriber = await getLocalVoiceTranscriber();
   const commit = vi.fn();
-
   const draft = {
     ownerKey: "acceptance:dictation",
     text: "Preserved draft.",
     selection: { start: 16, end: 16 },
     revision: 1,
   };
-
   const prepareToRecordAsync = vi.fn(async () => {});
-
   const controller = new VoiceInputController({
     recorder: {
       uri: "file:///acceptance.m4a",
@@ -90,9 +84,7 @@ it.each([
     commitDraft: commit,
     onStateChange: () => {},
   });
-
   await controller.start();
-
   if (phase === "transcription") await controller.stop();
 
   expect(controller.currentState).toMatchObject({ phase: "error", errorAction: "retry" });

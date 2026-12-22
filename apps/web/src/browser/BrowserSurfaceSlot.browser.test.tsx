@@ -11,7 +11,6 @@ import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfac
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
   const onFind = vi.fn();
   const onClose = vi.fn();
-
   await using _screen = await render(
     <RightPanelSheet open animationDurationMs={0} onClose={onClose}>
       <BrowserSurfaceSlot tabId="sheet-tab" visible className="h-40 w-40">
@@ -21,7 +20,6 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
       </BrowserSurfaceSlot>
     </RightPanelSheet>,
   );
-
   const sheet = document.querySelector('[data-slot="sheet-viewport"]');
   const sheetZIndex = Number(getComputedStyle(sheet!).zIndex);
   const webviewZIndex = useBrowserSurfaceStore.getState().byTabId["sheet-tab"]?.zIndex ?? 0;

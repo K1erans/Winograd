@@ -5,7 +5,6 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionSelections } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
-import { Predicate } from "effect";
 
 const ModelSelectionWire = Schema.Struct({
   instanceId: ProviderInstanceId,
@@ -29,30 +28,25 @@ export const ModelSelection = ModelSelectionSource.pipe(
         const instanceIdSource =
           raw.instanceId !== undefined
             ? raw.instanceId
-            : Predicate.isString(raw.provider)
+            : typeof raw.provider === "string"
               ? raw.provider
               : undefined;
-
-        const normalized =
-          raw.options !== undefined && raw.options !== null
-            ? { instanceId: instanceIdSource, model: raw.model, options: raw.options }
-            : { instanceId: instanceIdSource, model: raw.model };
-
-        // SAFETY: ModelSelectionWire decodes and validates the normalized fields immediately after.
-        return Effect.succeed(normalized as typeof ModelSelectionWire.Encoded);
+        const base: Record<string, unknown> = {
+          instanceId: instanceIdSource,
+          model: raw.model,
+        };
+        if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
+        return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
       },
       encode: (value) => {
-        const encoded =
-          value.options !== undefined
-            ? { instanceId: value.instanceId, model: value.model, options: value.options }
-            : { instanceId: value.instanceId, model: value.model };
-
-        // SAFETY: options encoded from a decoded selection are always the array form; the legacy
-        // object form only exists on input.
-        return Effect.succeed(encoded as typeof ModelSelectionSource.Type);
+        const base: Record<string, unknown> = {
+          instanceId: value.instanceId,
+          model: value.model,
+        };
+        if (value.options !== undefined) base.options = value.options;
+        return Effect.succeed(base as typeof ModelSelectionSource.Type);
       },
     }),
   ),
 );
-
 export type ModelSelection = typeof ModelSelection.Type;

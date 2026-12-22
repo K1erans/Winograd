@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 export const PendingThreadTriage = Schema.Struct({
   environmentId: EnvironmentId,
@@ -16,10 +17,10 @@ export const PendingThreadTriage = Schema.Struct({
   queuedAt: Schema.DateTimeUtcFromString,
   /** The thread as the user saw it; if it shows otherwise on reconnect, the change is dropped. */
   seen: Schema.String,
+  /** Persisted before replay sends the entry so undo cannot assume it never reached the server. */
+  attempted: Schema.optionalKey(Schema.Boolean),
 });
-
 export type PendingThreadTriage = typeof PendingThreadTriage.Type;
-
 export type PendingThreadTriages = ReadonlyArray<PendingThreadTriage>;
 
 const Stored = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(PendingThreadTriage) }));
@@ -39,7 +40,7 @@ export class ThreadTriageOutboxStorageError extends Schema.TaggedError<ThreadTri
  * Settle and snooze taken while an environment is offline, kept apart from the environment
  * cache so clearing the cache does not drop them. Removing the environment does.
  */
-export interface ThreadTriageOutboxStoreService {
+export interface ThreadTriageOutboxStoreShape {
   /** Stores `change(stored)` in one step and returns it. Returning `stored` itself only reads. */
   readonly update: (
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
@@ -47,40 +48,38 @@ export interface ThreadTriageOutboxStoreService {
   readonly clearEnvironment: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>;
+  /** Emits when another writer, such as another tab, changed what is stored. */
+  readonly changes: Stream.Stream<void>;
 }
 
 /**
  * `modify` replaces the stored text with `next(stored)`, or keeps it when that is null. Text that
- * no longer decodes reads as empty.
+ * no longer decodes reads as empty. `changes` defaults to none, for a store with one writer.
  */
 export function makeThreadTriageOutboxStore(
   modify: (
     next: (stored: string | null) => string | null,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>,
-): ThreadTriageOutboxStoreService {
+  changes: Stream.Stream<void> = Stream.empty,
+): ThreadTriageOutboxStoreShape {
   // Platforms whose `modify` reads and writes in separate steps rely on this to not interleave.
   const lock = Semaphore.makeUnsafe(1);
-
-  const update: ThreadTriageOutboxStoreService["update"] = (change) =>
+  const update: ThreadTriageOutboxStoreShape["update"] = (change) =>
     lock.withPermits(1)(
       Effect.suspend(() => {
         let result: PendingThreadTriages = [];
-
         return modify((raw) => {
           const decoded = raw === null ? undefined : decodeStored(raw);
-
           const stored =
             decoded !== undefined && Exit.isSuccess(decoded) ? decoded.value.entries : [];
-
           result = change(stored);
-
           return result === stored ? null : encodeStored({ entries: result });
         }).pipe(Effect.map(() => result));
       }),
     );
-
   return {
     update,
+    changes,
     clearEnvironment: (environmentId) =>
       update((stored) =>
         stored.some((entry) => entry.environmentId === environmentId)
@@ -90,12 +89,11 @@ export function makeThreadTriageOutboxStore(
   };
 }
 
-export class ThreadTriageOutboxStore extends Context.Reference<ThreadTriageOutboxStoreService>(
+export class ThreadTriageOutboxStore extends Context.Reference<ThreadTriageOutboxStoreShape>(
   "@t3tools/client-runtime/state/ThreadTriageOutboxStore",
   {
     defaultValue: () => {
       let value: string | null = null;
-
       return makeThreadTriageOutboxStore((next) =>
         Effect.sync(() => {
           value = next(value) ?? value;

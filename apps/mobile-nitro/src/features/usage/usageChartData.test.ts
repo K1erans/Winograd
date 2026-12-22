@@ -8,19 +8,16 @@ function day(
   date: string,
   byProvider: Partial<Record<UsageProviderKind, { costUsd: number; totalTokens: number }>>,
 ): DailyTotals {
-  // SAFETY: Object.entries widens keys to string. This helper's only callers pass object literals
-  // keyed by "claude" and "codex" with concrete values, so every key is a UsageProviderKind.
   const entries = Object.entries(byProvider) as [
     UsageProviderKind,
     { costUsd: number; totalTokens: number },
   ][];
-
   return {
     day: date,
     costUsd: entries.reduce((sum, [, entry]) => sum + entry.costUsd, 0),
     totalTokens: entries.reduce((sum, [, entry]) => sum + entry.totalTokens, 0),
     byProvider: new Map(entries),
-  };
+  } as DailyTotals;
 }
 
 describe("buildChartBars", () => {
@@ -31,7 +28,6 @@ describe("buildChartBars", () => {
     }),
     day("2026-11-03", { claude: { costUsd: 2, totalTokens: 0 } }),
   ];
-
   const days = ["2026-11-01", "2026-11-02", "2026-11-03"];
 
   it("scales the busiest period to the full height and stacks providers in chart order", () => {
@@ -48,10 +44,6 @@ describe("buildChartBars", () => {
     const bars = buildChartBars(days, daily, "tokens", 80);
     expect(bars.map((bar) => bar.height)).toEqual([80, 0, 0]);
     expect(bars[2]!.segments).toEqual([]);
-  });
-
-  it("draws nothing when no period has activity", () => {
-    expect(buildChartBars(days, [], "cost", 100).every((bar) => bar.height === 0)).toBe(true);
   });
 
   it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {

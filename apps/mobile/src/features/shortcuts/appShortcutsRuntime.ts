@@ -1,9 +1,12 @@
+import { getMessages } from "gt-react-native";
 import * as QuickActions from "expo-quick-actions";
 import { Platform } from "react-native";
 import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { whenRootNavigationReady } from "../../lib/rootNavigation";
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   loadRecentThreadShortcuts,
@@ -41,23 +44,21 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
 
   const commit = (next: ReadonlyArray<RecentThreadShortcut>) => {
     recents = next;
-
     if (persistable) {
       saveQueue = saveQueue.then(
         () =>
-          dependencies.save(next).catch((cause: unknown) => {
-            console.warn("[app-shortcuts] failed to persist recent threads", cause);
+          dependencies.save(next).catch((error: unknown) => {
+            console.warn("[app-shortcuts] failed to persist recent threads", error);
           }),
         () => undefined,
       );
     }
-
     publish(next);
   };
 
   const publish = (list: ReadonlyArray<RecentThreadShortcut>) => {
-    void dependencies.publish(list).catch((cause: unknown) => {
-      console.warn("[app-shortcuts] failed to update launcher shortcuts", cause);
+    void dependencies.publish(list).catch((error: unknown) => {
+      console.warn("[app-shortcuts] failed to update launcher shortcuts", error);
     });
   };
 
@@ -67,9 +68,7 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
   const withActive = (list: ReadonlyArray<RecentThreadShortcut>) => {
     if (active === null || !isSaved(active)) return list;
     const next = withRecentThreadShortcut(list, active);
-
     if (next !== list) persistable = true;
-
     return next;
   };
 
@@ -78,8 +77,8 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
       persistable = true;
       commit(withActive(threads.filter(isSaved)));
     },
-    (cause: unknown) => {
-      console.warn("[app-shortcuts] failed to load recent threads", cause);
+    (error: unknown) => {
+      console.warn("[app-shortcuts] failed to load recent threads", error);
       commit(withActive([]));
     },
   );
@@ -90,18 +89,14 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
     saved: () => saveQueue,
     recordActiveThread(next: RecentThreadShortcut | null): void {
       active = next;
-
       if (recents === null || next === null) return;
       const updated = withActive(recents);
-
       if (updated !== recents) commit(updated);
     },
     retainEnvironments(next: ReadonlySet<string>): void {
       savedEnvironmentIds = next;
-
       if (recents === null) return;
       const kept = recents.filter(isSaved);
-
       if (kept.length !== recents.length) commit(kept);
     },
     /** Publishes the current list again, for titles that follow the UI language. */
@@ -124,10 +119,8 @@ const activeThreadRefAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
 
 const activeThreadShortcutAtom = Atom.make((get): RecentThreadShortcut | null => {
   const ref = get(activeThreadRefAtom);
-
   if (ref === null) return null;
   const title = get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
-
   return { environmentId: ref.environmentId, threadId: ref.threadId, title };
 }).pipe(
   Atom.withEquality(
@@ -147,11 +140,9 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
   if (Platform.OS !== "android") return;
   const next = activeThreadRef(state);
   const current = appAtomRegistry.get(activeThreadRefAtom);
-
   if (next?.environmentId === current?.environmentId && next?.threadId === current?.threadId) {
     return;
   }
-
   appAtomRegistry.set(activeThreadRefAtom, next);
 }
 
@@ -161,32 +152,50 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
  * initial Home route makes back return home instead of exiting the app.
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
+  let disposed = false;
+  let initialNavigationSuperseded = false;
   const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
-
-  if (initialHref !== null) navigate(initialHref);
-
+  if (initialHref !== null) {
+    // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+    whenRootNavigationReady(() => {
+      if (disposed) return;
+      void consumeAndroidLaunchIntent("shortcut")
+        .then((shouldNavigate) => {
+          if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
+            navigate(initialHref);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
+          if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
+        });
+    });
+  }
   const subscription = QuickActions.addListener((action) => {
     const href = shortcutHref(action);
-
-    if (href !== null) navigate(href);
+    if (href !== null) {
+      initialNavigationSuperseded = true;
+      navigate(href);
+    }
   });
-
-  if (Platform.OS !== "android") return () => subscription.remove();
+  if (Platform.OS !== "android") {
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }
 
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
-    publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
+    publish: async (list) => QuickActions.setItems(buildShortcutActions(list, await getMessages())),
   });
-
   installedRecents = recents;
-
   const unsubscribe = appAtomRegistry.subscribe(
     activeThreadShortcutAtom,
     (active) => recents.recordActiveThread(active),
     { immediate: true },
   );
-
   const unsubscribeCatalog = appAtomRegistry.subscribe(
     environmentCatalog.catalogValueAtom,
     (catalog) => {
@@ -194,8 +203,8 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     },
     { immediate: true },
   );
-
   return () => {
+    disposed = true;
     if (installedRecents === recents) installedRecents = null;
     subscription.remove();
     unsubscribe();

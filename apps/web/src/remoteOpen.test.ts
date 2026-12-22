@@ -75,9 +75,7 @@ describe("resolveRemoteOpenState", () => {
       ],
       hostEnvironmentId: null,
     });
-
     expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
-
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
@@ -103,9 +101,7 @@ describe("resolveRemoteOpenState", () => {
       remoteOpenTargets: TAILSCALE_TARGETS,
       hostEnvironmentId: null,
     });
-
     expect(state.mode).toBe("remote-links");
-
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
@@ -169,11 +165,12 @@ describe("buildRemoteOpenUrl", () => {
 
     for (const [editor, isFile, expected] of targets) {
       expect(
-        buildRemoteOpenUrl(
-          isFile === undefined
-            ? { editor, host: "sol", absolutePath: "/tmp/my file.md" }
-            : { editor, host: "sol", absolutePath: "/tmp/my file.md", isFile },
-        ),
+        buildRemoteOpenUrl({
+          editor,
+          host: "sol",
+          absolutePath: "/tmp/my file.md",
+          ...(isFile === undefined ? {} : { isFile }),
+        }),
         `${editor}, isFile=${isFile}`,
       ).toBe(expected);
     }

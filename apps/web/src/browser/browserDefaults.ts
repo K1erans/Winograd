@@ -14,8 +14,7 @@ import {
   useClientSettings,
 } from "~/hooks/useSettings";
 
-import { PreviewViewport, resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
-import { Predicate } from "effect";
+import { resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
 
 export interface BrowserDefaults {
   readonly viewport: PreviewViewportSetting;
@@ -35,7 +34,6 @@ const toBrowserDefaults = (settings: {
   readonly browserDefaultProfileId: string;
 }): BrowserDefaults => {
   const profiles = resolveBrowserProfiles(settings.browserProfiles);
-
   return {
     viewport: settings.browserDefaultViewport,
     zoomFactor: settings.browserDefaultZoomFactor,
@@ -57,7 +55,6 @@ export function getBrowserDefaults(): BrowserDefaults {
 /** New tabs retain their initial defaults, so wait for settings hydration. Read failures reject. */
 export async function resolveBrowserDefaults(): Promise<BrowserDefaults> {
   await ensureClientSettingsHydrated();
-
   return getBrowserDefaults();
 }
 
@@ -77,12 +74,9 @@ export function browserResponsiveViewportForToggle(input: {
   readonly zoomFactor: number | undefined;
 }): PreviewViewportSetting {
   const defaults = input.defaults ?? getBrowserDefaults();
-
-  if (!Predicate.isTagged(defaults.viewport, "fill")) return defaults.viewport;
-
+  if (defaults.viewport._tag !== "fill") return defaults.viewport;
   const size = input.panelRect
     ? resolveResponsiveBrowserViewportSize(input.panelRect, input.zoomFactor)
     : FALLBACK_RESPONSIVE_VIEWPORT_SIZE;
-
-  return PreviewViewport.freeform(size);
+  return { _tag: "freeform", ...size };
 }

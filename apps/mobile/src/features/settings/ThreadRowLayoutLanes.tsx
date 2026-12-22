@@ -16,10 +16,9 @@ import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reani
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-v2-items";
+import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-items";
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
-
 // How far past the first or last line a drop still lands on it.
 const DROP_SLOP = 48;
 
@@ -63,39 +62,32 @@ export function ThreadRowLayoutLanes(props: {
   const gt = useGT();
   const m = useMessages();
   const { layout, edit } = props;
-
   const lineLabels: Record<SidebarRowLine, string> = {
     top: gt({ context: "thread row line" })`Top`,
     middle: gt({ context: "thread row line" })`Middle`,
     bottom: gt({ context: "thread row line" })`Bottom`,
     hidden: gt({ context: "thread row item that is not shown" })`Hidden`,
   };
-
   const itemLabel = (token: SidebarRowToken) =>
     m(SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
-
   // The thread list does not track terminals.
   const shown = (line: SidebarRowLine) => layout[line].filter((token) => token.id !== "terminals");
 
   const container = useRef<ViewRef>(null);
   const lanes = useRef(new Map<SidebarRowLine, ViewRef>());
   const chips = useRef(new Map<string, ViewRef>());
-
   // Measured once when a drag starts; the lanes keep their places until it ends.
   const [rects, setRects] = useState<{
     readonly container: Rect;
     readonly lanes: ReadonlyArray<readonly [SidebarRowLine, Rect]>;
     readonly chips: ReadonlyMap<string, Rect>;
   } | null>(null);
-
   const [drag, setDrag] = useState<{
     readonly key: string;
     readonly target: DropTarget | null;
   } | null>(null);
-
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
-
   const liftedStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.value },
@@ -109,33 +101,24 @@ export function ThreadRowLayoutLanes(props: {
     const measured = rects;
     const start = measured?.chips.get(key);
     const found = findSidebarRowToken(layout, key);
-
     if (!measured || !start || !found) return null;
     const point = { x: start.x + start.width / 2 + dx, y: start.y + start.height / 2 + dy };
     let nearest: { line: SidebarRowLine; distance: number } | null = null;
-
     for (const [line, rect] of measured.lanes) {
       const distance = Math.max(0, rect.y - point.y, point.y - (rect.y + rect.height));
-
       if (!nearest || distance < nearest.distance) nearest = { line, distance };
     }
-
     if (!nearest || nearest.distance > DROP_SLOP) return null;
     const line = nearest.line;
-
     if (line === "hidden" && found.token.id === "title") return null;
     const others = shown(line).filter((token) => token.key !== key);
-
     const index = others.filter((token) => {
       const rect = measured.chips.get(token.key);
-
       if (!rect) return false;
-
       return (
         rect.y + rect.height <= point.y || (point.y >= rect.y && rect.x + rect.width / 2 < point.x)
       );
     }).length;
-
     return { line, index, beforeKey: others[index]?.key ?? null };
   };
 
@@ -164,7 +147,6 @@ export function ThreadRowLayoutLanes(props: {
       });
     });
   };
-
   const moveDrag = (key: string, dx: number, dy: number) => {
     translateX.set(dx);
     translateY.set(dy);
@@ -172,16 +154,13 @@ export function ThreadRowLayoutLanes(props: {
     setDrag((current) => {
       if (current === null || current.key !== key) return current;
       const previous = current.target;
-
       const same =
         previous === null || target === null
           ? previous === target
           : previous.line === target.line && previous.index === target.index;
-
       return same ? current : { key, target };
     });
   };
-
   const endDrag = (key: string, dx: number, dy: number, cancelled: boolean) => {
     // A touch that never became a drag still finalizes.
     if (drag?.key !== key) return;
@@ -189,38 +168,31 @@ export function ThreadRowLayoutLanes(props: {
     setDrag(null);
     setRects(null);
     props.onDragActiveChange(false);
-
     if (!target) return;
     edit((current) => {
       const others = current[target.line].filter((token) => token.key !== key);
-
       const index =
         target.beforeKey === null
           ? others.length
           : others.findIndex((token) => token.key === target.beforeKey);
-
       return moveSidebarRowToken(current, key, target.line, index === -1 ? others.length : index);
     });
   };
 
   const dragged = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const draggedRect = drag ? rects?.chips.get(drag.key) : undefined;
-
   // Drawn over the lanes rather than inside them: an extra child could wrap a full lane and move
   // the lanes below away from the rectangles the drop is hit-tested against.
   const insertion = (() => {
     const target = drag?.target;
-
     if (!target || !rects) return null;
     const others = shown(target.line).filter((token) => token.key !== drag.key);
     const before = target.beforeKey === null ? undefined : rects.chips.get(target.beforeKey);
     const lastKey = others.at(-1)?.key;
     const after = before || lastKey === undefined ? undefined : rects.chips.get(lastKey);
     const rect = before ?? after;
-
     // An empty lane shows its highlight alone.
     if (!rect) return null;
-
     return {
       left: (before ? rect.x - 5 : rect.x + rect.width + 3) - rects.container.x,
       top: rect.y - rects.container.y,
@@ -234,7 +206,6 @@ export function ThreadRowLayoutLanes(props: {
         const tokens = shown(line);
         const target = drag?.target?.line === line ? drag.target : null;
         const refusesDrag = line === "hidden" && dragged?.id === "title";
-
         return (
           <View
             key={line}
@@ -265,13 +236,10 @@ export function ThreadRowLayoutLanes(props: {
                 const index = found?.index ?? 0;
                 const label = itemLabel(token);
                 const lifted = drag?.key === token.key;
-
                 const lineMoves = (["top", "middle", "bottom"] as const).filter(
                   (other) => other !== line,
                 );
-
                 const canHide = line !== "hidden" && token.id !== "title";
-
                 return (
                   <LaneChip
                     key={token.key}
@@ -310,13 +278,10 @@ export function ThreadRowLayoutLanes(props: {
                     ]}
                     onAccessibilityAction={(action) => {
                       if (props.disabled || !found) return;
-
                       if (action === "form") {
                         props.onChooseForm(token);
-
                         return;
                       }
-
                       if (action === "earlier" || action === "later") {
                         edit((current) =>
                           moveSidebarRowToken(
@@ -326,18 +291,14 @@ export function ThreadRowLayoutLanes(props: {
                             index + (action === "earlier" ? -1 : 1),
                           ),
                         );
-
                         return;
                       }
-
-                      const targetLine = LINES.find((other) => other === action);
-
-                      if (targetLine !== undefined) {
+                      if (LINES.some((other) => other === action)) {
                         edit((current) =>
                           moveSidebarRowToken(
                             current,
                             token.key,
-                            targetLine,
+                            action as SidebarRowLine,
                             Number.POSITIVE_INFINITY,
                           ),
                         );
@@ -406,11 +367,9 @@ function LaneChip(props: {
   const onTap = useEffectEvent(() => props.onPress?.());
   const onStart = useEffectEvent(() => props.onDragStart());
   const onMove = useEffectEvent((dx: number, dy: number) => props.onDragMove(dx, dy));
-
   const onEnd = useEffectEvent((dx: number, dy: number, cancelled: boolean) =>
     props.onDragEnd(dx, dy, cancelled),
   );
-
   // The worklets plugin copies the values these callbacks close over when the gesture is built,
   // so the drop reads its translation from the final event rather than a tracked variable.
   const [gesture] = useState(() =>
@@ -427,7 +386,6 @@ function LaneChip(props: {
         .onEnd(() => onTap()),
     ),
   );
-
   return (
     <GestureDetector gesture={gesture}>
       <View
@@ -454,9 +412,9 @@ function LayoutChip(props: {
   readonly token: SidebarRowToken;
   readonly content: ThreadRowItemContent;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { token, content } = props;
-
   if (token.id === "spacer") {
     return (
       <View className="h-[30px] flex-row items-center gap-1 rounded-full border border-dashed border-border px-3">
@@ -471,7 +429,6 @@ function LayoutChip(props: {
       </View>
     );
   }
-
   return (
     <View className="h-[30px] min-w-10 items-center justify-center rounded-full bg-subtle px-3">
       <View
@@ -483,7 +440,7 @@ function LayoutChip(props: {
             {content.title}
           </Text>
         ) : (
-          threadRowItemNode(token, content, { alignToTitleLine: false })
+          threadRowItemNode(token, content, m)
         )}
         {token.form ? (
           <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />

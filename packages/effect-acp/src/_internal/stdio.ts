@@ -7,17 +7,16 @@ import * as Stdio from "effect/Stdio";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as AcpError from "../errors.ts";
-import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
-export const createChildStdio = (handle: ChildProcessSpawner.ChildProcessHandle) =>
+export const makeChildStdio = (handle: ChildProcessSpawner.ChildProcessHandle) =>
   Stdio.make({
     args: Effect.succeed([]),
     stdin: handle.stdout,
     stdout: () =>
       Sink.mapInput(handle.stdin, (chunk: string | Uint8Array) =>
-        Predicate.isString(chunk) ? encoder.encode(chunk) : chunk,
+        typeof chunk === "string" ? encoder.encode(chunk) : chunk,
       ),
     stderr: () => Sink.drain,
   });
@@ -35,7 +34,7 @@ export const makeInMemoryStdio = Effect.fn("makeInMemoryStdio")(function* () {
         Sink.forEach((chunk: string | Uint8Array) =>
           Queue.offer(
             output,
-            Predicate.isString(chunk) ? chunk : decoder.decode(chunk, { stream: true }),
+            typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }),
           ),
         ),
       stderr: () => Sink.drain,
@@ -50,7 +49,7 @@ type ChildProcessTerminationHandle = Pick<
   "exitCode" | "pid"
 >;
 
-export const createTerminationError = (
+export const makeTerminationError = (
   handle: ChildProcessTerminationHandle,
 ): Effect.Effect<AcpError.AcpError> =>
   Effect.match(handle.exitCode, {
@@ -64,7 +63,6 @@ export const createTerminationError = (
               cause.reason.cause.message,
             )?.[1]
           : undefined;
-
       return signal === undefined
         ? new AcpError.AcpTransportError({
             operation: "read-process-exit-status",

@@ -9,18 +9,16 @@ import {
   getDesktopUpdateReleaseUrl,
 } from "../desktopUpdate.logic";
 import type { MessageResolver } from "../../i18n/messages";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
 
 function keyReleaseNoteItems(items: ReadonlyArray<string>) {
   const occurrences = new Map<string, number>();
-
   return items.map((item) => {
     const occurrence = occurrences.get(item) ?? 0;
     occurrences.set(item, occurrence + 1);
-
     return { item, key: JSON.stringify([item, occurrence]) };
   });
 }
@@ -28,15 +26,12 @@ function keyReleaseNoteItems(items: ReadonlyArray<string>) {
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
 function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
-
-  if (!day) return formatRelativeTimeLabel(releasedAt, undefined, resolve);
+  if (!day) return formatRelativeTimeLabel(releasedAt, resolve);
   const now = new Date();
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-
   const days = Math.round(
     (today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / 86_400_000,
   );
-
   return days <= 0 ? resolve(msg("today")) : resolve(msg`${{ days }}d ago`);
 }
 
@@ -74,7 +69,6 @@ export function SidebarUpdateReleaseNotes({
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
-
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
@@ -93,7 +87,6 @@ export function SidebarUpdateReleaseNotes({
         {state.releaseNotes.map((releaseNote, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
-
           const linkLabel =
             releaseNote.stats ??
             (omittedItemCount === 0
@@ -107,7 +100,6 @@ export function SidebarUpdateReleaseNotes({
                 )}`);
 
           const generated = releaseNote.stats !== undefined || releaseNote.intro !== undefined;
-
           return (
             <section className={index > 0 ? "mt-4" : undefined} key={releaseNote.version}>
               {generated ? (
@@ -137,7 +129,6 @@ export function SidebarUpdateReleaseNotes({
                 <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
                   {keyReleaseNoteItems(releaseNote.items).map(({ item, key }) => {
                     const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
-
                     return (
                       <li className="list-disc break-words" key={key}>
                         {highlight ? (

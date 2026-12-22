@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
-import { Box, Icon, IconButton, RNHostView } from "@expo/ui/jetpack-compose";
-import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
+import { Box, Icon, RNHostView } from "@expo/ui/jetpack-compose";
+import { size } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -23,7 +23,6 @@ import { useToolbarLayout } from "./useToolbarLayout";
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
-
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
@@ -48,29 +47,26 @@ export interface WorkspaceAppBarProps {
 }
 
 function createWorkspaceAppBarStore() {
-  let owner: symbol | null = null;
+  let owner: object | null = null;
   let content: WorkspaceAppBarProps | null = null;
   const listeners = new Set<() => void>();
-
   const emit = () => {
     for (const listener of listeners) listener();
   };
-
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-
       return () => {
         listeners.delete(listener);
       };
     },
     get: () => content,
-    set: (nextOwner: symbol, next: WorkspaceAppBarProps) => {
+    set: (nextOwner: object, next: WorkspaceAppBarProps) => {
       owner = nextOwner;
       content = next;
       emit();
     },
-    clear: (previousOwner: symbol) => {
+    clear: (previousOwner: object) => {
       if (owner !== previousOwner) return;
       owner = null;
       content = null;
@@ -94,7 +90,6 @@ export function WorkspaceAppBarScope(props: {
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
-
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
       {enabled ? <WorkspaceAppBarHost /> : null}
@@ -106,7 +101,6 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-
   return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
 }
 
@@ -117,7 +111,7 @@ export function useHasWorkspaceAppBar() {
 /** Shows a tab's header in the enclosing scope's bar, or inline outside one. */
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
-  const [owner] = useState(() => Symbol("WorkspaceAppBar owner"));
+  const [owner] = useState(() => ({}));
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
@@ -129,7 +123,6 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
     () => (store && tabActive ? () => store.clear(owner) : undefined),
     [store, owner, tabActive],
   );
-
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
 
@@ -145,7 +138,6 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
-
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -175,13 +167,16 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       }
     </AndroidAnchoredMenu>
   ) : null;
-
   return (
     <View className="bg-header" style={{ paddingTop, paddingBottom }}>
       {searching ? (
         <View
           className="flex-row items-center gap-1"
-          style={{ height, paddingHorizontal: ACTION_END_INSET }}
+          style={{
+            height,
+            paddingStart: ACTION_END_INSET,
+            paddingEnd: filterMenu ? ACTION_END_INSET : 16,
+          }}
         >
           <AndroidHeaderIconButton
             accessibilityLabel={gt`Close search`}
@@ -213,18 +208,10 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
             nativeActions={
               <>
-                <IconButton
-                  enabled={search !== undefined}
-                  onClick={search?.onOpen}
-                  modifiers={[
-                    size(ACTION_SIZE, ACTION_SIZE),
-                    ...(search
-                      ? [semantics({ contentDescription: search.accessibilityLabel })]
-                      : []),
-                  ]}
-                >
+                {/* Not a Compose button: a disabled one would stay in the accessibility tree unnamed. */}
+                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
                   <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
-                </IconButton>
+                </Box>
                 <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
                   <Icon
                     source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
@@ -235,6 +222,21 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               </>
             }
           />
+          {search ? (
+            <Pressable
+              accessibilityLabel={search.accessibilityLabel}
+              accessibilityRole="button"
+              android_ripple={{ borderless: true, radius: 20 }}
+              onPress={search.onOpen}
+              className="absolute"
+              style={{
+                right: ACTION_END_INSET + ACTION_SIZE,
+                top: (height - ACTION_SIZE) / 2,
+                width: ACTION_SIZE,
+                height: ACTION_SIZE,
+              }}
+            />
+          ) : null}
           {filter ? (
             <View
               className="absolute"

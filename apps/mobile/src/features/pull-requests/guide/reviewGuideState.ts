@@ -1,8 +1,8 @@
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 export function guideNoticeState(
   state: {
@@ -12,10 +12,9 @@ export function guideNoticeState(
     readonly startError: string | null;
     readonly error: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const { guide, stale, failure } = reviewGuideState(state.data);
-
   if (state.running && !state.error) {
     return {
       kind: "writing" as const,
@@ -30,9 +29,7 @@ export function guideNoticeState(
       action: guide ? resolve(msg("Rewriting…")) : resolve(msg("Writing guide…")),
     };
   }
-
   const error = state.startError ?? failure;
-
   if (error) {
     return {
       kind: "failed" as const,
@@ -41,7 +38,6 @@ export function guideNoticeState(
       action: resolve(msg("Try again")),
     };
   }
-
   if (state.error) {
     return {
       kind: "unavailable" as const,
@@ -50,7 +46,6 @@ export function guideNoticeState(
       action: resolve(msg("Try again")),
     };
   }
-
   if (!state.data) {
     return {
       kind: "loading" as const,
@@ -59,7 +54,6 @@ export function guideNoticeState(
       action: resolve(msg("Loading guide…")),
     };
   }
-
   if (stale) {
     return {
       kind: "stale" as const,
@@ -70,7 +64,6 @@ export function guideNoticeState(
       action: resolve(msg("Rewrite guide")),
     };
   }
-
   return {
     kind: guide ? ("ready" as const) : ("empty" as const),
     title: resolve(msg("Review guide")),

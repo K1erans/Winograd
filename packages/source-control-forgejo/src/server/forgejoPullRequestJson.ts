@@ -12,21 +12,19 @@ import type {
 } from "@t3tools/contracts";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import { forgejoHeadBranch } from "./forgejoPullRequests.ts";
+import { forgejoHeadBranch, isForgejoWipTitle } from "./forgejoPullRequests.ts";
 
 export const ForgejoUser = Schema.Struct({
   login: Schema.String,
   full_name: Schema.optional(Schema.NullOr(Schema.String)),
   avatar_url: Schema.optional(Schema.NullOr(Schema.String)),
 });
-
 export const ForgejoLabel = Schema.Struct({
   id: Schema.Int,
   name: Schema.String,
   color: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
 });
-
 export const ForgejoRepository = Schema.Struct({
   full_name: Schema.String,
   permissions: Schema.optional(Schema.Struct({ push: Schema.Boolean, admin: Schema.Boolean })),
@@ -38,14 +36,12 @@ export const ForgejoRepository = Schema.Struct({
   allow_rebase_update: Schema.optional(Schema.Boolean),
   default_delete_branch_after_merge: Schema.optional(Schema.Boolean),
 });
-
 const Branch = Schema.Struct({
   ref: Schema.String,
   label: Schema.optional(Schema.String),
   sha: Schema.String,
   repo: Schema.NullOr(ForgejoRepository),
 });
-
 export const ForgejoPullRequest = Schema.Struct({
   number: Schema.Int,
   title: Schema.String,
@@ -72,9 +68,9 @@ export const ForgejoPullRequest = Schema.Struct({
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
   comments: Schema.optional(Schema.Int),
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
-  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
+  // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
+  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
-
 export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
 
 /**
@@ -86,15 +82,11 @@ export function forgejoAutoMergeScheduled(
 ): boolean {
   for (let index = events.length - 1; index >= 0; index--) {
     const type = events[index]?.type;
-
     if (type === "pull_scheduled_merge") return true;
-
     if (type === "pull_cancel_scheduled_merge") return false;
   }
-
   return false;
 }
-
 export const ForgejoComment = Schema.Struct({
   id: Schema.Int,
   body: Schema.String,
@@ -103,7 +95,6 @@ export const ForgejoComment = Schema.Struct({
   updated_at: Schema.optional(Schema.NullOr(Schema.String)),
   html_url: Schema.optional(Schema.String),
 });
-
 export const ForgejoReview = Schema.Struct({
   id: Schema.Int,
   body: Schema.String,
@@ -114,7 +105,6 @@ export const ForgejoReview = Schema.Struct({
   html_url: Schema.optional(Schema.String),
   comments_count: Schema.Int,
 });
-
 export const ForgejoReviewComment = Schema.Struct({
   ...ForgejoComment.fields,
   path: Schema.String,
@@ -124,12 +114,14 @@ export const ForgejoReviewComment = Schema.Struct({
   original_commit_id: Schema.String,
   resolver: Schema.NullOr(ForgejoUser),
 });
-
 export const ForgejoCommit = Schema.Struct({
   sha: Schema.String,
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -137,7 +129,6 @@ export const ForgejoCommit = Schema.Struct({
     Schema.NullOr(Schema.Struct({ additions: Schema.Int, deletions: Schema.Int })),
   ),
 });
-
 export const ForgejoStatus = Schema.Struct({
   id: Schema.optional(Schema.Int),
   context: Schema.String,
@@ -146,7 +137,6 @@ export const ForgejoStatus = Schema.Struct({
   target_url: Schema.NullOr(Schema.String),
   updated_at: Schema.String,
 });
-
 export const ForgejoReaction = Schema.Struct({
   content: Schema.String,
   user: Schema.NullOr(ForgejoUser),
@@ -170,7 +160,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
-    isDraft: pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title),
+    isDraft: pr.draft ?? isForgejoWipTitle(pr.title),
     // A false value also covers drafts and unfinished or failed conflict checks.
     mergeability: pr.mergeable === true ? "mergeable" : "unknown",
     additions: pr.additions ?? 0,
@@ -179,7 +169,9 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     updatedAt: toIsoUtc(pr.updated_at),
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
-    reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
+    reviewRequestLogins: (pr.requested_reviewers ?? []).flatMap((user) =>
+      user === null ? [] : [user.login],
+    ),
     labels: (pr.labels ?? []).map((label) => ({
       name: label.name,
       color: label.color ?? null,
@@ -191,29 +183,17 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
 export function forgejoComment(comment: typeof ForgejoComment.Type): PullRequestComment {
   const createdAt = toIsoUtc(comment.created_at);
   const editedAt = comment.updated_at == null ? undefined : toIsoUtc(comment.updated_at);
-
-  return editedAt === undefined || editedAt === createdAt
-    ? {
-        id: String(comment.id),
-        kind: "issue-comment",
-        author: forgejoActor(comment.user),
-        body: comment.body,
-        createdAt,
-        url: comment.html_url || null,
-        path: null,
-        reviewState: null,
-      }
-    : {
-        id: String(comment.id),
-        kind: "issue-comment",
-        author: forgejoActor(comment.user),
-        body: comment.body,
-        createdAt,
-        editedAt,
-        url: comment.html_url || null,
-        path: null,
-        reviewState: null,
-      };
+  return {
+    id: String(comment.id),
+    kind: "issue-comment",
+    author: forgejoActor(comment.user),
+    body: comment.body,
+    createdAt,
+    ...(editedAt === undefined || editedAt === createdAt ? {} : { editedAt }),
+    url: comment.html_url || null,
+    path: null,
+    reviewState: null,
+  };
 }
 
 export function forgejoReview(review: typeof ForgejoReview.Type): PullRequestComment {
@@ -241,7 +221,6 @@ export function forgejoReviewThread(
 ): PullRequestReviewThread {
   const oldSide = comment.position === 0 && comment.original_position > 0;
   const line = oldSide ? comment.original_position : comment.position;
-
   return {
     id: String(comment.id),
     path: comment.path,
@@ -254,23 +233,19 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
-
-  return commit.stats
-    ? {
-        oid: commit.sha,
-        messageHeadline: commit.commit.message.split("\n")[0] ?? "",
-        committedDate: toIsoUtc(commit.commit.committer.date),
-        authors: author ? [author] : [],
-        additions: commit.stats.additions,
-        deletions: commit.stats.deletions,
-      }
-    : {
-        oid: commit.sha,
-        messageHeadline: commit.commit.message.split("\n")[0] ?? "",
-        committedDate: toIsoUtc(commit.commit.committer.date),
-        authors: author ? [author] : [],
-      };
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
+  return {
+    oid: commit.sha,
+    messageHeadline: commit.commit.message.split("\n")[0] ?? "",
+    committedDate: toIsoUtc(commit.commit.committer.date),
+    authors: author ? [author] : [],
+    ...(commit.stats
+      ? { additions: commit.stats.additions, deletions: commit.stats.deletions }
+      : {}),
+  };
 }
 
 // Forgejo Actions reports a job that did not run as `skipped` and a cancelled one as `failure`,
@@ -297,34 +272,19 @@ export function forgejoChecks(
   pullRequestUrl: string,
 ): ReadonlyArray<PullRequestCheck> {
   return dedupeChecks(
-    statuses.map((status) =>
-      status.id === undefined
-        ? {
-            workflowName: null,
-            at: status.updated_at,
-            check: {
-              name: status.context || "check",
-              description: status.description || null,
-              url: status.target_url
-                ? (URL.parse(status.target_url, pullRequestUrl)?.href ?? null)
-                : null,
-              status: forgejoCheckStatus(status.status),
-            },
-          }
-        : {
-            workflowName: null,
-            at: status.updated_at,
-            sequence: status.id,
-            check: {
-              name: status.context || "check",
-              description: status.description || null,
-              url: status.target_url
-                ? (URL.parse(status.target_url, pullRequestUrl)?.href ?? null)
-                : null,
-              status: forgejoCheckStatus(status.status),
-            },
-          },
-    ),
+    statuses.map((status) => ({
+      workflowName: null,
+      at: status.updated_at,
+      ...(status.id === undefined ? {} : { sequence: status.id }),
+      check: {
+        name: status.context || "check",
+        description: status.description || null,
+        url: status.target_url
+          ? (URL.parse(status.target_url, pullRequestUrl)?.href ?? null)
+          : null,
+        status: forgejoCheckStatus(status.status),
+      },
+    })),
   );
 }
 
@@ -338,31 +298,17 @@ export const FORGEJO_REACTIONS: Record<PullRequestReactionContent, string> = {
   rocket: "rocket",
   eyes: "eyes",
 };
-
-const FORGEJO_REACTION_CONTENTS = [
-  "thumbs-up",
-  "thumbs-down",
-  "laugh",
-  "hooray",
-  "confused",
-  "heart",
-  "rocket",
-  "eyes",
-] as const satisfies ReadonlyArray<PullRequestReactionContent>;
-
 export function forgejoReactions(
   reactions: ReadonlyArray<typeof ForgejoReaction.Type>,
   viewer: string,
 ): ReadonlyArray<PullRequestReaction> {
-  return FORGEJO_REACTION_CONTENTS.flatMap((content) => {
-    const emoji = FORGEJO_REACTIONS[content];
+  return Object.entries(FORGEJO_REACTIONS).flatMap(([content, emoji]) => {
     const matching = reactions.filter((reaction) => reaction.content === emoji);
-
     return matching.length === 0
       ? []
       : [
           {
-            content,
+            content: content as PullRequestReactionContent,
             count: matching.length,
             actors: matching.flatMap((reaction) =>
               reaction.user?.login && reaction.user.login !== viewer ? [reaction.user.login] : [],

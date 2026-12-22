@@ -11,14 +11,12 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
     const git = (...args: ReadonlyArray<string>) => runPromise(run("git", args, { cwd: project }));
-
     const write = (text: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
           fs.writeFileString(`${project}/new.txt`, `${text}\n`),
         ),
       );
-
     // No commits yet: staged "staged", then edited to "actual" without restaging.
     await git("update-ref", "-d", "HEAD");
     await git("rm", "-r", "--cached", "--quiet", ".");
@@ -27,7 +25,7 @@ test(
     await write("actual");
     const thread = await t3.thread({ project, title: "First commit", messages: ["first"] });
 
-    await t3.open(thread);
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit").tap();
     const row = screen.getByRole("button", "Open new.txt in editor");

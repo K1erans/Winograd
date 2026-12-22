@@ -6,7 +6,6 @@ export const PROJECT_FAVICON_EXTENSIONS = [...WORKSPACE_IMAGE_PREVIEW_EXTENSIONS
 
 export function isProjectFaviconPath(path: string): boolean {
   const literalPath = path.toLowerCase();
-
   return PROJECT_FAVICON_EXTENSIONS.some((extension) => literalPath.endsWith(extension));
 }
 
@@ -23,7 +22,6 @@ export function getProjectFaviconResourceKey(
 function lastPathSegment(url: string): string {
   const end = url.search(/[?#]/);
   const path = end === -1 ? url : url.slice(0, end);
-
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
@@ -37,6 +35,5 @@ export function getProjectFaviconCacheKey(
 
 export function isProjectFaviconFallbackUrl(url: string | null | undefined): boolean {
   if (!url || url.startsWith("data:")) return false;
-
   return lastPathSegment(url) === PROJECT_FAVICON_FALLBACK_MARKER;
 }

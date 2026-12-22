@@ -25,7 +25,6 @@ const PackageManifest = Schema.Struct({
     Schema.Record(Schema.String, Schema.Struct({ optional: Schema.optional(Schema.Boolean) })),
   ),
 });
-
 type PackageManifest = typeof PackageManifest.Type;
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest));
@@ -41,6 +40,7 @@ describe("shouldBundleCliDependency", () => {
       "transcribe-cpp",
       "@transcribe-cpp/win32-x64-cpu-vulkan",
       "koffi",
+      "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",
     ]) {
@@ -54,7 +54,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
   const readInstalledPackages = Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-
     const storeDir = path.resolve(
       path.dirname(NodeURL.fileURLToPath(import.meta.url)),
       "../../node_modules/.pnpm",
@@ -65,12 +64,10 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
 
     const installed = new Map<string, PackageManifest>();
-
     if (!(yield* isPresent(storeDir))) return installed;
 
     for (const entry of yield* fileSystem.readDirectory(storeDir)) {
       const modulesDir = path.join(storeDir, entry, "node_modules");
-
       if (!(yield* isPresent(modulesDir))) continue;
 
       for (const owner of yield* fileSystem.readDirectory(modulesDir)) {
@@ -83,17 +80,20 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
         for (const name of names) {
           if (installed.has(name)) continue;
           const manifestPath = path.join(modulesDir, name, "package.json");
-
           if (!(yield* isPresent(manifestPath))) continue;
           installed.set(name, decodeManifest(yield* fileSystem.readFileString(manifestPath)));
         }
       }
     }
-
     return installed;
   }).pipe(Effect.cached, Effect.runSync);
 
   const isRuntimeExternal = isRuntimeExternalCliDependency;
+  // Only onnxruntime-node's postinstall requires these; its runtime needs onnxruntime-common.
+  const installScriptOnly = new Set([
+    "onnxruntime-node -> adm-zip",
+    "onnxruntime-node -> global-agent",
+  ]);
 
   it.effect("keeps every runtime dependency of an external package external too", () =>
     Effect.gen(function* () {
@@ -107,7 +107,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
         seen.add(name);
 
         const manifest = installed.get(name);
-
         if (!manifest) continue;
 
         const declared = {
@@ -115,12 +114,11 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
           ...manifest.optionalDependencies,
           ...manifest.peerDependencies,
         };
-
         for (const dependency of Object.keys(declared)) {
+          if (installScriptOnly.has(`${name} -> ${dependency}`)) continue;
           if (!isRuntimeExternal(dependency)) {
             violations.push(`${name} -> ${dependency}`);
           }
-
           if (!seen.has(dependency)) queue.push(dependency);
         }
       }
@@ -139,7 +137,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const installed = yield* readInstalledPackages;
-
       const server = decodeManifest(
         yield* fileSystem.readFileString(
           path.resolve(
@@ -151,7 +148,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 
       const staged = new Set<string>();
       const queue = Object.keys(selectCliRuntimeExternalDependencies(server.dependencies ?? {}));
-
       for (const name of queue) {
         if (staged.has(name)) continue;
         staged.add(name);
@@ -163,7 +159,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 
       const missing = [...staged].flatMap((name) => {
         const manifest = installed.get(name);
-
         return Object.keys(manifest?.peerDependencies ?? {})
           .filter((peer) => !manifest?.peerDependenciesMeta?.[peer]?.optional && !staged.has(peer))
           .map((peer) => `${name} -> ${peer}`);
@@ -179,38 +174,16 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 });
 
 describe("findInlinedExternalPackages", () => {
-  const region = (path: string) => `//#region ${path}
-var x = 1;
-//#endregion
-`;
-
   it("flags an external package that was inlined", () => {
-    const source =
-      region("../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js") +
-      region(
-        "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
-      );
-
-    const result = findInlinedExternalPackages(source);
+    const result = findInlinedExternalPackages([
+      "\0rolldown/runtime.js",
+      "../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js",
+      "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
+      "../src/server/main.ts",
+    ]);
 
     assert.deepStrictEqual(result.inlined, ["node-addon-api", "node-gyp-build-optional-packages"]);
-    assert.strictEqual(result.regionCount, 2);
-  });
-
-  it("reads the plain `// <path>` markers newer Rolldown emits", () => {
-    const source = [
-      "// \0rolldown/runtime.js",
-      "var x = 1;",
-      "// ../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js",
-      "var y = 2; // trailing comment",
-      "// ../../src/server/main.ts",
-      "",
-    ].join("\n");
-
-    const result = findInlinedExternalPackages(source);
-
-    assert.strictEqual(result.regionCount, 3);
-    assert.deepStrictEqual(result.inlined, ["node-addon-api"]);
+    assert.strictEqual(result.moduleCount, 4);
   });
 });
 

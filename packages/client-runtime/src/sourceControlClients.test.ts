@@ -5,13 +5,10 @@ import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlC
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
-
   if (parsed === null) return null;
   const { repositoryUrl: _repositoryUrl, ...link } = parsed.link;
-
   return link;
 };
-
 const kindOf = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?.definition.kind;
 
 describe("sourceControlClients.parseChangeRequestUrl", () => {
@@ -33,7 +30,6 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       });
       expect(kindOf(url), path).toBe("gitcafe");
     }
-
     expect(parse("https://staging.git.cafe/team/repo/pull/7/files")).toEqual({
       host: "staging.git.cafe",
       repository: "team/repo",
@@ -53,7 +49,6 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       });
       expect(kindOf(url), url).toBe("cursor-origin");
     }
-
     expect(
       sourceControlClients.parseChangeRequestUrl("https://cursor.com/codebase/acme/web/pull/42")
         ?.link.repositoryUrl,
@@ -158,6 +153,16 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   });
 });
 
+describe("sourceControlClients.parseCommitUrl", () => {
+  it("leaves a GitLab group page to no host, not even an any-host route", () => {
+    expect(
+      sourceControlClients.parseCommitUrl(
+        "https://gitlab.com/groups/gitlab-org/-/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("sourceControlClients.isSameChangeRequest", () => {
   const linked = "https://github.com/pingdotgg/t3code/pull/42";
 
@@ -185,7 +190,6 @@ describe("sourceControlClients.recognizeRemote", () => {
       name: "github-work",
       baseUrl: "https://github-work",
     });
-
     for (const local of ["/srv/git/repo.git", "C:/repos/project", "file:///srv/git/repo.git", ""]) {
       expect(sourceControlClients.recognizeRemote(local), local).toBeNull();
     }
@@ -220,7 +224,6 @@ describe("sourceControlClients project hosts", () => {
         displayName: "acme/web",
         origin: { canonicalKey: `${new URL(originUrl).hostname}/me/web`, remoteUrl: originUrl },
       };
-
       expect(sourceControlClients.issueBindings(identity).map((binding) => binding.scope)).toEqual(
         both ? ["acme/web", "me/web"] : ["acme/web"],
       );

@@ -22,13 +22,11 @@ export function createProjectFaviconRequest(
 ): ProjectFaviconRequest | null;
 export function createProjectFaviconRequest(cacheKey: string | null, faviconUrl: string | null) {
   if (!cacheKey || !faviconUrl) return null;
-
   return { cacheKey, faviconUrl };
 }
 
 export function beginProjectFaviconRequest(request: ProjectFaviconRequest) {
   let activeRequests = activeFaviconRequests.get(request.cacheKey);
-
   if (!activeRequests) {
     activeRequests = { currentUrl: request.faviconUrl, urls: new Map() };
     activeFaviconRequests.set(request.cacheKey, activeRequests);
@@ -40,26 +38,21 @@ export function beginProjectFaviconRequest(request: ProjectFaviconRequest) {
   activeRequests.currentUrl = request.faviconUrl;
 
   let ended = false;
-
   return () => {
     if (ended) return;
     ended = true;
 
     const remainingCount = (activeRequests.urls.get(request.faviconUrl) ?? 1) - 1;
-
     if (remainingCount > 0) {
       activeRequests.urls.set(request.faviconUrl, remainingCount);
-
       return;
     }
 
     activeRequests.urls.delete(request.faviconUrl);
-
     if (activeRequests.urls.size === 0) {
       if (activeFaviconRequests.get(request.cacheKey) === activeRequests) {
         activeFaviconRequests.delete(request.cacheKey);
       }
-
       return;
     }
 
@@ -90,7 +83,6 @@ export function markProjectFaviconLoaded(request: ProjectFaviconRequest) {
   if (!isCurrentProjectFaviconRequest(request)) return false;
 
   rememberLoadedProjectFavicon(request.cacheKey);
-
   return true;
 }
 
@@ -98,6 +90,5 @@ export function markProjectFaviconFailed(request: ProjectFaviconRequest) {
   if (!isCurrentProjectFaviconRequest(request)) return false;
 
   loadedFaviconKeys.delete(request.cacheKey);
-
   return true;
 }

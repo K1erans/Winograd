@@ -14,10 +14,8 @@ test(
     const project = await t3.project("demo");
     const remote = `${project}/../remote.git`;
     const realGit = (await runPromise(run("sh", ["-c", "command -v git"]))).stdout.trim();
-
     const git = async (...args: string[]) =>
       (await runPromise(run(realGit, args, { cwd: project }))).stdout.trim();
-
     await git("init", "--bare", "--initial-branch=main", remote);
     await git("remote", "add", "origin", remote);
     await git("push", "-u", "origin", "main");
@@ -37,15 +35,12 @@ test(
     );
 
     const input = { project, title: "Push work", messages: ["Start"] };
-
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay."))
         throw error;
-
       return t3.thread(input);
     });
-
-    await t3.open(thread);
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });
@@ -68,7 +63,6 @@ test(
       process.exit(spawnSync(git, args, { stdio: "inherit" }).status ?? 1);
     `,
     });
-
     try {
       await confirm.tap();
       // The agent's reply also shows "Done", so read the push's own result.
@@ -78,7 +72,6 @@ test(
         .waitFor();
       await app.screenshot("push-after-checkout-moves-during-branch-status");
       expect(await git("branch", "--show-current")).toBe("feature");
-
       if (await screen.getByText(/main is no longer checked out/).isVisible()) return;
       expect(await git("--git-dir", remote, "log", "-1", "--format=%s", "main")).toBe("Main work");
     } finally {

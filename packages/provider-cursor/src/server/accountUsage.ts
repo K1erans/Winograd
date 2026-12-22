@@ -16,20 +16,15 @@ import * as Schema from "effect/Schema";
 
 import type { CursorCredentialSource } from "./accountCache.ts";
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
-import { Predicate } from "effect";
 
-type JsonObject = { readonly [key: string]: Schema.Json };
-
-function isJsonObject(value: Schema.Json | undefined): value is JsonObject {
-  return Predicate.isObject(value);
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
-function toJsonObject(value: Schema.Json | undefined): JsonObject {
-  return isJsonObject(value) ? value : {};
-}
-
-function tokens(value: Schema.Json | undefined): number {
-  return Predicate.isNumber(value) && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+function tokens(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
 }
 
 // Grok's xAI first-party rate entry has no bare alias.
@@ -37,7 +32,6 @@ export function cursorRateModel(model: string): string {
   const base = model
     .replace(/^cursor-/, "")
     .replace(/(?:-thinking)?(?:-(?:none|minimal|low|medium|high|xhigh|max))?(?:-fast)?$/, "");
-
   return base.startsWith("grok-") ? `xai/${base}` : base;
 }
 
@@ -50,18 +44,16 @@ export interface CursorAccountUsageReadResult {
 
 class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsageInvalidError>()(
   "CursorAccountUsageInvalidError",
-  { reason: Schema.String },
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidError({ reason }));
 
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
-const decodeJsonValue = Schema.decodeUnknownEffect(Schema.Json);
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const decodeTeams = Schema.decodeUnknownEffect(
   Schema.Struct({ teams: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.Number }))) }),
 );
-
 const decodeUser = Schema.decodeUnknownEffect(Schema.Struct({ userId: Schema.Number }));
 
 const pageRequestBody = (
@@ -71,79 +63,63 @@ const pageRequestBody = (
   endDate: number,
   teamId?: number,
   userId?: number,
-) => {
-  // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
-  const startDate = String(Math.floor(sinceMs));
-  const endDateText = String(Math.ceil(endDate));
+) =>
+  JSON.stringify({
+    page,
+    pageSize,
+    // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+    startDate: String(Math.floor(sinceMs)),
+    endDate: String(Math.ceil(endDate)),
+    ...(teamId === undefined ? {} : { teamId, userId }),
+  });
 
-  return JSON.stringify(
-    teamId === undefined
-      ? { page, pageSize, startDate, endDate: endDateText }
-      : { page, pageSize, startDate, endDate: endDateText, teamId, userId },
-  );
-};
-
-const billedEventIdentity = (
-  ...fields: readonly (string | number | null | UsageRecord["totals"])[]
-) => JSON.stringify(fields);
+const billedEventIdentity = (...fields: readonly unknown[]) => JSON.stringify(fields);
 
 const textEncoder = new TextEncoder();
 
-function canonicalJson(value: Schema.Json): string {
+function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-
-  if (isJsonObject(value)) {
+  if (value !== null && typeof value === "object") {
     return `{${Object.entries(value)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
       .join(",")}}`;
   }
-
   return JSON.stringify(value) ?? "null";
 }
 
 function boundaryOverlap(previous: readonly string[], current: readonly string[]): number {
   const sequence = [...current, "", ...previous];
   const lengths = Array.from({ length: sequence.length }, () => 0);
-
   for (let index = 1; index < sequence.length; index++) {
     let length = lengths[index - 1]!;
-
     while (length > 0 && sequence[index] !== sequence[length]) length = lengths[length - 1]!;
-
     if (sequence[index] === sequence[length]) length++;
     lengths[index] = length;
   }
-
   return lengths.at(-1) ?? 0;
 }
 
 /** Never forward the access token through a redirect. */
 const NO_REDIRECT: RequestInit = { redirect: "error" };
 
-export const createCursorAccountUsageReader = Effect.gen(function* () {
+export const makeCursorAccountUsageReader = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   // Per-event hashes share the scan span and use the native hex encoder.
   const accountHash = (value: string) => digest.digestHex(Digest.sha256, textEncoder.encode(value));
-
   const readSession = Effect.fn("CursorAccountUsage.readSession")(function* (apiKey: string) {
     const accessToken = yield* exchangeCursorApiKey(apiKey);
     const payload = Base64Url.decodeString(accessToken.split(".")[1] ?? "");
-
     if (Result.isFailure(payload)) return yield* invalid("Invalid authentication");
-
-    const authentication = toJsonObject(
+    const authentication = object(
       yield* decodeJson(payload.success).pipe(
         Effect.catch(() => invalid("Invalid authentication")),
       ),
     );
-
     const subject = authentication.sub;
-
-    if (!Predicate.isString(subject) || !subject) return yield* invalid("Invalid authentication");
+    if (typeof subject !== "string" || !subject) return yield* invalid("Invalid authentication");
     const accountKey = yield* accountHash(subject);
-
     const membershipRequest = Effect.fn("CursorAccountUsage.membershipRequest")(function* (
       method: string,
     ) {
@@ -158,18 +134,14 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
           ),
         )
         .pipe(Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT));
-
       if (response.status < 200 || response.status >= 300)
         return yield* invalid("Account membership request failed");
-      const body = yield* response.json.pipe(Effect.flatMap(decodeJsonValue));
-      const fields = toJsonObject(body);
-
+      const body = yield* response.json;
+      const fields = object(body);
       if ("error" in fields || "message" in fields || "code" in fields)
         return yield* invalid("Account membership error response");
-
       return body;
     }, Effect.timeout("10 seconds"));
-
     const [teams, me] = yield* Effect.all(
       [
         membershipRequest("GetTeams").pipe(Effect.flatMap(decodeTeams)),
@@ -177,37 +149,30 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-
     const teamIds = [...new Set((teams.teams ?? []).map((team) => team.id))];
-
     if (teamIds.some((id) => !Number.isSafeInteger(id) || id <= 0))
       return yield* invalid("Invalid account teams");
     const userId = me.userId;
-
     if (!Number.isSafeInteger(userId) || userId <= 0) return yield* invalid("Invalid account user");
 
     const nowMs = yield* Clock.currentTimeMillis;
-
-    const ttlMs = Predicate.isNumber(authentication.exp)
-      ? Math.max(0, Math.min(5 * 60_000, authentication.exp * 1000 - nowMs - 30_000))
-      : 5 * 60_000;
-
+    const ttlMs =
+      typeof authentication.exp === "number"
+        ? Math.max(0, Math.min(5 * 60_000, authentication.exp * 1000 - nowMs - 30_000))
+        : 5 * 60_000;
     return { accessToken, accountKey, teamIds, userId, ttlMs };
   });
-
   const sessions = yield* Cache.makeWith(readSession, {
     capacity: 16,
     timeToLive: (exit) =>
       Exit.isSuccess(exit) ? Duration.millis(exit.value.ttlMs) : Duration.zero,
   });
-
   return Effect.fn("readCursorAccountUsage")(function* (
     credentialSource: CursorCredentialSource,
     sinceMs: number,
     endDate: number,
   ) {
     let accountKey: string | null = null;
-
     const read = Effect.gen(function* () {
       if (
         !Number.isFinite(sinceMs) ||
@@ -220,7 +185,6 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
       const { accessToken, teamIds, userId } = session;
       accountKey = session.accountKey;
       const pageSlots = yield* Semaphore.make(6);
-
       // Omitting teamId returns personal history; team history also needs the current user filter.
       const readScope = Effect.fn("CursorAccountUsage.readScope")(function* (teamId?: number) {
         const pageRequest = HttpClientRequest.post(
@@ -229,18 +193,14 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
           HttpClientRequest.bearerToken(accessToken),
           HttpClientRequest.setHeader("connect-protocol-version", "1"),
         );
-
         const records: UsageRecord[] = [];
         const occurrences = new Map<string, number>();
-
         const normalized: Array<(Omit<UsageRecord, "dedupeKey"> & { dedupeKey: string }) | null> =
           [];
-
         const pages: Array<{ start: number; end: number; overlap: number }> = [];
-        let previousEvents: readonly Schema.Json[] = [];
+        let previousEvents: unknown[] = [];
         const pageSize = 1000;
         let total: number | undefined;
-
         const readPage = Effect.fn("CursorAccountUsage.readPage")(
           function* (page: number) {
             // A count can include overlapping page boundaries. Allow room to
@@ -248,7 +208,6 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
             if (page > (total === undefined ? 1000 : Math.ceil(total / pageSize) * 2 + 1)) {
               return yield* invalid("Account usage page limit exceeded");
             }
-
             const response = yield* httpClient
               .execute(
                 pageRequest.pipe(
@@ -261,14 +220,15 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
               .pipe(
                 Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
                 Effect.mapError(
-                  () =>
-                    new CursorAccountUsageInvalidError({ reason: "Account usage request failed" }),
+                  (cause) =>
+                    new CursorAccountUsageInvalidError({
+                      reason: "Account usage request failed",
+                      cause,
+                    }),
                 ),
               );
-
             if (response.status === 401 || response.status === 403) {
               yield* Cache.invalidate(sessions, credentialSource.apiKey);
-
               return {
                 accountKey,
                 records: [],
@@ -276,36 +236,32 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
                 error: "Sign in to Cursor again to read account usage.",
               } satisfies CursorAccountUsageReadResult;
             }
-
             if (response.status < 200 || response.status >= 300)
               return yield* invalid("Account usage request failed");
-
-            const parsed = yield* response.json.pipe(
-              Effect.flatMap(decodeJsonValue),
+            const parsed: unknown = yield* response.json.pipe(
               Effect.mapError(
-                () => new CursorAccountUsageInvalidError({ reason: "Invalid account usage page" }),
+                (cause) =>
+                  new CursorAccountUsageInvalidError({
+                    reason: "Invalid account usage page",
+                    cause,
+                  }),
               ),
             );
-
-            if (!isJsonObject(parsed)) {
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
               return yield* invalid("Invalid account usage page");
             }
-
-            const body = parsed;
+            const body = object(parsed);
             const keys = Object.keys(body);
-
             if ("error" in body || "message" in body || "code" in body)
               return yield* invalid("Account usage error response");
             const count = keys.length === 0 ? 0 : body.totalUsageEventsCount;
-
             const events =
               keys.length === 0 || (keys.length === 1 && keys[0] === "totalUsageEventsCount")
                 ? []
                 : body.usageEventsDisplay;
-
             if (
               (count !== undefined &&
-                (!Predicate.isNumber(count) ||
+                (typeof count !== "number" ||
                   !Number.isSafeInteger(count) ||
                   count < 0 ||
                   (total !== undefined && count !== total))) ||
@@ -315,10 +271,8 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
             ) {
               return yield* invalid("Inconsistent account usage page");
             }
-
-            if (Predicate.isNumber(count)) total = count;
-
-            return events;
+            if (typeof count === "number") total = count;
+            return events as unknown[];
           },
           Effect.timeoutOrElse({
             duration: Duration.seconds(10),
@@ -326,46 +280,36 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
           }),
           pageSlots.withPermit,
         );
-
         // Cursor caps a page at 1,000 events and takes about a second to answer one, so the pages
         // the first one's count implies are requested up to six ahead and consumed in page order.
         const ahead: Fiber.Fiber<
           Effect.Success<ReturnType<typeof readPage>>,
           CursorAccountUsageInvalidError
         >[] = [];
-
         for (let page = 1; ; page++) {
           while (ahead.length < Math.min(6, Math.ceil((total ?? 0) / pageSize) - page + 1)) {
             ahead.push(yield* Effect.forkScoped(readPage(page + ahead.length)));
           }
-
           const next = ahead.shift();
           const events = yield* next === undefined ? readPage(page) : Fiber.join(next);
-
           if (!Array.isArray(events)) return events;
           const start = normalized.length;
-          const firstTimestamp = toJsonObject(events[0]).timestamp;
-
+          const firstTimestamp = object(events[0]).timestamp;
           // Equal raw events must have equal timestamps; avoid canonicalizing disjoint pages.
           const mayOverlap =
-            (!Predicate.isString(firstTimestamp) && !Predicate.isNumber(firstTimestamp)) ||
-            previousEvents.some((event) => toJsonObject(event).timestamp === firstTimestamp);
-
+            (typeof firstTimestamp !== "string" && typeof firstTimestamp !== "number") ||
+            previousEvents.some((event) => object(event).timestamp === firstTimestamp);
           const overlap = mayOverlap
             ? boundaryOverlap(previousEvents.map(canonicalJson), events.map(canonicalJson))
             : 0;
-
           previousEvents = events;
-
           for (const raw of events) {
-            const event = toJsonObject(raw);
-            const usage = toJsonObject(event.tokenUsage);
-
+            const event = object(raw);
+            const usage = object(event.tokenUsage);
             if (event.tokenUsage === undefined || event.tokenUsage === null) {
               normalized.push(null);
               continue;
             }
-
             for (const key of [
               "inputTokens",
               "outputTokens",
@@ -374,33 +318,28 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
               "totalCents",
             ]) {
               const value = usage[key];
-
               if (
                 value !== undefined &&
-                (!Predicate.isNumber(value) || !Number.isFinite(value) || value < 0)
+                (typeof value !== "number" || !Number.isFinite(value) || value < 0)
               ) {
                 return yield* invalid("Invalid account usage totals");
               }
             }
-
             const timestampMs =
-              Predicate.isString(event.timestamp) && event.timestamp.trim() !== ""
+              typeof event.timestamp === "string" && event.timestamp.trim() !== ""
                 ? Number(event.timestamp)
                 : event.timestamp;
-
             if (
-              !Predicate.isNumber(timestampMs) ||
+              typeof timestampMs !== "number" ||
               !Number.isFinite(timestampMs) ||
-              !Predicate.isString(event.model) ||
+              typeof event.model !== "string" ||
               !event.model
             )
               return yield* invalid("Invalid account usage event");
-
             if (timestampMs < sinceMs || timestampMs > endDate) {
               normalized.push(null);
               continue;
             }
-
             const totals = {
               uncachedInputTokens: tokens(usage.inputTokens),
               cachedInputTokens: tokens(usage.cacheReadTokens),
@@ -408,13 +347,9 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
               outputTokens: tokens(usage.outputTokens),
               reasoningTokens: 0,
             };
-
-            const reportedCostUsd = Predicate.isNumber(usage.totalCents)
-              ? usage.totalCents / 100
-              : null;
-
-            const sessionId = Predicate.isString(event.conversationId) ? event.conversationId : "";
-
+            const reportedCostUsd =
+              typeof usage.totalCents === "number" ? usage.totalCents / 100 : null;
+            const sessionId = typeof event.conversationId === "string" ? event.conversationId : "";
             // No event ID is provided. Preserve identical billed rows with an occurrence index.
             const key = yield* accountHash(
               billedEventIdentity(
@@ -426,7 +361,6 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
                 reportedCostUsd,
               ),
             );
-
             normalized.push({
               provider: "cursor",
               timestampMs,
@@ -439,28 +373,21 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
               dedupeKey: key,
             });
           }
-
           pages.push({ start, end: normalized.length, overlap });
-
           if (events.length < pageSize) break;
           yield* Effect.yieldNow;
         }
-
         const rawCount = normalized.length;
-
         if (total !== undefined && rawCount < total)
           return yield* invalid("Incomplete account usage pages");
         let removalsRemaining = total === undefined ? 0 : rawCount - total;
-
         // The final count proves which boundary copies to remove, including non-token events.
         for (const page of pages) {
           const removalCount = Math.min(removalsRemaining, page.overlap);
           removalsRemaining -= removalCount;
-
           for (let index = page.start; index < page.end; index++) {
             const record = normalized[index];
             normalized[index] = null;
-
             if (index < page.start + removalCount || record == null) continue;
             const key = record.dedupeKey;
             const occurrence = occurrences.get(key) ?? 0;
@@ -468,17 +395,14 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
             record.dedupeKey = `cursor-account:${accountKey}:${key}:${occurrence}`;
             records.push(record);
           }
-
           yield* Effect.yieldNow;
         }
-
         if (removalsRemaining !== 0) return yield* invalid("Inconsistent account usage boundaries");
         yield* Effect.annotateCurrentSpan({
           "cursor.usage.pages": pages.length,
           "cursor.usage.events": rawCount,
           "cursor.usage.records": records.length,
         });
-
         return {
           accountKey,
           records,
@@ -492,11 +416,8 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
         (teamId) => readScope(teamId).pipe(Effect.scoped),
         { concurrency: 2 },
       );
-
       const failure = results.find((result) => result.error !== null);
-
       if (failure !== undefined) return failure;
-
       return {
         accountKey,
         records: results.flatMap((result) => result.records),
@@ -504,7 +425,6 @@ export const createCursorAccountUsageReader = Effect.gen(function* () {
         error: null,
       } satisfies CursorAccountUsageReadResult;
     });
-
     return yield* read.pipe(
       Effect.scoped,
       Effect.timeoutOrElse({

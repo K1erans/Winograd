@@ -33,7 +33,6 @@ export const DpopProofFailureCode = Schema.Union([
   DpopVerificationFailureCode,
   Schema.Literal("replayed"),
 ]);
-
 export type DpopProofFailureCode = typeof DpopProofFailureCode.Type;
 
 export class DpopProofRejected extends Schema.TaggedError<DpopProofRejected>()(
@@ -74,7 +73,6 @@ const make = Effect.gen(function* () {
   const consume: DpopProofReplay["Service"]["consume"] = Effect.fn("relay.dpop_proofs.consume")(
     function* (input) {
       const createdAt = DateTime.formatIso(yield* DateTime.now);
-
       const inserted = yield* db
         .insert(relayDpopProofs)
         .values({
@@ -98,7 +96,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       return inserted.length > 0;
     },
   );
@@ -111,30 +108,14 @@ const make = Effect.gen(function* () {
       "relay.dpop.expected_thumbprint_present": input.expectedThumbprint !== undefined,
       "relay.dpop.expected_access_token_present": input.expectedAccessToken !== undefined,
     });
-
-    type VerifyDpopProofInput = {
-      -readonly [K in keyof Parameters<typeof verifyDpopProof>[0]]: Parameters<
-        typeof verifyDpopProof
-      >[0][K];
-    };
-
-    const verifyInput: VerifyDpopProofInput = {
+    const result = verifyDpopProof({
       proof: input.proof,
       method: input.method,
       url: input.url,
       nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
-    };
-
-    if (input.expectedThumbprint) {
-      verifyInput.expectedThumbprint = input.expectedThumbprint;
-    }
-
-    if (input.expectedAccessToken) {
-      verifyInput.expectedAccessToken = input.expectedAccessToken;
-    }
-
-    const result = verifyDpopProof(verifyInput);
-
+      ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
+      ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
+    });
     if (!result.ok) {
       yield* Effect.logWarning("relay dpop proof rejected", {
         code: result.code,
@@ -144,12 +125,10 @@ const make = Effect.gen(function* () {
         expectedThumbprintPresent: input.expectedThumbprint !== undefined,
         expectedAccessTokenPresent: input.expectedAccessToken !== undefined,
       });
-
       return yield* new DpopProofRejected({
         code: result.code,
       });
     }
-
     const consumed = yield* consume({
       thumbprint: result.thumbprint,
       jti: result.jti,
@@ -158,24 +137,20 @@ const make = Effect.gen(function* () {
       // end of second `iat + DPOP_MAX_CLOCK_SKEW_SECONDS`.
       expiresAt: DateTime.makeUnsafe((result.iat + DPOP_MAX_CLOCK_SKEW_SECONDS + 1) * 1_000),
     });
-
     if (!consumed) {
       yield* Effect.logWarning("relay dpop proof replay rejected", {
         thumbprint: result.thumbprint,
         jti: result.jti,
         iat: result.iat,
       });
-
       return yield* new DpopProofRejected({
         code: "replayed",
       });
     }
-
     yield* Effect.annotateCurrentSpan({
       "relay.dpop.thumbprint": result.thumbprint,
       "relay.dpop.iat": result.iat,
     });
-
     return result.thumbprint;
   });
 

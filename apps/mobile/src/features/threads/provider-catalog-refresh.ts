@@ -5,10 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
-import { Predicate } from "effect";
+import { type M, msg } from "gt-react-native";
 
 type RefreshProvidersTarget = {
   readonly environmentId: EnvironmentId;
@@ -25,16 +22,15 @@ export function createProviderCatalogRefreshRunner<Result>(
     pending = refreshProviders({ environmentId, input: { refreshModels: true } }).finally(() => {
       pending = null;
     });
-
     return pending;
   };
 }
 
 export function providerCatalogRefreshError(
   result: AtomCommandResult<unknown, unknown>,
+  m: M,
 ): string | null {
-  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return null;
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
-
   return errorDisplayMessage(error, m) ?? m(msg("Provider discovery failed."));
 }

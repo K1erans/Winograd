@@ -13,7 +13,7 @@ const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
 const base = { version: 1, contextId: "ctx_1" } as const;
 
-const knownRecords = {
+const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<string, unknown>> = {
   image: {
     ...base,
     kind: "image",
@@ -139,7 +139,7 @@ const knownRecords = {
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
-} satisfies Record<(typeof COMPOSER_CONTEXT_KINDS)[number], typeof ComposerContextRecord.Encoded>;
+};
 
 describe("ComposerContextRecord", () => {
   it("keeps unknown kinds with their payload", () => {
@@ -149,7 +149,6 @@ describe("ComposerContextRecord", () => {
       label: "Future",
       payload: { anything: [1, 2, 3] },
     });
-
     expect(Option.getOrThrow(decoded)).toEqual({
       version: 1,
       contextId: "ctx_1",
@@ -170,7 +169,18 @@ describe("OrchestrationMessageContext", () => {
         { ...knownRecords.terminal, contextId: "ctx_2" },
       ],
     });
-
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
+  });
+});
+
+describe("ReviewCommentContextRecord", () => {
+  it("accepts a section id derived from a maximum-length file path", () => {
+    const filePath = `src/${"a".repeat(2_044)}`;
+    const decoded = decodeRecord({
+      ...knownRecords["review-comment"],
+      sectionId: `pull-request-guide:${filePath}`,
+      filePath,
+    });
+    expect(Option.getOrThrow(decoded)).toMatchObject({ kind: "review-comment", filePath });
   });
 });

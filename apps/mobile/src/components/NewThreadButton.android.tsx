@@ -6,11 +6,9 @@ import type { NewThreadButton as SharedNewThreadButton } from "./NewThreadButton
 
 export function NewThreadButton(props: ComponentProps<typeof SharedNewThreadButton>) {
   const gt = useGT();
-
   if (props.extended && props.expanded !== undefined) {
     return <ScrollComposeButton {...props} expanded={props.expanded} />;
   }
-
   return (
     <FloatingActionButton
       {...props}

@@ -8,7 +8,6 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -45,19 +44,15 @@ function branchBadge(
   if (branch.current) {
     return m(msg({ context: "branch badge, the checked-out branch" })`current`);
   }
-
   if (branch.worktreePath && branch.worktreePath !== project?.workspaceRoot) {
     return m(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
   }
-
   if (branch.isRemote) {
     return m(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
   }
-
   if (branch.isDefault) {
     return m(msg({ context: "branch badge, the repository default branch" })`default`);
   }
-
   return undefined;
 }
 
@@ -67,43 +62,37 @@ function useBranchPages(project: EnvironmentProject | null, query: string) {
     readonly query: string;
     readonly cursors: ReadonlyArray<number | undefined>;
   }>({ query, cursors: FIRST_PAGE });
-
   const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
-
   const pagesAtom = useMemo(
     () =>
       project === null || project.workspaceRoot === ""
         ? NO_PAGES
-        : Atom.make((get) => {
-            const base = { cwd: project.workspaceRoot, limit: PAGE_SIZE };
-            const queried = query.length > 0 ? { ...base, query } : base;
-
-            return cursors.map((cursor) =>
+        : Atom.make((get) =>
+            cursors.map((cursor) =>
               get(
                 vcsEnvironment.listRefs({
                   environmentId: project.environmentId,
-                  input: cursor === undefined ? queried : { ...queried, cursor },
+                  input: {
+                    cwd: project.workspaceRoot,
+                    limit: PAGE_SIZE,
+                    ...(query.length > 0 ? { query } : {}),
+                    ...(cursor === undefined ? {} : { cursor }),
+                  },
                 }),
               ),
-            );
-          }),
+            ),
+          ),
     [cursors, project, query],
   );
-
   const results = useAtomValue(pagesAtom);
-
   const pages = results.flatMap((result) => {
     const page = AsyncResult.getOrElse(result, () => null);
-
     return page === null ? [] : [page];
   });
-
   const refs = new Map<string, VcsRef>();
-
   for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
-  const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
+  const failed = results.find((result) => result._tag === "Failure");
   const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
-
   return {
     branches: [...refs.values()],
     loading: results.length > 0 && pages.length < results.length && failed === undefined,
@@ -123,7 +112,6 @@ function MoreRow(props: { readonly onLoad: () => void }) {
     props.onLoad();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer, not per render
   }, []);
-
   return <TextButton label={m(msg("Load more"))} onPress={props.onLoad} />;
 }
 
@@ -138,7 +126,6 @@ function BranchRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   const row = (
     <View
       layout={{
@@ -158,13 +145,20 @@ function BranchRow(props: {
           fontWeight="medium"
           color={props.disabled ? theme.tertiary : theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           ellipsizeMode="tail"
           layout={{ height: 24 }}
         >
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ height: 16 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ height: 16 }}
+          >
             {props.subtitle}
           </Text>
         )}
@@ -172,7 +166,6 @@ function BranchRow(props: {
       {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
     </View>
   );
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: props.last ? 12 : 0 }}>
       <View
@@ -211,22 +204,16 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const select = async (branch: VcsRef) => {
     if (switching !== null || project === null) return;
     dismissKeyboard();
-
     if (worktree) {
       updateNewChat({ baseBranch: branch.name });
       navigation.goBack();
-
       return;
     }
-
     if (branch.current) {
       navigation.goBack();
-
       return;
     }
-
     setSwitching(branch.name);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsEnvironment.switchRef,
@@ -236,15 +223,11 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
       },
       { reportFailure: false },
     );
-
     setSwitching(null);
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       navigation.goBack();
-
       return;
     }
-
     const error = squashAtomCommandFailure(result);
     alert(
       mNow(msg("Could not switch branch")),
@@ -254,14 +237,13 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   };
 
   const branches = pages.branches;
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={16} paddingBottom={24}>
+      <ScrollPage lazy paddingTop={16} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>
@@ -281,6 +263,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flex: 1 }}
                 >
                   {m(msg("Start from remote"))}
@@ -324,7 +307,6 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             !worktree &&
             branch.worktreePath !== null &&
             branch.worktreePath !== project?.workspaceRoot;
-
           return (
             <BranchRow
               key={`${branch.remoteName ?? "local"}:${branch.name}`}
@@ -355,6 +337,5 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
 /** apps/mobile's NewTaskBranch picker: searchable, paged, a worktree's base or the checkout's branch. */
 export function NewChatBranchScreen() {
   const draft = useAtomValue(newChatDraftAtom);
-
   return draft === null ? null : <BranchPicker draft={draft} />;
 }

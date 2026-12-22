@@ -1,7 +1,8 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
+import * as Exit from "effect/Exit";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
@@ -43,9 +44,22 @@ const CAPABILITIES: PullRequestCapabilities = {
 const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
-  unauthenticated:
-    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
 };
+
+const COMMIT_READ_CAPACITY = 256;
+/** A moved commit already changes the key; this only bounds how long a wrong answer can last. */
+const COMMIT_READ_TTL = Duration.minutes(15);
+
+interface PullRequestTarget {
+  readonly repository: string;
+  readonly number: number;
+}
+
+/** A plain object, so the cache compares and hashes it by value. */
+interface CommitPair extends PullRequestTarget {
+  readonly headSha: string;
+  readonly baseSha: string;
+}
 
 /**
  * Bitbucket lets the author of a pull request decline their own with no more than read access,
@@ -67,48 +81,44 @@ export function bitbucketViewerPermissions(input: {
 function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
-  const responseFailure = (response: {
-    readonly status: number;
-    readonly retryAt?: number | undefined;
-  }): PullRequestProviderFailure => {
-    if (response.status === 429) {
-      return response.retryAt === undefined
-        ? { reason: "rate-limited" }
-        : { reason: "rate-limited", retryAt: response.retryAt };
-    }
-
-    if (response.status === 404) {
-      return { reason: "not-found" };
-    }
-
-    return { reason: "failed" };
-  };
-
-  return Match.value(error).pipe(
-    Match.tag("SettingsSecretUnresolvedError", () => ({ reason: "unauthenticated" }) as const),
-    Match.tag("SourceControlRateLimitPausedError", (paused) => ({
-      reason: "rate-limited" as const,
-      retryAt: paused.retryAt,
-    })),
-    Match.tag("BitbucketResponseError", (response) =>
-      response.status === 401 ? { reason: "unauthenticated" as const } : responseFailure(response),
-    ),
-    Match.tag("BitbucketResponseBodyReadError", responseFailure),
-    Match.orElse(() => ({ reason: "failed" }) as const),
-  );
+  if (error._tag === "BitbucketAuthenticationError") {
+    return { reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated" };
+  }
+  if (error._tag === "SettingsSecretUnresolvedError") {
+    return { reason: "unauthenticated" };
+  }
+  if (error._tag === "SourceControlRateLimitPausedError") {
+    return { reason: "rate-limited", retryAt: error.retryAt };
+  }
+  if (
+    (error._tag === "BitbucketResponseError" || error._tag === "BitbucketResponseBodyReadError") &&
+    error.status === 429
+  ) {
+    return {
+      reason: "rate-limited",
+      ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+    };
+  }
+  if (
+    (error._tag === "BitbucketResponseError" || error._tag === "BitbucketResponseBodyReadError") &&
+    error.status === 404
+  ) {
+    return { reason: "not-found" };
+  }
+  return { reason: "failed" };
 }
 
-interface BitbucketChangeRequest extends ProviderChangeRequest {
-  readonly headSha?: string;
-}
-
-function toChangeRequest(pullRequest: BitbucketPullRequest): BitbucketChangeRequest {
-  let changeRequest: BitbucketChangeRequest = {
+function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeRequest {
+  return {
     number: pullRequest.number,
     title: pullRequest.title,
     url: pullRequest.url,
     author: pullRequest.author,
     headBranch: pullRequest.headBranch,
+    ...(pullRequest.headSha ? { headSha: pullRequest.headSha } : {}),
+    ...(pullRequest.headRepositoryNameWithOwner
+      ? { headRepositoryNameWithOwner: pullRequest.headRepositoryNameWithOwner }
+      : {}),
     baseBranch: pullRequest.baseBranch,
     state: pullRequest.state,
     isDraft: pullRequest.isDraft,
@@ -120,47 +130,22 @@ function toChangeRequest(pullRequest: BitbucketPullRequest): BitbucketChangeRequ
     reviewRequestLogins: pullRequest.reviewRequestLogins,
     labels: [],
   };
-
-  if (pullRequest.headSha) {
-    changeRequest = { ...changeRequest, headSha: pullRequest.headSha };
-  }
-
-  if (pullRequest.headRepositoryNameWithOwner) {
-    changeRequest = {
-      ...changeRequest,
-      headRepositoryNameWithOwner: pullRequest.headRepositoryNameWithOwner,
-    };
-  }
-
-  return changeRequest;
 }
 
 /** The write's reply has no `closed_on`, line counts, or conflict state, so those stay absent. */
 function toActionSummary(pullRequest: BitbucketPullRequest): ProviderChangeRequestSummary {
-  return pullRequest.headSha
-    ? {
-        number: pullRequest.number,
-        title: pullRequest.title,
-        url: pullRequest.url,
-        author: pullRequest.author,
-        headBranch: pullRequest.headBranch,
-        baseBranch: pullRequest.baseBranch,
-        state: pullRequest.state,
-        isDraft: pullRequest.isDraft,
-        updatedAt: pullRequest.updatedAt,
-        headSha: pullRequest.headSha,
-      }
-    : {
-        number: pullRequest.number,
-        title: pullRequest.title,
-        url: pullRequest.url,
-        author: pullRequest.author,
-        headBranch: pullRequest.headBranch,
-        baseBranch: pullRequest.baseBranch,
-        state: pullRequest.state,
-        isDraft: pullRequest.isDraft,
-        updatedAt: pullRequest.updatedAt,
-      };
+  return {
+    number: pullRequest.number,
+    title: pullRequest.title,
+    url: pullRequest.url,
+    author: pullRequest.author,
+    headBranch: pullRequest.headBranch,
+    baseBranch: pullRequest.baseBranch,
+    state: pullRequest.state,
+    isDraft: pullRequest.isDraft,
+    updatedAt: pullRequest.updatedAt,
+    ...(pullRequest.headSha ? { headSha: pullRequest.headSha } : {}),
+  };
 }
 
 export const make = Effect.gen(function* () {
@@ -173,9 +158,7 @@ export const make = Effect.gen(function* () {
         provider: SourceControlProviderKind.make("bitbucket"),
         operation,
         ...bitbucketProviderFailure(error),
-        detail: Predicate.isTagged(error, "SettingsSecretUnresolvedError")
-          ? error.message
-          : error.detail,
+        detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
         cause: error,
       });
 
@@ -184,8 +167,9 @@ export const make = Effect.gen(function* () {
     fallback: A,
   ) => {
     const recover = () => Effect.succeed(fallback);
-
     return Effect.catchTags(read, {
+      BitbucketAuthenticationError: (error) =>
+        error.status === 429 ? Effect.fail(error) : recover(),
       BitbucketResponseError: (error) => (error.status === 429 ? Effect.fail(error) : recover()),
       BitbucketUntrustedUrlError: recover,
       BitbucketRepositoryLocatorError: recover,
@@ -204,6 +188,41 @@ export const make = Effect.gen(function* () {
       BitbucketDiffCommitError: recover,
     });
   };
+
+  // Bitbucket redirects both reads to a URL naming the source and destination commits, so an
+  // answer holds until either moves. That makes it no copy of the pull request to forget: the
+  // service forgets provider reads before each detail read, which would empty these every time.
+  const commitPairCache = <A>(
+    read: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+  ) =>
+    Cache.makeWith((pair: CommitPair) => read(pair), {
+      capacity: COMMIT_READ_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? COMMIT_READ_TTL : Duration.zero),
+    });
+  const diffStats = yield* commitPairCache(api.getDiffStat);
+  const conflicts = yield* commitPairCache(api.getMergeability);
+
+  const pullRequestWithCommitReads = (target: PullRequestTarget) =>
+    api.getPullRequest(target).pipe(
+      Effect.flatMap((pullRequest) => {
+        const { headSha, baseSha } = pullRequest;
+        const pair = headSha === null || baseSha === null ? null : { ...target, headSha, baseSha };
+        return Effect.all(
+          [
+            pair === null ? api.getDiffStat(target) : Cache.get(diffStats, pair),
+            recoverRead(
+              pair === null ? api.getMergeability(target) : Cache.get(conflicts, pair),
+              "unknown" as const,
+            ),
+          ],
+          { concurrency: 2 },
+        ).pipe(
+          Effect.map(([diffStat, mergeability]) => [pullRequest, diffStat, mergeability] as const),
+        );
+      }),
+    );
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("bitbucket"),
@@ -243,6 +262,10 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getCheckLogs: (input) => api.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) => api.rerunChecks(input).pipe(Effect.mapError(fail("rerunChecks"))),
+
     getChangeRequestPreview: (input) =>
       api.getPullRequest({ repository: input.repository, number: input.number }).pipe(
         Effect.mapError(fail("getChangeRequestPreview")),
@@ -259,59 +282,70 @@ export const make = Effect.gen(function* () {
 
     getChangeRequest: (input) => {
       const target = { repository: input.repository, number: input.number };
-
       return Effect.all(
         [
-          api.getPullRequest(target),
-          api.getDiffStat(target),
-          recoverRead(api.getMergeability(target), "unknown" as const),
+          pullRequestWithCommitReads(target),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
           recoverRead(api.listChecks(target), null),
           recoverRead(api.getRepositoryPermission(target), true),
         ],
-        { concurrency: 5 },
+        { concurrency: 3 },
       ).pipe(
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(
           ([
-            pullRequest,
-            diffStat,
-            mergeability,
+            [pullRequest, diffStat, mergeability],
             checks,
             canWrite,
-          ]): ProviderChangeRequestDetail => {
-            let detail: ProviderChangeRequestDetail = {
-              ...toChangeRequest(pullRequest),
-              mergeability,
-              additions: diffStat.additions,
-              deletions: diffStat.deletions,
-              changedFiles: diffStat.changedFiles,
-              body: pullRequest.body,
-              mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
-              closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
-              reviewers: pullRequest.reviewers,
-              checks: checks ?? [],
-              // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
-              mergeCapabilities: { merge: true, squash: true, rebase: true },
-              viewerPermissions: bitbucketViewerPermissions({ canWrite }),
-            };
+          ]): ProviderChangeRequestDetail => ({
+            ...toChangeRequest(pullRequest),
+            mergeability,
+            additions: diffStat.additions,
+            deletions: diffStat.deletions,
+            changedFiles: diffStat.changedFiles,
+            body: pullRequest.body,
+            mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
+            closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
+            reviewers: pullRequest.reviewers,
+            checks: checks ?? [],
+            ...(checks === null
+              ? {}
+              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
+            // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
+            mergeCapabilities: { merge: true, squash: true, rebase: true },
+            viewerPermissions: bitbucketViewerPermissions({ canWrite }),
+          }),
+        ),
+      );
+    },
 
-            if (checks !== null) {
-              detail = {
-                ...detail,
-                checksState: rollupCheckStatuses(checks.map((check) => check.status)),
-              };
-            }
-
-            return detail;
-          },
+    getChangeRequestSummary: (input) => {
+      const target = { repository: input.repository, number: input.number };
+      // Statuses stay: sync's snapshot feeds the checks badge and a new watch's pending state.
+      return Effect.all(
+        [pullRequestWithCommitReads(target), recoverRead(api.listChecks(target), null)],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.mapError(fail("getChangeRequestSummary")),
+        Effect.map(
+          ([[pullRequest, diffStat, mergeability], checks]): ProviderChangeRequestSummary => ({
+            ...toActionSummary(pullRequest),
+            mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
+            closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
+            additions: diffStat.additions,
+            deletions: diffStat.deletions,
+            changedFiles: diffStat.changedFiles,
+            mergeability,
+            ...(checks === null
+              ? {}
+              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
+          }),
         ),
       );
     },
 
     getChangeRequestActivity: (input) => {
       const target = { repository: input.repository, number: input.number };
-
       return Effect.all(
         [
           api.getPullRequest(target),
@@ -342,11 +376,11 @@ export const make = Effect.gen(function* () {
     // `/diff` returns the whole patch without pagination.
     getDiff: (input) =>
       api
-        .getPullRequestDiff(
-          input.commit === undefined
-            ? { repository: input.repository, number: input.number }
-            : { repository: input.repository, number: input.number, commit: input.commit },
-        )
+        .getPullRequestDiff({
+          repository: input.repository,
+          number: input.number,
+          ...(input.commit === undefined ? {} : { commit: input.commit }),
+        })
         .pipe(
           Effect.mapError(fail("getDiff")),
           Effect.map((diff) => ({ ...diff, nextCursor: null })),
@@ -383,16 +417,12 @@ export const make = Effect.gen(function* () {
 
     runAction: (input) =>
       api
-        .runAction(
-          input.mergeMethod === undefined
-            ? { repository: input.repository, number: input.number, action: input.action }
-            : {
-                repository: input.repository,
-                number: input.number,
-                action: input.action,
-                mergeMethod: input.mergeMethod,
-              },
-        )
+        .runAction({
+          repository: input.repository,
+          number: input.number,
+          action: input.action,
+          ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
+        })
         .pipe(
           Effect.mapError(fail("runAction")),
           Effect.map((pullRequest) => pullRequest && toActionSummary(pullRequest)),

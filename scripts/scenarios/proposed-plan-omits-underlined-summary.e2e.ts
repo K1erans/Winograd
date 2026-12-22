@@ -6,22 +6,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PLAN = "Release plan\n============\n\nSummary\n-------\n\nRun a smoke check.";
-
-const SettingsJson = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      providerInstances: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-    }),
-    [Schema.Record(Schema.String, Schema.Json)],
-  ),
-);
-
+const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
 const encodeSettings = Schema.encodeEffect(SettingsJson);
-
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -47,7 +37,6 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, app, screen }) => {
   const project = await t3.project("demo", { "plan-agent.mjs": ACP });
-
   const restoreSettings = await runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -55,7 +44,6 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
       const settingsPath = path.join(T3_HOME, "userdata/settings.json");
       const original = yield* fs.readFileString(settingsPath);
       const settings = yield* decodeSettings(original);
-
       const planAgent = {
         driver: "acpRegistry",
         displayName: "Plan Agent",
@@ -66,17 +54,14 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
           commandArgs: [path.join(project, "plan-agent.mjs")],
         },
       };
-
       const providerInstances = {
-        ...settings.providerInstances,
+        ...(settings.providerInstances as object),
         "plan-agent": planAgent,
       };
-
       yield* fs.writeFileString(
         settingsPath,
         yield* encodeSettings({ ...settings, providerInstances }),
       );
-
       return fs.writeFileString(settingsPath, original);
     }),
   );
@@ -98,8 +83,7 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
         );
       }).pipe(Effect.scoped),
     );
-    const { cli } = createState(T3_HOME);
-
+    const { cli } = makeState(T3_HOME);
     const started = await runPromise(
       cli([
         "thread",
@@ -116,8 +100,6 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
         "--json",
       ]),
     );
-
-    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts).
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
     await screen.getByText("Run a smoke check.", { exact: true }).waitFor();

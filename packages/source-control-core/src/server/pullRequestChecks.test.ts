@@ -17,18 +17,12 @@ function entry(
   readonly at: string | null;
   readonly sequence?: number;
 } {
-  return extra.sequence === undefined
-    ? {
-        check: { name, status, description: null, url: null },
-        workflowName: extra.workflowName ?? null,
-        at: extra.at ?? null,
-      }
-    : {
-        check: { name, status, description: null, url: null },
-        workflowName: extra.workflowName ?? null,
-        at: extra.at ?? null,
-        sequence: extra.sequence,
-      };
+  return {
+    check: { name, status, description: null, url: null },
+    workflowName: extra.workflowName ?? null,
+    at: extra.at ?? null,
+    ...(extra.sequence === undefined ? {} : { sequence: extra.sequence }),
+  };
 }
 
 describe("dedupeChecks", () => {

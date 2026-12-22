@@ -25,10 +25,10 @@ import { epubSource, prepareEpubDocument } from "./epubSource";
 import { EpubNarration } from "./EpubNarration";
 import { EpubMediaDialog } from "./EpubMediaDialog";
 import { Button } from "~/components/ui/button";
+import { hasRightToLeftLetter, textDirection } from "~/textDirection";
 import { previewFailureText } from "./previewFailureMessages";
 
 type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
-
 type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
 
 function goToAnchor(doc: Document, anchor: string | undefined) {
@@ -54,18 +54,14 @@ function ReadingFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fit the authored viewport to its container as the preview resizes.
   useEffect(() => {
     const element = container.current;
-
     if (!element || !fixed) return;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
-
     return observeResize(element, measure);
   }, [fixed]);
-
   const scale = fixed
     ? Math.min(size.width / fixed.width, size.height / fixed.height) * props.zoom
     : 1;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Change the sandboxed document's reading size without reloading or losing position.
   useEffect(() => {
     if (!fixed)
@@ -79,12 +75,10 @@ function ReadingFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A table-of-contents entry can change the anchor within the current document.
   useEffect(() => {
     const doc = frame.current?.contentDocument;
-
     if (doc?.body) goToAnchor(doc, anchor);
   }, [anchor]);
   const darkPage = resolvedTheme === "dark" && !props.page.styles?.length && !fixed;
   const srcDoc = epubSource(props.page, darkPage);
-
   return (
     <>
       {props.page.narration?.length && !openMedia ? (
@@ -103,8 +97,8 @@ function ReadingFrame(props: {
                 setOpenMedia(item);
               }}
             >
-              {item.title ||
-                item.getAttribute("aria-label") ||
+              {item.title.trim() ||
+                item.getAttribute("aria-label")?.trim() ||
                 (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
@@ -133,10 +127,8 @@ function ReadingFrame(props: {
             }
             onLoad={(event) => {
               const doc = event.currentTarget.contentDocument;
-
               if (!doc?.body) return;
               prepareEpubDocument(doc);
-
               // WKWebView can only start media from controls in the parent of this sandbox.
               if ("ReactNativeWebView" in window && "webkit" in window) {
                 setMedia(
@@ -147,36 +139,27 @@ function ReadingFrame(props: {
                   ),
                 );
               }
-
               if (!fixed)
                 doc.documentElement.style.setProperty("zoom", String(props.zoom), "important");
               goToAnchor(doc, props.location.anchor);
               doc.onclick = (click) => {
                 const target = click.target;
-
                 if (!(target instanceof doc.defaultView!.Element)) return;
                 const link = target.closest("a[href]");
-
                 if (!link) return;
                 click.preventDefault();
                 const href = link.getAttribute("data-epub-external");
-
                 if (href !== null) {
                   const url = externalUrl(href);
-
                   if (url && click.isTrusted) window.open(url, "_blank", "noopener,noreferrer");
-
                   return;
                 }
-
                 const linkIndex = link.getAttribute("data-epub-index");
-
                 if (linkIndex === null) return;
                 const index = Number(linkIndex);
                 const anchor = link.getAttribute("data-epub-anchor") ?? undefined;
-
                 if (index === props.location.index) goToAnchor(doc, anchor);
-                props.navigate(anchor ? { index, anchor } : { index });
+                props.navigate({ index, ...(anchor ? { anchor } : {}) });
               };
             }}
           />
@@ -204,34 +187,27 @@ export default function EpubViewer(props: {
   useEffect(() => loadPage(index), [index, loadPage]);
   const result = props.response?.index === index ? props.response.result : undefined;
   const page = result && "html" in result ? result : undefined;
-
   const chapterLabel = (i: number) =>
     props.book.chapters[i]?.title ??
     (i === index ? page?.title : undefined) ??
     gt`Chapter ${{ number: String(i + 1) }}`;
-
   const named = new Set(props.book.contents.map((item) => item.index));
-
   const options: (EpubLocation & { title: string })[] = [
     ...props.book.contents,
     ...props.book.chapters.flatMap((_, i) =>
       named.has(i) ? [] : [{ index: i, title: chapterLabel(i) }],
     ),
   ].sort((a, b) => a.index - b.index);
-
-  const selected = options.findIndex(
-    (option) => option.index === index && option.anchor === anchor,
-  );
-
+  const exact = options.findIndex((option) => option.index === index && option.anchor === anchor);
+  const selected = exact < 0 ? options.findIndex((option) => option.index === index) : exact;
+  const title = options[selected]?.title;
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
   const reader = useRef<HTMLDivElement>(null);
-
   // A button that disables itself when pressed would drop keyboard focus out of the reader.
   const keepFocusIf = (disables: boolean) => {
     if (disables) reader.current?.focus({ preventScroll: true });
   };
-
   const stepChapter = (target: number) => {
     const forward = target > index;
     keepFocusIf(
@@ -241,12 +217,10 @@ export default function EpubViewer(props: {
     );
     setLocation({ index: target });
   };
-
   const changeZoom = (value: number, limit: number) => {
     keepFocusIf(value === limit);
     setZoom(value);
   };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {props.book.chapters.length > 1 || props.book.contents.length > 1 ? (
@@ -276,12 +250,26 @@ export default function EpubViewer(props: {
                 aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
                 size="xs"
               >
-                <SelectValue>{options[selected]?.title ?? chapterLabel(index)}</SelectValue>
+                <SelectValue
+                  dir={title && hasRightToLeftLetter(title) ? textDirection(title) : undefined}
+                >
+                  {title ?? chapterLabel(index)}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (
-                  <SelectItem key={`${option.index}:${option.anchor ?? ""}`} value={i}>
-                    {option.title}
+                  <SelectItem
+                    key={`${option.index}:${option.anchor ?? ""}`}
+                    value={i}
+                    label={option.title}
+                  >
+                    <span
+                      dir={
+                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
+                      }
+                    >
+                      {option.title}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectPopup>

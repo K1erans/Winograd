@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The supervisor lock is a native SQLite handle held for the runner's lifetime.
 import * as NodeSqlite from "node:sqlite";
 
 import * as Effect from "effect/Effect";
@@ -44,19 +43,15 @@ export const acquireDevRunnerLock = Effect.fn("dev-runner.acquireDevRunnerLock")
   yield* fs
     .makeDirectory(stateDir, { recursive: true })
     .pipe(Effect.mapError((cause) => new DevRunnerLockError({ stateDir, cause })));
-
   const opened = yield* Effect.acquireRelease(
     Effect.try({
       try: () => {
         const db = new NodeSqlite.DatabaseSync(path.join(stateDir, "dev-runner.sqlite"));
-
         try {
           db.exec("BEGIN EXCLUSIVE;");
-
           return { db, busy: false };
         } catch (cause) {
           db.close();
-
           if (isSqliteBusy(cause)) return { db: undefined, busy: true };
           throw cause;
         }
@@ -65,16 +60,13 @@ export const acquireDevRunnerLock = Effect.fn("dev-runner.acquireDevRunnerLock")
     }),
     ({ db }) => Effect.sync(() => db?.close()),
   );
-
   if (opened.busy) {
     const recorded = yield* fs.readFileString(ownerPath).pipe(Effect.orElseSucceed(() => ""));
-
     return yield* new DevRunnerStateDirInUseError({
       stateDir,
       owner: recorded.trim() || "owner unknown",
     });
   }
-
   yield* fs
     .writeFileString(ownerPath, owner)
     .pipe(Effect.mapError((cause) => new DevRunnerLockError({ stateDir, cause })));

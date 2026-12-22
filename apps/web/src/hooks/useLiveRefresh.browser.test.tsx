@@ -10,19 +10,12 @@ function Probe(props: {
   readonly intervalMs?: number | null;
   readonly refreshOnShow?: boolean;
 }) {
-  let options: Parameters<typeof useLiveRefresh>[1] = {
+  useLiveRefresh(props.refresh, {
     key: props.viewKey,
     enabled: props.enabled ?? true,
-  };
-
-  if (props.intervalMs !== undefined) options = { ...options, intervalMs: props.intervalMs };
-
-  if (props.refreshOnShow !== undefined) {
-    options = { ...options, refreshOnShow: props.refreshOnShow };
-  }
-
-  useLiveRefresh(props.refresh, options);
-
+    ...(props.intervalMs !== undefined ? { intervalMs: props.intervalMs } : {}),
+    ...(props.refreshOnShow !== undefined ? { refreshOnShow: props.refreshOnShow } : {}),
+  });
   return null;
 }
 
@@ -31,11 +24,9 @@ describe("useLiveRefresh", () => {
     const refresh = vi.fn();
     // The first enable reads the clock.
     using _timers = fakeTimers({ now: 1_000_000 });
-
     const probe = (enabled: boolean) => (
       <Probe refresh={refresh} viewKey="show" enabled={enabled} refreshOnShow intervalMs={null} />
     );
-
     // A bare hook probe; nothing here navigates.
     await using screen = await render(probe(true), { router: false });
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -56,7 +47,6 @@ describe("useLiveRefresh", () => {
     const untimed = vi.fn();
     // The interaction clock starts when the first view mounts.
     using _timers = fakeTimers({ now: 1_000_000 });
-
     await using _screen = await render(
       <>
         <Probe refresh={periodic} viewKey="periodic" intervalMs={60_000} />

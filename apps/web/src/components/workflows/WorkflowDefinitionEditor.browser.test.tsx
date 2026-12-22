@@ -120,6 +120,7 @@ function editor(actions: HTMLElement) {
       away={null}
       onOpen={() => undefined}
       actions={actions}
+      grouped={false}
     />
   );
 }

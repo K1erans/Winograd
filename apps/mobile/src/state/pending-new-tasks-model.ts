@@ -1,7 +1,8 @@
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import {
   isQueuedThreadCreationSendable,
@@ -62,7 +63,6 @@ export function pendingDraftBranchNeedsRefs(
   defaults: PendingDraftProjectDefaults,
 ): boolean {
   const selection = defaults.canChooseWorkspace ? draft.workspaceSelection : undefined;
-
   return selection === undefined ? defaults.defaultMode === "worktree" : selection.branch === null;
 }
 
@@ -90,18 +90,19 @@ export interface ThreadOutboxSendGate {
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly shellStatuses: ReadonlyMap<EnvironmentId, EnvironmentShellStatus>;
   readonly retryingMessageIds: Readonly<Partial<Record<MessageId, true>>>;
+  readonly heldMessageIds: Readonly<Partial<Record<MessageId, true>>>;
 }
 
-/** The outbox drain's gate for a creation: sendable, connected, shell live, operate granted, not backing off. */
+/** The outbox drain's gate for a creation: sendable, connected, shell live, operate granted, not backing off or held. */
 export function isQueuedCreationSending(
   message: QueuedThreadMessage,
   gate: ThreadOutboxSendGate,
 ): boolean {
   const environmentId = message.environmentId;
-
   return (
     isQueuedThreadCreationSendable(message) &&
     gate.retryingMessageIds[message.messageId] !== true &&
+    gate.heldMessageIds[message.messageId] !== true &&
     gate.operableEnvironmentIds.has(environmentId) &&
     resolveThreadOutboxDeliveryAction({
       isCreation: true,
@@ -119,16 +120,14 @@ export function buildPendingNewTasks(
     readonly drafts: Readonly<Record<string, ComposerDraft>>;
     readonly sendGate: ThreadOutboxSendGate;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<PendingNewTask> {
   const tasks: PendingNewTask[] = [];
-
   for (const message of input.queuedMessages) {
     // Listing a creation already being sent would flash an "Unsent" row.
     if (!message.creation || isQueuedCreationSending(message, input.sendGate)) {
       continue;
     }
-
     tasks.push({
       kind: "pending",
       key: `pending-task:${message.messageId}`,
@@ -143,12 +142,10 @@ export function buildPendingNewTasks(
       creation: message.creation,
     });
   }
-
   for (const [draftKey, draft] of Object.entries(input.drafts)) {
     if (!isNewTaskDraftKey(draftKey) || !draft.project || !composerDraftHasUserContent(draft)) {
       continue;
     }
-
     tasks.push({
       kind: "draft",
       key: `draft-task:${draftKey}`,
@@ -162,14 +159,11 @@ export function buildPendingNewTasks(
       draft,
     });
   }
-
   tasks.sort((left, right) => {
     if (left.kind !== right.kind) {
       return left.kind === "draft" ? -1 : 1;
     }
-
     return right.createdAt.localeCompare(left.createdAt) || left.key.localeCompare(right.key);
   });
-
   return tasks;
 }

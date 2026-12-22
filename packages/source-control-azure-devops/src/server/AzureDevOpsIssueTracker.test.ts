@@ -1,23 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsIssueTracker from "./AzureDevOpsIssueTracker.ts";
 
-const encode = (value: Schema.Json) => JSON.stringify(value);
-
-const decodeBatchBody = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Struct({ ids: Schema.Array(Schema.Number) })),
-);
-
-const decodeWiqlBody = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
-);
+const encode = (value: unknown) => JSON.stringify(value);
 
 const WORK_ITEM = {
   id: 7,
@@ -60,11 +53,8 @@ const WORK_ITEM_TYPES = {
 /** Every `az` command the detail read runs, told apart by its first few arguments. */
 function answer(args: ReadonlyArray<string>): string {
   const resource = args[args.indexOf("--resource") + 1];
-
   if (args[0] === "boards") return encode(WORK_ITEM);
-
   if (resource === "workitemtypes") return encode(WORK_ITEM_TYPES);
-
   if (args[0] === "repos") {
     return encode({
       pullRequestId: 50,
@@ -88,7 +78,6 @@ function answer(args: ReadonlyArray<string>): string {
       _links: { web: { href: "https://dev.azure.com/acme/Web%20App/_git/web/pullrequest/50" } },
     });
   }
-
   if (resource === "comments") {
     return encode({
       continuationToken: "next-token",
@@ -114,7 +103,6 @@ function answer(args: ReadonlyArray<string>): string {
       ],
     });
   }
-
   if (resource === "updates") {
     return encode({
       value: [
@@ -137,8 +125,16 @@ function answer(args: ReadonlyArray<string>): string {
       ],
     });
   }
-
   throw new Error(`unexpected az invocation ${args.join(" ")}`);
+}
+
+/** A CLI that runs a batch one command at a time, as a host that only knows the `az` launcher does. */
+function cli(service: Pick<AzureDevOpsCli.AzureDevOpsCli["Service"], "execute">) {
+  return Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+    ...service,
+    executeAll: ({ cwd, commands }) =>
+      Effect.forEach(commands, (args) => Effect.result(service.execute({ cwd, args }))) as never,
+  });
 }
 
 function tracker(onExecute: (args: ReadonlyArray<string>, stdin: string | undefined) => string) {
@@ -146,7 +142,7 @@ function tracker(onExecute: (args: ReadonlyArray<string>, stdin: string | undefi
     Effect.provide(
       Layer.mergeAll(
         NodeFileSystem.layer,
-        Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+        cli({
           execute: ({ args, stdin }) =>
             Effect.succeed(TestSourceControlHost.processOutput(onExecute(args, stdin))),
         }),
@@ -159,25 +155,20 @@ describe("AzureDevOpsIssueTracker", () => {
   it.effect("maps a work item, its conversation and revisions to the neutral issue shape", () =>
     Effect.gen(function* () {
       const seen: string[][] = [];
-
       const api = yield* tracker((args) => {
         seen.push([...args]);
-
         return answer(args);
       });
-
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "dev.azure.com",
         scope: "acme/Web App",
         key: "7",
       });
-
       // Every command names the organization rather than detecting it from the checkout.
       for (const args of seen) {
         expect(args).toContain("https://dev.azure.com/acme");
       }
-
       expect(issue).toMatchObject({
         key: "7",
         displayKey: "#7",
@@ -233,23 +224,107 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("reads a project's workflow once for details that load together", () =>
+    Effect.gen(function* () {
+      const typesArrive = yield* Deferred.make<void>();
+      const bothWaiting = yield* Deferred.make<void>();
+      const reads = { types: 0, updates: 0 };
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            cli({
+              execute: ({ args }) => {
+                const resource = args[args.indexOf("--resource") + 1];
+                if (resource === "workitemtypes") {
+                  reads.types += 1;
+                  return Deferred.await(typesArrive).pipe(
+                    Effect.as(TestSourceControlHost.processOutput(answer(args))),
+                  );
+                }
+                // Each detail asks for its history after it has asked for the workflow.
+                const waiting =
+                  resource === "updates" && (reads.updates += 1) === 2
+                    ? Deferred.succeed(bothWaiting, undefined)
+                    : Effect.void;
+                return waiting.pipe(Effect.as(TestSourceControlHost.processOutput(answer(args))));
+              },
+            }),
+          ),
+        ),
+      );
+      const detail = api.getIssue({
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+        key: "7",
+      });
+      const first = yield* Effect.forkChild(detail);
+      const second = yield* Effect.forkChild(detail);
+      yield* Deferred.await(bothWaiting);
+      yield* Deferred.succeed(typesArrive, undefined);
+      const issues = yield* Fiber.joinAll([first, second]);
+      expect(issues.map((issue) => issue.states.map((state) => state.name))).toEqual([
+        ["Active", "Shipped"],
+        ["Active", "Shipped"],
+      ]);
+      expect(reads.types).toBe(1);
+      // Nothing is kept: the next detail reads the workflow as it is then.
+      yield* detail;
+      expect(reads.types).toBe(2);
+    }),
+  );
+
+  it.effect("fails a detail on its workflow, then its item, before its comments or history", () =>
+    Effect.gen(function* () {
+      const broken = new Set<string>();
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            cli({
+              execute: ({ args }) => {
+                const resource = args[args.indexOf("--resource") + 1] ?? "";
+                return broken.has(resource)
+                  ? Effect.fail(
+                      new AzureDevOpsCli.AzureDevOpsCommandFailedError({
+                        operation: "execute",
+                        command: "az",
+                        cwd: "/w",
+                        argumentCount: args.length,
+                        cause: `${resource} unavailable`,
+                      }),
+                    )
+                  : Effect.succeed(TestSourceControlHost.processOutput(answer(args)));
+              },
+            }),
+          ),
+        ),
+      );
+      const target = { cwd: "/w", host: "dev.azure.com", key: "7" };
+      broken.add("comments").add("updates");
+      // Work item 7 is in "Web App", so another project's scope is told it does not exist.
+      const elsewhere = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(elsewhere).toMatchObject({ operation: "getIssue", reason: "not-found" });
+      broken.add("workitemtypes");
+      const workflow = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(workflow).toMatchObject({ operation: "getIssue", reason: "failed" });
+      expect(workflow.cause).toMatchObject({ cause: "workitemtypes unavailable" });
+    }),
+  );
+
   it.effect("reads a Bug's text from Repro Steps when it has no Description", () =>
     Effect.gen(function* () {
       const { "System.Description": _description, ...fields } = WORK_ITEM.fields;
-
       const bug = {
         ...WORK_ITEM,
         fields: { ...fields, "Microsoft.VSTS.TCM.ReproSteps": "<div>Open the composer.</div>" },
       };
-
       const writes: Array<string[]> = [];
-
       const api = yield* tracker((args) => {
         if (args[0] === "boards" && args[2] === "update") writes.push([...args]);
-
         return args[0] === "boards" ? encode(bug) : answer(args);
       });
-
       const scope = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App", key: "7" };
       const issue = yield* api.getIssue(scope);
       expect(issue.body).toBe("<div>Open the composer.</div>");
@@ -270,13 +345,11 @@ describe("AzureDevOpsIssueTracker", () => {
       let typeReads = 0;
       let finished = "Shipped";
       let workflowUnavailable = false;
-
       const api = yield* AzureDevOpsIssueTracker.make.pipe(
         Effect.provide(
-          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+          cli({
             execute: ({ args }) => {
               const resource = args[args.indexOf("--resource") + 1];
-
               if (resource === "workitems") {
                 // `az devops invoke` resolves `wit/workitems` to the create route
                 // (`.../workitems/${type}`) and fails before sending anything.
@@ -290,10 +363,8 @@ describe("AzureDevOpsIssueTracker", () => {
                   }),
                 );
               }
-
               if (resource === "workitemtypes") {
                 typeReads += 1;
-
                 if (workflowUnavailable) {
                   return Effect.fail(
                     new AzureDevOpsCli.AzureDevOpsCommandFailedError({
@@ -305,7 +376,6 @@ describe("AzureDevOpsIssueTracker", () => {
                     }),
                   );
                 }
-
                 return Effect.succeed(
                   TestSourceControlHost.processOutput(
                     encode({
@@ -314,24 +384,19 @@ describe("AzureDevOpsIssueTracker", () => {
                   ),
                 );
               }
-
               if (resource !== "wiql" && resource !== "workitemsbatch") {
                 return Effect.succeed(TestSourceControlHost.processOutput(answer(args)));
               }
-
               return fs.readFileString(args[args.indexOf("--in-file") + 1]!).pipe(
                 Effect.orDie,
                 Effect.map((body) => {
                   if (resource === "wiql") {
                     bodies.push(body);
-
                     return TestSourceControlHost.processOutput(
                       encode({ workItems: [{ id: 9 }, { id: 7 }, { id: 3 }] }),
                     );
                   }
-
-                  hydrated.push(decodeBatchBody(body).ids.join(","));
-
+                  hydrated.push((JSON.parse(body) as { ids: number[] }).ids.join(","));
                   // The page as REST answers it: an envelope, in an order of its own.
                   return TestSourceControlHost.processOutput(
                     encode({ count: 2, value: [WORK_ITEM, { ...WORK_ITEM, id: 9 }] }),
@@ -342,7 +407,6 @@ describe("AzureDevOpsIssueTracker", () => {
           }),
         ),
       );
-
       const list = api.listIssues({
         cwd: "/w",
         host: "dev.azure.com",
@@ -356,7 +420,6 @@ describe("AzureDevOpsIssueTracker", () => {
         limit: 2,
         cursor: "2026-07-01T00:00:00Z|7",
       });
-
       const page = yield* list;
       yield* list;
       // The rows come back in WIQL's order, and the cursor is the last one of the page.
@@ -368,7 +431,7 @@ describe("AzureDevOpsIssueTracker", () => {
       expect(bodies).toHaveLength(2);
       expect(bodies[1]).toBe(bodies[0]);
       expect(bodies[0]).toContain("AND [System.State] NOT IN ('shipped')");
-      const { query } = decodeWiqlBody(bodies[0]!);
+      const { query } = JSON.parse(bodies[0]!) as { query: string };
       // Mentions cannot be asked for over REST, so the filter sends no clause for them.
       expect(query).not.toContain("@RecentMentions");
       expect(query).toContain(
@@ -387,7 +450,6 @@ describe("AzureDevOpsIssueTracker", () => {
         sort: "updated",
         limit: 2,
       } as const;
-
       finished = "Released";
       yield* api.listIssues({ ...firstPage, refresh: true });
       expect(typeReads).toBe(2);
@@ -404,18 +466,14 @@ describe("AzureDevOpsIssueTracker", () => {
   it.effect("refuses a write Azure cannot carry out as asked, without writing", () =>
     Effect.gen(function* () {
       const writes: string[][] = [];
-
       const api = yield* tracker((args) => {
         if (args[0] === "boards" && args[2] !== "show") writes.push([...args]);
-
         return answer(args);
       });
-
       const target = { cwd: "/w", host: "dev.azure.com", key: "7" };
       const own = { ...target, scope: "acme/Web App" };
       // Work item 7 is in "Web App"; an id alone would let another project's scope write to it.
       const elsewhere = { ...target, scope: "acme/Other" };
-
       const refusals = yield* Effect.all([
         Effect.flip(api.update!({ ...elsewhere, title: "x" })),
         Effect.flip(api.setState!({ ...elsewhere, state: "Active" })),
@@ -427,7 +485,6 @@ describe("AzureDevOpsIssueTracker", () => {
         Effect.flip(api.setState!({ ...own, state: "Closed" })),
         Effect.flip(api.setState!({ ...own, state: "Funded" })),
       ]);
-
       expect(refusals.map((error) => error.reason)).toEqual([
         "not-found",
         "not-found",
@@ -444,24 +501,19 @@ describe("AzureDevOpsIssueTracker", () => {
   it.effect("moves a work item to a state of its own type, custom ones included", () =>
     Effect.gen(function* () {
       const writes: string[][] = [];
-
       const api = yield* tracker((args) => {
         if (args[0] === "boards" && args[2] !== "show") writes.push([...args]);
-
         return answer(args);
       });
-
       const own = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App", key: "7" };
       yield* api.setState!({ ...own, state: "Shipped" });
       expect(writes.map((args) => args[args.indexOf("--state") + 1])).toEqual(["Shipped"]);
-
       // A type that reports no states falls back to the stock workflow, plus where the item is.
       const stock = yield* tracker((args) =>
         args[args.indexOf("--resource") + 1] === "workitemtypes"
           ? encode({ value: [{ name: "Bug" }] })
           : answer(args),
       );
-
       expect((yield* stock.getIssue(own)).states.map((state) => state.name)).toEqual([
         "New",
         "To Do",
@@ -479,13 +531,10 @@ describe("AzureDevOpsIssueTracker", () => {
   it.effect("sends text that starts with @ on stdin, where az reads no file for it", () =>
     Effect.gen(function* () {
       const writes: Array<{ args: string[]; stdin: string | undefined }> = [];
-
       const api = yield* tracker((args, stdin) => {
         if (args[0] === "boards" && args[2] !== "show") writes.push({ args: [...args], stdin });
-
         return answer(args);
       });
-
       const scope = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App" };
       yield* api.update!({ ...scope, key: "7", title: "@/etc/hostname", body: "@notes" });
       yield* api.create!({
@@ -495,11 +544,9 @@ describe("AzureDevOpsIssueTracker", () => {
         labels: [],
         assignees: [],
       });
-
       for (const write of writes) {
         expect(write.args.filter((arg) => arg.startsWith("@") || arg.includes("=@/"))).toEqual([]);
       }
-
       expect(
         writes.map((write) => [
           write.args[2],
@@ -531,18 +578,14 @@ describe("AzureDevOpsIssueTracker", () => {
             },
           ]);
         }
-
         if (args[1] === "team") return encode([{ id: "team-1" }]);
-
         return encode({ value: [] });
       });
-
       const candidates = yield* api.listCandidates!({
         cwd: "/w",
         host: "dev.azure.com",
         scope: "acme/Web App",
       });
-
       expect(candidates.assignees.map((assignee) => assignee.login)).toEqual(["octo@acme.test"]);
     }),
   );

@@ -1,10 +1,10 @@
 import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { mSource, msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import type { ManagedTunnelUpgrade } from "../../cloud/managedRelayState";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -18,10 +18,9 @@ export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
-
   switch (upgrade) {
     case "link":
       return resolve(
@@ -41,9 +40,9 @@ export function TunnelUsageMeterSkeleton() {
   return (
     <div aria-hidden className="flex max-w-sm flex-col gap-1.5">
       <div className="flex h-4 items-center">
-        <Skeleton variant="pill" className="h-3 w-32" />
+        <Skeleton shape="pill" className="h-3 w-32" />
       </div>
-      <Skeleton variant="pill" className="h-1.5 w-full" />
+      <Skeleton shape="pill" className="h-1.5 w-full" />
     </div>
   );
 }
@@ -63,7 +62,6 @@ export function TunnelUsageMeter({
   const gt = useGT();
   const full = used >= limit;
   const fill = full ? "bg-warning" : "bg-foreground/72";
-
   return (
     <div className={cn("flex max-w-sm flex-col gap-1.5", className)}>
       <div className="flex items-baseline justify-between gap-3 text-xs">
@@ -111,7 +109,6 @@ export function TunnelLimitAlert({
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
-
   const action =
     upgrade === "link" && onLinkT3Chat ? (
       <Button size="sm" onClick={onLinkT3Chat}>
@@ -129,7 +126,6 @@ export function TunnelLimitAlert({
         <T>Manage tunnels</T>
       </Button>
     ) : null;
-
   return (
     <Alert variant="warning">
       <TriangleAlertIcon />

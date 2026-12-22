@@ -94,6 +94,7 @@ const resourceAttributes = Config.Record(
   Schema.StringFromUriComponent,
   Schema.StringFromUriComponent,
   RESOURCE_ATTRIBUTES,
+  { trim: true },
 ).pipe(
   Config.map((value): ResourceAttributes => ({ value })),
   Config.orElse(() =>

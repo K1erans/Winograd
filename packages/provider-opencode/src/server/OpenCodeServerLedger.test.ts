@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+// oxlint-disable effecttsgo/node-builtin-import -- spawns a real shell process group and reads its stdout lines with readline
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 
@@ -10,9 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -23,7 +22,6 @@ const SERVE_ARGS = ["serve", "--hostname=127.0.0.1", "--port=4096"];
 const groupExists = (pgid: number) => {
   try {
     process.kill(-pgid, 0);
-
     return true;
   } catch {
     return false;
@@ -53,9 +51,7 @@ const spawnGroupLeader = (args: ReadonlyArray<string>, script: string) =>
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
-
     const pid = child.pid;
-
     if (pid === undefined) return yield* Effect.die("spawn failed");
     const grouped = yield* Deferred.make<true | string>();
     const exited = yield* Deferred.make<NodeJS.Signals | null>();
@@ -72,7 +68,6 @@ const spawnGroupLeader = (args: ReadonlyArray<string>, script: string) =>
     );
     NodeReadline.createInterface({ input: child.stdout }).on("line", (line) => {
       if (line === "grouped") Deferred.doneUnsafe(grouped, Effect.succeed(true));
-
       if (line.startsWith("ungrouped:")) {
         const output = line.slice("ungrouped:".length);
         Deferred.doneUnsafe(
@@ -82,7 +77,6 @@ const spawnGroupLeader = (args: ReadonlyArray<string>, script: string) =>
       }
     });
     const result = yield* Deferred.await(grouped);
-
     return result === true ? { pid, exited: Deferred.await(exited) } : result;
   });
 
@@ -94,14 +88,11 @@ const spawnGroup = (args: ReadonlyArray<string>, script = "sleep 600 & wait") =>
   Effect.acquireRelease(
     Effect.gen(function* () {
       let failure = "";
-
       for (let attempt = 0; attempt < GROUP_LEADER_ATTEMPTS; attempt++) {
         const group = yield* spawnGroupLeader(args, script);
-
-        if (!Predicate.isString(group)) return group;
+        if (typeof group !== "string") return group;
         failure = group;
       }
-
       return yield* Effect.die(
         `no shell led its own process group after ${GROUP_LEADER_ATTEMPTS} attempts; last: ${failure}`,
       );
@@ -112,25 +103,19 @@ const spawnGroup = (args: ReadonlyArray<string>, script = "sleep 600 & wait") =>
 const recordFromDeadServer = (stateDir: string, server: { readonly pid: number }) =>
   Effect.gen(function* () {
     const previousServer = yield* spawnGroup([]);
-
     const previousLedger = yield* OpenCodeServerLedger.make({
       stateDir,
       ownerPid: previousServer.pid,
     });
-
     yield* Effect.asVoid(previousLedger.track({ pid: server.pid, port: 4096, args: SERVE_ARGS }));
     yield* killGroup(previousServer.pid);
     yield* previousServer.exited;
   });
 
 const hostPlatform = HostProcess.Platform.defaultValue();
-
 // procps accepts the same `ps` flags as macOS, so Linux also covers the macOS path.
-const observedPlatforms: ReadonlyArray<NodeJS.Platform> = Match.value(hostPlatform).pipe(
-  Match.when("linux", () => ["linux", "darwin"] as const),
-  Match.when("darwin", () => ["darwin"] as const),
-  Match.orElse(() => [] as const),
-);
+const observedPlatforms: ReadonlyArray<NodeJS.Platform> =
+  hostPlatform === "linux" ? ["linux", "darwin"] : hostPlatform === "darwin" ? ["darwin"] : [];
 
 describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platform) => {
   const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -221,7 +206,6 @@ describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () =>
       yield* fs.chmod(binaryPath, 0o755);
 
       const tracked = yield* Deferred.make<number>();
-
       const layerRuntime = OpenCodeRuntime.layer.pipe(
         Layer.provide(
           Layer.succeed(
@@ -234,7 +218,6 @@ describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () =>
       );
 
       const serverScope = yield* Scope.make();
-
       const server = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
         Effect.flatMap((runtime) =>
           runtime.startOpenCodeServerProcess({
@@ -247,7 +230,6 @@ describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () =>
         Effect.provideService(Scope.Scope, serverScope),
         Effect.provide(layerRuntime),
       );
-
       const pgid = yield* Deferred.await(tracked);
       yield* Effect.addFinalizer(() => killGroup(pgid));
       expect(yield* server.isRunning).toBe(true);
@@ -255,6 +237,6 @@ describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () =>
       yield* Scope.close(serverScope, Exit.void);
 
       expect(groupExists(pgid)).toBe(false);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

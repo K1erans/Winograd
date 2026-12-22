@@ -11,7 +11,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -22,7 +21,6 @@ import * as ProviderHost from "./ProviderHost.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
-
 const fastModeCapabilities = createModelCapabilities({
   optionDescriptors: [
     {
@@ -104,31 +102,29 @@ function layerProviderHost(input: {
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
-  let host: ProviderHost.ProviderHost["Service"] = {
-    compatibility: () => Effect.undefined,
-    paths: {
-      cwd: process.cwd(),
-      baseDir: "/t3",
-      stateDir: "/t3/userdata",
-      providerStatusCacheDir: "/t3/caches",
-      attachmentsDir: "/t3/userdata/attachments",
-    },
-    settings: input.settings ?? {
-      get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-      withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
-      changes: Stream.empty,
-      subscribe: Effect.succeed(Stream.empty),
-    },
-    shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
-    resolveAttachmentPath: () => null,
-    credentials: () => Effect.die("unused"),
-  };
-
-  if (input.awaitServerReady) {
-    host = { ...host, awaitServerReady: input.awaitServerReady };
-  }
-
-  return Layer.succeed(ProviderHost.ProviderHost, ProviderHost.ProviderHost.of(host));
+  return Layer.succeed(
+    ProviderHost.ProviderHost,
+    ProviderHost.ProviderHost.of({
+      compatibility: () => Effect.undefined,
+      paths: {
+        cwd: process.cwd(),
+        baseDir: "/t3",
+        stateDir: "/t3/userdata",
+        providerStatusCacheDir: "/t3/caches",
+        attachmentsDir: "/t3/userdata/attachments",
+      },
+      settings: input.settings ?? {
+        get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+        changes: Stream.empty,
+        subscribe: Effect.succeed(Stream.empty),
+      },
+      shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
+      resolveAttachmentPath: () => null,
+      credentials: () => Effect.die("unused"),
+    }),
+  );
 }
 
 const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
@@ -154,7 +150,6 @@ describe("makeManagedServerProvider", () => {
         Effect.gen(function* () {
           const checkCalls = yield* Ref.make(0);
           const releaseCheck = yield* Deferred.make<void>();
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -176,7 +171,6 @@ describe("makeManagedServerProvider", () => {
             Stream.runCollect,
             Effect.forkChild,
           );
-
           yield* Effect.yieldNow;
           assert.strictEqual(yield* Ref.get(checkCalls), 1);
 
@@ -278,7 +272,6 @@ describe("makeManagedServerProvider", () => {
         const checkCalls = yield* Ref.make(0);
         const releaseInitialCheck = yield* Deferred.make<void>();
         const failedSnapshot = { ...refreshedSnapshot, status: "error" as const };
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -292,13 +285,11 @@ describe("makeManagedServerProvider", () => {
           ),
           refreshInterval: "1 second",
         });
-
         const updates = yield* provider.streamChanges.pipe(
           Stream.take(2),
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
         yield* Deferred.succeed(releaseInitialCheck, undefined);
         yield* TestClock.adjust("1 second");
@@ -320,7 +311,6 @@ describe("makeManagedServerProvider", () => {
         Effect.gen(function* () {
           const owner = yield* Effect.makeSpan("owner");
           const checkTraceIds = yield* Queue.unbounded<string>();
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -334,7 +324,6 @@ describe("makeManagedServerProvider", () => {
             ),
             refreshInterval: "1 second",
           }).pipe(Effect.withParentSpan(owner));
-
           yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
           yield* Queue.take(checkTraceIds);
 
@@ -355,14 +344,12 @@ describe("makeManagedServerProvider", () => {
       Effect.gen(function* () {
         const checkCalls = yield* Ref.make(0);
         const initialCheckDone = yield* Deferred.make<void>();
-
         const failedSnapshot: ServerProvider = {
           ...refreshedSnapshot,
           status: "error",
           auth: { status: "unknown" },
           message: "Codex app-server provider probe failed: workspace routing discovery timed out.",
         };
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -379,7 +366,6 @@ describe("makeManagedServerProvider", () => {
           ),
           refreshInterval: "5 minutes",
         });
-
         yield* Deferred.await(initialCheckDone);
         const published = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
         yield* provider.streamChanges.pipe(
@@ -408,7 +394,6 @@ describe("makeManagedServerProvider", () => {
         const checkCalls = yield* Ref.make(0);
         const releaseInitialCheck = yield* Deferred.make<void>();
         const releaseSettingsCheck = yield* Deferred.make<void>();
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Ref.get(settingsRef),
@@ -429,7 +414,6 @@ describe("makeManagedServerProvider", () => {
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
 
         yield* Deferred.succeed(releaseInitialCheck, undefined);
@@ -455,7 +439,6 @@ describe("makeManagedServerProvider", () => {
         const releaseInitialCheck = yield* Deferred.make<void>();
         const thirdCheckStarted = yield* Deferred.make<void>();
         const releaseRecoveredCheck = yield* Deferred.make<void>();
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -464,25 +447,19 @@ describe("makeManagedServerProvider", () => {
           initialSnapshot: () => Effect.succeed(initialSnapshot),
           checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
             Effect.flatMap((count) =>
-              Match.value(count).pipe(
-                Match.when(1, () =>
-                  Deferred.await(releaseInitialCheck).pipe(Effect.as(refreshedSnapshot)),
-                ),
-                Match.when(2, () =>
-                  Effect.fail(
-                    new ServerSettingsError({
-                      settingsPath: "/t3/userdata/settings.json",
-                      operation: "read-file",
-                    }),
-                  ),
-                ),
-                Match.orElse(() =>
-                  Deferred.succeed(thirdCheckStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseRecoveredCheck)),
-                    Effect.as(refreshedSnapshotSecond),
-                  ),
-                ),
-              ),
+              count === 1
+                ? Deferred.await(releaseInitialCheck).pipe(Effect.as(refreshedSnapshot))
+                : count === 2
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "/t3/userdata/settings.json",
+                        operation: "read-file",
+                      }),
+                    )
+                  : Deferred.succeed(thirdCheckStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseRecoveredCheck)),
+                      Effect.as(refreshedSnapshotSecond),
+                    ),
             ),
           ),
           refreshInterval: "1 hour",
@@ -492,7 +469,6 @@ describe("makeManagedServerProvider", () => {
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
         yield* Deferred.succeed(releaseInitialCheck, undefined);
 
@@ -521,7 +497,6 @@ describe("makeManagedServerProvider", () => {
       Effect.gen(function* () {
         const releaseEnrichment = yield* Deferred.make<void>();
         const releaseCheck = yield* Deferred.make<void>();
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -540,7 +515,6 @@ describe("makeManagedServerProvider", () => {
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
 
         yield* Deferred.succeed(releaseCheck, undefined);
@@ -568,12 +542,9 @@ describe("makeManagedServerProvider", () => {
           checkedAt: null,
           message: null,
         });
-
         const installedVersion = yield* Ref.make("1.0.0");
-
         const enrichments =
           yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -591,7 +562,6 @@ describe("makeManagedServerProvider", () => {
           enrichSnapshot: ({ publishSnapshot }) => Queue.offer(enrichments, publishSnapshot),
           refreshInterval: "1 hour",
         });
-
         const publishFirstEnrichment = yield* Queue.take(enrichments);
         yield* publishFirstEnrichment({
           ...refreshedSnapshot,
@@ -617,7 +587,6 @@ describe("makeManagedServerProvider", () => {
         const firstCallbackReady = yield* Deferred.make<void>();
         const secondCallbackReady = yield* Deferred.make<void>();
         const allowFirstRefresh = yield* Deferred.make<void>();
-
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -634,7 +603,6 @@ describe("makeManagedServerProvider", () => {
           enrichSnapshot: ({ publishSnapshot }) =>
             Effect.gen(function* () {
               publishCallbacks.push(publishSnapshot);
-
               if (publishCallbacks.length === 1) {
                 yield* Deferred.succeed(firstCallbackReady, undefined).pipe(Effect.ignore);
               } else if (publishCallbacks.length === 2) {
@@ -648,7 +616,6 @@ describe("makeManagedServerProvider", () => {
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
 
         yield* Deferred.succeed(allowFirstRefresh, undefined);
@@ -700,14 +667,12 @@ describe("makeManagedServerProvider", () => {
           } satisfies ServerProvider),
           refreshInterval: "1 hour",
         });
-
         yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
 
         const updatesFiber = yield* Stream.take(provider.streamChanges, 1).pipe(
           Stream.runCollect,
           Effect.forkChild,
         );
-
         yield* Effect.yieldNow;
 
         yield* provider.applyUsageLimits({
@@ -748,18 +713,15 @@ describe("makeManagedServerProvider", () => {
         Effect.gen(function* () {
           const providerChecks = yield* Ref.make(0);
           const usageChecks = yield* Ref.make(0);
-
           const updatedLimits = {
             checkedAt: "2026-04-10T00:05:00.000Z",
             windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 42 }],
           } as const;
-
           const switchedFailure = {
             checkedAt: "2026-04-10T00:06:00.000Z",
             windows: [],
             unavailable: { reason: "probeFailed" as const },
           };
-
           const probeResults = yield* Ref.make<
             ReadonlyArray<{
               readonly usageLimits: ServerProvider["usageLimits"];
@@ -769,9 +731,7 @@ describe("makeManagedServerProvider", () => {
             { usageLimits: updatedLimits, auth: { email: "a@example.com", label: "Pro" } },
             { usageLimits: switchedFailure, auth: { email: "b@example.com" } },
           ]);
-
           const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.die("usage refresh must not resolve maintenance"),
             getSettings: Effect.succeed({ enabled: true }),
@@ -796,15 +756,14 @@ describe("makeManagedServerProvider", () => {
               Deferred.succeed(staleEnrichment, () => publishSnapshot(snapshot)),
             refreshOnInterval: false,
           });
-
           yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           assert.strictEqual(yield* Ref.get(providerChecks), 1);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
           const sameAccount = yield* provider.getSnapshot;
           assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
           assert.strictEqual(sameAccount.auth.label, "Pro");
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);
@@ -822,7 +781,6 @@ describe("makeManagedServerProvider", () => {
           const enrichCalls = yield* Ref.make(0);
           const secondEnrichStarted = yield* Deferred.make<void>();
           const releaseSecondEnrich = yield* Deferred.make<void>();
-
           const behindAdvisory = {
             status: "behind_latest",
             currentVersion: "1.0.0",
@@ -833,7 +791,6 @@ describe("makeManagedServerProvider", () => {
             checkedAt: "2026-04-10T00:00:02.000Z",
             message: "Install the update now or review provider settings.",
           } as const;
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -846,7 +803,6 @@ describe("makeManagedServerProvider", () => {
             enrichSnapshot: ({ snapshot, publishSnapshot }) =>
               Effect.gen(function* () {
                 const call = yield* Ref.updateAndGet(enrichCalls, (n) => n + 1);
-
                 if (call === 1) {
                   yield* publishSnapshot({
                     ...snapshot,
@@ -857,16 +813,13 @@ describe("makeManagedServerProvider", () => {
                       message: null,
                     },
                   });
-
                   return;
                 }
-
                 yield* Deferred.succeed(secondEnrichStarted, undefined);
                 yield* Deferred.await(releaseSecondEnrich);
                 yield* publishSnapshot({ ...snapshot, versionAdvisory: behindAdvisory });
               }),
           });
-
           yield* provider.streamChanges.pipe(
             Stream.filter((snapshot) => snapshot.versionAdvisory?.status === "current"),
             Stream.take(1),
@@ -914,7 +867,6 @@ describe("makeManagedServerProvider", () => {
           const probeCalls = yield* Ref.make(0);
           const initialEnrichDone = yield* Deferred.make<void>();
           const firstEnrichStarted = yield* Deferred.make<void>();
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -935,11 +887,9 @@ describe("makeManagedServerProvider", () => {
                   Effect.andThen(Effect.never),
                 );
               }
-
               if (snapshot.version === "1.0.4") {
                 return Effect.never;
               }
-
               return publishSnapshot({
                 ...snapshot,
                 versionAdvisory: {
@@ -955,7 +905,6 @@ describe("makeManagedServerProvider", () => {
               }).pipe(Effect.andThen(Deferred.succeed(initialEnrichDone, undefined)));
             },
           });
-
           yield* Deferred.await(initialEnrichDone);
 
           // Case 1: first enrichment is actively running when the second refresh supersedes it.
@@ -973,12 +922,10 @@ describe("makeManagedServerProvider", () => {
           // enrichment fiber before its `onExit` handler runs; 1.0.4 never finishes on its own.
           const third = yield* Effect.forkChild(provider.refresh, { startImmediately: true });
           const fourth = yield* Effect.forkChild(provider.refresh, { startImmediately: true });
-
           const [thirdSnapshot, fourthSnapshot] = yield* Effect.all([
             Fiber.join(third),
             Fiber.join(fourth),
           ]);
-
           assert.strictEqual(thirdSnapshot.version, "1.0.5");
           assert.strictEqual(fourthSnapshot.version, "1.0.5");
           assert.strictEqual(thirdSnapshot.versionAdvisory?.currentVersion, "1.0.5");
@@ -996,7 +943,6 @@ describe("makeManagedServerProvider", () => {
           const finalHangStarted = yield* Deferred.make<void>();
           const gatedEnrichStarted = yield* Deferred.make<void>();
           const releaseGatedEnrich = yield* Deferred.make<void>();
-
           const behindAdvisory = {
             status: "behind_latest",
             currentVersion: "1.0.0",
@@ -1007,7 +953,6 @@ describe("makeManagedServerProvider", () => {
             checkedAt: "2026-04-10T00:00:02.000Z",
             message: "Update available.",
           } as const;
-
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -1020,29 +965,22 @@ describe("makeManagedServerProvider", () => {
             enrichSnapshot: ({ snapshot, publishSnapshot }) =>
               Effect.gen(function* () {
                 const mode = yield* Ref.get(modeRef);
-
                 if (mode === "noop") {
                   return;
                 }
-
                 if (mode === "hang") {
                   yield* Deferred.succeed(hungEnrichStarted, undefined);
-
                   return yield* Effect.never;
                 }
-
                 if (mode === "final-hang") {
                   yield* Deferred.succeed(finalHangStarted, undefined);
-
                   return yield* Effect.never;
                 }
-
                 yield* Deferred.succeed(gatedEnrichStarted, undefined);
                 yield* Deferred.await(releaseGatedEnrich);
                 yield* publishSnapshot({ ...snapshot, versionAdvisory: behindAdvisory });
               }),
           });
-
           yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
 
           const baseSnapshot = { ...refreshedSnapshot, version: "1.0.0" };
@@ -1053,7 +991,6 @@ describe("makeManagedServerProvider", () => {
             Stream.runCollect,
             Effect.forkChild,
           );
-
           yield* Effect.yieldNow;
           assert.deepStrictEqual(yield* provider.refresh, baseSnapshot);
           assert.deepStrictEqual(Array.from(yield* Fiber.join(noopPublished)), [baseSnapshot]);
@@ -1093,12 +1030,10 @@ describe("makeManagedServerProvider", () => {
           assert.deepStrictEqual(yield* Ref.get(publishedDuringReplacement), []);
 
           yield* Deferred.succeed(releaseGatedEnrich, undefined);
-
           const [snapshotA, snapshotB] = yield* Effect.all([
             Fiber.join(refreshA),
             Fiber.join(refreshB),
           ]);
-
           yield* Deferred.await(replacementPublished);
           assert.deepStrictEqual(snapshotA.versionAdvisory, behindAdvisory);
           assert.deepStrictEqual(snapshotB.versionAdvisory, behindAdvisory);
@@ -1109,13 +1044,11 @@ describe("makeManagedServerProvider", () => {
 
           // When the active enrichment itself hangs for the full 25s, refresh times out and publishes.
           yield* Ref.set(modeRef, "final-hang");
-
           const timeoutPublished = yield* provider.streamChanges.pipe(
             Stream.take(1),
             Stream.runCollect,
             Effect.forkChild,
           );
-
           yield* Effect.yieldNow;
           const hungRefresh = yield* provider.refresh.pipe(Effect.forkChild);
           yield* Deferred.await(finalHangStarted);
@@ -1148,7 +1081,6 @@ describe("makeManagedServerProvider", () => {
             refreshOnInterval: false,
             enrichSnapshot: () => Effect.never,
           });
-
           yield* streamOnly.streamChanges.pipe(Stream.take(1), Stream.runDrain);
           assert.deepStrictEqual(yield* streamOnly.refresh, refreshedSnapshot);
 
@@ -1162,7 +1094,6 @@ describe("makeManagedServerProvider", () => {
             checkedAt: "2026-04-10T00:00:02.000Z",
             message: "Update available.",
           } as const;
-
           const hybrid = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -1183,7 +1114,6 @@ describe("makeManagedServerProvider", () => {
                 { concurrency: "unbounded", discard: true },
               ),
           });
-
           yield* hybrid.streamChanges.pipe(
             Stream.filter((snapshot) => snapshot.versionAdvisory?.status === "behind_latest"),
             Stream.take(1),

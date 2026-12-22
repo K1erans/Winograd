@@ -1,7 +1,18 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import {
+  comparePullRequestsByRecency,
+  mergePullRequestLists,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
+import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestAction,
+  PullRequestListEntry,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   pullRequestHostActions,
@@ -10,7 +21,6 @@ import {
   findProjectForRepository,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
-  mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -21,20 +31,19 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  type EnvironmentPullRequestEntry,
+  sortPullRequestGroups,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
+  isPullRequestSearchShortcut,
 } from "./pullRequestList.logic";
+import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
-const NO_LABELS: PullRequestListEntry["labels"] = [];
-
 function entry(
   overrides: Partial<EnvironmentPullRequestEntry> & Pick<PullRequestListEntry, "number">,
 ) {
-  // SAFETY: a complete row fixture whose ids are plain strings in place of their brands.
   return {
     environmentId: "env-1",
     provider: SourceControlProviderKind.make("github"),
@@ -66,11 +75,9 @@ describe("visible pull request line-count targets", () => {
       entry({ additions: 0, deletions: 0, number: 1 }),
       entry({ additions: 0, deletions: 0, number: 2 }),
     ];
-
     const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
     const firstKey = pullRequestEntryKey(entries[0]!);
     const secondKey = pullRequestEntryKey(entries[1]!);
-
     const completedStats = mergePullRequestDiffStats(new Map(), [
       {
         environmentId: ENV_1,
@@ -88,7 +95,6 @@ describe("visible pull request line-count targets", () => {
       [],
       completedStats,
     );
-
     expect([...keys]).toEqual([secondKey]);
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
@@ -106,9 +112,8 @@ describe("matchesPullRequestFilters", () => {
         entry({ number: 3, checksState: "pending" }),
         entry({ number: 4 }),
       ];
-
       expect(
-        rows.flatMap((row) => (matchesPullRequestFilters(row, { checks }) ? [row.number] : [])),
+        rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
       ).toEqual(kept);
     },
   );
@@ -122,13 +127,11 @@ describe("ranking what a search found", () => {
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
       const titled = row({ number: 1, title, updatedAt: "2026-07-01T00:00:00Z" });
-
       const mentioned = row({
         number: 2,
         title: "Unrelated work",
         updatedAt: "2026-08-01T00:00:00Z",
       });
-
       expect(
         rankPullRequestMatches([mentioned, titled], query).map((entry) => entry.number),
       ).toEqual([1, 2]);
@@ -189,20 +192,17 @@ describe("default merge-readiness ranking", () => {
       reviewDecision: "approved",
       updatedAt: "2026-09-01T00:00:00Z",
     });
-
     const other = entry({
       number: 2,
       checksState: "pending",
       updatedAt: "2026-08-01T00:00:00Z",
     });
-
     const green = entry({
       number: 3,
       checksState: "passing",
       reviewDecision: "review-required",
       updatedAt: "2026-07-01T00:00:00Z",
     });
-
     const approved = entry({
       number: 4,
       checksState: "passing",
@@ -210,7 +210,6 @@ describe("default merge-readiness ranking", () => {
       additions: 1_000,
       updatedAt: "2026-06-01T00:00:00Z",
     });
-
     const draft = entry({
       number: 5,
       isDraft: true,
@@ -218,7 +217,6 @@ describe("default merge-readiness ranking", () => {
       reviewDecision: "approved",
       updatedAt: "2026-09-02T00:00:00Z",
     });
-
     const finished = entry({
       number: 6,
       state: "merged",
@@ -235,25 +233,106 @@ describe("default merge-readiness ranking", () => {
   });
 });
 
+describe("sorting a large list", () => {
+  const rows = Array.from({ length: 240 }, (_, index) =>
+    entry({
+      number: index + 1,
+      mergeability: index % 11 === 0 ? "conflicting" : "mergeable",
+      state: index % 13 === 0 ? "merged" : "open",
+      isDraft: index % 7 === 0,
+      checksState: index % 3 === 0 ? "passing" : "pending",
+      reviewDecision: index % 2 === 0 ? "approved" : "review-required",
+      additions: index % 5 === 0 ? 0 : index % 17,
+      deletions: index % 4,
+      createdAt: index % 9 === 0 ? "" : `2026-0${1 + (index % 6)}-0${1 + (index % 3)}T00:00:00Z`,
+      updatedAt: index % 10 === 0 ? "" : `2026-07-0${1 + (index % 4)}T00:00:00Z`,
+    }),
+  );
+  // Rows with no counts yet are measured when their number is a multiple of three: measured zero
+  // beats unknown.
+  const measured = (row: EnvironmentPullRequestEntry) =>
+    row.additions + row.deletions > 0 || row.number % 3 === 0;
+  const timestamp = (row: EnvironmentPullRequestEntry) =>
+    toSortableTimestamp(row.updatedAt) ?? toSortableTimestamp(row.createdAt) ?? 0;
+  const size = (row: EnvironmentPullRequestEntry) => row.additions + row.deletions;
+  const created = (row: EnvironmentPullRequestEntry) => toSortableTimestamp(row.createdAt);
+  const expected = {
+    ready: rows.toSorted(
+      (left, right) =>
+        pullRequestMergeReadinessTier(left) - pullRequestMergeReadinessTier(right) ||
+        Number(measured(right)) - Number(measured(left)) ||
+        size(left) - size(right) ||
+        comparePullRequestsByRecency(left, right),
+    ),
+    largest: rows.toSorted(
+      (left, right) =>
+        Number(measured(right)) - Number(measured(left)) ||
+        size(right) - size(left) ||
+        timestamp(right) - timestamp(left),
+    ),
+    smallest: rows.toSorted(
+      (left, right) =>
+        Number(measured(right)) - Number(measured(left)) ||
+        size(left) - size(right) ||
+        timestamp(right) - timestamp(left),
+    ),
+    newest: rows.toSorted(
+      (left, right) =>
+        Number(created(right) !== null) - Number(created(left) !== null) ||
+        (created(right) ?? 0) - (created(left) ?? 0) ||
+        timestamp(right) - timestamp(left),
+    ),
+    oldest: rows.toSorted(
+      (left, right) =>
+        Number(created(right) !== null) - Number(created(left) !== null) ||
+        (created(left) ?? 0) - (created(right) ?? 0) ||
+        timestamp(right) - timestamp(left),
+    ),
+  };
+
+  it("orders each sort like a pairwise comparison, reading each row's keys once", () => {
+    const parse = vi.spyOn(Date, "parse");
+    for (const sort of ["ready", "largest", "smallest", "newest", "oldest"] as const) {
+      let reads = 0;
+      parse.mockClear();
+      const [group] = sortPullRequestGroups(
+        [{ key: "others", label: "Others", entries: rows }],
+        sort,
+        "",
+        (row) => {
+          reads += 1;
+          return measured(row);
+        },
+      );
+      const parses = parse.mock.calls.length;
+      expect(group!.entries, sort).toHaveLength(rows.length);
+      expect(
+        group!.entries.every((row, index) => row === expected[sort][index]),
+        sort,
+      ).toBe(true);
+      expect(reads, sort).toBe(sort === "newest" || sort === "oldest" ? 0 : rows.length);
+      expect(parses, sort).toBeLessThanOrEqual(rows.length * 2);
+    }
+    parse.mockRestore();
+  });
+});
+
 describe("partitioning with the hosts' own priority reads", () => {
   const authoredRow = (number: number, updatedAt: string) =>
     entry({ number, updatedAt, author: { login: "Bilal", name: null, avatarUrl: null } });
 
   it("gives authored precedence over review-requested and orders partitions by recency", () => {
     const both = authoredRow(1, "2026-07-01T00:00:00Z");
-
     const requested = entry({
       number: 2,
       viewerReviewRequested: true,
       updatedAt: "2026-07-02T00:00:00Z",
     });
-
     const requestedOlder = entry({
       number: 3,
       viewerReviewRequested: true,
       updatedAt: "2026-06-02T00:00:00Z",
     });
-
     const groups = partitionPullRequestsWithPriority([], [both], [both, requestedOlder, requested]);
     expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested"]);
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
@@ -261,14 +340,13 @@ describe("partitioning with the hosts' own priority reads", () => {
   });
 });
 
-const ENV_1 = EnvironmentId.make("env-1");
-const ENV_2 = EnvironmentId.make("env-2");
+const ENV_1 = "env-1" as EnvironmentId;
+const ENV_2 = "env-2" as EnvironmentId;
 
 describe("merging the environments' own listings", () => {
   const answer = (
     overrides: Partial<Parameters<typeof mergePullRequestLists>[0][number][1]> = {},
   ) =>
-    // SAFETY: a complete listing answer whose provider kind is a plain string in place of its brand.
     ({
       viewers: { "github.com": "Bilal" },
       providers: [
@@ -293,33 +371,46 @@ describe("merging the environments' own listings", () => {
       [ENV_1, answer({ entries: [entry({ number: 1, updatedAt: "2026-07-01T00:00:00Z" })] })],
       [ENV_2, answer({ entries: [entry({ number: 2, updatedAt: "2026-08-01T00:00:00Z" })] })],
     ]);
-
     expect(merged?.entries.map((row) => [row.environmentId, row.number])).toEqual([
       [ENV_2, 2],
       [ENV_1, 1],
     ]);
   });
 
+  it("puts unreadable times last and keeps equal times in arrival order", () => {
+    const merged = mergePullRequestLists([
+      [
+        ENV_1,
+        answer({
+          entries: [
+            entry({ number: 1, updatedAt: "not a date" }),
+            entry({ number: 2, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 3, updatedAt: "" }),
+            entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 5, updatedAt: "2026-08-01T00:00:00Z" }),
+          ],
+        }),
+      ],
+    ]);
+    expect(merged?.entries.map((row) => row.number)).toEqual([5, 2, 4, 1, 3]);
+  });
+
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
     const older = entry({
-      projectId: ProjectId.make("worktree-1"),
+      projectId: "worktree-1" as ProjectId,
       number: 4,
       updatedAt: "2026-07-01T00:00:00Z",
     });
-
     const newer = entry({
-      projectId: ProjectId.make("worktree-101"),
+      projectId: "worktree-101" as ProjectId,
       number: 4,
       updatedAt: "2026-07-02T00:00:00Z",
     });
-
     const rows = reverse ? [newer, older] : [older, newer];
-
     const merged = mergePullRequestLists([
       ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
       [ENV_2, answer({ entries: [older] })],
     ]);
-
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
   });
 
@@ -349,7 +440,6 @@ describe("merging the environments' own listings", () => {
       [ENV_1, answer({ truncated: true, nextCursors: { "github.com acme/first": "cursor-1" } })],
       [ENV_1, answer({ truncated: true, nextCursors: { "github.com acme/second": "cursor-2" } })],
     ]);
-
     expect(merged?.nextCursors).toEqual({
       [ENV_1]: { "github.com acme/first": "cursor-1", "github.com acme/second": "cursor-2" },
     });
@@ -359,7 +449,6 @@ describe("merging the environments' own listings", () => {
 
 describe('who "I" am, per server', () => {
   const answer = (viewers: Record<string, string>, entries: ReadonlyArray<PullRequestListEntry>) =>
-    // SAFETY: a complete listing answer; the record of viewers stands in for the keyed viewer map.
     ({
       viewers,
       providers: [],
@@ -368,7 +457,6 @@ describe('who "I" am, per server', () => {
       truncated: false,
       nextCursors: {},
     }) as Parameters<typeof mergePullRequestLists>[0][number][1];
-
   const byBilal = { login: "Bilal", name: null, avatarUrl: null };
 
   it("does not let one server's account decide who authored another server's rows", () => {
@@ -387,6 +475,26 @@ describe('who "I" am, per server', () => {
       ),
     ).toEqual([1]);
   });
+
+  it("files each row under the account it was read as, two on one host", () => {
+    const groups = groupPullRequestsByInvolvement(
+      [
+        entry({
+          number: 1,
+          repository: "company/api",
+          viewer: "work-login",
+          author: { login: "work-login", name: null, avatarUrl: null },
+        }),
+        entry({ number: 2, author: byBilal }),
+        entry({ number: 3, repository: "company/web", viewer: "work-login", author: byBilal }),
+      ],
+      VIEWERS,
+    );
+    // The host's viewer is the personal login; the company's rows name their own.
+    expect(
+      groups.find((group) => group.key === "authored")?.entries.map((row) => row.number),
+    ).toEqual([1, 2]);
+  });
 });
 
 describe("the priority groups against a paginated feed", () => {
@@ -395,12 +503,10 @@ describe("the priority groups against a paginated feed", () => {
 
   it("shows every authored row the host reported, not only the ones the feed page holds", () => {
     const newest = authoredRow(6039, "2026-08-11T08:00:00Z");
-
     const older = [
       authoredRow(5499, "2026-08-10T17:00:00Z"),
       authoredRow(5544, "2026-08-10T16:00:00Z"),
     ];
-
     const feed = [newest, entry({ number: 6123, updatedAt: "2026-08-11T09:00:00Z" })];
 
     const groups = partitionPullRequestsWithPriority(feed, [newest, ...older], []);
@@ -412,11 +518,47 @@ describe("the priority groups against a paginated feed", () => {
       groups.find((group) => group.key === "others")?.entries.map((row) => row.number),
     ).toEqual([6123]);
   });
+
+  it("seeds tab statuses for priority rows the feed page does not hold", () => {
+    const newest = authoredRow(6039, "2026-08-11T08:00:00Z");
+    const olderAuthored = { ...authoredRow(5499, "2026-08-10T17:00:00Z"), isDraft: true };
+    const olderRequested = entry({
+      number: 5321,
+      updatedAt: "2026-08-09T12:00:00Z",
+      state: "merged",
+      viewerReviewRequested: true,
+    });
+
+    const { listedPullRequestTabStatuses } = pullRequestGroups({
+      known: [newest],
+      baseline: undefined,
+      providers: [],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "",
+      answeredLocally: false,
+      baselineEmpty: false,
+      held: undefined,
+      authored: [newest, olderAuthored],
+      reviewing: [olderRequested],
+      partitionsWanted: true,
+    });
+
+    expect(listedPullRequestTabStatuses[pullRequestSurfaceId(olderAuthored)]).toEqual({
+      state: "open",
+      isDraft: true,
+    });
+    expect(listedPullRequestTabStatuses[pullRequestSurfaceId(olderRequested)]).toEqual({
+      state: "merged",
+      isDraft: false,
+    });
+  });
 });
 
 describe("pull request list overrides", () => {
   const entry = (number: number, state: "open" | "closed" | "merged") =>
-    // SAFETY: the override helpers read only these fields of a row.
     ({
       host: "github.com",
       repository: "pingdotgg/t3code",
@@ -424,18 +566,15 @@ describe("pull request list overrides", () => {
       state,
       isDraft: false,
       updatedAt: "2026-07-01T00:00:00Z",
-      labels: NO_LABELS,
-    }) as PullRequestListEntry;
-
+      labels: [],
+    }) as unknown as PullRequestListEntry;
   const key = (row: { number: number }) => `#${row.number}`;
 
   it("writes the override over the row and drops it from a list whose state it left", () => {
     const rows = [entry(1, "open"), entry(2, "open")];
-
     const overrides = new Map([
       ["#1", { state: "closed" as const, updatedAt: "2026-07-03T00:00:00Z", token: 1, at: 0 }],
     ]);
-
     expect(
       applyPullRequestOverrides(rows, overrides, key, "open").map((row) => row.number),
     ).toEqual([2]);
@@ -450,9 +589,7 @@ describe("pull request list overrides", () => {
 
 describe("pull request list override settlement", () => {
   const entry = (number: number, state: "open" | "closed" | "merged") =>
-    // SAFETY: override settlement reads only these fields of a row.
-    ({ number, state, isDraft: false, labels: NO_LABELS }) as PullRequestListEntry;
-
+    ({ number, state, isDraft: false, labels: [] }) as unknown as PullRequestListEntry;
   const key = (row: { number: number }) => `#${row.number}`;
 
   it("keeps an override until an answer agrees with it", () => {
@@ -473,25 +610,15 @@ describe("pull request list override settlement", () => {
 });
 
 describe("pull request quick actions", () => {
-  const summary = (host: string, kind: string, actions?: ReadonlyArray<PullRequestAction>) =>
-    actions === undefined
-      ? {
-          host,
-          kind: SourceControlProviderKind.make(kind),
-          searchesOnHost: true,
-          projectCount: 1,
-          configured: true,
-          detail: null,
-        }
-      : {
-          host,
-          kind: SourceControlProviderKind.make(kind),
-          searchesOnHost: true,
-          projectCount: 1,
-          configured: true,
-          detail: null,
-          actions,
-        };
+  const summary = (host: string, kind: string, actions?: ReadonlyArray<PullRequestAction>) => ({
+    host,
+    kind: SourceControlProviderKind.make(kind),
+    searchesOnHost: true,
+    projectCount: 1,
+    configured: true,
+    detail: null,
+    ...(actions === undefined ? {} : { actions }),
+  });
 
   it("offers what each host reports, and the host's own set when a server reports none", () => {
     const actionsOf = pullRequestHostActions([
@@ -499,29 +626,23 @@ describe("pull request quick actions", () => {
       summary("github.com", "github"),
       summary("gitlab.com", "gitlab"),
     ]);
-
     const bitbucket = actionsOf({
       host: "bitbucket.org",
       provider: SourceControlProviderKind.make("bitbucket"),
     });
-
     expect(pullRequestQuickActions({ state: "closed", isDraft: false }, bitbucket)).toEqual([]);
-
     const github = actionsOf({
       host: "github.com",
       provider: SourceControlProviderKind.make("github"),
     });
-
     expect(pullRequestQuickActions({ state: "open", isDraft: true }, github)).toEqual([
       "close",
       "ready",
     ]);
-
     const gitlab = actionsOf({
       host: "gitlab.com",
       provider: SourceControlProviderKind.make("gitlab"),
     });
-
     expect(pullRequestQuickActions({ state: "open", isDraft: false }, gitlab)).toEqual([]);
   });
 });
@@ -538,7 +659,6 @@ describe("findProjectForRepository", () => {
         displayName: repository,
       },
     });
-
     const unrelated = project("p1", ENV_1, "acme/web");
     const local = project("p2", ENV_1, "acme/api");
     const remote = project("p1", ENV_2, "acme/api");
@@ -585,5 +705,26 @@ describe("filter picker choices", () => {
       ["julius", 4],
       ["juliana", 0],
     ]);
+  });
+
+  it("matches loaded authors typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+  });
+});
+
+describe("isPullRequestSearchShortcut", () => {
+  const plain = { key: "f", code: "KeyF", shiftKey: false, altKey: false };
+  it.each([
+    ["Ctrl+F", { ...plain, metaKey: false, ctrlKey: true }, true],
+    ["Cmd+F on a Russian layout", { ...plain, key: "а", metaKey: true, ctrlKey: false }, true],
+    [
+      "Cmd on the Dvorak key that types u",
+      { ...plain, key: "u", metaKey: true, ctrlKey: false },
+      false,
+    ],
+  ] as const)("%s", (_, event, expected) => {
+    expect(isPullRequestSearchShortcut(event)).toBe(expected);
   });
 });

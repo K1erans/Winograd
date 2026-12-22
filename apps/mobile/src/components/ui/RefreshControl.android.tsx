@@ -18,6 +18,5 @@ export function RefreshControl(props: RefreshControlProps) {
       </View>
     );
   }
-
   return <NativeRefreshControl {...props} />;
 }

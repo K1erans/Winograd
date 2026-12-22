@@ -12,30 +12,23 @@ function stubEnvironment(input: {
   startViewTransition?: StartViewTransition;
 }) {
   const styles = new Map<string, string>();
-
-  const dataset: DOMStringMap = {};
-
   const root = {
     style: {
       setProperty: (name: string, value: string) => styles.set(name, value),
       removeProperty: (name: string) => styles.delete(name),
       getPropertyValue: (name: string) => styles.get(name) ?? "",
     },
-    dataset,
+    dataset: {} as Record<string, string>,
   };
-
   vi.stubGlobal("window", {
     matchMedia: (query: string) => ({
       matches: query.includes("max-width") ? input.mobile : (input.reducedMotion ?? false),
     }),
   });
-  vi.stubGlobal(
-    "document",
-    input.startViewTransition
-      ? { documentElement: root, startViewTransition: input.startViewTransition }
-      : { documentElement: root },
-  );
-
+  vi.stubGlobal("document", {
+    documentElement: root,
+    ...(input.startViewTransition ? { startViewTransition: input.startViewTransition } : {}),
+  });
   return root;
 }
 
@@ -58,7 +51,7 @@ describe("runMobileComposerTransition", () => {
     { name: "no view transition support", mobile: true, active: true, unsupported: true },
   ])("applies the update before returning on $name", ({ unsupported, active, ...env }) => {
     const startViewTransition = vi.fn(deferredViewTransition());
-    stubEnvironment(unsupported ? { ...env } : { ...env, startViewTransition });
+    stubEnvironment({ ...env, ...(unsupported ? {} : { startViewTransition }) });
     const update = vi.fn();
 
     const docking = runMobileComposerTransition(update, { active, durationMs: 200 });
@@ -70,17 +63,13 @@ describe("runMobileComposerTransition", () => {
 
   it("applies the update once inside a mobile view transition and resolves after it", async () => {
     let finish!: () => void;
-
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
     });
-
     const startViewTransition = vi.fn((update: () => void) => {
       void Promise.resolve().then(update);
-
       return { finished };
     });
-
     const root = stubEnvironment({ mobile: true, startViewTransition });
     const update = vi.fn();
 

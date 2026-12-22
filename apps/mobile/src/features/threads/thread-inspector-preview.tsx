@@ -31,6 +31,7 @@ export function InspectorContentScope({ children }: { readonly children: ReactNo
 
 export function ThreadInspectorPreview(props: {
   readonly target: ThreadInspectorTarget;
+  readonly onBack?: () => void;
   readonly onClose: () => void;
   readonly onOpen: (target: ThreadInspectorTarget) => void;
   readonly renderThread: (
@@ -42,7 +43,6 @@ export function ThreadInspectorPreview(props: {
   const navigation = useNavigation();
   const focused = useIsFocused();
   const { target } = props;
-
   const maximizeDevice = (deviceKey: string | null) => {
     props.onOpen({ ...target, deviceKey: deviceKey ?? undefined });
     navigation.navigate("ThreadDevicePreview", {
@@ -51,9 +51,7 @@ export function ThreadInspectorPreview(props: {
       deviceKey: deviceKey ?? undefined,
     });
   };
-
   if (!focused) return null;
-
   return (
     <ThreadInspectorNavigationContext value={props.onOpen}>
       <InspectorContentScope>
@@ -76,6 +74,7 @@ export function ThreadInspectorPreview(props: {
             key={`${target.linked.viaEnvironmentId}:${target.environmentId}:${target.threadId}`}
             thread={target}
             linked={target.linked}
+            onBack={props.onBack}
           />
         ) : target.type === "device" ? (
           <DevicePreviewScreen
@@ -93,6 +92,7 @@ export function ThreadInspectorPreview(props: {
                 props.renderThread({
                   route,
                   inspectorPresentation: {
+                    ...(props.onBack ? { onBack: props.onBack } : {}),
                     onMaximize: () =>
                       navigation.navigate("ThreadInspectorFullscreen", {
                         environmentId: route.params.environmentId,
@@ -113,9 +113,9 @@ export function ThreadInspectorPreview(props: {
 function LinkedThread(props: {
   readonly thread: Pick<ThreadInspectorTarget, "environmentId" | "threadId">;
   readonly linked: NonNullable<ThreadInspectorTarget["linked"]>;
+  readonly onBack?: () => void;
 }) {
   const navigation = useNavigation();
-
   const params = linkedThreadRouteParams(
     {
       environmentId: EnvironmentId.make(props.thread.environmentId),
@@ -127,7 +127,6 @@ function LinkedThread(props: {
     },
     props.linked.title ?? null,
   );
-
   return (
     <LinkedThreadView
       target={{
@@ -137,7 +136,10 @@ function LinkedThread(props: {
         label: params.label,
         title: params.title ?? null,
       }}
-      presentation={{ onMaximize: () => navigation.navigate("LinkedThreadFullscreen", params) }}
+      presentation={{
+        ...(props.onBack ? { onBack: props.onBack } : {}),
+        onMaximize: () => navigation.navigate("LinkedThreadFullscreen", params),
+      }}
     />
   );
 }

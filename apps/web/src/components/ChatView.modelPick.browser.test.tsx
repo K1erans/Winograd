@@ -27,14 +27,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
-
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
@@ -43,31 +37,24 @@ it("a model picked for an existing thread reaches the server before any message 
     model: "gpt-5.4",
     options: [{ id: "reasoningEffort", value: "high" }],
   };
-
   const thread = { ...threadWithHistory("thread-model-pick", 1), modelSelection: stored };
-
   const aliasThread = {
     ...threadWithHistory("thread-model-alias", 1),
     modelSelection: { ...stored, model: "gpt-5-codex" },
   };
-
   using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
-
   await router.load();
-
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
-
   await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
 
   const modelSets = () =>

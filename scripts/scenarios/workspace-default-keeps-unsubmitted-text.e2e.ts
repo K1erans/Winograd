@@ -28,18 +28,13 @@ test(
         if (typeof data !== "string" || !data.includes('"relativePath":"t3.json"')) {
           return send.call(this, data);
         }
-
         const parsed = JSON.parse(data);
         const messages = [parsed].flat();
-
         const isProjectFile = (frame: { tag?: string; payload?: { relativePath?: string } }) =>
           frame.tag === "projects.readFile" && frame.payload?.relativePath === "t3.json";
-
         const held = messages.filter(isProjectFile);
-
         if (held.length === 0) return send.call(this, data);
         const others = messages.filter((frame) => !isProjectFile(frame));
-
         if (others.length > 0) send.call(this, JSON.stringify(others));
         this.addEventListener("message", (event) => {
           if (
@@ -55,7 +50,6 @@ test(
         sendHeld = () => send.call(this, Array.isArray(parsed) ? JSON.stringify(held) : data);
         requested.resolve();
       };
-
       window.workspaceDefaultHold = {
         requested: requested.promise,
         release: async () => {
@@ -68,7 +62,6 @@ test(
 
     await browser.evaluate(async () => {
       await window.workspaceDefaultHold.requested;
-
       return null;
     });
     const composer = screen.getByRole("textbox");
@@ -77,7 +70,6 @@ test(
     await composer.fill("Unsubmitted replacement");
     await browser.evaluate(async () => {
       await window.workspaceDefaultHold.release();
-
       return null;
     });
 

@@ -9,7 +9,6 @@ import { Atom } from "effect/reactivity";
 
 import type { SavedRemoteConnection } from "../lib/connection";
 import type { EnvironmentRuntimeState } from "./remote-runtime-types";
-import { Predicate, type Types } from "effect";
 
 export function createRemoteEnvironmentProjectionAtoms(input: {
   readonly presentationAtom: (
@@ -27,17 +26,14 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
 
     return Atom.make((get) => {
       const presentation = get(input.presentationAtom(environmentId));
-
       if (presentation === null) {
         previousEntry = null;
         previousPrepared = null;
         previous = null;
-
         return null;
       }
 
       const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
-
       if (
         previous !== null &&
         presentation.entry === previousEntry &&
@@ -49,20 +45,17 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       const displayUrl = connectionCatalogDisplayUrl(presentation.entry) ?? "";
       const httpBaseUrl = prepared?.httpBaseUrl ?? displayUrl;
       const socketUrl = prepared?.socketUrl ?? "";
-
       const wsBaseUrl =
         socketUrl === ""
           ? displayUrl.startsWith("https://")
             ? displayUrl.replace(/^https:/, "wss:")
             : displayUrl.replace(/^http:/, "ws:")
           : new URL(socketUrl).origin;
-
       const authorization = prepared?.httpAuthorization ?? null;
-
       // Credentials follow the route in use, which may not be the preferred one.
       const relayManaged = prepared
-        ? Predicate.isTagged(prepared.target, "RelayConnectionTarget")
-        : Predicate.isTagged(presentation.entry.target, "RelayConnectionTarget");
+        ? prepared.target._tag === "RelayConnectionTarget"
+        : presentation.entry.target._tag === "RelayConnectionTarget";
 
       previousEntry = presentation.entry;
       previousPrepared = prepared;
@@ -75,16 +68,15 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
         wsBaseUrl,
         bearerToken: authorization?._tag === "Bearer" ? authorization.token : null,
         ...(relayManaged
-          ? authorization?._tag === "Dpop"
-            ? {
-                authenticationMethod: "dpop" as const,
-                relayManaged: true as const,
-                dpopAccessToken: authorization.accessToken,
-              }
-            : { authenticationMethod: "dpop" as const, relayManaged: true as const }
+          ? {
+              authenticationMethod: "dpop" as const,
+              relayManaged: true as const,
+              ...(authorization?._tag === "Dpop"
+                ? { dpopAccessToken: authorization.accessToken }
+                : {}),
+            }
           : { authenticationMethod: "bearer" as const }),
       };
-
       return previous;
     }).pipe(Atom.withLabel(`mobile:saved-connection:${environmentId}`));
   });
@@ -96,18 +88,15 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
 
     return Atom.make((get) => {
       const presentation = get(input.presentationAtom(environmentId));
-
       if (presentation === null) {
         previousConnection = null;
         previousServerConfig = null;
         previous = null;
-
         return null;
       }
 
       const connection = presentation.connection;
       const serverConfig = get(input.serverConfigAtom(environmentId));
-
       if (
         previous !== null &&
         connection.phase === previousConnection?.phase &&
@@ -122,24 +111,49 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
 
       previousConnection = connection;
       previousServerConfig = serverConfig;
-
-      const runtimeState: Types.Mutable<EnvironmentRuntimeState> = {
+      previous = {
         connectionState: connection.phase,
         connectionError: connection.error,
+        ...(connection.i18nError !== undefined
+          ? { i18nConnectionError: connection.i18nError }
+          : {}),
         connectionErrorTraceId: connection.traceId,
+        ...(connection.awaitingApproval ? { connectionAwaitingApproval: true as const } : {}),
         serverConfig,
       };
-
-      if (connection.i18nError !== undefined) {
-        runtimeState.i18nConnectionError = connection.i18nError;
-      }
-
-      if (connection.awaitingApproval) runtimeState.connectionAwaitingApproval = true;
-      previous = runtimeState;
-
       return previous;
     }).pipe(Atom.withLabel(`mobile:environment-runtime-state:${environmentId}`));
   });
 
   return { savedConnectionAtom, runtimeStateAtom };
+}
+
+function sameEnvironmentLabels(
+  left: ReadonlyMap<EnvironmentId, string>,
+  right: ReadonlyMap<EnvironmentId, string>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [environmentId, label] of left) {
+    if (!right.has(environmentId) || right.get(environmentId) !== label) return false;
+  }
+  return true;
+}
+
+export function createSavedEnvironmentLabelsAtom(
+  catalogValueAtom: Atom.Atom<{
+    readonly entries: ReadonlyMap<EnvironmentId, { readonly target: { readonly label: string } }>;
+  }>,
+): Atom.Atom<ReadonlyMap<EnvironmentId, string>> {
+  let previous: ReadonlyMap<EnvironmentId, string> = new Map();
+  return Atom.make((get) => {
+    const { entries } = get(catalogValueAtom);
+    const next = new Map<EnvironmentId, string>();
+    for (const [environmentId, entry] of entries) {
+      next.set(environmentId, entry.target.label);
+    }
+    if (!sameEnvironmentLabels(previous, next)) {
+      previous = next;
+    }
+    return previous;
+  }).pipe(Atom.withLabel("mobile:saved-environment-labels"));
 }

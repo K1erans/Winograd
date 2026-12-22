@@ -13,7 +13,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
-import { partialFake } from "../testing/partialFake.ts";
 
 interface RecordedRegistration {
   readonly directories: string[];
@@ -31,26 +30,23 @@ const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/T3-Code.AppImage",
   executablePath: process.execPath,
   pid: process.pid,
+  t3Home: Option.none(),
 });
 
-const makeEnvironment = (
-  path: Path.Path,
-  overrides: Partial<DesktopEnvironment.DesktopEnvironment["Service"]> = {},
-) =>
-  DesktopEnvironment.DesktopEnvironment.of(
-    partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
-      platform: "linux",
-      isPackaged: true,
-      isDevelopment: false,
-      displayName: "Winograd (Alpha)",
-      linuxDesktopEntryName: "computer.Winograd.desktop",
-      linuxApplicationsDir: "/home/alice/.local/share/applications",
-      desktopLauncherPath: Option.none(),
-      appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
-      path,
-      ...overrides,
-    }),
-  );
+const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
+  DesktopEnvironment.DesktopEnvironment.of({
+    platform: "linux",
+    isPackaged: true,
+    isDevelopment: false,
+    displayName: "Winograd (Alpha)",
+    linuxDesktopEntryName: "computer.Winograd.desktop",
+    linuxApplicationsDir: "/home/alice/.local/share/applications",
+    desktopLauncherPath: Option.none(),
+    appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
+    configuredT3Home: Option.none(),
+    path,
+    ...overrides,
+  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
 const mockProcess = (exitCode: number, stalled = false) =>
   ChildProcessSpawner.makeHandle({
@@ -73,7 +69,7 @@ const mockProcess = (exitCode: number, stalled = false) =>
 const layerHandler = (
   recorded: RecordedRegistration,
   input: {
-    readonly environment?: Partial<DesktopEnvironment.DesktopEnvironment["Service"]>;
+    readonly environment?: Record<string, unknown>;
     readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly updateDesktopDatabaseExitCode?: number;
     readonly updateDesktopDatabaseStalled?: boolean;
@@ -272,8 +268,20 @@ describe("DesktopLinuxUrlHandler", () => {
       yield* runRegister(recorded, { existingHandler: "" });
 
       assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
+      assert.notInclude(CURRENT_HANDLER, "T3CODE_HOME");
       assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
       assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
+
+      const refreshed = emptyRecording();
+      yield* runRegister(refreshed, {
+        existingHandler: CURRENT_HANDLER,
+        environment: { configuredT3Home: Option.some("/home/alice/T3's $HOME") },
+      });
+      assert.include(
+        refreshed.files[0]?.content,
+        `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
+      );
+      assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);
     });
   });
 

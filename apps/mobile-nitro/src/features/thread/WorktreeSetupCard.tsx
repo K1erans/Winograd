@@ -11,16 +11,15 @@ import {
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
 } from "@t3tools/contracts";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
-import * as Match from "effect/Match";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -28,6 +27,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
@@ -51,15 +51,12 @@ export function useWorktreeSetup(input: {
   readonly userMessages: Parameters<typeof resolveVisibleWorktreeSetup>[0]["userMessages"];
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
-
   const [held, setHeld] = useState<{
     readonly key: string;
     readonly hold: HeldWorktreeSetup;
   } | null>(null);
-
   const current = held?.key === key ? held.hold : null;
   const live = current?.snapshot ?? null;
-
   const query = useAtomValue(
     input.environmentId &&
       input.threadId &&
@@ -73,13 +70,10 @@ export function useWorktreeSetup(input: {
         })
       : NO_SETUP,
   );
-
   const latest = AsyncResult.isSuccess(query) ? query.value : undefined;
   const next = resolveWorktreeSetupSnapshot(input.threadId, latest, current);
-
   if (next !== current) setHeld(next ? { key, hold: next } : null);
   const snapshot = next?.snapshot ?? null;
-
   return {
     snapshot,
     visible: resolveVisibleWorktreeSetup({
@@ -91,18 +85,32 @@ export function useWorktreeSetup(input: {
   };
 }
 
-function elapsed(
-  start: string | null,
-  end: string | null,
-  now: number,
-  resolve: MessageResolver,
-): string | null {
-  const duration = (end ? Date.parse(end) : now) - (start ? Date.parse(start) : NaN);
-
-  return Number.isFinite(duration) ? formatDuration(Math.max(0, duration), resolve) : null;
+function Elapsed({
+  startedAt,
+  endedAt,
+  live,
+}: {
+  startedAt: string | null;
+  endedAt: string | null;
+  live: boolean;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const theme = useTheme();
+  const start = Date.parse(startedAt ?? "");
+  const running = live && !endedAt;
+  const now = useElapsedClock(running && Number.isFinite(start) ? start : null);
+  const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
+  if (!Number.isFinite(duration)) return null;
+  return (
+    <Text fontSize={11} color={theme.secondary}>
+      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
+    </Text>
+  );
 }
 
 const stageLabels = {
+  "check-project": msg("Check project and base branch"),
   fetch: msg("Fetch base branch"),
   checkout: msg("Check out files"),
   submodules: msg("Init submodules"),
@@ -137,7 +145,6 @@ export function worktreeSetupHandedOff(props: WorktreeSetupCardProps): boolean {
 const detailsAtom = Atom.make<(WorktreeSetupCardProps & { readonly session: number }) | null>(
   null,
 ).pipe(Atom.keepAlive);
-
 let detailsSheet: ViewController | undefined;
 let detailsNative: T3UIKit | undefined;
 let detailsSessions = 0;
@@ -145,16 +152,12 @@ const uikit = () => (detailsNative ??= new T3UIKit());
 
 export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
   const current = appAtomRegistry.get(detailsAtom);
-
   if (current === null) return;
-
   if (props === null) {
     appAtomRegistry.set(detailsAtom, null);
     uikit().dismissSheet();
-
     return;
   }
-
   if (props.snapshot !== current.snapshot || props.turnStarted !== current.turnStarted) {
     appAtomRegistry.set(detailsAtom, { ...props, session: current.session });
   }
@@ -163,7 +166,6 @@ export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
 export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
   const session = ++detailsSessions;
   appAtomRegistry.set(detailsAtom, { ...props, session });
-
   if (detailsSheet === undefined) {
     detailsSheet = new ViewController();
     renderRoot(
@@ -173,7 +175,6 @@ export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
       detailsSheet,
     );
   }
-
   uikit().presentSheet(
     detailsSheet,
     mNow(msg("Worktree setup")),
@@ -195,9 +196,7 @@ function closeWorktreeSetupDetails(session: number) {
 
 function WorktreeSetupDetailsHost() {
   const state = useAtomValue(detailsAtom);
-
   if (state === null) return null;
-
   return <SetupDetailsSheet {...state} onClose={() => closeWorktreeSetupDetails(state.session)} />;
 }
 
@@ -209,9 +208,7 @@ export function WorktreeSetupCard(
     worktreeSetupHandedOff(props),
     props.chipCarried,
   );
-
   if (mode === "summary") return <WorktreeSetupSummaryRow {...props} />;
-
   return mode === "card" ? <WorktreeSetupHeaderCard {...props} /> : null;
 }
 
@@ -220,11 +217,8 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
   const theme = useTheme();
   const m = useMessages();
   const running = snapshot.phase === "running";
-  const now = useSecondClock(running);
-
   const failed =
     snapshot.phase === "failed" || snapshot.stages.some((stage) => stage.status === "failed");
-
   const label = running
     ? m(msg("Setting up worktree…"))
     : snapshot.phase === "cancelled"
@@ -234,8 +228,6 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
         : failed
           ? m(msg("Setup script failed"))
           : m(msg("Worktree ready"));
-
-  const duration = elapsed(snapshot.startedAt, snapshot.endedAt, now, m);
 
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}>
@@ -249,19 +241,12 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           paddingRight: 4,
         }}
       >
-        <Text
-          fontSize={14}
-          color={failed ? theme.danger : running ? theme.working : theme.secondary}
-          numberOfLines={1}
-          layout={{ flex: 1 }}
-        >
-          {label}
-        </Text>
-        {duration ? (
-          <Text fontSize={11} color={theme.secondary}>
-            {duration}
-          </Text>
-        ) : null}
+        <SetupLabel
+          label={label}
+          color={failed ? theme.danger : running ? theme.muted : theme.secondary}
+          running={running}
+        />
+        <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
           onPress={() => openWorktreeSetupDetails(props)}
           layout={{
@@ -289,7 +274,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
               key={stage.id}
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
-              now={now}
+              setupEndedAt={snapshot.endedAt}
               compact
             />
           ))}
@@ -302,15 +287,14 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
 export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
   const theme = useTheme();
   const m = useMessages();
-
   return (
     <Pressable
       onPress={() => openWorktreeSetupDetails(props)}
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        marginLeft: 8,
+        gap: 4,
+        flexShrink: 1,
         paddingLeft: 8,
         paddingRight: 8,
         paddingTop: 4,
@@ -319,8 +303,15 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       }}
       style={{ borderColor: theme.border, cornerRadius: 999 }}
     >
-      <ActivityIndicator />
-      <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+      <ActivityIndicator layout={{ width: 12, height: 12 }} />
+      <Text
+        fontSize={12}
+        lineHeight={16}
+        color={theme.secondary}
+        numberOfLines={1}
+        layout={{ flexShrink: 1 }}
+        iosRenderer="label"
+      >
         {m(msg("Background setup"))}
       </Text>
     </Pressable>
@@ -331,15 +322,12 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps) {
   const { snapshot } = props;
   const theme = useTheme();
   const m = useMessages();
-  const now = useSecondClock(false);
-
-  const label = Match.value(snapshot.phase).pipe(
-    Match.when("failed", () => m(msg("Worktree setup failed"))),
-    Match.when("cancelled", () => m(msg("Worktree setup cancelled"))),
-    Match.orElse(() => m(msg("Worktree ready, setup script failed"))),
-  );
-
-  const duration = elapsed(snapshot.startedAt, snapshot.endedAt, now, m);
+  const label =
+    snapshot.phase === "failed"
+      ? m(msg("Worktree setup failed"))
+      : snapshot.phase === "cancelled"
+        ? m(msg("Worktree setup cancelled"))
+        : m(msg("Worktree ready, setup script failed"));
 
   return (
     <Pressable
@@ -357,14 +345,16 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps) {
       <View layout={{ width: 20, alignItems: "center" }}>
         <Icon name="xmark" size={14} color={theme.danger} />
       </View>
-      <Text fontSize={14} color={theme.danger} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={14}
+        color={theme.danger}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flex: 1 }}
+      >
         {label}
       </Text>
-      {duration ? (
-        <Text fontSize={11} color={theme.secondary}>
-          {duration}
-        </Text>
-      ) : null}
+      <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={false} />
       <Icon name="chevron.right" size={10} color={theme.iconMuted} />
     </Pressable>
   );
@@ -386,7 +376,6 @@ const PREPARING_STAGES: ReadonlyArray<WorktreeSetupStage> = WORKTREE_SETUP_STAGE
 export function WorktreePreparingHeader() {
   const theme = useTheme();
   const m = useMessages();
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}>
       <View
@@ -398,14 +387,12 @@ export function WorktreePreparingHeader() {
           paddingRight: 4,
         }}
       >
-        <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ flex: 1 }}>
-          {m(msg("Setting up worktree…"))}
-        </Text>
+        <SetupLabel label={m(msg("Setting up worktree…"))} color={theme.muted} running />
       </View>
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
       <View layout={{ paddingTop: 4, paddingBottom: 8 }}>
         {PREPARING_STAGES.map((stage) => (
-          <StageRow key={stage.id} stage={stage} scriptName={null} now={0} compact />
+          <StageRow key={stage.id} stage={stage} scriptName={null} setupEndedAt={null} compact />
         ))}
       </View>
     </View>
@@ -416,7 +403,6 @@ function SetupDetailsSheet(props: WorktreeSetupCardProps & { readonly onClose: (
   const { snapshot, turnStarted, onCancel, onWorkLocally, onClose } = props;
   const theme = useTheme();
   const m = useMessages();
-  const now = useSecondClock(snapshot.phase === "running");
   const canCancel = snapshot.phase === "running" && !turnStarted;
 
   return (
@@ -431,7 +417,11 @@ function SetupDetailsSheet(props: WorktreeSetupCardProps & { readonly onClose: (
         .filter((stage) => stage.id !== "agent")
         .map((stage) => (
           <View key={stage.id} layout={{ gap: 4 }}>
-            <StageRow stage={stage} scriptName={snapshot.setupScript?.name ?? null} now={now} />
+            <StageRow
+              stage={stage}
+              scriptName={snapshot.setupScript?.name ?? null}
+              setupEndedAt={snapshot.endedAt}
+            />
             {stage.id === "setup-script" &&
             (stage.status === "running" || stage.status === "failed" || stage.tail.length > 0) ? (
               <OutputTail lines={stage.tail} failed={stage.status === "failed"} />
@@ -477,18 +467,16 @@ function SetupDetailsSheet(props: WorktreeSetupCardProps & { readonly onClose: (
 function StageRow(props: {
   readonly stage: WorktreeSetupStage;
   readonly scriptName: string | null;
-  readonly now: number;
+  readonly setupEndedAt: string | null;
   readonly compact?: boolean;
 }) {
-  const { stage, scriptName, now, compact = false } = props;
+  const { stage, scriptName, setupEndedAt, compact = false } = props;
   const theme = useTheme();
   const m = useMessages();
-
   const label =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
       : m(stageLabels[stage.id]);
-
   const detail =
     stage.status === "pending"
       ? null
@@ -497,11 +485,6 @@ function StageRow(props: {
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
-
-  const duration =
-    stage.status !== "pending" && stage.status !== "skipped"
-      ? elapsed(stage.startedAt, stage.endedAt, now, m)
-      : null;
 
   return (
     <View
@@ -520,35 +503,44 @@ function StageRow(props: {
           <Icon
             name={stageIcons[stage.status]}
             size={14}
-            color={Match.value(stage.status).pipe(
-              Match.when("failed", () => theme.danger),
-              Match.when("warning", () => theme.warningForeground),
-              Match.orElse(() => theme.iconMuted),
-            )}
+            color={
+              stage.status === "failed"
+                ? theme.danger
+                : stage.status === "warning"
+                  ? theme.warningForeground
+                  : theme.iconMuted
+            }
           />
         )}
       </View>
-      <Text
-        fontSize={14}
-        color={Match.value(stage.status).pipe(
-          Match.when("failed", () => theme.danger),
-          Match.when("running", () => theme.working),
-          Match.orElse(() => theme.secondary),
-        )}
-        numberOfLines={1}
-        layout={{ flex: 1 }}
-      >
-        {label}
-      </Text>
+      <SetupLabel
+        label={label}
+        color={
+          stage.status === "failed"
+            ? theme.danger
+            : stage.status === "running"
+              ? theme.muted
+              : theme.secondary
+        }
+        running={stage.status === "running"}
+      />
       {detail ? (
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+        <Text
+          fontSize={11}
+          color={theme.secondary}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flexShrink: 1 }}
+        >
           {detail}
         </Text>
       ) : null}
-      {duration ? (
-        <Text fontSize={11} color={theme.secondary}>
-          {duration}
-        </Text>
+      {stage.status !== "pending" && stage.status !== "skipped" ? (
+        <Elapsed
+          startedAt={stage.startedAt}
+          endedAt={stage.endedAt ?? setupEndedAt}
+          live={stage.status === "running"}
+        />
       ) : null}
     </View>
   );
@@ -558,7 +550,6 @@ const OUTPUT_TAIL_SLOTS = [0, 1, 2, 3] as const;
 
 function OutputTail(props: { readonly lines: ReadonlyArray<string>; readonly failed: boolean }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -583,10 +574,33 @@ function OutputTail(props: { readonly lines: ReadonlyArray<string>; readonly fai
           lineHeight={18}
           color={props.failed ? theme.danger : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
         >
           {props.lines[props.lines.length - OUTPUT_TAIL_SLOTS.length + slot] || "\u00a0"}
         </Text>
       ))}
+    </View>
+  );
+}
+
+const SETUP_LABEL_SLOT = { flex: 1, flexDirection: "row", minWidth: 0 } as const;
+const SHRINK = { flexShrink: 1 } as const;
+
+/** A setup label; while running it shimmers like apps/mobile's ShimmeringWorkContent. */
+function SetupLabel(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly running: boolean;
+}) {
+  const theme = useTheme();
+  const copy = (color: string) => (
+    <Text fontSize={14} color={color} numberOfLines={1} iosRenderer="label" layout={SHRINK}>
+      {props.label}
+    </Text>
+  );
+  return (
+    <View layout={SETUP_LABEL_SLOT}>
+      <Shimmer active={props.running} base={copy(props.color)} highlight={copy(theme.foreground)} />
     </View>
   );
 }

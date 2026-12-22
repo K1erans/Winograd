@@ -20,21 +20,13 @@ function claudeLine(overrides: {
       role: "assistant",
       model: overrides.model ?? "claude-fable-5",
       content: [{ type: overrides.contentType }],
-      usage:
-        overrides.speed === undefined
-          ? {
-              input_tokens: 2,
-              cache_creation_input_tokens: 66818,
-              cache_read_input_tokens: 1000,
-              output_tokens: overrides.outputTokens ?? 286,
-            }
-          : {
-              input_tokens: 2,
-              cache_creation_input_tokens: 66818,
-              cache_read_input_tokens: 1000,
-              output_tokens: overrides.outputTokens ?? 286,
-              speed: overrides.speed,
-            },
+      usage: {
+        input_tokens: 2,
+        cache_creation_input_tokens: 66818,
+        cache_read_input_tokens: 1000,
+        output_tokens: overrides.outputTokens ?? 286,
+        ...(overrides.speed === undefined ? {} : { speed: overrides.speed }),
+      },
     },
   });
 }
@@ -81,6 +73,7 @@ describe("Claude advisor iterations", () => {
         cache_read_input_tokens: 118320,
         cache_creation_input_tokens: 2676,
         output_tokens: 4506,
+        output_tokens_details: { thinking_tokens: 1700 },
         speed: "standard",
         iterations: [
           {
@@ -98,6 +91,7 @@ describe("Claude advisor iterations", () => {
             cache_creation_input_tokens: 500,
             cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300 },
             output_tokens: 4229,
+            output_tokens_details: { thinking_tokens: 5000 },
           },
           {
             type: "message",
@@ -110,8 +104,7 @@ describe("Claude advisor iterations", () => {
       },
     },
   };
-
-  const parse = <Turn>(turn: Turn) => claudeUsageFormat.parseLine(JSON.stringify(turn), undefined);
+  const parse = (turn: unknown) => claudeUsageFormat.parseLine(JSON.stringify(turn), undefined);
 
   it("reports the advisor model's tokens as their own record beside the unchanged executor record", () => {
     const executor = {
@@ -124,13 +117,12 @@ describe("Claude advisor iterations", () => {
         cachedInputTokens: 118320,
         cacheCreationTokens: 2676,
         outputTokens: 4506,
-        reasoningTokens: 0,
+        reasoningTokens: 1700,
       },
       reportedCostUsd: null,
       speed: "standard",
       dedupeKey: "msg_1:req_1",
     };
-
     const expected = [
       executor,
       {
@@ -141,7 +133,7 @@ describe("Claude advisor iterations", () => {
           cachedInputTokens: 0,
           cacheCreationTokens: 500,
           outputTokens: 4229,
-          reasoningTokens: 0,
+          reasoningTokens: 4229,
         },
         cacheCreation1hTokens: 300,
         dedupeKey: expect.any(String),
@@ -156,7 +148,6 @@ describe("Claude advisor iterations", () => {
 describe("Claude cache write pricing", () => {
   it("prices one-hour cache writes at the one-hour rate and the rest at the five-minute rate", () => {
     const model = "claude-opus-4-5-20251101";
-
     const rates = parseRateTable({
       [model]: {
         litellm_provider: "anthropic",
@@ -167,7 +158,6 @@ describe("Claude cache write pricing", () => {
         cache_creation_input_token_cost_above_1hr: 1e-5,
       },
     });
-
     const [record] = parseClaudeLine(
       JSON.stringify({
         type: "assistant",

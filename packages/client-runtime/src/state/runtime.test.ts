@@ -4,8 +4,9 @@ import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
   type ReviewDiffPreviewInput,
+  type ReviewDiffPreviewResult,
   type PreviewEvent,
-  type PreviewNavStatus,
+  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -13,7 +14,6 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,8 +23,8 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -44,23 +44,15 @@ import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
+  atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
-import { Predicate } from "effect";
-
-type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
-
-function fixture<T>(value: Fixture<T>): T {
-  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
-  return value as T;
-}
-
-const NavStatuses = Data.taggedEnum<PreviewNavStatus>();
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),
@@ -69,7 +61,11 @@ const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://query.example.test",
 });
 
-const QUERY_RPC_SESSION = fixture<RpcSession.RpcSession>({});
+const QUERY_RPC_SESSION = {} as RpcSession.RpcSession;
+
+class TestQueryError extends Schema.TaggedError<TestQueryError>()("TestQueryError", {
+  message: Schema.String,
+}) {}
 
 const OFFLINE_QUERY_FAILURE = new ConnectionTransientError({
   reason: "transport",
@@ -90,10 +86,24 @@ function queryConnectionState(
   };
 }
 
+const CONFIG_WITHOUT_CAPABILITIES = {
+  environment: { capabilities: {} },
+} as unknown as ServerConfig;
+
 const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness")(function* <A, E>(
   execute: Effect.Effect<A, E>,
-  options: {
+  {
+    refreshTrigger,
+    refreshIntervalMs,
+    idleTtlMs,
+    persistence,
+    initialState,
+    rpcSession,
+    isFinal,
+    onAnswer,
+  }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
+    readonly refreshIntervalMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
@@ -102,15 +112,19 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly rpcSession?: RpcSession.RpcSession;
   } = {},
 ) {
-  const { refreshTrigger, initialState, rpcSession } = options;
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
-
   const supervisorSession = yield* SubscriptionRef.make(
-    Option.some(rpcSession ?? QUERY_RPC_SESSION),
+    // A test session names no capability unless it brings its own config, as an older server does.
+    Option.some(
+      rpcSession
+        ? {
+            ...rpcSession,
+            initialConfig: rpcSession.initialConfig ?? Effect.succeed(CONFIG_WITHOUT_CAPABILITIES),
+          }
+        : QUERY_RPC_SESSION,
+    ),
   );
-
   const streamGeneration = yield* SubscriptionRef.make(0);
-
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: QUERY_ENVIRONMENT,
     state: supervisorState,
@@ -120,10 +134,8 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     disconnect: Effect.void,
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
@@ -133,26 +145,24 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
         Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       ),
     );
-
-  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of(
-    fixture<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
-      run,
-      followStream,
-      stateChanges: () => SubscriptionRef.changes(supervisorState),
-    }),
-  );
-
+  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    run,
+    followStream,
+    stateChanges: () => SubscriptionRef.changes(supervisorState),
+  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
   );
-
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
     staleTimeMs: 60_000,
-    ...Struct.pick(options, ["persistence", "idleTtlMs", "isFinal", "onAnswer"]),
+    ...(persistence === undefined ? {} : { persistence }),
     execute: () => execute,
-    // A trigger that returns undefined leaves the query untriggered, as an absent one does.
-    refreshTrigger: () => refreshTrigger,
+    ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
+    ...(refreshIntervalMs === undefined ? {} : { refreshIntervalMs }),
+    ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
+    ...(isFinal === undefined ? {} : { isFinal }),
+    ...(onAnswer === undefined ? {} : { onAnswer }),
   });
 
   return {
@@ -188,7 +198,6 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
       registry.dispose();
     }),
   );
-
   return registry;
 });
 
@@ -197,8 +206,7 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     let fullReads = 0;
-
-    const rpcSession = fixture<RpcSession.RpcSession>({
+    const rpcSession = {
       client: {
         [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
           Effect.gen(function* () {
@@ -206,60 +214,35 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
               yield* Deferred.succeed(started, undefined);
               yield* Deferred.await(release);
             }
-
-            return input.trackedOnly
-              ? {
-                  cwd: input.cwd,
-                  generatedAt: DateTime.makeUnsafe(0),
-                  incomplete: true,
-                  sources: [
-                    {
-                      id: "working-tree",
-                      kind: "working-tree" as const,
-                      title: "Uncommitted",
-                      baseRef: "HEAD",
-                      headRef: null,
-                      diff: "",
-                      diffHash: String(fullReads),
-                      truncated: false,
-                      patchesDeferred: true,
-                      files: (input.trackedOnly ? ["tracked"] : ["tracked", "untracked"]).map(
-                        (path) => ({ path, previousPath: null, additions: 1, deletions: 0 }),
-                      ),
-                    },
-                  ],
-                }
-              : {
-                  cwd: input.cwd,
-                  generatedAt: DateTime.makeUnsafe(0),
-                  sources: [
-                    {
-                      id: "working-tree",
-                      kind: "working-tree" as const,
-                      title: "Uncommitted",
-                      baseRef: "HEAD",
-                      headRef: null,
-                      diff: "",
-                      diffHash: String(fullReads),
-                      truncated: false,
-                      patchesDeferred: true,
-                      files: (input.trackedOnly ? ["tracked"] : ["tracked", "untracked"]).map(
-                        (path) => ({ path, previousPath: null, additions: 1, deletions: 0 }),
-                      ),
-                    },
-                  ],
-                };
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(0),
+              ...(input.trackedOnly ? { incomplete: true } : {}),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree" as const,
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: "",
+                  diffHash: String(fullReads),
+                  truncated: false,
+                  patchesDeferred: true,
+                  files: (input.trackedOnly ? ["tracked"] : ["tracked", "untracked"]).map(
+                    (path) => ({ path, previousPath: null, additions: 1, deletions: 0 }),
+                  ),
+                },
+              ],
+            };
           }),
       },
-    });
-
+    } as unknown as RpcSession.RpcSession;
     const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
-
     const atom = createReviewEnvironmentAtoms(harness.runtime).diffPreview({
       environmentId: QUERY_ENVIRONMENT.environmentId,
       input: { cwd: "/project", sourceKind: "working-tree", metadataOnly: true },
     });
-
     const registry = yield* mountEnvironmentQuery(atom);
     expect((yield* readEnvironmentQuery(registry, atom)).sources[0]!.files).toHaveLength(2);
     registry.refresh(atom);
@@ -273,7 +256,7 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
   }),
 );
 
-it.effect("does not re-read a file patch read while its preview was revalidating", () =>
+it.effect("re-reads a file patch read while its preview revalidated to a new fingerprint", () =>
   Effect.gen(function* () {
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -281,17 +264,16 @@ it.effect("does not re-read a file patch read while its preview was revalidating
     const releasePreview = yield* Deferred.make<void>();
     let previewReads = 0;
     let patchReads = 0;
-
-    const rpcSession = fixture<RpcSession.RpcSession>({
+    let fileVersion = "v1";
+    const rpcSession = {
       client: {
         [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
           Effect.gen(function* () {
             if (input.file) patchReads += 1;
-            else if (++previewReads > 1) {
+            else if (++previewReads === 2) {
               yield* Deferred.succeed(previewStarted, undefined);
               yield* Deferred.await(releasePreview);
             }
-
             return {
               cwd: input.cwd,
               generatedAt: DateTime.makeUnsafe(previewReads),
@@ -302,39 +284,42 @@ it.effect("does not re-read a file patch read while its preview was revalidating
                   title: "Uncommitted",
                   baseRef: "HEAD",
                   headRef: null,
-                  diff: "",
-                  diffHash: "same",
+                  diff: input.file ? `diff-${fileVersion}` : "",
+                  diffHash: fileVersion,
                   truncated: false,
                   patchesDeferred: true,
-                  files: [{ path: "a.ts", previousPath: null, additions: 1, deletions: 0 }],
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    },
+                  ],
                 },
               ],
             };
           }),
       },
-    });
-
+    } as unknown as RpcSession.RpcSession;
     const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
     const review = createReviewEnvironmentAtoms(harness.runtime);
-
     const previewInput = {
       cwd: "/project",
       sourceKind: "working-tree",
       metadataOnly: true,
     } as const;
-
     const preview = review.diffPreview({
       environmentId: QUERY_ENVIRONMENT.environmentId,
       input: previewInput,
     });
-
     const registry = yield* mountEnvironmentQuery(preview);
     yield* readEnvironmentQuery(registry, preview);
 
     // Opening the Diff panel revalidates the preview and reads the visible patches at once.
     registry.refresh(preview);
     yield* Deferred.await(previewStarted);
-
     const patch = review.diffFilePatch({
       environmentId: QUERY_ENVIRONMENT.environmentId,
       input: {
@@ -347,23 +332,1385 @@ it.effect("does not re-read a file patch read while its preview was revalidating
         preview: previewInput,
       },
     });
-
     registry.mount(patch);
-    yield* readEnvironmentQuery(registry, patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-v1");
     expect(patchReads).toBe(1);
 
+    // The file is edited after the patch read but before the preview's read sees it.
+    fileVersion = "v2";
     yield* Deferred.succeed(releasePreview, undefined);
     yield* readEnvironmentQuery(registry, preview);
-    yield* readEnvironmentQuery(registry, patch);
-    expect(patchReads).toBe(1);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-v2");
+    expect(patchReads).toBe(2);
 
-    // A revalidation requested after the patch was read still refreshes it.
+    // An unchanged revalidation with a newer generatedAt keeps the cached patch.
     now = 1;
     registry.refresh(preview);
     yield* readEnvironmentQuery(registry, preview);
     yield* readEnvironmentQuery(registry, patch);
     expect(patchReads).toBe(2);
+
+    // A revalidation whose file fingerprint changed after the patch was read still refreshes it.
+    now = 2;
+    fileVersion = "v3";
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(3);
   }),
+);
+
+it.effect(
+  "refreshes a waiting file patch when an overlapping preview sees a changed fingerprint",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const patch1Started = yield* Deferred.make<void>();
+      const releasePatch1 = yield* Deferred.make<void>();
+      let previewReads = 0;
+      let patchReads = 0;
+      let fileVersion = "v1";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const attempt = ++patchReads;
+                const readVersion = fileVersion;
+                if (attempt === 1) {
+                  yield* Deferred.succeed(patch1Started, undefined);
+                  yield* Deferred.await(releasePatch1);
+                }
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${readVersion}`,
+                      diffHash: readVersion,
+                      truncated: false,
+                      files: [
+                        {
+                          path: "a.ts",
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint: readVersion,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              previewReads += 1;
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(previewReads),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: fileVersion,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [
+                      {
+                        path: "a.ts",
+                        previousPath: null,
+                        additions: 1,
+                        deletions: 0,
+                        fingerprint: fileVersion,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const registry = yield* mountEnvironmentQuery(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Start patch read #1 before the edit so it captures pre-edit content ("v1") while still in-flight.
+      const patch = review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+          },
+          cacheKey: "a.ts",
+          preview: previewInput,
+        },
+      });
+      registry.mount(patch);
+      yield* Deferred.await(patch1Started);
+
+      // File edits to "v2" and preview #2 finishes while patch read #1 is still waiting.
+      now = 1;
+      fileVersion = "v2";
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Even if patch read #1 completes afterward, diffFilePatch must settle on the fresh "v2" patch.
+      yield* Deferred.succeed(releasePatch1, undefined);
+      const settled = yield* readEnvironmentQuery(registry, patch);
+      expect(settled.diff).toBe("diff-v2");
+      expect(patchReads).toBe(2);
+
+      // A later unchanged preview with "v2" must keep the refreshed patch cached.
+      now = 2;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, patch);
+      expect(patchReads).toBe(2);
+    }),
+);
+
+it.effect(
+  "refreshes a file patch started before a preview refresh even if it completes after the refresh starts",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const patch1Started = yield* Deferred.make<void>();
+      const releasePatch1 = yield* Deferred.make<void>();
+      const preview2Started = yield* Deferred.make<void>();
+      const releasePreview2 = yield* Deferred.make<void>();
+      let previewReads = 0;
+      let patchReads = 0;
+      let fileVersion = "v1";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const attempt = ++patchReads;
+                const readVersion = fileVersion;
+                if (attempt === 1) {
+                  yield* Deferred.succeed(patch1Started, undefined);
+                  yield* Deferred.await(releasePatch1);
+                }
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${readVersion}`,
+                      diffHash: readVersion,
+                      truncated: false,
+                      files: [
+                        {
+                          path: "a.ts",
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint: readVersion,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              const attempt = ++previewReads;
+              if (attempt === 2) {
+                yield* Deferred.succeed(preview2Started, undefined);
+                yield* Deferred.await(releasePreview2);
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(attempt),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: fileVersion,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [
+                      {
+                        path: "a.ts",
+                        previousPath: null,
+                        additions: 1,
+                        deletions: 0,
+                        fingerprint: fileVersion,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const registry = yield* mountEnvironmentQuery(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Patch #1 starts at now = 1 capturing "v1".
+      now = 1;
+      const patch = review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+          },
+          cacheKey: "a.ts",
+          preview: previewInput,
+        },
+      });
+      registry.mount(patch);
+      yield* Deferred.await(patch1Started);
+
+      // File edits to "v2" and preview refresh starts at now = 2 (since = 2).
+      fileVersion = "v2";
+      now = 2;
+      registry.refresh(preview);
+      yield* Deferred.await(preview2Started);
+
+      // Patch #1 finishes at now = 3 (completion timestamp 3 >= 2, but startedAt 1 < 2).
+      now = 3;
+      yield* Deferred.succeed(releasePatch1, undefined);
+      const stale = yield* readEnvironmentQuery(registry, patch);
+      expect(stale.diff).toBe("diff-v1");
+      expect(patchReads).toBe(1);
+
+      // Preview #2 finishes at now = 4 with "v2"; patch must refresh to "v2" instead of staying stale.
+      now = 4;
+      yield* Deferred.succeed(releasePreview2, undefined);
+      yield* readEnvironmentQuery(registry, preview);
+      const settled = yield* readEnvironmentQuery(registry, patch);
+      expect(settled.diff).toBe("diff-v2");
+      expect(patchReads).toBe(2);
+
+      // A later unchanged preview keeps "v2" cached.
+      now = 5;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, patch);
+      expect(patchReads).toBe(2);
+    }),
+);
+
+it.effect(
+  "reads files asked for together in one request, except long ones, renames and those it leaves out",
+  () =>
+    Effect.gen(function* () {
+      const PATHS = ["a.ts", "huge.ts", "long.ts", "moved.ts", "y.ts", "z.ts"];
+      const previousPath = (path: string) => (path === "moved.ts" ? "old.ts" : null);
+      const reads: Array<string | ReadonlyArray<string>> = [];
+      const rpcSession = {
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { reviewFileGroups: true } },
+        } as unknown as ServerConfig),
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: ({ cwd, file, files }: ReviewDiffPreviewInput) =>
+            Effect.sync(() => {
+              const source = (paths: ReadonlyArray<string>) => ({
+                id: "working-tree",
+                kind: "working-tree" as const,
+                title: "Uncommitted",
+                baseRef: "HEAD",
+                headRef: null,
+                diff: `diff-${paths[0]}`,
+                diffHash: paths.join(),
+                truncated: false,
+                files: paths.map((path) => ({
+                  path,
+                  previousPath: previousPath(path),
+                  additions: path === "long.ts" ? 9_000 : 1,
+                  deletions: 0,
+                })),
+              });
+              if (file) reads.push(file.path);
+              if (files) reads.push(files.map(({ path }) => path));
+              return {
+                cwd,
+                generatedAt: DateTime.makeUnsafe(0),
+                sources: file
+                  ? [source([file.path])]
+                  : files
+                    ? // The server leaves out a file that passes the group's output limit.
+                      files.flatMap(({ path }) => (path === "huge.ts" ? [] : [source([path])]))
+                    : [source(PATHS)],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const preview = { cwd: "/project", metadataOnly: true };
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const listed = yield* mountEnvironmentQuery(
+        review.diffPreview({ environmentId, input: preview }),
+      );
+      yield* readEnvironmentQuery(listed, review.diffPreview({ environmentId, input: preview }));
+      const patches = PATHS.map((path) =>
+        review.diffFilePatch({
+          environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              file: { sourceKind: "working-tree", path, previousPath: previousPath(path) },
+            },
+            cacheKey: "scope",
+            preview,
+          },
+        }),
+      );
+      for (const patch of patches) listed.mount(patch);
+      const settled = yield* Effect.forEach(patches, (patch) =>
+        readEnvironmentQuery(listed, patch),
+      );
+      expect(settled.map(({ diff }) => diff)).toEqual(PATHS.map((path) => `diff-${path}`));
+      expect(reads.map(String).toSorted()).toEqual([
+        "a.ts,huge.ts",
+        "huge.ts",
+        "long.ts",
+        "moved.ts",
+        "y.ts,z.ts",
+      ]);
+    }),
+);
+
+it.effect(
+  "does not double-read file patches mounted simultaneously with an initial diff preview",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const paths = ["file-1.ts", "file-2.ts", "file-3.ts", "file-4.ts", "file-5.ts"] as const;
+      const fingerprints = new Map<string, string>(
+        paths.map((path, index) => [path, `fp-${index + 1}-v1`]),
+      );
+      const previewStarted = yield* Deferred.make<void>();
+      const releasePreview = yield* Deferred.make<void>();
+      const releasePatches = yield* Deferred.make<void>();
+      const initialPatchesActive = yield* Deferred.make<void>();
+      let previewReads = 0;
+      let patchReads = 0;
+      let activePatchReads = 0;
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const path = input.file.path;
+                const attempt = ++patchReads;
+                if (attempt <= paths.length) {
+                  activePatchReads += 1;
+                  // `diffFilePatch` permits 4 concurrent reads; waiting for 4 proves all 5 are still in flight.
+                  if (activePatchReads === 4) {
+                    yield* Deferred.succeed(initialPatchesActive, undefined);
+                  }
+                  yield* Deferred.await(releasePatches);
+                }
+                const fingerprint = fingerprints.get(path)!;
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${path}-${fingerprint}`,
+                      diffHash: fingerprint,
+                      truncated: false,
+                      files: [
+                        {
+                          path,
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              const readNumber = ++previewReads;
+              if (readNumber === 1) {
+                yield* Deferred.succeed(previewStarted, undefined);
+                yield* Deferred.await(releasePreview);
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(readNumber),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: `preview-${readNumber}`,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: paths.map((path) => ({
+                      path,
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fingerprints.get(path)!,
+                    })),
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const patchAtoms = paths.map((path) =>
+        review.diffFilePatch({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              sourceKind: "working-tree",
+              file: { sourceKind: "working-tree", path, previousPath: null },
+            },
+            cacheKey: path,
+            preview: previewInput,
+          },
+        }),
+      );
+      const registry = AtomRegistry.make();
+      const unmounts = [registry.mount(preview), ...patchAtoms.map((atom) => registry.mount(atom))];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const unmount of unmounts) unmount();
+          registry.dispose();
+        }),
+      );
+
+      // Resolve the initial preview while all 5 patch queries are still waiting on their initial read.
+      yield* Deferred.await(previewStarted);
+      yield* Deferred.await(initialPatchesActive);
+      // Let Atom's synchronous build flush finish before resolving preview so get.once(patch) does not re-enter mid-build.
+      yield* Effect.promise(() => Promise.resolve());
+      yield* Deferred.succeed(releasePreview, undefined);
+      yield* readEnvironmentQuery(registry, preview);
+
+      yield* Deferred.succeed(releasePatches, undefined);
+      const settled = yield* Effect.forEach(patchAtoms, (atom) =>
+        readEnvironmentQuery(registry, atom),
+      );
+      expect(settled.map((source) => source.diff)).toEqual(
+        paths.map((path) => `diff-${path}-${fingerprints.get(path)!}`),
+      );
+      expect(patchReads).toBe(5);
+
+      // An unchanged refresh with a newer generatedAt must perform zero refetches.
+      now = 1;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* Effect.forEach(patchAtoms, (atom) => readEnvironmentQuery(registry, atom));
+      expect(patchReads).toBe(5);
+
+      // Changing one file's fingerprint later must still refresh only that file.
+      now = 2;
+      fingerprints.set("file-3.ts", "fp-3-v2");
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      const afterEdit = yield* Effect.forEach(patchAtoms, (atom) =>
+        readEnvironmentQuery(registry, atom),
+      );
+      expect(afterEdit[2]!.diff).toBe("diff-file-3.ts-fp-3-v2");
+      expect(patchReads).toBe(6);
+    }),
+);
+
+it.effect(
+  "refreshes waiting and older settled patches when an initially failed diff preview succeeds on retry",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const waitingPatchStarted = yield* Deferred.make<void>();
+      const releaseWaitingPatch = yield* Deferred.make<void>();
+      const previewFailed = yield* Deferred.make<void>();
+      let previewReads = 0;
+      const patchReads = new Map<string, number>();
+      let fileVersion = "v1";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const path = input.file.path;
+                const attempt = (patchReads.get(path) ?? 0) + 1;
+                patchReads.set(path, attempt);
+                const readVersion = fileVersion;
+                if (path === "a.ts" && attempt === 1) {
+                  yield* Deferred.succeed(waitingPatchStarted, undefined);
+                  yield* Deferred.await(releaseWaitingPatch);
+                }
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${path}-${readVersion}`,
+                      diffHash: readVersion,
+                      truncated: false,
+                      files: [
+                        {
+                          path,
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint: readVersion,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              const attempt = ++previewReads;
+              if (attempt === 1) {
+                return yield* new TestQueryError({ message: "preview unavailable" });
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(attempt),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: fileVersion,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: ["a.ts", "b.ts"].map((path) => ({
+                      path,
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    })),
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const makePatch = (path: string) =>
+        review.diffFilePatch({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              sourceKind: "working-tree",
+              file: { sourceKind: "working-tree", path, previousPath: null },
+            },
+            cacheKey: path,
+            preview: previewInput,
+          },
+        });
+      const waitingPatch = makePatch("a.ts");
+      const settledPatch = makePatch("b.ts");
+      const registry = AtomRegistry.make();
+      const unsubscribePreview = registry.subscribe(
+        preview,
+        (result) => {
+          if (!result.waiting && AsyncResult.isFailure(result)) {
+            Deferred.doneUnsafe(previewFailed, Exit.void);
+          }
+        },
+        { immediate: true },
+      );
+      const unmountWaiting = registry.mount(waitingPatch);
+      const unmountSettled = registry.mount(settledPatch);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unsubscribePreview();
+          unmountWaiting();
+          unmountSettled();
+          registry.dispose();
+        }),
+      );
+
+      yield* Deferred.await(waitingPatchStarted);
+      expect((yield* readEnvironmentQuery(registry, settledPatch)).diff).toBe("diff-b.ts-v1");
+      yield* Deferred.await(previewFailed);
+
+      // Edit files and retry preview while a.ts is still in-flight and b.ts settled before the retry.
+      now = 1;
+      fileVersion = "v2";
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      yield* Deferred.succeed(releaseWaitingPatch, undefined);
+      expect((yield* readEnvironmentQuery(registry, waitingPatch)).diff).toBe("diff-a.ts-v2");
+      expect((yield* readEnvironmentQuery(registry, settledPatch)).diff).toBe("diff-b.ts-v2");
+      expect(patchReads.get("a.ts")).toBe(2);
+      expect(patchReads.get("b.ts")).toBe(2);
+
+      // A later unchanged preview keeps both refreshed patches cached.
+      now = 2;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, waitingPatch);
+      yield* readEnvironmentQuery(registry, settledPatch);
+      expect(patchReads.get("a.ts")).toBe(2);
+      expect(patchReads.get("b.ts")).toBe(2);
+    }),
+);
+
+it.effect(
+  "does not double-read tracked or untracked file patches across trackedOnly and completionDelta cold load",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const trackedPatchStarted = yield* Deferred.make<void>();
+      const untrackedPatchStarted = yield* Deferred.make<void>();
+      const releasePatches = yield* Deferred.make<void>();
+      const releaseTrackedPreview = yield* Deferred.make<void>();
+      const sawTrackedPreview = yield* Deferred.make<void>();
+      const releaseCompletionPreview = yield* Deferred.make<void>();
+      const patchReads = new Map<string, number>();
+      const trackedFile = {
+        path: "m-tracked.ts",
+        previousPath: null,
+        additions: 2,
+        deletions: 1,
+        fingerprint: "fp-m",
+      };
+      const untrackedFile = {
+        path: "a-untracked.ts",
+        previousPath: null,
+        additions: 3,
+        deletions: 0,
+        fingerprint: "fp-a",
+      };
+      let previewReads = 0;
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const path = input.file.path;
+                const attempt = (patchReads.get(path) ?? 0) + 1;
+                patchReads.set(path, attempt);
+                if (attempt === 1) {
+                  yield* Deferred.succeed(
+                    path === trackedFile.path ? trackedPatchStarted : untrackedPatchStarted,
+                    undefined,
+                  );
+                  yield* Deferred.await(releasePatches);
+                }
+                const stat = path === trackedFile.path ? trackedFile : untrackedFile;
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${path}`,
+                      diffHash: stat.fingerprint,
+                      truncated: false,
+                      files: [stat],
+                    },
+                  ],
+                };
+              }
+              const readNumber = ++previewReads;
+              if (input.trackedOnly) {
+                yield* Deferred.await(releaseTrackedPreview);
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(readNumber),
+                  incomplete: true,
+                  completionToken: "tok-1",
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: "",
+                      diffHash: "tracked-hash",
+                      truncated: false,
+                      patchesDeferred: true,
+                      files: [trackedFile],
+                    },
+                  ],
+                };
+              }
+              if (input.completionDelta) {
+                yield* Deferred.await(releaseCompletionPreview);
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(readNumber),
+                  completionMode: "append-files" as const,
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: "",
+                      diffHash: "merged-hash",
+                      truncated: false,
+                      patchesDeferred: true,
+                      files: [untrackedFile],
+                    },
+                  ],
+                };
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(readNumber),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: "merged-hash",
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [untrackedFile, trackedFile],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const makePatch = (path: string) =>
+        review.diffFilePatch({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              sourceKind: "working-tree",
+              file: { sourceKind: "working-tree", path, previousPath: null },
+            },
+            cacheKey: path,
+            preview: previewInput,
+          },
+        });
+      const trackedPatch = makePatch(trackedFile.path);
+      const untrackedPatch = makePatch(untrackedFile.path);
+      const registry = AtomRegistry.make();
+      const unmounts = [
+        registry.subscribe(
+          preview,
+          (result) => {
+            if (AsyncResult.isSuccess(result) && result.value.incomplete === true) {
+              Deferred.doneUnsafe(sawTrackedPreview, Exit.void);
+            }
+          },
+          { immediate: true },
+        ),
+        registry.mount(trackedPatch),
+        registry.mount(untrackedPatch),
+      ];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const unmount of unmounts) unmount();
+          registry.dispose();
+        }),
+      );
+
+      yield* Deferred.await(trackedPatchStarted);
+      yield* Deferred.await(untrackedPatchStarted);
+      yield* Deferred.succeed(releaseTrackedPreview, undefined);
+      yield* Deferred.await(sawTrackedPreview);
+      yield* Deferred.succeed(releaseCompletionPreview, undefined);
+      yield* readEnvironmentQuery(registry, preview);
+
+      yield* Deferred.succeed(releasePatches, undefined);
+      expect((yield* readEnvironmentQuery(registry, trackedPatch)).diff).toBe("diff-m-tracked.ts");
+      expect((yield* readEnvironmentQuery(registry, untrackedPatch)).diff).toBe(
+        "diff-a-untracked.ts",
+      );
+      expect(patchReads.get(trackedFile.path)).toBe(1);
+      expect(patchReads.get(untrackedFile.path)).toBe(1);
+
+      now = 1;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, trackedPatch);
+      yield* readEnvironmentQuery(registry, untrackedPatch);
+      expect(patchReads.get(trackedFile.path)).toBe(1);
+      expect(patchReads.get(untrackedFile.path)).toBe(1);
+    }),
+);
+
+it.effect("refreshes only files whose fingerprint changed across diff preview refreshes", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let previewReads = 0;
+    const patchReads = new Map<string, number>();
+    let aFingerprint: string | undefined = "fp-a1";
+    let bFingerprint: string | undefined = "fp-b1";
+    let diffHash = "hash-1";
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.sync((): ReviewDiffPreviewResult => {
+            if (input.file) {
+              patchReads.set(input.file.path, (patchReads.get(input.file.path) ?? 0) + 1);
+            } else {
+              previewReads += 1;
+            }
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(previewReads),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree",
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: "",
+                  diffHash,
+                  truncated: false,
+                  patchesDeferred: true,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      ...(aFingerprint === undefined ? {} : { fingerprint: aFingerprint }),
+                    },
+                    {
+                      path: "b.ts",
+                      previousPath: null,
+                      additions: 2,
+                      deletions: 1,
+                      ...(bFingerprint === undefined ? {} : { fingerprint: bFingerprint }),
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const previewInput = {
+      cwd: "/project",
+      sourceKind: "working-tree",
+      metadataOnly: true,
+    } as const;
+    const preview = review.diffPreview({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: previewInput,
+    });
+    const makePatch = (path: string) =>
+      review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path, previousPath: null },
+          },
+          cacheKey: path,
+          preview: previewInput,
+        },
+      });
+    const patchA = makePatch("a.ts");
+    const patchB = makePatch("b.ts");
+    const registry = yield* mountEnvironmentQuery(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    registry.mount(patchA);
+    registry.mount(patchB);
+    yield* readEnvironmentQuery(registry, patchA);
+    yield* readEnvironmentQuery(registry, patchB);
+    expect(patchReads.get("a.ts")).toBe(1);
+    expect(patchReads.get("b.ts")).toBe(1);
+
+    // Unchanged refresh with a new generatedAt keeps both patches cached.
+    now = 1;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patchA);
+    yield* readEnvironmentQuery(registry, patchB);
+    expect(patchReads.get("a.ts")).toBe(1);
+    expect(patchReads.get("b.ts")).toBe(1);
+
+    // Changing only b.ts refreshes b.ts without busting a.ts.
+    now = 2;
+    bFingerprint = "fp-b2";
+    diffHash = "hash-2";
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patchA);
+    yield* readEnvironmentQuery(registry, patchB);
+    expect(patchReads.get("a.ts")).toBe(1);
+    expect(patchReads.get("b.ts")).toBe(2);
+
+    // Without a per-file fingerprint, as from older servers or submodules, every refresh re-reads.
+    now = 3;
+    aFingerprint = undefined;
+    bFingerprint = undefined;
+    diffHash = "legacy-deferred-hash";
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patchA);
+    yield* readEnvironmentQuery(registry, patchB);
+    expect(patchReads.get("a.ts")).toBe(2);
+    expect(patchReads.get("b.ts")).toBe(3);
+
+    now = 4;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patchA);
+    yield* readEnvironmentQuery(registry, patchB);
+    expect(patchReads.get("a.ts")).toBe(3);
+    expect(patchReads.get("b.ts")).toBe(4);
+  }),
+);
+
+it.effect("re-reads a patch read at B once its preview returns to A, and on Refresh", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let fileVersion = "A";
+    let patchReads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.sync((): ReviewDiffPreviewResult => {
+            if (input.file) patchReads += 1;
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(now),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree",
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: input.file ? `diff-${fileVersion}` : "",
+                  diffHash: fileVersion,
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const previewTarget = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { cwd: "/project", sourceKind: "working-tree", metadataOnly: true },
+    } as const;
+    const preview = review.diffPreview(previewTarget);
+    const patch = review.diffFilePatch({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        request: {
+          cwd: "/project",
+          sourceKind: "working-tree",
+          file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+        },
+        cacheKey: "a.ts",
+        preview: previewTarget.input,
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(preview);
+    yield* readEnvironmentQuery(registry, preview);
+
+    // The patch is first read at B, after the preview saw A; the file then returns to A.
+    now = 1;
+    fileVersion = "B";
+    registry.mount(patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-B");
+    fileVersion = "A";
+
+    // The preview's key is unchanged (A → A), but the patch's fingerprint is B.
+    now = 2;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
+    expect(patchReads).toBe(2);
+
+    // An unchanged refresh keeps the matching patch cached.
+    now = 3;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(2);
+
+    // A user Refresh re-reads the patch even when nothing changed.
+    now = 4;
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(3);
+
+    // A user Refresh that also changes the file reads the patch once, not twice.
+    now = 5;
+    fileVersion = "C";
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-C");
+    expect(patchReads).toBe(4);
+  }),
+);
+
+it.effect("re-reads a patch read during a pending preview once the user Refreshes", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const previewStarted = yield* Deferred.make<void>();
+    const releasePreview = yield* Deferred.make<void>();
+    let fileVersion = "A";
+    let previewReads = 0;
+    let patchReads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.gen(function* () {
+            if (input.file) patchReads += 1;
+            else if (++previewReads >= 2) {
+              yield* Deferred.succeed(previewStarted, undefined);
+              yield* Deferred.await(releasePreview);
+            }
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(now),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree" as const,
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: input.file ? `diff-${fileVersion}` : "",
+                  diffHash: fileVersion,
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      fingerprint: fileVersion,
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const previewTarget = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { cwd: "/project", sourceKind: "working-tree", metadataOnly: true },
+    } as const;
+    const preview = review.diffPreview(previewTarget);
+    const patch = review.diffFilePatch({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        request: {
+          cwd: "/project",
+          sourceKind: "working-tree",
+          file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+        },
+        cacheKey: "a.ts",
+        preview: previewTarget.input,
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(preview);
+    yield* readEnvironmentQuery(registry, preview);
+
+    // An automatic refresh is pending while the patch is first read at B.
+    now = 1;
+    registry.refresh(preview);
+    yield* Deferred.await(previewStarted);
+    now = 2;
+    fileVersion = "B";
+    registry.mount(patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-B");
+
+    // The file returns to A, then the user clicks Refresh while the preview still waits.
+    now = 3;
+    fileVersion = "A";
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
+    yield* Deferred.succeed(releasePreview, undefined);
+    yield* readEnvironmentQuery(registry, preview);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
+    expect(patchReads).toBe(2);
+
+    now = 4;
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(2);
+  }),
+);
+
+it.effect(
+  "merges completionDelta unchanged, append-files, and legacy pass-2 preview responses",
+  () =>
+    Effect.gen(function* () {
+      const requests: ReviewDiffPreviewInput[] = [];
+      const trackedFile = {
+        path: "m-tracked.ts",
+        previousPath: null,
+        additions: 2,
+        deletions: 1,
+        fingerprint: "fp-m",
+      };
+      const untrackedFile = {
+        path: "a-untracked.ts",
+        previousPath: null,
+        additions: 3,
+        deletions: 0,
+        fingerprint: "fp-a",
+      };
+      let mode: "unchanged" | "append-files" | "legacy" = "unchanged";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.sync((): ReviewDiffPreviewResult => {
+              requests.push(input);
+              if (input.trackedOnly) {
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(100),
+                  incomplete: true,
+                  completionToken: `token-${mode}`,
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree",
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: "",
+                      diffHash: "tracked-hash",
+                      truncated: false,
+                      patchesDeferred: true,
+                      files: [trackedFile],
+                    },
+                  ],
+                };
+              }
+              if (mode === "unchanged") {
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(200),
+                  completionMode: "unchanged",
+                  sources: [],
+                };
+              }
+              if (mode === "append-files") {
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(300),
+                  completionMode: "append-files",
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree",
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: "",
+                      diffHash: "merged-hash",
+                      truncated: false,
+                      patchesDeferred: true,
+                      files: [untrackedFile],
+                    },
+                  ],
+                };
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(400),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree",
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: "legacy-hash",
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [untrackedFile, trackedFile],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+
+      const readForCwd = (cwd: string) =>
+        Effect.gen(function* () {
+          const atom = review.diffPreview({
+            environmentId: QUERY_ENVIRONMENT.environmentId,
+            input: { cwd, sourceKind: "working-tree", metadataOnly: true },
+          });
+          const registry = yield* mountEnvironmentQuery(atom);
+          return yield* readEnvironmentQuery(registry, atom);
+        });
+
+      mode = "unchanged";
+      const unchanged = yield* readForCwd("/project-unchanged");
+      expect(unchanged.incomplete).toBeUndefined();
+      expect(unchanged.completionToken).toBeUndefined();
+      expect(unchanged.generatedAt).toEqual(DateTime.makeUnsafe(200));
+      expect(unchanged.sources[0]!.files).toEqual([trackedFile]);
+      expect(requests.slice(0, 2)).toEqual([
+        {
+          cwd: "/project-unchanged",
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          includeFileFingerprints: true,
+          trackedOnly: true,
+        },
+        {
+          cwd: "/project-unchanged",
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          includeFileFingerprints: true,
+          completionToken: "token-unchanged",
+          completionDelta: true,
+        },
+      ]);
+
+      mode = "append-files";
+      const appended = yield* readForCwd("/project-append");
+      expect(appended.incomplete).toBeUndefined();
+      expect(appended.completionToken).toBeUndefined();
+      expect(appended.generatedAt).toEqual(DateTime.makeUnsafe(300));
+      expect(appended.sources[0]!.diffHash).toBe("merged-hash");
+      expect(appended.sources[0]!.files).toEqual([untrackedFile, trackedFile]);
+
+      mode = "legacy";
+      const legacy = yield* readForCwd("/project-legacy");
+      expect(legacy.incomplete).toBeUndefined();
+      expect(legacy.sources[0]!.diffHash).toBe("legacy-hash");
+      expect(legacy.sources[0]!.files).toEqual([untrackedFile, trackedFile]);
+    }),
 );
 
 describe("preview event subscriptions", () => {
@@ -379,13 +1726,12 @@ describe("preview event subscriptions", () => {
         snapshot: {
           threadId,
           tabId: `tab-${index}`,
-          navStatus: NavStatuses.Idle(),
+          navStatus: { _tag: "Idle" },
           canGoBack: false,
           canGoForward: false,
           updatedAt: "2026-10-02T00:00:00.000Z",
         },
       }));
-
       const closed: PreviewEvent[] = opened.map((event, index) => ({
         type: "closed",
         threadId: event.threadId,
@@ -394,9 +1740,7 @@ describe("preview event subscriptions", () => {
         revision: opened.length + index + 1,
         createdAt: event.createdAt,
       }));
-
       const releaseEvents = yield* Deferred.make<void>();
-
       // Each iterable is one RPC chunk; separate emissions would hide lost events.
       const stream = Stream.fromEffect(Deferred.await(releaseEvents)).pipe(
         Stream.flatMap(() =>
@@ -406,35 +1750,29 @@ describe("preview event subscriptions", () => {
           ),
         ),
       );
-
       const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
-        rpcSession: fixture<RpcSession.RpcSession>({
+        rpcSession: {
           client: { [WS_METHODS.subscribePreviewEvents]: () => stream },
-        }),
+        } as unknown as RpcSession.RpcSession,
       });
-
       const atom = createPreviewEnvironmentAtoms(harness.runtime).events({
         environmentId: QUERY_ENVIRONMENT.environmentId,
         input: {},
       });
-
       const registry = AtomRegistry.make();
       const observed: PreviewEvent[] = [];
       const sawLast = yield* Deferred.make<void>();
-
       const unsubscribe = registry.subscribe(
         atom,
         (result) => {
           if (!AsyncResult.isSuccess(result)) return;
           observed.push(result.value);
-
           if (result.value === closed[closed.length - 1]) {
             Deferred.doneUnsafe(sawLast, Exit.void);
           }
         },
         { immediate: true },
       );
-
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unsubscribe();
@@ -458,54 +1796,42 @@ describe("finite environment subscription lifecycle", () => {
         const sawEarly = yield* Deferred.make<void>();
         const sawFinal = yield* Deferred.make<void>();
         const closed = yield* Deferred.make<void>();
-
         const stream = Stream.concat(
           Stream.succeed({ complete: false, count: 1 }),
           Stream.fromEffect(
             Deferred.await(releaseFinal).pipe(Effect.as({ complete: true, count: 123 })),
           ),
         ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)));
-
-        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of(
-          fixture<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
-            followStream: (_environmentId: EnvironmentId, source: typeof stream) =>
-              Stream.concat(source, Stream.never),
-          }),
-        );
-
+        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          followStream: (_environmentId: EnvironmentId, source: typeof stream) =>
+            Stream.concat(source, Stream.never),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
         );
-
         const family = createEnvironmentSubscriptionAtomFamily(runtime, {
           label: "test.finite-subscription",
           subscribe: () => stream,
           completeWhen: (value) => value.complete,
           idleTtlMs: 0,
         });
-
         const atom = family({ environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined });
         const registry = AtomRegistry.make();
-
         const observed: Array<
           AsyncResult.AsyncResult<{ complete: boolean; count: number }, unknown>
         > = [];
-
         const unsubscribe = registry.subscribe(
           atom,
           (result) => {
             observed.push(result);
-
             if (AsyncResult.isSuccess(result)) {
               if (!result.value.complete) Deferred.doneUnsafe(sawEarly, Exit.void);
-
               if (result.value.complete && !result.waiting)
                 Deferred.doneUnsafe(sawFinal, Exit.void);
             }
           },
           { immediate: true },
         );
-
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             unsubscribe();
@@ -537,7 +1863,6 @@ describe("environment query lifecycle", () => {
         const events = yield* Queue.unbounded<TerminalMetadataStreamEvent>();
         const receivedCheckout = yield* Deferred.make<void>();
         const receivedEmpty = yield* Deferred.make<void>();
-
         const checkout: TerminalSummary = {
           threadId: "thread-1",
           terminalId: "terminal-1",
@@ -551,15 +1876,13 @@ describe("environment query lifecycle", () => {
           label: "Terminal 1",
           updatedAt: "2026-04-01T00:00:00.000Z",
         };
-
-        const client = fixture<RpcSession.RpcSession["client"]>({
+        const client = {
           [WS_METHODS.subscribeTerminalMetadata]: () =>
             Stream.fromEffect(Queue.offer(started, undefined)).pipe(
               Stream.drain,
               Stream.concat(Stream.fromQueue(events)),
             ),
-        });
-
+        } as unknown as RpcSession.RpcSession["client"];
         const session = { ...QUERY_RPC_SESSION, client };
         yield* SubscriptionRef.set(harness.supervisorSession, Option.some(session));
         const atoms = createTerminalEnvironmentAtoms(harness.runtime);
@@ -568,19 +1891,16 @@ describe("environment query lifecycle", () => {
         const feed = atoms.metadataFeed(target);
         const registry = AtomRegistry.make();
         const observed: Array<ReadonlyArray<TerminalSummary>> = [];
-
         const unsubscribe = registry.subscribe(
           atom,
           (result) => {
             if (!AsyncResult.isSuccess(result)) return;
             observed.push(result.value);
-
             if (result.value.length > 0) Deferred.doneUnsafe(receivedCheckout, Exit.void);
             else Deferred.doneUnsafe(receivedEmpty, Exit.void);
           },
           { immediate: true },
         );
-
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             unsubscribe();
@@ -623,35 +1943,29 @@ describe("environment query lifecycle", () => {
       const inputs = yield* Queue.unbounded<TerminalAttachInput>();
       const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
       const received = yield* Deferred.make<void>();
-
-      const client = fixture<RpcSession.RpcSession["client"]>({
+      const client = {
         [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) =>
           Stream.fromEffect(Queue.offer(inputs, input)).pipe(
             Stream.drain,
             Stream.concat(Stream.fromQueue(events)),
           ),
-      });
-
+      } as unknown as RpcSession.RpcSession["client"];
       const firstSession = { ...QUERY_RPC_SESSION, client };
       yield* SubscriptionRef.set(harness.supervisorSession, Option.some(firstSession));
-
       const input = {
         threadId: "thread-1",
         terminalId: "terminal-1",
         cwd: "/tmp/project",
         restartIfNotRunning: true,
       };
-
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
       };
-
       const atoms = createTerminalEnvironmentAtoms(harness.runtime);
       const registry = AtomRegistry.make();
       const atom = atoms.attach({ environmentId: QUERY_ENVIRONMENT.environmentId, input });
-
       const unmount = registry.subscribe(
         atom,
         (result) => {
@@ -661,7 +1975,6 @@ describe("environment query lifecycle", () => {
         },
         { immediate: true },
       );
-
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unmount();
@@ -700,21 +2013,22 @@ describe("environment query lifecycle", () => {
   );
 
   // The server sizes a shared PTY to every attached viewer, so a lingering attach pins its grid.
-  it.effect("terminal attach detaches as soon as its last viewer leaves", () =>
+  it.effect.each([
+    { name: "attach", method: WS_METHODS.terminalAttach },
+    { name: "observe", method: WS_METHODS.terminalObserve },
+  ] as const)("terminal $name detaches as soon as its last viewer leaves", ({ name, method }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.void);
       const attached = yield* Deferred.make<void>();
       const detached = yield* Deferred.make<void>();
-
-      const client = fixture<RpcSession.RpcSession["client"]>({
-        [WS_METHODS.terminalAttach]: () =>
+      const client = {
+        [method]: () =>
           Stream.fromEffect(Deferred.succeed(attached, undefined)).pipe(
             Stream.drain,
             Stream.concat(Stream.never),
             Stream.ensuring(Deferred.succeed(detached, undefined)),
           ),
-      });
-
+      } as unknown as RpcSession.RpcSession["client"];
       yield* SubscriptionRef.set(
         harness.supervisorSession,
         Option.some({ ...QUERY_RPC_SESSION, client }),
@@ -722,16 +2036,19 @@ describe("environment query lifecycle", () => {
       const atoms = createTerminalEnvironmentAtoms(harness.runtime);
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-
       const unsubscribe = registry.subscribe(
-        atoms.attach({
-          environmentId: QUERY_ENVIRONMENT.environmentId,
-          input: { threadId: "thread-1", terminalId: "terminal-1", cwd: "/tmp/project" },
-        }),
+        name === "attach"
+          ? atoms.attach({
+              environmentId: QUERY_ENVIRONMENT.environmentId,
+              input: { threadId: "thread-1", terminalId: "terminal-1", cwd: "/tmp/project" },
+            })
+          : atoms.observe({
+              environmentId: QUERY_ENVIRONMENT.environmentId,
+              input: { threadId: "thread-1", terminalId: "terminal-1" },
+            }),
         () => {},
         { immediate: true },
       );
-
       yield* Deferred.await(attached);
 
       unsubscribe();
@@ -746,23 +2063,17 @@ describe("environment query lifecycle", () => {
         const firstStarted = Latch.makeUnsafe();
         const failFirst = Latch.makeUnsafe();
         const firstSettled = Latch.makeUnsafe();
-
         const unavailable = new EnvironmentRpcUnavailableError({
           environmentId: QUERY_ENVIRONMENT.environmentId,
           message: "Query environment is not connected.",
         });
-
         let executions = 0;
-
         const execute = Effect.suspend(() => {
           executions += 1;
-
           if (executions > 1) {
             return Effect.succeed("recovered");
           }
-
           firstStarted.openUnsafe();
-
           return failFirst.await.pipe(
             Effect.andThen(Effect.fail(unavailable)),
             Effect.ensuring(
@@ -772,11 +2083,9 @@ describe("environment query lifecycle", () => {
             ),
           );
         });
-
         const harness = yield* makeEnvironmentQueryHarness(execute);
         const registry = AtomRegistry.make();
         const observed: Array<AsyncResult.AsyncResult<string, unknown>> = [];
-
         const unsubscribe = registry.subscribe(
           harness.atom,
           (result) => {
@@ -784,7 +2093,6 @@ describe("environment query lifecycle", () => {
           },
           { immediate: true },
         );
-
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             unsubscribe();
@@ -806,12 +2114,10 @@ describe("environment query lifecycle", () => {
           queryConnectionState({ phase: "connecting", stage: "preparing" }),
         );
         yield* Effect.yieldNow;
-
         const relayFailure = new ConnectionTransientError({
           reason: "transport",
           detail: "Relay session is reconnecting.",
         });
-
         yield* SubscriptionRef.set(
           harness.supervisorState,
           queryConnectionState({
@@ -849,7 +2155,6 @@ describe("environment query lifecycle", () => {
         environmentId: QUERY_ENVIRONMENT.environmentId,
         message: "The environment did not respond to the request.",
       });
-
       const harness = yield* makeEnvironmentQueryHarness(Effect.fail(unavailable));
       const registry = yield* mountEnvironmentQuery(harness.atom);
 
@@ -899,10 +2204,26 @@ describe("environment query lifecycle", () => {
       const result = registry.get(harness.atom);
       expect(AsyncResult.isFailure(result)).toBe(true);
       expect(result.waiting).toBe(false);
-
       if (AsyncResult.isFailure(result) && expectedFailure !== null) {
         expect(Cause.squash(result.cause)).toBe(expectedFailure);
       }
+    }),
+  );
+
+  it.effect("does not refetch when the live socket answers a resume probe", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => (executions += 1)));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({ confirmedResumes: 1 }),
+      );
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      expect(executions).toBe(1);
     }),
   );
 
@@ -911,19 +2232,14 @@ describe("environment query lifecycle", () => {
       const refreshStarted = Latch.makeUnsafe();
       const finishRefresh = Latch.makeUnsafe();
       let executions = 0;
-
       const execute = Effect.suspend(() => {
         executions += 1;
-
         if (executions === 1) {
           return Effect.succeed("cached");
         }
-
         refreshStarted.openUnsafe();
-
         return finishRefresh.await.pipe(Effect.as("updated"));
       });
-
       const harness = yield* makeEnvironmentQueryHarness(execute);
       const registry = yield* mountEnvironmentQuery(harness.atom);
 
@@ -938,9 +2254,11 @@ describe("environment query lifecycle", () => {
         queryConnectionState({ phase: "connecting", stage: "opening" }),
       );
       yield* Effect.yieldNow;
-      const whileConnecting = registry.get(harness.atom);
-      expect(Predicate.isTagged(whileConnecting, "Success")).toBe(true);
-      expect(whileConnecting).toMatchObject({ value: "cached", waiting: true });
+      expect(registry.get(harness.atom)).toMatchObject({
+        _tag: "Success",
+        value: "cached",
+        waiting: true,
+      });
 
       yield* SubscriptionRef.set(
         harness.supervisorState,
@@ -955,15 +2273,19 @@ describe("environment query lifecycle", () => {
         }),
       );
       yield* Effect.yieldNow;
-      const whileBackingOff = registry.get(harness.atom);
-      expect(Predicate.isTagged(whileBackingOff, "Success")).toBe(true);
-      expect(whileBackingOff).toMatchObject({ value: "cached", waiting: true });
+      expect(registry.get(harness.atom)).toMatchObject({
+        _tag: "Success",
+        value: "cached",
+        waiting: true,
+      });
 
       yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
       yield* refreshStarted.await;
-      const whileRefreshing = registry.get(harness.atom);
-      expect(Predicate.isTagged(whileRefreshing, "Success")).toBe(true);
-      expect(whileRefreshing).toMatchObject({ value: "cached", waiting: true });
+      expect(registry.get(harness.atom)).toMatchObject({
+        _tag: "Success",
+        value: "cached",
+        waiting: true,
+      });
 
       finishRefresh.openUnsafe();
       expect(
@@ -978,12 +2300,10 @@ describe("environment query lifecycle", () => {
     Effect.gen(function* () {
       let executions = 0;
       const trigger = Atom.make(0).pipe(Atom.keepAlive);
-
       const harness = yield* makeEnvironmentQueryHarness(
         Effect.sync(() => (executions += 1)),
         { refreshTrigger: trigger },
       );
-
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
       const read = readEnvironmentQuery(registry, harness.atom);
@@ -1002,39 +2322,90 @@ describe("environment query lifecycle", () => {
     }),
   );
 
+  it.effect("stops interval polling and reconnect refetches while unmounted", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let executions = 0;
+      const trigger = Atom.make(0).pipe(Atom.keepAlive);
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: trigger, refreshIntervalMs: 1_000, idleTtlMs: 60_000 },
+      );
+      const registry = AtomRegistry.make({
+        scheduleTask: (task) => {
+          let cancelled = false;
+          queueMicrotask(() => {
+            if (!cancelled) task();
+          });
+          return () => {
+            cancelled = true;
+          };
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const read = readEnvironmentQuery(registry, harness.atom);
+
+      const unmount = registry.mount(harness.atom);
+      expect(yield* read).toBe(1);
+
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(2);
+
+      unmount();
+      // Drain the microtask removal cascade (member -> active -> interval) while `cache` stays warm.
+      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      vi.advanceTimersByTime(5_000);
+      expect(executions).toBe(2);
+
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
+      yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
+      yield* Effect.yieldNow;
+      expect(executions).toBe(2);
+
+      const remount = registry.mount(harness.atom);
+      expect(yield* read).toBe(3);
+
+      // Unmount until cache idle TTL expires, mutate trigger while cold, then remount: must run once, not twice.
+      remount();
+      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      vi.advanceTimersByTime(65_000);
+      registry.set(trigger, 1);
+      expect(executions).toBe(3);
+
+      const coldRemount = registry.mount(harness.atom);
+      yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
+      expect(yield* read).toBe(4);
+      expect(executions).toBe(4);
+    }),
+  );
+
   it.effect("refetches a stale query on remount while another view keeps the cache live", () =>
     Effect.gen(function* () {
       let now = 0;
       using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
       let contents = "before edit";
       let fetches = 0;
-
       const harness = yield* makeEnvironmentQueryHarness(
         Effect.sync(() => {
           fetches += 1;
-
           return contents;
         }),
       );
-
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-
       const sidebar = harness.family(
         { environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined },
         "sidebar",
       );
-
       registry.mount(sidebar);
       const read = readEnvironmentQuery(registry, harness.atom);
-
       const remount = Effect.gen(function* () {
         const unmount = registry.mount(harness.atom);
         yield* Effect.yieldNow;
         const value = yield* read;
         unmount();
         yield* Effect.yieldNow;
-
         return value;
       });
 
@@ -1067,7 +2438,6 @@ describe("runtime command runner", () => {
       const runtime = Atom.runtime(Layer.empty);
       const scheduler = createAtomCommandScheduler();
       const concurrency = { mode: "serial" as const, key: () => "shared" };
-
       const firstCommand = createRuntimeCommand(runtime, {
         label: "test.first",
         scheduler,
@@ -1081,14 +2451,12 @@ describe("runtime command runner", () => {
             Effect.tap(() => Effect.sync(() => events.push("first:end"))),
           ),
       });
-
       const queuedCommand = createRuntimeCommand(runtime, {
         label: "test.queued",
         scheduler,
         concurrency,
         execute: (name: string) => Effect.sync(() => events.push(`${name}:start`)),
       });
-
       const registry = AtomRegistry.make();
 
       const first = yield* start(firstCommand.run(registry, undefined));
@@ -1111,7 +2479,6 @@ describe("runtime command runner", () => {
       const started = Latch.makeUnsafe();
       let executions = 0;
       let stopped = false;
-
       const command = createRuntimeCommand(Atom.runtime(Layer.empty), {
         label: "test.single-flight",
         concurrency: { mode: "singleFlight", key: (key: string) => key },
@@ -1128,7 +2495,6 @@ describe("runtime command runner", () => {
             ),
           ),
       });
-
       const registry = AtomRegistry.make();
 
       const first = yield* start(command.run(registry, "same"));
@@ -1147,14 +2513,12 @@ describe("runtime command runner", () => {
     Effect.gen(function* () {
       const latch = Latch.makeUnsafe();
       let executions = 0;
-
       const command = createRuntimeCommand(Atom.runtime(Layer.empty), {
         label: "test.single-flight",
         concurrency: { mode: "singleFlight", key: (key: string) => key },
         execute: () =>
           Effect.sync(() => executions++).pipe(Effect.andThen(latch.await), Effect.as("done")),
       });
-
       const registry = AtomRegistry.make();
 
       const first = yield* start(command.run(registry, "same"));
@@ -1173,7 +2537,6 @@ describe("runtime command runner", () => {
       const firstStarted = Latch.makeUnsafe();
       const firstLatch = Latch.makeUnsafe();
       const executed: number[] = [];
-
       const command = createRuntimeCommand(Atom.runtime(Layer.empty), {
         label: "test.latest",
         concurrency: { mode: "latest", key: () => "shared" },
@@ -1183,7 +2546,6 @@ describe("runtime command runner", () => {
             firstStarted.openUnsafe();
           }).pipe(Effect.andThen(value === 1 ? firstLatch.await : Effect.void), Effect.as(value)),
       });
-
       const registry = AtomRegistry.make();
 
       const first = yield* start(command.run(registry, 1));
@@ -1216,7 +2578,6 @@ describe("persisted environment queries", () => {
       Effect.gen(function* () {
         let saved = Option.none<string>();
         const saves = yield* Queue.unbounded<string>();
-
         const persistence: QueryPersistence<string> = {
           load: () => Effect.sync(() => saved),
           save: (_environmentId, _key, value) =>
@@ -1224,11 +2585,9 @@ describe("persisted environment queries", () => {
               saved = Option.some(value);
             }).pipe(Effect.andThen(Queue.offer(saves, value))),
         };
-
         const first = yield* makeEnvironmentQueryHarness(Effect.succeed("first"), {
           persistence,
         });
-
         const firstRegistry = yield* mountEnvironmentQuery(first.atom);
         expect(yield* readEnvironmentQuery(firstRegistry, first.atom)).toBe("first");
         expect(yield* Queue.take(saves)).toBe("first");
@@ -1237,7 +2596,6 @@ describe("persisted environment queries", () => {
           persistence,
           initialState: queryConnectionState({ phase: "offline", network: "offline" }),
         });
-
         const registry = yield* mountEnvironmentQuery(restarted.atom);
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("first");
         yield* SubscriptionRef.set(restarted.supervisorState, queryConnectionState());
@@ -1246,4 +2604,21 @@ describe("persisted environment queries", () => {
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
+});
+
+describe("atomCommandFailureMessage", () => {
+  class RefusedError extends Schema.TaggedError<RefusedError>()("RefusedError", {
+    message: Schema.String,
+  }) {}
+
+  it("shows a tagged error's message without its class name", () => {
+    const cause = Cause.fail(new RefusedError({ message: "The peer refused." }));
+
+    expect(String(squashAtomCommandFailure({ cause }))).toBe("RefusedError: The peer refused.");
+    expect(atomCommandFailureMessage({ cause })).toBe("The peer refused.");
+  });
+
+  it("falls back to the error's text when it has no message", () => {
+    expect(atomCommandFailureMessage({ cause: Cause.fail(42) })).toBe("42");
+  });
 });

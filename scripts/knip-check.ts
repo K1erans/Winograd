@@ -71,7 +71,6 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   // Untracked files count and ignored ones do not, as for Knip. A tracked file
   // deleted from disk is listed a second time by --deleted.
   const [files, exitCode] = yield* Effect.scoped(
@@ -83,7 +82,6 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
           { cwd },
         ),
       );
-
       return yield* Effect.all(
         [Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode],
         {
@@ -92,7 +90,6 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
       );
     }),
   ).pipe(Effect.orElseSucceed(() => ["", 1] as const));
-
   if (exitCode !== 0) return Option.none<string>();
 
   const contents = yield* Effect.forEach(
@@ -112,7 +109,6 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
       ),
     { concurrency: 32 },
   );
-
   return Option.some(
     yield* digest.digestHex(
       Digest.sha256,
@@ -127,29 +123,23 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const cwd = Option.isSome(input.cwd)
     ? path.resolve(input.cwd.value)
     : yield* path.fromFileUrl(new URL("..", import.meta.url));
-
   const preprocessor = yield* path.fromFileUrl(new URL("knip-schemas.ts", import.meta.url));
-
   const cli = path.join(
     path.dirname(yield* path.fromFileUrl(new URL(import.meta.resolve("knip")))),
     "cli.js",
   );
 
   const cacheDir = path.join(cwd, "node_modules/.cache/knip-check");
-
   const current = yield* fingerprint(cwd, [
     preprocessor,
     yield* path.fromFileUrl(new URL(import.meta.url)),
   ]);
-
   if (Option.isSome(current)) {
     const stamp = path.join(cacheDir, "fingerprint");
     const previous = yield* fs.readFileString(stamp).pipe(Effect.orElseSucceed(() => ""));
-
     if (previous !== current.value) {
       yield* fs.remove(cacheDir, { recursive: true, force: true });
       yield* fs.makeDirectory(cacheDir, { recursive: true });
@@ -157,13 +147,10 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
     }
   }
 
-  const preprocessorOptions = Option.isSome(current)
-    ? yield* encodeJson({
-        exportWorkspaces: EXPORT_WORKSPACES,
-        verdicts: path.join(cacheDir, "schemas.json"),
-      })
-    : yield* encodeJson({ exportWorkspaces: EXPORT_WORKSPACES });
-
+  const preprocessorOptions = yield* encodeJson({
+    exportWorkspaces: EXPORT_WORKSPACES,
+    ...(Option.isSome(current) ? { verdicts: path.join(cacheDir, "schemas.json") } : {}),
+  });
   const exitCode = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
@@ -184,11 +171,9 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
           { cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" },
         ),
       );
-
       return yield* handle.exitCode;
     }),
   );
-
   yield* Effect.sync(() => (process.exitCode = exitCode));
 });
 

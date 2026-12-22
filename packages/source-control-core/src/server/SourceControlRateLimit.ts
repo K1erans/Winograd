@@ -1,8 +1,10 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import {
@@ -41,16 +43,22 @@ interface RateLimitEntry {
   readonly retryAt: number;
 }
 
+export function retryHint(retryAt: number): string {
+  const time = DateTime.make(retryAt);
+  return Option.isSome(time) ? `Retry at ${DateTime.formatIso(time.value)}.` : "Retry later.";
+}
+
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
   "SourceControlRateLimitPausedError",
   {
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   get detail(): string {
-    return `${this.provider} requests to ${this.host} are paused until the rate limit resets.`;
+    return `${this.provider} requests to ${this.host} are paused due to a rate limit. ${retryHint(this.retryAt)}`;
   }
 
   override get message(): string {
@@ -86,16 +94,12 @@ function fallbackCooldownMs(attempt: number): number {
 export function retryAtFromHeader(value: string | undefined, now: number): number | undefined {
   if (value === undefined) return undefined;
   const normalized = value.trim();
-
   if (/^\d+$/u.test(normalized)) {
     const seconds = Number(normalized);
     const retryAt = now + seconds * 1_000;
-
-    return Number.isSafeInteger(retryAt) ? retryAt : undefined;
+    return Number.isSafeInteger(retryAt) && retryAt > now ? retryAt : undefined;
   }
-
   const retryAt = Date.parse(normalized);
-
   return Number.isFinite(retryAt) && retryAt > now ? retryAt : undefined;
 }
 
@@ -109,7 +113,6 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
     const entry = (yield* Ref.get(entries)).get(key);
-
     if (entry !== undefined && entry.retryAt > now && options?.allowPaused !== true) {
       return yield* new SourceControlRateLimitPausedError({
         provider: input.provider,
@@ -117,7 +120,6 @@ export const make = Effect.gen(function* () {
         retryAt: entry.retryAt,
       });
     }
-
     return entry?.generation ?? 0;
   });
 
@@ -128,43 +130,35 @@ export const make = Effect.gen(function* () {
     const key = normalizedKey(input, yield* CredentialScope);
     yield* Ref.update(entries, (current) => {
       const previous = current.get(key);
-
       if (previous !== undefined && previous.generation > input.lease) {
         if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
           return current;
         }
-
         const retryAt =
           input.retryAt !== undefined && input.retryAt > previous.retryAt
             ? input.retryAt
             : previous.retryAt;
-
         if (retryAt === previous.retryAt) return current;
         const next = new Map(current);
         next.set(key, { ...previous, retryAt });
-
         return next;
       }
 
       const attempt = (previous?.attempt ?? 0) + 1;
-
       const proposedRetryAt =
         input.retryAt !== undefined && input.retryAt > now
           ? input.retryAt
           : now + fallbackCooldownMs(attempt);
-
       const retryAt =
         previous !== undefined && previous.retryAt > now
           ? Math.max(previous.retryAt, proposedRetryAt)
           : proposedRetryAt;
-
       const next = new Map(current);
       next.set(key, {
         attempt,
         generation: Math.max(previous?.generation ?? 0, input.lease) + 1,
         retryAt,
       });
-
       return next;
     });
   });
@@ -176,14 +170,11 @@ export const make = Effect.gen(function* () {
     const key = normalizedKey(input, yield* CredentialScope);
     yield* Ref.update(entries, (current) => {
       const previous = current.get(key);
-
       if (previous === undefined || previous.generation !== input.lease || previous.retryAt > now) {
         return current;
       }
-
       const next = new Map(current);
       next.set(key, { attempt: 0, generation: previous.generation, retryAt: 0 });
-
       return next;
     });
   });

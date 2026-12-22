@@ -1,20 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local ACP executable.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario stages a local ACP executable.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { expect } from "e2e";
-import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
-
-const decodeStartedThread = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
-);
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const HOME_PATH = "~/.claude/CLAUDE.md";
 const REPLY = "Updated your global instructions.";
-
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -75,13 +69,11 @@ test(
       enabled: true,
       config: { source: "local", commandPath: process.execPath, commandArgs: [script] },
     };
-
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = createState(T3_HOME);
+      const { cli } = makeState(T3_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
-
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
         const started = await runPromise(
           cli(
@@ -102,11 +94,9 @@ test(
             [0, 1],
           ),
         );
-
         if (!started.stdout.includes("threadId")) continue;
-        threadId = decodeStartedThread(started.stdout).threadId;
+        threadId = (JSON.parse(started.stdout) as { threadId: string }).threadId;
       }
-
       if (threadId === undefined) throw new Error("Could not start the home path turn.");
 
       await t3.open({ threadId });

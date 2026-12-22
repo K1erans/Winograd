@@ -46,7 +46,7 @@ export type ResolvedFilePreviewSource = ResolvedFilePreviewDocument | FilePrevie
 export interface FilePreviewModalProps {
   readonly source: FilePreviewSource | null;
   readonly onRequestClose: () => void;
-  readonly onOpenError?: (cause: unknown) => void;
+  readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: AttachPreviewFile | undefined;
 }
 
@@ -54,7 +54,7 @@ export interface FilePreviewModalProps {
 export interface FilePreviewViewerProps {
   readonly source: ResolvedFilePreviewSource;
   readonly onRequestClose: () => void;
-  readonly onOpenError?: (cause: unknown) => void;
+  readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: AttachPreviewFile | undefined;
   /** Called once the viewer hands its file to a native presentation, with a check for its close. */
   readonly onPresent?: (isFinished: () => boolean) => void;

@@ -12,12 +12,10 @@ export function toggleAllDiffFiles(
 ): ReadonlySet<string> {
   const collapse = !areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
   const next = new Set(collapsedFileKeys);
-
   for (const fileKey of fileKeys) {
     if (collapse) next.add(fileKey);
     else next.delete(fileKey);
   }
-
   return next;
 }
 
@@ -32,6 +30,5 @@ export function withNewFilesFolded(
 ): ReadonlySet<string> {
   if (stored === undefined) return defaults;
   const added = [...defaults].filter((fileKey) => !known?.has(fileKey));
-
   return added.length === 0 ? stored : new Set([...stored, ...added]);
 }

@@ -46,6 +46,8 @@ export interface ProviderClientDefinition {
   readonly featured?: boolean;
   /** ACP Registry entries for this same agent, left out of Add provider's Registry list. */
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
+  /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
+  readonly nativeCommandsShadowSkills?: boolean;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(
@@ -65,15 +67,12 @@ export function makeProviderClientRegistry(
   definitions: ReadonlyArray<ProviderClientDefinition>,
 ): ProviderClientRegistry {
   const byDriverKind = new Map<ProviderDriverKind, ProviderClientDefinition>();
-
   for (const definition of definitions) {
     if (byDriverKind.has(definition.driverKind)) {
       throw new Error(`Provider driver '${definition.driverKind}' is defined more than once.`);
     }
-
     byDriverKind.set(definition.driverKind, definition);
   }
-
   return {
     definitions,
     get: (driverKind) => (driverKind === undefined ? undefined : byDriverKind.get(driverKind)),

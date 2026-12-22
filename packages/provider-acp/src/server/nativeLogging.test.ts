@@ -18,25 +18,20 @@ nodeServicesIt("ACP native logging", (it) => {
   it.effect("records bounded request diagnostics without raw payloads", () =>
     Effect.gen(function* () {
       const records: Array<unknown> = [];
-
       const nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger = {
         filePath: "/tmp/provider-native.ndjson",
         write: (event) => Effect.sync(() => void records.push(event)),
         close: () => Effect.void,
       };
-
       const makeLogger = yield* makeAcpNativeLoggerFactory();
-
       const logger = makeLogger({
         nativeEventLogger,
         provider: ProviderDriverKind.make("cursor"),
         threadId: ThreadId.make("thread-1"),
       });
-
       const secret = "secret-token-value";
       const requestLogger = logger.requestLogger;
       assert.exists(requestLogger);
-
       if (!requestLogger) return;
 
       yield* requestLogger({

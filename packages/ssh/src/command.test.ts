@@ -18,7 +18,6 @@ const encoder = new TextEncoder();
 const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: string }) => {
   const stdoutStream = Stream.make(encoder.encode(input.stdout));
   const stderrStream = input.stderr ? Stream.make(encoder.encode(input.stderr)) : Stream.empty;
-
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: stdoutStream,
@@ -55,13 +54,10 @@ describe("ssh command", () => {
 
   it.effect("passes an option-shaped alias to ssh as the destination", () => {
     const spawned: Array<ReadonlyArray<string>> = [];
-
     const spawner = ChildProcessSpawner.make((command) => {
       if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-
       return Effect.succeed(makeFailedProcess({ stdout: "", stderr: "bad hostname\n" }));
     });
-
     return runSshCommand(
       { alias: "-oProxyCommand=false", hostname: "devbox", username: null, port: null },
       { remoteCommandArgs: ["sh", "-s"] },
@@ -107,7 +103,6 @@ describe("ssh command", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout: '{"credential":"pairing-secret"}\n' })),
     );
-
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
     const layerProcess = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner);
 
@@ -125,7 +120,6 @@ describe("ssh command", () => {
       );
 
       assert.isTrue(Result.isFailure(result));
-
       if (Result.isFailure(result)) {
         assert.instanceOf(result.failure, SshCommandError);
         assert.equal(result.failure.message, '{"credential":"[redacted]"}');
@@ -159,7 +153,6 @@ describe("ssh command", () => {
         }),
       ),
     );
-
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
 
     return Effect.gen(function* () {
@@ -167,7 +160,6 @@ describe("ssh command", () => {
         { alias: "devbox", hostname: "devbox", username: null, port: null },
         { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000, keepErrorOutputTail: true },
       ).pipe(Effect.flip, Effect.forkChild);
-
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
 

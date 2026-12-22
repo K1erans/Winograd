@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../../lib/utils";
-import { Match } from "effect";
 
 const GroupedRows = createContext(false);
 
@@ -40,7 +39,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex min-w-0 flex-col">{children}</div>
+      <div className="flex min-w-0 flex-col ps-4">{children}</div>
     </GroupedRows>
   );
 }
@@ -69,8 +68,8 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
     >
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
         {icon ? (
-          <span className="relative w-6 shrink-0 leading-0">
-            <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
+          <span className="relative min-w-6 shrink-0 leading-0">
+            <span className="inline-block h-6 min-w-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
               <span className="flex size-full items-center justify-center">{icon}</span>
             </span>
           </span>
@@ -78,7 +77,8 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
         <div
           className={cn(
             "min-w-0 flex-1 text-secondary-label",
-            !wrapLabel && "truncate [&_*]:whitespace-nowrap",
+            // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
+            wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
           )}
         >
           {label}
@@ -91,7 +91,6 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
 
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
-
   return cn(
     "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
     grouped ? "py-0" : "py-0.5",
@@ -108,7 +107,6 @@ export function WorkLogButton({
   ...buttonProps
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
   const className = useRowClassName(true);
-
   return (
     <button {...buttonProps} type="button" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
@@ -135,7 +133,6 @@ export function WorkLogRow({
 }: RowContent & RowProps) {
   const className = useRowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
-
   return (
     <div {...rowProps} className={className}>
       <WorkLogLine
@@ -168,12 +165,10 @@ export function WorkLogDetails({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-
     if (followLive && atLiveEdgeRef.current && scroller) {
       scroller.scrollTop = scroller.scrollHeight;
     }
   });
-
   return (
     <div
       ref={scrollerRef}
@@ -183,15 +178,13 @@ export function WorkLogDetails({
       }}
       className={cn(
         "cursor-auto",
-        Match.value(kind).pipe(
-          Match.when(
-            "text",
-            () => "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text",
-          ),
-          Match.when("panel", () => "ms-1 mt-0.5 mb-1.5 pb-2"),
-          Match.when("compact-panel", () => "ms-1 my-0.5"),
-          Match.orElse(() => "ms-1 mt-1"),
-        ),
+        kind === "text"
+          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          : kind === "panel"
+            ? "ms-1 mt-0.5 mb-1.5 pb-2"
+            : kind === "compact-panel"
+              ? "ms-1 my-0.5"
+              : "ms-1 mt-1",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

@@ -10,11 +10,9 @@ describe("starred", () => {
   it.effect("checks and stars only a valid repository, true only on 204", () => {
     const paths: Array<string> = [];
     const starred = new Set(["user/starred/pingdotgg/t3code"]);
-
     const api = Layer.mock(GitHubRest.GitHubRest)({
       rest: (input) => {
         paths.push(`${input.method ?? "GET"} ${input.path}`);
-
         return starred.has(input.path)
           ? Effect.succeed({
               status: 204,
@@ -31,7 +29,6 @@ describe("starred", () => {
             );
       },
     });
-
     return Effect.gen(function* () {
       const isStarred = yield* makeIsRepositoryStarred;
       const star = yield* makeStarRepository;

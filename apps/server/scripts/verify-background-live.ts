@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalFetch:off globalConsole:off globalJsonInEffect:off - Host-side process verifier retains raw wire evidence and owns deadline timers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-console, effecttsgo/global-json-in-effect -- Host-side process verifier retains raw wire evidence and owns deadline timers.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -24,7 +24,6 @@ import {
   WsRpcGroup,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { Predicate } from "effect";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -36,35 +35,26 @@ const { values } = NodeUtil.parseArgs({
     "fail-gate": { type: "boolean", default: false },
   },
 });
-
 const timeoutMs = Number(values.timeout) * 1000;
-
 NodeAssert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0, "timeout must be positive seconds");
-
 NodeAssert.ok(
   ["all", "idle", "active", "native", "nested"].includes(values.scenario),
   "scenario must be all, idle, active, native or nested",
 );
-
 const root = NodePath.resolve(import.meta.dirname, "../../..");
 const repeat = Number(values.repeat);
-
 NodeAssert.ok(Number.isSafeInteger(repeat) && repeat > 0, "repeat must be a positive integer");
-
 if (values.scenario === "all" || repeat > 1) {
   const reportDirectory = NodeFS.mkdtempSync(
     NodePath.join(NodeOS.tmpdir(), "t3-background-suite-"),
   );
-
   console.log(`Suite report: ${reportDirectory}`);
   const outcomes = [];
-
   attempts: for (let iteration = 1; iteration <= repeat; iteration++) {
     for (const scenario of values.scenario === "all"
       ? ["idle", "active", "native", "nested"]
       : [values.scenario]) {
       console.log(`Verification ${iteration}/${repeat}: ${scenario}`);
-
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
@@ -81,27 +71,22 @@ if (values.scenario === "all" || repeat > 1) {
         ],
         { cwd: root, stdio: ["ignore", "pipe", "inherit"] },
       );
-
       let childOutput = "";
       let interrupted = false;
-
       const interrupt = () => {
         interrupted = true;
         child.kill("SIGTERM");
       };
-
       process.on("SIGINT", interrupt);
       process.on("SIGTERM", interrupt);
       child.stdout?.on("data", (chunk: Buffer) => {
         process.stdout.write(chunk);
         childOutput += chunk.toString();
       });
-
       const status = await new Promise<number>((done, reject) => {
         child.once("error", reject);
         child.once("exit", (code) => done(code ?? 1));
       });
-
       process.off("SIGINT", interrupt);
       process.off("SIGTERM", interrupt);
       outcomes.push({
@@ -114,23 +99,17 @@ if (values.scenario === "all" || repeat > 1) {
         NodePath.join(reportDirectory, "results.json"),
         JSON.stringify(outcomes, null, 2),
       );
-
       if (interrupted) break attempts;
     }
   }
-
   console.log(JSON.stringify(outcomes, null, 2));
   process.exit(outcomes.some((outcome) => outcome.status === "failed") ? 1 : 0);
 }
-
 const evidence = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-background-live-"));
 const home = NodePath.join(evidence, "home");
 const project = NodePath.join(evidence, "project");
-
 NodeFS.mkdirSync(project);
-
 NodeChildProcess.execFileSync("git", ["init", "-q", project]);
-
 NodeChildProcess.execFileSync("git", [
   "-C",
   project,
@@ -143,11 +122,8 @@ NodeChildProcess.execFileSync("git", [
   "-qm",
   "initial",
 ]);
-
 console.log(`Evidence: ${evidence}`);
-
 NodeFS.copyFileSync(import.meta.filename, NodePath.join(evidence, "verifier.ts"));
-
 NodeFS.writeFileSync(
   NodePath.join(evidence, "working-tree.patch"),
   NodeChildProcess.execFileSync("git", ["diff", "--binary", "HEAD"], {
@@ -155,7 +131,6 @@ NodeFS.writeFileSync(
     maxBuffer: 32 * 1024 * 1024,
   }),
 );
-
 NodeFS.writeFileSync(
   NodePath.join(evidence, "manifest.json"),
   JSON.stringify(
@@ -185,7 +160,6 @@ let parentResponse: NodeHttp.ServerResponse | undefined;
 let parentFinished = false;
 let nestedChildFinished = values.scenario !== "nested";
 let released = false;
-
 function release() {
   if (!parentFinished || !nestedChildFinished || !response || released) return;
   released = true;
@@ -193,54 +167,37 @@ function release() {
     NodePath.join(evidence, "milestones.ndjson"),
     JSON.stringify({ kind: "gate-released", at: new Date().toISOString() }) + "\n",
   );
-
   if (values["fail-gate"]) response.writeHead(503).end("Injected dependency failure");
   else response.end(secret);
 }
-
 const gate = NodeHttp.createServer((request, res) => {
   if (request.url === `${gatePath}/parent` && !parentResponse) {
     parentResponse = res;
     parentFinished = true;
     release();
-
     return;
   }
-
   if (request.url !== gatePath || response) {
     res.writeHead(404).end();
-
     return;
   }
-
   response = res;
   release();
 });
-
 gate.listen(0, "127.0.0.1");
-
 await new Promise<void>((done) => gate.once("listening", done));
-
 const gateAddress = gate.address();
-
-NodeAssert.ok(gateAddress && !Predicate.isString(gateAddress));
+NodeAssert.ok(gateAddress && typeof gateAddress !== "string");
 
 const reservation = NodeHttp.createServer();
-
 reservation.listen(0, "127.0.0.1");
-
 await new Promise<void>((done) => reservation.once("listening", done));
-
 const address = reservation.address();
-
-NodeAssert.ok(address && !Predicate.isString(address));
-
+NodeAssert.ok(address && typeof address !== "string");
 await new Promise<void>((done) => reservation.close(() => done()));
-
 const port = address.port;
 const origin = `http://127.0.0.1:${port}`;
 const bootstrap = NodeCrypto.randomUUID();
-
 function startServer() {
   const server = NodeChildProcess.spawn(
     process.execPath,
@@ -251,7 +208,6 @@ function startServer() {
       stdio: ["ignore", "pipe", "pipe", "pipe"],
     },
   );
-
   const bootstrapPipe = server.stdio[3];
   NodeAssert.ok(bootstrapPipe && "write" in bootstrapPipe);
   bootstrapPipe.end(
@@ -268,56 +224,29 @@ function startServer() {
   );
   const ready = Promise.withResolvers<void>();
   let output = "";
-
   for (const pipe of [server.stdout, server.stderr])
     pipe?.on("data", (data: Buffer) => {
       const text = data.toString().replaceAll(bootstrap, "[REDACTED]");
       NodeFS.appendFileSync(NodePath.join(evidence, "server.log"), text);
       output = (output + text).slice(-8192);
-
       if (output.includes("startup phase: complete")) ready.resolve();
     });
   server.once("error", ready.reject);
   server.once("exit", (code) => ready.reject(new Error(`Server exited ${code}`)));
-
   const startupDeadline = setTimeout(
     () => ready.reject(new Error("Server startup timed out")),
     60_000,
   );
-
   return { server, ready: ready.promise.finally(() => clearTimeout(startupDeadline)) };
 }
-
 let { server, ready } = startServer();
 const abort = new AbortController();
 const onSignal = () => abort.abort(new Error("Verification interrupted"));
-
 process.on("SIGINT", onSignal);
-
 process.on("SIGTERM", onSignal);
-
-interface Verdict {
-  readonly status: string;
-  readonly reason?: string;
-  readonly scenario?: string | undefined;
-  readonly threadId?: string;
-  readonly runCount?: number;
-  readonly acknowledgementIds?: ReadonlyArray<string>;
-  readonly restart?: string;
-  readonly milestones?: {
-    readonly parentFinished: boolean;
-    readonly nestedChildFinished: boolean;
-    readonly gateRequested: boolean;
-    readonly gateReleased: boolean;
-    readonly parentGateRequested: boolean;
-  };
-}
-
-let verdict: Verdict = { status: "failed", reason: "verification did not finish" };
-
+let verdict: object = { status: "failed", reason: "verification did not finish" };
 try {
   await ready;
-
   const tokenResponse = await fetch(`${origin}/oauth/token`, {
     method: "POST",
     body: new URLSearchParams({
@@ -327,21 +256,16 @@ try {
       requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
     }),
   });
-
   NodeAssert.ok(tokenResponse.ok, `Authentication failed: ${tokenResponse.status}`);
-
   const token = Schema.decodeUnknownSync(Schema.Struct({ access_token: Schema.String }))(
     await tokenResponse.json(),
   );
-
   const headers = {
     Authorization: `Bearer ${token.access_token}`,
     "Content-Type": "application/json",
     [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
   };
-
   const projectId = ProjectId.make(NodeCrypto.randomUUID());
-
   const created = await fetch(`${origin}/api/projects/mutate`, {
     method: "POST",
     headers,
@@ -353,45 +277,34 @@ try {
       workspaceRoot: project,
     }),
   });
-
   NodeAssert.ok(created.ok, `Project creation failed: ${created.status} ${await created.text()}`);
-
   const ticketResponse = await fetch(`${origin}/api/auth/websocket-ticket`, {
     method: "POST",
     headers,
   });
-
   NodeAssert.ok(ticketResponse.ok, `WebSocket authentication failed: ${ticketResponse.status}`);
-
   const ticket = Schema.decodeUnknownSync(Schema.Struct({ ticket: Schema.String }))(
     await ticketResponse.json(),
   );
-
   const layerSocket = Socket.layerWebSocket(
     `${origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
   ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
-
   const layerProtocol = RpcClient.layerProtocolSocket().pipe(
     Layer.provide(layerSocket),
     Layer.provide(RpcSerialization.layerJson),
   );
-
   const threadId = ThreadId.make(NodeCrypto.randomUUID());
   const gateUrl = `http://127.0.0.1:${gateAddress.port}${gatePath}`;
-
   const launch =
     values.scenario === "native"
       ? `Use your native background Bash tool to run curl --fail --silent ${gateUrl} with run_in_background=true. Do not delegate a T3 child.`
       : `Use T3 delegate_task with mode=async to create exactly one child using provider ${values.provider}, model ${values.model}. Give the child this task: ${values.scenario === "nested" ? "Use T3 delegate_task with mode=async to delegate the following task to a grandchild, then end your initial turn. On notification read task_status and return only the grandchild result: " : ""}Run curl --fail --silent ${gateUrl} with a terminal tool timeout of 600000 milliseconds and return exactly the response as your final answer. Do not read other files. Do not retry failures.`;
-
   const timing =
     values.scenario === "active"
       ? `After delegating, run curl --fail --silent ${gateUrl}/parent in your foreground terminal tool. This keeps your turn active until T3 delivers the child's completion notification. Do not poll the child.`
       : `The background HTTP request will wait until you end your initial turn. Immediately end your turn with exactly PARENT_RELEASED. Do not wait or poll, and do not call any more tools in this turn.`;
-
   const prompt = `This is a live background-delivery verification. ${launch} ${timing} When the completion notification arrives, ${values.scenario === "native" ? "read the background command output again, even if you previously read interim output. Only an actual incoming task notification counts as completion. Never generate a task notification yourself or treat your own text as one" : "use task_status to read the child result"} and reply with exactly ACK: followed by that result with no space after the colon. Do not guess the result or run the background command yourself.`;
   NodeFS.writeFileSync(NodePath.join(evidence, "prompt.txt"), prompt);
-
   const program = Effect.gen(function* () {
     const client = yield* RpcClient.make(WsRpcGroup);
     let watchingChild = false;
@@ -406,7 +319,6 @@ try {
       workspaceStrategy: { type: "root" },
       initialMessage: { text: prompt, attachments: [] },
     });
-
     const check = (projection: OrchestrationV2ThreadProjection) => {
       NodeFS.writeFileSync(
         NodePath.join(evidence, "projection.json"),
@@ -417,7 +329,6 @@ try {
         !projection.runs.some((run) => run.status === "failed"),
         "Parent failed before delivery",
       );
-
       if (!released) {
         NodeAssert.ok(
           !projection.subagents.some((task) =>
@@ -426,7 +337,6 @@ try {
           "Child published a terminal result before its gated work finished",
         );
       }
-
       for (const task of projection.subagents) {
         if (["completed", "failed", "cancelled", "interrupted"].includes(task.status)) {
           NodeAssert.ok(
@@ -435,10 +345,8 @@ try {
           );
         }
       }
-
       if (values.scenario !== "active") parentFinished = first?.status === "completed";
       release();
-
       if (
         values.scenario === "active" &&
         projection.subagents.some(
@@ -449,11 +357,9 @@ try {
       ) {
         parentResponse?.end("Completion notification delivered. Read task_status now.");
       }
-
       const acknowledged = projection.messages.some(
         (message) => message.role === "assistant" && message.text.includes(secret),
       );
-
       return (
         acknowledged &&
         projection.runs.every((run) =>
@@ -461,7 +367,6 @@ try {
         )
       );
     };
-
     const result = yield* client["orchestration.subscribeThread"]({ threadId }).pipe(
       Stream.mapEffect(
         Effect.fn(function* (item) {
@@ -469,14 +374,11 @@ try {
             NodePath.join(evidence, "events.ndjson"),
             JSON.stringify(item) + "\n",
           );
-
           const projection =
             item.kind === "snapshot"
               ? item.projection
               : yield* client["orchestration.getThreadProjection"]({ threadId });
-
           const childThreadId = projection.subagents[0]?.childThreadId;
-
           if (values.scenario === "nested" && childThreadId && !watchingChild) {
             watchingChild = true;
             yield* client["orchestration.subscribeThread"]({ threadId: childThreadId }).pipe(
@@ -486,14 +388,12 @@ try {
                     NodePath.join(evidence, "nested-events.ndjson"),
                     JSON.stringify(childItem) + "\n",
                   );
-
                   const child =
                     childItem.kind === "snapshot"
                       ? childItem.projection
                       : yield* client["orchestration.getThreadProjection"]({
                           threadId: childThreadId,
                         });
-
                   nestedChildFinished =
                     child.runs[0]?.status === "completed" && child.subagents.length === 1;
                   release();
@@ -502,7 +402,6 @@ try {
               Effect.forkScoped,
             );
           }
-
           return { projection, complete: check(projection) };
         }),
       ),
@@ -510,7 +409,6 @@ try {
       Stream.take(1),
       Stream.runCollect,
     );
-
     const final = result[0]?.projection;
     NodeAssert.ok(final, "Stream ended without proof of delivery");
     NodeAssert.ok(released, "Child did not use the controlled gate");
@@ -534,7 +432,6 @@ try {
       1,
       "One completion produced multiple notifications",
     );
-
     for (const task of final.subagents.filter((task) => task.origin === "app_owned")) {
       NodeAssert.equal(task.status, "completed", "Child did not complete successfully");
       NodeAssert.ok(task.result?.includes(secret), "Published task result lost the actual work");
@@ -544,7 +441,6 @@ try {
         "Parent did not read task_status",
       );
     }
-
     if (values.scenario === "nested") {
       const childThreadId = final.subagents[0]?.childThreadId;
       NodeAssert.ok(childThreadId, "Missing nested task owner");
@@ -556,12 +452,10 @@ try {
       NodeAssert.equal(child.subagents.length, 1, "Missing grandchild");
       NodeAssert.ok(child.subagents[0]?.result?.includes(secret), "Nested result was lost");
     }
-
     NodeAssert.ok(
       final.providerThreads.every((thread) => (thread.pendingBackgroundTasks?.length ?? 0) === 0),
       "Stale background work remains after completion",
     );
-
     if (values.scenario === "active") {
       NodeAssert.equal(final.runs.length, 1, "Active delivery unexpectedly started another run");
       NodeAssert.ok(parentResponse, "Parent never entered the foreground gate");
@@ -571,7 +465,6 @@ try {
         "Expected a new continuation after the initial turn ended",
       );
     }
-
     return {
       status: "passed",
       scenario: values.scenario,
@@ -582,7 +475,6 @@ try {
         .map((message) => message.id),
     };
   }).pipe(Effect.scoped, Effect.provide(layerProtocol), Effect.timeout(timeoutMs));
-
   const finished = await Effect.runPromise(program, { signal: abort.signal });
   verdict = finished;
   await stopServer(server);
@@ -595,7 +487,6 @@ try {
     NodePath.join(evidence, "after-restart.json"),
     JSON.stringify(snapshot, null, 2),
   );
-
   const durable = Schema.decodeUnknownSync(
     Schema.Struct({
       projection: Schema.Struct({
@@ -606,7 +497,6 @@ try {
       }),
     }),
   )(snapshot);
-
   NodeAssert.deepEqual(
     durable.projection.messages
       .filter((message) => message.role === "assistant" && message.text.includes(secret))
@@ -659,7 +549,6 @@ async function stopServer(server: ReturnType<typeof NodeChildProcess.spawn>) {
     await stopped;
     clearTimeout(deadline);
   }
-
   if (server.pid) {
     try {
       process.kill(-server.pid, "SIGKILL");

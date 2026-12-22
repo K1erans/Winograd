@@ -1,11 +1,10 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off - fixture pages for the server's browser
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- fixture pages for the server's browser
 import * as NodeHttp from "node:http";
 
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
-import { Predicate } from "effect";
 
 test(
   "Browser history keeps visits from both open tabs after a reload",
@@ -16,13 +15,10 @@ test(
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<!doctype html><title>${title}</title><p>${title}</p>`);
     });
-
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
     try {
       const address = server.address();
-
-      if (address === null || Predicate.isString(address)) throw new Error("No page port.");
+      if (address === null || typeof address === "string") throw new Error("No page port.");
       const host = `127.0.0.1:${address.port}`;
       const origin = `http://${host}`;
       const project = await t3.project("demo");
@@ -39,7 +35,6 @@ test(
         frame.style.cssText =
           "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647";
         document.body.append(frame);
-
         return null;
       }, second.threadId);
       const other = browser.frameLocator("#second-client");
@@ -49,7 +44,6 @@ test(
       await otherAddress.waitFor();
       await browser.evaluate(() => {
         document.querySelector<HTMLIFrameElement>("#second-client")!.style.display = "none";
-
         return null;
       });
 
@@ -61,7 +55,6 @@ test(
 
       await browser.evaluate(() => {
         document.querySelector<HTMLIFrameElement>("#second-client")!.style.display = "";
-
         return null;
       });
       await otherAddress.fill(`${origin}/second`);

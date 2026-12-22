@@ -5,6 +5,8 @@ import {
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ScopedThreadRef,
+  type ServerConfig,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -15,11 +17,18 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
+  lazyScopedThreadKeySet,
+  parseScopedThreadKey,
+  scopeThreadRef,
+} from "../environment/scoped.ts";
+import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
+import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -47,20 +56,17 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     // Listing probes every linked environment, so a list stays fresh briefly.
     staleTimeMs: 10_000,
   });
-
   // Names only, for opening linked threads with thread read access; it probes nothing.
   const names = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:peer-links:names",
     tag: WS_METHODS.peerLinksNames,
     staleTimeMs: 10_000,
   });
-
   const refreshLinks = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
       registry.refresh(list({ environmentId, input: {} }));
       registry.refresh(names({ environmentId, input: {} }));
     });
-
   /**
    * What a view of the thread last showed. It outlives the subscription for a while, so coming
    * back to the view shows the thread at once while the stream starts again.
@@ -71,23 +77,28 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:peer-links:last-thread-view:${key}`),
     ),
   );
-
   /**
    * A linked environment's thread, streamed while a view reads it. The subscription ends with its
    * last reader, which closes the stream at the linked environment too.
    */
   const threadView = Atom.family((key: string) => {
-    // SAFETY: keys only come from threadViewKey, which serializes a LinkedThreadViewTarget.
     const { environmentId, input } = JSON.parse(key) as LinkedThreadViewTarget;
     const kept = lastThreadView(key);
-
     const stream = runtime
       .atom(({ registry }) =>
         followStreamInEnvironment(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
+              items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
+                subscribe(WS_METHODS.peerLinksSubscribeThread, {
+                  ...input,
+                  ifSnapshotMatches,
+                  acceptCompactTurnItems: true,
+                  acceptDedupedBodies: true,
+                  ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
+                  acceptCompactItemBodies: true,
+                }),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
               previous: registry.get(kept),
@@ -96,21 +107,17 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
         ),
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-stream:${key}`));
-
     return Atom.readable(
       (get) => {
         const live = get(stream);
-
         if (AsyncResult.isSuccess(live)) {
           get.set(kept, keepLinkedThreadView(get.once(kept), live.value));
         }
-
         return live;
       },
       (refresh) => refresh(stream),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
   });
-
   return {
     list,
     names,
@@ -126,10 +133,8 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     ) => {
       const atom = names({ environmentId, input: {} });
       const result = registry.get(atom);
-
       if (!AsyncResult.isSuccess(result) || result.waiting) return;
       const known = new Set(result.value.links.map((link) => link.environmentId));
-
       if (wanted.every((id) => known.has(id))) return;
       registry.refresh(atom);
     },
@@ -195,13 +200,11 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       readonly input: { threadId: string };
     }) => JSON.stringify([target.environmentId, target.input.threadId]),
   };
-
   const adopt = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:thread-handoff:adopt",
     tag: WS_METHODS.threadHandoffAdopt,
     concurrency: sameThread,
   });
-
   return {
     adopt,
     options: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -246,9 +249,79 @@ export const threadAwaitsAdoption = (thread: {
 }): boolean =>
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
+/**
+ * Takes unsent drafts along when their thread moves to another machine. The thread continues
+ * under a new key there and the copy left behind redirects to it, so a draft that stayed could
+ * not be reached. A machine the user switched off is not followed, so its draft stays too.
+ */
+export function subscribeMovedThreadDrafts(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  /** Keys of drafts holding something the user wrote. */
+  readonly draftKeysAtom: Atom.Atom<ReadonlyArray<string>>;
+  readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  /** Leaves both drafts alone when `to` already has one of its own. */
+  readonly move: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
+}): () => void {
+  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
+  const movesAtom = Atom.make((get) => {
+    const threadKeys = get(threadKeysAtom);
+    const moves: Array<readonly [ScopedThreadRef, ScopedThreadRef]> = [];
+    for (const key of get(input.draftKeysAtom)) {
+      const ref = parseScopedThreadKey(key);
+      if (!ref || !threadKeys.has(key)) continue;
+      const handoff = get(input.threadShellAtom(ref))?.handoff;
+      if (
+        handoff?.state !== "departed" ||
+        environmentTurnedOff(get(input.catalogValueAtom), handoff.environmentId)
+      ) {
+        continue;
+      }
+      moves.push([ref, scopeThreadRef(handoff.environmentId, handoff.threadId)]);
+    }
+    return moves;
+  });
+  return input.registry.subscribe(
+    movesAtom,
+    (moves) => {
+      for (const [from, to] of moves) input.move(from, to);
+    },
+    { immediate: true },
+  );
+}
+
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
+
+export const threadCanChangeProject = (
+  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff">,
+): boolean =>
+  thread.lineage.sideChat !== true &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  threadCanStartHandoff(thread.handoff);
+
+/** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
+export const hostReportsMoveBlockers = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
+
+/** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
+export const threadCanMoveNow = (
+  thread: Pick<
+    EnvironmentThreadShell,
+    "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
+  >,
+): boolean =>
+  thread.archivedAt === null &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
+  threadCanStartHandoff(thread.handoff) &&
+  !threadRuntimeIsActive(thread.runtime) &&
+  thread.source.handoffBlocked !== true &&
+  !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,
@@ -267,7 +340,6 @@ export const defaultHandoffTarget = <
   const movable = options.filter(
     (option) => option.reason === null || option.projectSelectionRequired,
   );
-
   return (
     movable.find((option) => option.environmentId === preferred) ??
     (movable.length === 1 ? movable[0] : undefined)
@@ -297,12 +369,9 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {
     return { kind: "expired" };
   }
-
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
-
   if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
   const days = Math.ceil(Duration.toDays(DateTime.distance(now, link.expiresAt)));
-
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
 
@@ -328,10 +397,8 @@ export function linkThroughRoutes(input: {
   readonly now: DateTime.Utc;
 }): ReadonlyMap<EnvironmentId, LinkThroughRoute> {
   const routes = new Map<EnvironmentId, LinkThroughRoute>();
-
   for (const host of input.hosts) {
     if (host.environmentId === input.sourceEnvironmentId) continue;
-
     for (const link of host.links) {
       if (
         link.environmentId === input.sourceEnvironmentId ||
@@ -341,7 +408,6 @@ export function linkThroughRoutes(input: {
       ) {
         continue;
       }
-
       routes.set(link.environmentId, {
         viaEnvironmentId: host.environmentId,
         environmentId: link.environmentId,
@@ -350,6 +416,5 @@ export function linkThroughRoutes(input: {
       });
     }
   }
-
   return routes;
 }

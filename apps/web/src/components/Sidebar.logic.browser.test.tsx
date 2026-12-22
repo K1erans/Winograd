@@ -12,17 +12,14 @@ function WakeClock(props: { readonly threads: ReadonlyArray<{ readonly snoozedUn
 describe("useSnoozeWakeClock", () => {
   it("settles in one step when many distinct wakes passed during a sleep", async () => {
     using now = vi.spyOn(Date, "now").mockReturnValue(MOUNTED_AT_MS);
-
     // More distinct wakes than React's 25 render-phase re-render limit.
     const threads = Array.from({ length: 40 }, (_, index) => ({
       snoozedUntil: new Date(MOUNTED_AT_MS + 1 + index * 60_000).toISOString(),
     }));
-
     await using screen = await render(<WakeClock threads={threads} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
-
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(MOUNTED_AT_MS));
 
     // The machine resumes after every wake has passed; the first wake's timer fires late.

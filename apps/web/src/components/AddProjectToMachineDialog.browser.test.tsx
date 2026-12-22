@@ -1,9 +1,4 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  type ProjectCloneSnapshot,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -17,7 +12,6 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
   ...(await original()),
   addProjectToMachine: clone,
 }));
-
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),
   // Clones land on the target machine only.
@@ -25,34 +19,22 @@ vi.mock(import("../state/projectClones"), async (original) => ({
     environmentId === "environment-2" ? snapshots() : [],
 }));
 
-// The dialog reads only these project fields.
-type FakeProject = {
-  readonly environmentId: EnvironmentId;
-  readonly id: ProjectId;
-  readonly title: string;
-  readonly workspaceRoot: string;
-  readonly repositoryIdentity: null;
-};
-
 const project = vi.hoisted(() => {
-  let value: FakeProject | null = null;
+  let value: unknown = null;
   const listeners = new Set<() => void>();
-
   return {
     // Each test starts from no project and no listeners left by an earlier test.
-    setup: (initial: FakeProject) => {
+    setup: (initial: unknown) => {
       value = initial;
       listeners.clear();
     },
     get: () => value,
-    set: (next: FakeProject | null) => {
+    set: (next: unknown) => {
       value = next;
-
       for (const listener of listeners) listener();
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-
       return () => listeners.delete(listener);
     },
   };
@@ -60,18 +42,14 @@ const project = vi.hoisted(() => {
 
 vi.mock(import("../state/entities"), async (original) => {
   const { useSyncExternalStore } = await import("react");
-
-  // SAFETY: the dialog reads only the FakeProject fields of the project these fakes return.
   return {
     ...(await original()),
     readProject: (() => project.get()) as never,
-    subscribeProject: ((_ref: ScopedProjectRef, listener: (value: FakeProject | null) => void) =>
+    subscribeProject: ((_ref: unknown, listener: (value: unknown) => void) =>
       project.subscribe(() => listener(project.get()))) as never,
     useProject: (() => useSyncExternalStore(project.subscribe, project.get)) as never,
   };
 });
-
-// SAFETY: the dialog reads only the environment ids, platform, and capabilities given here.
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
@@ -89,27 +67,21 @@ vi.mock(import("../state/environments"), async (original) => ({
     ],
   })) as never,
 }));
-
 vi.mock(import("../state/projects"), async (original) => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const actual = await original();
-
   const listing = Atom.make(
     AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
   );
-
   return {
     ...actual,
     projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
   };
 });
-
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
-  // SAFETY: the dialog only calls the handler; the fake ignores its arguments.
   useNewThreadHandler: (() => () => undefined) as never,
 }));
-
 vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
   ...(await original()),
   useAddProjectTargets: () => [
@@ -120,18 +92,13 @@ vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
     },
   ],
 }));
-
 vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
-  // SAFETY: an empty environment list is a valid result of the real hook.
   useLogicalProjectEnvironments: (() => []) as never,
 }));
-
 vi.mock(import("../state/use-atom-command"), () => ({
-  // SAFETY: the real hook returns an async function resolving to a tagged command result; the fake returns that shape with the `Success` tag, the only outcome these tests exercise.
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
-
 import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,
@@ -139,7 +106,6 @@ import {
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
-
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,

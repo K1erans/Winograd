@@ -1,5 +1,4 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import * as Predicate from "effect/Predicate";
 
 const EM_DASH = "\u2014";
 
@@ -17,10 +16,9 @@ export default defineRule({
     const check = (node: ESTree.Node, text: string | null | undefined) => {
       if (text?.includes(EM_DASH)) context.report({ node, message: MESSAGE });
     };
-
     return {
       Literal(node) {
-        if (Predicate.isString(node.value)) check(node, node.value);
+        if (typeof node.value === "string") check(node, node.value);
       },
       TemplateElement(node) {
         check(node, node.value.cooked);

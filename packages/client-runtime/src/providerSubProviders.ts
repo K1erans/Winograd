@@ -5,11 +5,6 @@ export interface SubProviderGroup<Model> {
   readonly models: ReadonlyArray<Model>;
 }
 
-interface SubProviderGroups<Model> {
-  readonly ungrouped: ReadonlyArray<Model>;
-  readonly groups: ReadonlyArray<SubProviderGroup<Model>>;
-}
-
 /**
  * Splits a provider's models into the ones outside any sub-provider, such as
  * "Default", and one group per sub-provider in the provider's order. A
@@ -19,9 +14,11 @@ export function groupModelsBySubProvider<Model>(
   models: ReadonlyArray<Model>,
   subProviders: ReadonlyArray<ServerProviderSubProvider>,
   subProviderOf: (model: Model) => string | undefined,
-): SubProviderGroups<Model> {
+): {
+  readonly ungrouped: ReadonlyArray<Model>;
+  readonly groups: ReadonlyArray<SubProviderGroup<Model>>;
+} {
   const names = new Set(subProviders.map((subProvider) => subProvider.name));
-
   return {
     ungrouped: models.filter((model) => !names.has(subProviderOf(model) ?? "")),
     groups: subProviders.map((subProvider) => ({

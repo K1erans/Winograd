@@ -25,7 +25,6 @@ describe("codexRateLimitsToLimits", () => {
         individualLimit: { remainingPercent: 0, resetsAt: 1_796_083_200 },
       },
     });
-
     expect(
       exhaustedUsageWindow(
         {
@@ -88,7 +87,6 @@ describe("codexRateLimitsToLimits", () => {
       primary: { usedPercent: 0, windowDurationMins: 300 },
       secondary: { usedPercent: 90, windowDurationMins: 10080 },
     };
-
     expect(
       codexRateLimitsToLimits({
         checkedAt,
@@ -163,7 +161,6 @@ describe("mergeCodexRateLimits", () => {
       primary: { usedPercent: 12 },
       individualLimit: { remainingPercent: 99, resetsAt: 1_784_500_000 },
     };
-
     const individualLimit = { remainingPercent: 75, resetsAt: 1_787_000_000 };
     const changed = mergeCodexRateLimits(snapshot, { individualLimit });
     expect(changed).toEqual({ ...snapshot, individualLimit });
@@ -198,7 +195,6 @@ describe("mergeCodexRateLimits", () => {
       limitId: "codex",
       primary: { usedPercent: 100, resetsAt: 1_800_000_000, windowDurationMins: 300 },
     };
-
     expect(
       mergeCodexRateLimits(main, {
         limitId: "spark",
@@ -247,7 +243,6 @@ describe("codexMessageResetAt", () => {
   it("takes the later instant of a repeated DST hour", () => {
     // 1:30 AM occurs twice in New York on Nov 1st, 2026: 05:30Z (EDT) and 06:30Z (EST).
     const newYork = DateTime.zoneMakeNamedUnsafe("America/New_York");
-
     for (const iso of ["2026-11-01T05:15:00Z", "2026-11-01T06:15:00Z"]) {
       expect(codexMessageResetAt("Try again at 1:30 AM.", at(iso), newYork)).toBe(
         "2026-11-01T06:31:00.000Z",

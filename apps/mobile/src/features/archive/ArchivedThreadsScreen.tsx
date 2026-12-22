@@ -13,11 +13,12 @@ import {
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar } from "../../components/ui/AppBar";
+import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -53,7 +54,6 @@ function ArchivedThreadsHeader(props: {
   const gt = useGT();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
-
   return (
     <AppBar
       title={gt`Archived threads`}
@@ -63,7 +63,7 @@ function ArchivedThreadsHeader(props: {
         onChangeText: props.onSearchQueryChange,
         placeholder: gt`Search archived threads`,
         compactPlaceholder: gt({ context: "search field placeholder" })`Search`,
-        mode: "inline",
+        mode: listSearchMode,
         compactToolbar: width < 700,
       }}
       menus={[
@@ -127,6 +127,7 @@ type ArchivedThreadListItem =
       readonly key: string;
       readonly environmentLabel: string | null;
       readonly environmentMachine: EnvironmentMachineKind;
+      readonly isFirstGroup: boolean;
       readonly project: EnvironmentProject;
     }
   | {
@@ -189,16 +190,13 @@ function ArchivedThreadRow(props: {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
-
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
-
   const rowContent = (
     <View
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
@@ -243,7 +241,6 @@ function ArchivedThreadRow(props: {
       </View>
     </View>
   );
-
   const containerStyle = {
     borderTopLeftRadius: props.isFirst ? 20 : 0,
     borderTopRightRadius: props.isFirst ? 20 : 0,
@@ -251,7 +248,6 @@ function ArchivedThreadRow(props: {
     borderBottomRightRadius: props.isLast ? 20 : 0,
     overflow: "hidden" as const,
   };
-
   if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
 
   return (
@@ -280,9 +276,8 @@ function ArchivedThreadRow(props: {
 
 function ArchiveError(props: { readonly message: string; readonly onRetry: () => void }) {
   const gt = useGT();
-
   return (
-    <View className="rounded-[20px] border border-danger-border bg-danger p-4">
+    <View className="mb-4 rounded-[20px] border border-danger-border bg-danger p-4">
       <Text className="text-base font-t3-bold text-danger-foreground">
         <T>Could not load every archive</T>
       </Text>
@@ -311,9 +306,9 @@ export function ArchivedThreadsScreen(props: {
 }) {
   const { onDeleteThread, onUnarchiveThread } = props;
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const archiveScrollGesture = useNativeGesture();
-
   const environmentLabelsById = useMemo(
     () =>
       new Map(
@@ -321,13 +316,11 @@ export function ArchivedThreadsScreen(props: {
       ),
     [props.environments],
   );
-
   const serverConfigs = useServerConfigs();
-
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
-
-    for (const group of props.groups) {
+    for (let groupIndex = 0; groupIndex < props.groups.length; groupIndex++) {
+      const group = props.groups[groupIndex]!;
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
       items.push({
         kind: "project",
@@ -336,6 +329,7 @@ export function ArchivedThreadsScreen(props: {
         environmentMachine: resolveEnvironmentMachineKind(
           serverConfigs.get(group.project.environmentId) ?? null,
         ),
+        isFirstGroup: groupIndex === 0,
         project: group.project,
       });
 
@@ -350,31 +344,25 @@ export function ArchivedThreadsScreen(props: {
         });
       });
     }
-
     return items;
   }, [environmentLabelsById, props.groups, serverConfigs]);
-
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
     }
-
     openSwipeableRef.current = methods;
   };
-
   const handleSwipeableClose = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current === methods) {
       openSwipeableRef.current = null;
     }
   };
-
   const isInitialLoad = props.isLoading && props.groups.length === 0 && props.error === null;
   const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
-
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
       return (
-        <View className="pt-4">
+        <View className={item.isFirstGroup ? undefined : "pt-4"}>
           <ProjectGroupLabel
             environmentLabel={item.environmentLabel}
             environmentMachine={item.environmentMachine}
@@ -398,7 +386,6 @@ export function ArchivedThreadsScreen(props: {
       />
     );
   };
-
   const listEmptyComponent = useMemo(() => {
     if (isInitialLoad) {
       return (
@@ -437,15 +424,15 @@ export function ArchivedThreadsScreen(props: {
         sortOrder={props.sortOrder}
       />
 
-      <SettingsScreenContent>
+      <SettingsScreenContent avoidsKeyboard>
         <GestureDetector gesture={archiveScrollGesture}>
           <LegendList
             renderScrollComponent={NativeScrollView}
             className="flex-1"
             contentContainerStyle={{
-              paddingBottom: 32,
+              paddingBottom: Platform.OS === "ios" ? 32 : Math.max(insets.bottom, 16) + 16,
               paddingHorizontal: 16,
-              paddingTop: 4,
+              paddingTop: 16,
             }}
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}

@@ -6,7 +6,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 /** The guest's name above their message, where "Sent by Winograd" sits for server messages. */
 export function GuestMessageName(props: { readonly name: string }) {
   const gt = useGT();
-
   return (
     <Text
       accessibilityLabel={gt`${{ name: props.name }} (guest)`}

@@ -6,12 +6,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { Predicate } from "effect";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -77,13 +75,11 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
     const unsaved = deps.readUnsaved(target);
-
     if (unsaved !== null) coordinator.change(unsaved);
   };
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
     const listeners = new Map<FilePendingListener, number>();
-
     const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
       canPersist: () => deps.canPersist(target),
@@ -98,23 +94,19 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         const dismissFailure = visibleFailures.get(key);
         visibleFailures.delete(key);
         dismissFailure?.();
-
         return deps.confirm(target, contents);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
         if (visibleFailures.has(key)) return;
-
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
-
         visibleFailures.set(key, dismiss);
       },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
-
         if (session.leases === 0) {
           if (sessions.get(key) === session) sessions.delete(key);
           session.unsubscribeWritable();
@@ -124,9 +116,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         }
       },
     });
-
     const unsubscribeWritable = deps.subscribeWritable(target, () => recover(target, coordinator));
-
     const session: FileSaveSession = {
       coordinator,
       listeners,
@@ -134,7 +124,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       leases: 0,
       flushingOnRelease: false,
     };
-
     return session;
   };
 
@@ -145,28 +134,22 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     sessions.set(key, session);
     session.leases += 1;
     session.listeners.set(onPendingChange, (session.listeners.get(onPendingChange) ?? 0) + 1);
-
     if (!existing) recover(target, session.coordinator);
     else if (session.coordinator.unconfirmedContents !== null) {
       onPendingChange(target.relativePath, true);
     }
 
     let released = false;
-
     return () => {
       if (released) return;
       released = true;
       session.leases -= 1;
-
       if (session.leases > 0) {
         const count = (session.listeners.get(onPendingChange) ?? 1) - 1;
-
         if (count > 0) session.listeners.set(onPendingChange, count);
         else session.listeners.delete(onPendingChange);
-
         return;
       }
-
       session.flushingOnRelease = true;
       session.coordinator.flush();
     };
@@ -178,7 +161,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
-
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
   };
@@ -192,17 +174,17 @@ const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
   canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
   subscribeWritable: ({ environmentId }, onWritable) => {
-    let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-
-    return appAtomRegistry.subscribe(
-      environmentSession.sessionStateAtom(environmentId),
-      (state) => {
-        const next = sessionHasScope(state, AuthFilesystemWriteScope);
-
-        if (next && !writable) onWritable();
-        writable = next;
-      },
-    );
+    const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+    // A dropped connection keeps the stale grant while waiting, and reconnecting
+    // resolves the same grant, so only a settled grant counts as regained access.
+    const settledWritable = (state: Parameters<typeof sessionHasScope>[0]) =>
+      !state.waiting && sessionHasScope(state, AuthFilesystemWriteScope);
+    let writable = settledWritable(appAtomRegistry.get(sessionStateAtom));
+    return appAtomRegistry.subscribe(sessionStateAtom, (state) => {
+      const next = settledWritable(state);
+      if (next && !writable) onWritable();
+      writable = next;
+    });
   },
   persist: ({ environmentId, cwd, relativePath }, contents) =>
     runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
@@ -212,19 +194,26 @@ const fileSaveSessions = createFileSaveSessions({
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
-    const reason =
-      Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)
-        ? thrownErrorMessage(squashAtomCommandFailure(result), m)
-        : null;
-
-    const toastId = toastManager.add({
-      type: "error",
-      title: m(msg("Could not save file")),
-      description: reason ?? m(msg("Please try again.")),
-      onRemove: onDismissed,
+    let closed = false;
+    let dismiss: (() => void) | undefined;
+    void getMessages().then((m) => {
+      if (closed) return;
+      const reason =
+        result._tag === "Failure" && !isAtomCommandInterrupted(result)
+          ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+          : null;
+      const toastId = toastManager.add({
+        type: "error",
+        title: m(msg("Could not save file")),
+        description: reason ?? m(msg("Please try again.")),
+        onRemove: onDismissed,
+      });
+      dismiss = () => toastManager.close(toastId);
     });
-
-    return () => toastManager.close(toastId);
+    return () => {
+      closed = true;
+      dismiss?.();
+    };
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,

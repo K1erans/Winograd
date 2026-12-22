@@ -4,19 +4,15 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 type ButtonProps = { label: string; loading?: boolean; onPress: () => void };
-
 const mocks = vi.hoisted(() => {
   let markLoaded!: () => void;
   const loaded = new Promise<void>((resolve) => (markLoaded = resolve));
   let ids = 0;
-
   return {
-    write: vi.fn<(typeof import("../../lib/atomic-file"))["writeFileAtomically"]>(),
+    write: vi.fn<(file: unknown, contents: string) => Promise<void>>(),
     goBack: vi.fn(),
     isFocused: vi.fn(() => true),
-    // SAFETY: starts empty; the button mock stores the props it renders with.
     button: null as ButtonProps | null,
-    // SAFETY: a settled placeholder widened to the save promise the runtime mock stores.
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
     uuid: () => `comment-${++ids}`,
@@ -24,7 +20,6 @@ const mocks = vi.hoisted(() => {
     markLoaded,
   };
 });
-
 vi.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
@@ -33,20 +28,15 @@ vi.mock("expo-file-system", () => ({
     // The draft store reads this once while loading and sets ready in the same tick.
     get exists() {
       mocks.markLoaded();
-
       return false;
     }
   },
   Paths: { document: {} },
 }));
-
 vi.mock("../../lib/atomic-file", () => ({ writeFileAtomically: mocks.write }));
-
 vi.mock("../../lib/uuid", () => ({ uuidv4: mocks.uuid }));
-
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const runtime = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
-
   return {
     ...runtime,
     // Save gives the press handler no promise, so the test awaits the one save awaits.
@@ -54,36 +44,28 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       (mocks.saving = runtime.settlePromise(execute)),
   };
 });
-
 vi.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
   View: ({ children }: { children: ReactNode }) => children,
 }));
-
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ goBack: mocks.goBack, isFocused: mocks.isFocused }),
   useFocusEffect: () => {},
 }));
-
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
-
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: { onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
-
     return null;
   },
 }));
-
 vi.mock("../../components/ui/Button", () => ({
   Button: (props: ButtonProps) => {
     mocks.button = props;
-
     return null;
   },
 }));
-
 vi.mock("./PullRequestSheetContent", () => ({
   PullRequestSheetContent: (props: { children: ReactNode; footer: ReactNode }) => (
     <>
@@ -92,9 +74,7 @@ vi.mock("./PullRequestSheetContent", () => ({
     </>
   ),
 }));
-
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
-
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: { headSha: "head", capabilities: null },
@@ -103,28 +83,22 @@ vi.mock("../../state/query", () => ({
     refresh: () => {},
   }),
 }));
-
 vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
-
 vi.mock("./usePullRequestPermissions", () => ({
   usePullRequestPermissions: () => ({ canInlineComment: true }),
 }));
-
 vi.mock("./PullRequestCompletionSuggestions", () => ({
   PullRequestCompletionSuggestions: () => null,
 }));
-
 vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
 function renderScreen() {
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-
   const params = {
     environmentId: "environment",
     projectId: "project",
@@ -135,18 +109,13 @@ function renderScreen() {
     headSha: "head",
     code: "const a = 1;",
   };
-
   act(() =>
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <PullRequestInlineCommentScreen
-          // SAFETY: the screen only reads `route.params`, which holds complete comment params.
-          route={{ params } as never}
-        />
+        <PullRequestInlineCommentScreen route={{ params } as never} />
       </RegistryContext.Provider>,
     ),
   );
-
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
 
@@ -176,7 +145,6 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(mocks.goBack).toHaveBeenCalledTimes(1);
   const written = JSON.parse(mocks.write.mock.lastCall?.[1] ?? "{}");
   expect(
-    // SAFETY: the written file is this screen's serialized drafts, each holding a comments array.
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
 });

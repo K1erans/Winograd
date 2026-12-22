@@ -7,28 +7,7 @@ const SECRET = "secret";
 const PROOF = "document-proof";
 const REQUEST = { jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: "ui://a" } };
 
-interface RelayMessage {
-  readonly jsonrpc?: string;
-  readonly id?: number;
-  readonly method?: string;
-  readonly params?: { readonly uri: string };
-  readonly result?: RelayMessage;
-  readonly t3?: string;
-  readonly proof?: string;
-  readonly t3Host?: RelayMessage;
-  readonly alive?: number;
-  readonly closed?: boolean;
-  readonly message?: RelayMessage;
-  readonly origin?: string;
-}
-
-interface RelayEvent {
-  readonly source?: unknown;
-  readonly data?: RelayMessage;
-  readonly ports?: ReadonlyArray<unknown>;
-}
-
-type Listener = (event: RelayEvent) => void;
+type Listener = (event: unknown) => void;
 
 // Runs the relay page's script against stand-ins for the page, its app frame and the native view.
 function runRelay() {
@@ -37,13 +16,11 @@ function runRelay() {
   const relayed: Array<unknown> = [];
   const toFrameWindow: Array<unknown> = [];
   const listeners = new Map<string, Listener>();
-
   const frameWindow = {
-    postMessage: (message: RelayMessage) => {
+    postMessage: (message: unknown) => {
       toFrameWindow.push(message);
     },
   };
-
   const frame = {
     contentWindow: frameWindow,
     src: "",
@@ -52,13 +29,10 @@ function runRelay() {
       listeners.set(`frame:${type}`, listener);
     },
   };
-
   const page = {
     ReactNativeWebView: {
       postMessage: (text: string) => {
-        // SAFETY: the relay script posts JSON.stringify({ secret, active, message }) through ReactNativeWebView.postMessage, so the parsed text always carries a string secret and a message.
         const envelope = JSON.parse(text) as { readonly secret: string; readonly message: unknown };
-
         if (envelope.secret === SECRET) relayed.push(envelope.message);
       },
     },
@@ -66,7 +40,6 @@ function runRelay() {
       listeners.set(type, listener);
     },
   };
-
   // The relay exists only as page source; this runs that source.
   new Function("window", "document", "navigator", "location", script)(
     page,
@@ -74,15 +47,14 @@ function runRelay() {
     {},
     { origin: "null" },
   );
-
   return {
     relayed,
     toFrameWindow,
-    fromFrame: (data: RelayMessage, ports: ReadonlyArray<unknown> = []) =>
+    fromFrame: (data: unknown, ports: ReadonlyArray<unknown> = []) =>
       listeners.get("message")!({ source: frameWindow, data, ports }),
     frameLoaded: () => listeners.get("frame:load")!({}),
     // The native view posts host messages to the page as events from the page itself.
-    toApp: (message: RelayMessage) =>
+    toApp: (message: unknown) =>
       listeners.get("message")!({ source: page, data: { t3Host: message }, ports: [] }),
   };
 }
@@ -104,10 +76,9 @@ it("relays nothing for a frame whose document did not hand over a port", () => {
 
 function makePort(toPort: Array<unknown> = []) {
   return {
-    // SAFETY: a MessagePort's onmessage starts as null; the relay under test assigns its Listener handler, and the tests only call it after that.
     onmessage: null as Listener | null,
     close: vi.fn(),
-    postMessage: (message: RelayMessage) => {
+    postMessage: (message: unknown) => {
       toPort.push(message);
     },
   };
@@ -123,7 +94,6 @@ it("closes an unverified port and does not establish a bridge", () => {
 
 it("reports a loaded document that sends no bootstrap", () => {
   vi.useFakeTimers();
-
   try {
     const relay = runRelay();
     relay.frameLoaded();

@@ -54,7 +54,6 @@ it("gates Continue on macOS permissions, requiring accessibility only when app t
     gnomeExtension: undefined,
     macPermissions: { screenRecording: true, accessibility: false },
   };
-
   expect(captureSetupMacPermissionsReady(mac, true)).toBe(false);
   expect(captureSetupMacPermissionsReady(mac, false)).toBe(true);
   expect(

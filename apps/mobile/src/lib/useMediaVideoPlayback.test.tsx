@@ -5,22 +5,17 @@ import { createRoot } from "react-dom/client";
 import type { AppStateStatus } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
-import type { loadVideoThumbnail } from "./videoThumbnails";
 
 const mocks = vi.hoisted(() => ({
   focused: true,
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   appState: "active" as AppStateStatus,
   appStateListeners: new Set<(state: AppStateStatus) => void>(),
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   players: [] as ReturnType<typeof createPlayer>[],
   refresh: vi.fn<() => Promise<string | null>>(),
   replace: vi.fn<() => Promise<void>>(),
-  thumbnail: vi.fn<typeof loadVideoThumbnail>(),
+  thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
 }));
-
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
-
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { absoluteFill: {} },
@@ -44,44 +39,32 @@ vi.mock("react-native", () => ({
     },
     addEventListener: (_event: string, listener: (state: AppStateStatus) => void) => {
       mocks.appStateListeners.add(listener);
-
       return { remove: () => mocks.appStateListeners.delete(listener) };
     },
   },
 }));
-
 vi.mock("expo", async () => {
   const { useSyncExternalStore } = await import("react");
-
   return {
     requireOptionalNativeModule: () => null,
-    useEvent: <Initial,>(
-      player: ReturnType<typeof createPlayer>,
-      event: string,
-      initial: Initial,
-    ) => {
+    useEvent: (player: ReturnType<typeof createPlayer>, event: string, initial: unknown) => {
       const playing = useSyncExternalStore(player.subscribe, () => player.playing);
-
       return event === "playingChange" ? { isPlaying: playing } : initial;
     },
   };
 });
-
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-
 vi.mock("expo-video", async () => {
   const { useState } = await import("react");
-
   return {
     useVideoPlayer: (
-      _source: string | null,
+      _source: unknown,
       initialize: (player: ReturnType<typeof createPlayer>) => void,
     ) =>
       useState(() => {
         const player = createPlayer();
         initialize(player);
         mocks.players.push(player);
-
         return player;
       })[0],
     VideoView: (props: { onFullscreenEnter: () => void; onFullscreenExit: () => void }) => (
@@ -92,58 +75,40 @@ vi.mock("expo-video", async () => {
     ),
   };
 });
-
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: vi.fn() },
   setAudioModeAsync: vi.fn().mockResolvedValue(undefined),
   setIsAudioActiveAsync: vi.fn().mockResolvedValue(undefined),
 }));
-
 vi.mock("expo-image", () => ({ Image: () => null }));
-
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-
 vi.mock("../components/MediaActionsMenu", () => ({
   MediaActionsMenu: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
-
 vi.mock("../state/assets", () => ({
   useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
-
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-
 vi.mock("./videoThumbnails", () => ({
   cachedVideoThumbnail: () => null,
   loadVideoThumbnail: mocks.thumbnail,
 }));
-
 vi.mock("../components/ui/FilePreviewGallery", () => ({
-  useFilePreviewGallery:
-    () =>
-    <Value,>(value: Value) =>
-      value,
+  useFilePreviewGallery: () => (value: unknown) => value,
 }));
-
 vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
-
 vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
-
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
 import {
@@ -156,22 +121,16 @@ import {
   PullRequestMediaVisibleContext,
 } from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
-import { Match } from "effect";
-import { assetResource } from "./assetResource";
 
 function createPlayer() {
   let playing = false;
   const listeners = new Set<() => void>();
   const playingListeners = new Set<(event: { isPlaying: boolean }) => void>();
-
   const setPlaying = (next: boolean) => {
     playing = next;
-
     for (const listener of listeners) listener();
-
     for (const listener of playingListeners) listener({ isPlaying: next });
   };
-
   return {
     currentTime: 0,
     status: "readyToPlay",
@@ -183,19 +142,16 @@ function createPlayer() {
     replaceAsync: vi.fn(() => mocks.replace()),
     addListener(event: string, listener: (event: { isPlaying: boolean }) => void) {
       if (event === "playingChange") playingListeners.add(listener);
-
       return { remove: () => playingListeners.delete(listener) };
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
-
       return () => listeners.delete(listener);
     },
   };
 }
 
 function setup(kind: "thread" | "PR" | "files", compact = false) {
-  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
@@ -210,51 +166,47 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   // which would hold thumbnail loads open across renders and tests.
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test");
-
   return {
     render(visible = true) {
       if (kind === "files") mocks.focused = visible;
       act(() =>
         root.render(
           <RegistryContext.Provider value={registry}>
-            {Match.value(kind).pipe(
-              Match.when("files", () => (
-                <MediaVideoPlayer
-                  name="clip.mp4"
-                  thumbnailKey="workspace-video:test"
-                  uri="https://media.example/clip.mp4"
-                  fitToVideo
-                  visible={visible}
-                  resolvePlaybackUri={mocks.refresh}
+            {kind === "files" ? (
+              <MediaVideoPlayer
+                name="clip.mp4"
+                thumbnailKey="workspace-video:test"
+                uri="https://media.example/clip.mp4"
+                fitToVideo
+                visible={visible}
+                resolvePlaybackUri={mocks.refresh}
+              />
+            ) : kind === "thread" ? (
+              <ThreadMediaVisibleContext value={visible}>
+                <ThreadMarkdownVideo
+                  source={{
+                    type: "media",
+                    name: "clip.mp4",
+                    mimeType: "video/mp4",
+                    environmentId,
+                    resource: {
+                      _tag: "github-media",
+                      cwd: "/project",
+                      url: "https://github.com/user-attachments/assets/video",
+                    },
+                  }}
                 />
-              )),
-              Match.when("thread", () => (
-                <ThreadMediaVisibleContext value={visible}>
-                  <ThreadMarkdownVideo
-                    source={{
-                      type: "media",
-                      name: "clip.mp4",
-                      mimeType: "video/mp4",
-                      environmentId,
-                      resource: assetResource["github-media"]({
-                        cwd: "/project",
-                        url: "https://github.com/user-attachments/assets/video",
-                      }),
-                    }}
+              </ThreadMediaVisibleContext>
+            ) : (
+              <PullRequestMediaContext value={{ environmentId, cwd: "/project" }}>
+                <PullRequestMediaVisibleContext value={visible}>
+                  <PullRequestMedia
+                    url="https://github.com/user-attachments/assets/video"
+                    kind="video"
+                    compact={compact}
                   />
-                </ThreadMediaVisibleContext>
-              )),
-              Match.orElse(() => (
-                <PullRequestMediaContext value={{ environmentId, cwd: "/project" }}>
-                  <PullRequestMediaVisibleContext value={visible}>
-                    <PullRequestMedia
-                      url="https://github.com/user-attachments/assets/video"
-                      kind="video"
-                      compact={compact}
-                    />
-                  </PullRequestMediaVisibleContext>
-                </PullRequestMediaContext>
-              )),
+                </PullRequestMediaVisibleContext>
+              </PullRequestMediaContext>
             )}
           </RegistryContext.Provider>,
         ),
@@ -265,14 +217,12 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
       expect(button).not.toBeNull();
       await act(async () => button!.click());
       expect(mocks.players).toHaveLength(1);
-
       return mocks.players[0]!;
     },
     fullscreen(open: boolean) {
       const button = container.querySelector<HTMLButtonElement>(
         `[aria-label="${open ? "Enter" : "Exit"} fullscreen"]`,
       );
-
       expect(button).not.toBeNull();
       act(() => button!.click());
     },
@@ -311,11 +261,9 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
   using screen = setup("thread");
   screen.render();
   const player = await screen.open();
-
   for (const reason of ["blur", "inactive", "background"] as const) {
     act(() => player.play());
     player.currentTime = 37;
-
     if (reason === "blur") {
       mocks.focused = false;
       screen.render();
@@ -327,6 +275,5 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
     expect(player.playing, reason).toBe(false);
     expect(player.currentTime).toBe(37);
   }
-
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
 });

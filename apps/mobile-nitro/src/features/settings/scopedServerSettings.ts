@@ -19,18 +19,9 @@ import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
-
-type ProjectOverridesPatch = NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>;
-
-type ProjectOverrideEntry = NonNullable<ProjectOverridesPatch[ProjectId]>;
-
-type ProjectOverrideField =
-  | ProjectOverrideEntry[keyof ProjectOverrideEntry]
-  | ServerSettingsPatch[keyof ServerSettingsPatch];
 
 export interface ScopedSettingsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -69,7 +60,6 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
 
 export function clampAutoSettleDays(value: number): number {
   if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-
   return Math.min(
     MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
     Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
@@ -85,10 +75,8 @@ export function toggleSettingsEnvironment(
   if (!available.some((entry) => entry.environmentId === toggledId)) return selected;
   const ids = known.map((entry) => entry.environmentId);
   const next = new Set(selected ?? ids);
-
   if (next.has(toggledId)) next.delete(toggledId);
   else next.add(toggledId);
-
   return ids.every((id) => next.has(id)) ? null : next;
 }
 
@@ -100,7 +88,6 @@ export function managedSettingReason(
   const policy = targets
     .map((target) => target.environment.serverConfig.managedPolicy)
     .find((candidate) => paths.some((path) => isManagedSettingPath(candidate, path)));
-
   return policy === undefined
     ? undefined
     : resolve(msg`Managed by ${{ organization: policy.organization }}.`);
@@ -117,14 +104,10 @@ export function resolveMobileSettingsTargets<E extends ScopedSettingsEnvironment
       ...resolveProjectSettings(environment.serverConfig.settings, null),
     }));
   }
-
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
-
   return members.flatMap((member) => {
     const environment = byId.get(member.environmentId);
-
     if (!environment) return [];
-
     return [
       {
         environment,
@@ -143,50 +126,37 @@ export function planMobileScopedSettingsPatch(
   if (!projectSelected) {
     return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
   }
-
   const keys = Object.keys(patch);
-
   if (
     keys.some(
-      // SAFETY: includes only compares the string with the key literals at runtime; the cast just satisfies the tuple's element type and the result is never used as a key.
       (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
     )
   ) {
     return [];
   }
-
-  const writes = new Map<EnvironmentId, Types.Mutable<ProjectOverridesPatch>>();
-
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
-
     const current =
       target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
-
-    const fields = new Map<string, ProjectOverrideField>(Object.entries(current));
-
+    const next: Record<string, unknown> = { ...current };
     for (const [key, value] of Object.entries(patch)) {
       if (
         value === null &&
-        // SAFETY: the early return above guarantees every key of patch is a project-scoped setting key.
         !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
       ) {
-        fields.delete(key);
+        delete next[key];
       } else {
-        fields.set(key, value);
+        next[key] = value;
       }
     }
-
-    const next: Types.Mutable<ProjectOverrideEntry> = Object.fromEntries(fields);
-
     const overrides = writes.get(target.environment.environmentId) ?? {};
     overrides[target.projectId] = next;
     writes.set(target.environment.environmentId, overrides);
   }
-
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides },
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
   }));
 }
 
@@ -200,15 +170,11 @@ export function planServerSettingsWrites(
       connection: target.environment.connection ?? { phase: "connected" },
       serverConfig: target.environment.serverConfig,
     });
-
   const capable = targets.filter(syncEligible);
   const others = targets.filter((target) => !syncEligible(target));
-
-  // SAFETY: every ServerSettingsPatch field is optional and the filter only drops whole entries, so the remaining entries keep their original types.
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
-
   return [
     ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
     ...(Object.keys(othersPatch).length > 0
@@ -221,8 +187,7 @@ export function planMobileScopedSettingsClear(
   targets: readonly ScopedMobileSettingsTarget[],
   keys: readonly ProjectScopedServerSettingKey[],
 ): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  const writes = new Map<EnvironmentId, Types.Mutable<ProjectOverridesPatch>>();
-
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
     const overrides = writes.get(target.environment.environmentId) ?? {};
@@ -233,10 +198,9 @@ export function planMobileScopedSettingsClear(
     );
     writes.set(target.environment.environmentId, overrides);
   }
-
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides },
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
   }));
 }
 
@@ -245,10 +209,8 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   key: K,
 ): ServerSettings[K] | null {
   const reference = targets[0];
-
   if (!reference) return null;
   const value = reference.settings[key];
-
   return targets.every((target) => target.settings[key] === value) ? value : null;
 }
 
@@ -264,7 +226,6 @@ export function planAutoSettleSettingsSync(
     sidebarAutoSettleAfterDays: reference.settings.sidebarAutoSettleAfterDays,
     sidebarAutoSettleOnMerge: reference.settings.sidebarAutoSettleOnMerge,
   };
-
   const mismatches = targets.filter(
     (target) =>
       (target.environmentId !== reference.environmentId ||
@@ -273,6 +234,5 @@ export function planAutoSettleSettingsSync(
       (target.settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
         target.settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge),
   );
-
   return { patch, mismatches };
 }

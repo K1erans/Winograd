@@ -2,18 +2,23 @@ import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
+  "t3code:",
+  "t3code-dev:",
+  "t3code-preview:",
+  "t3nitro:",
+  "t3nitro-dev:",
+]);
 
 function isIpLiteral(host: string): boolean {
   try {
     const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
-
     if (hostname.includes(":")) return true;
 
     const octets = hostname.split(".");
-
     return (
       octets.length === 4 &&
       octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
@@ -28,16 +33,18 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   {},
 ) {
   override get message(): string {
-    return m(msg("Scanned QR code did not contain a pairing URL."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Scanned QR code did not contain a pairing URL.")];
   }
 }
 
 export function buildPairingUrl(host: string, code: string): string {
   const h = host.trim();
   const c = code.trim();
-
   if (!h) return "";
-
   if (!c) return h;
 
   try {
@@ -45,27 +52,19 @@ export function buildPairingUrl(host: string, code: string): string {
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
     url.hash = new URLSearchParams([["token", c]]).toString();
-
     return url.toString();
   } catch {
     return `${h}#token=${c}`;
   }
 }
 
-export interface PairingUrlParts {
-  host: string;
-  code: string;
-}
-
-export function parsePairingUrl(url: string): PairingUrlParts {
+export function parsePairingUrl(url: string): { host: string; code: string } {
   const trimmed = url.trim();
-
   if (!trimmed) return { host: "", code: "" };
 
   try {
     const parsed = new URL(trimmed);
     const hostedPairingRequest = readHostedPairingRequest(parsed);
-
     if (hostedPairingRequest) {
       return {
         host: hostedPairingRequest.host.replace(/\/$/, ""),
@@ -81,7 +80,6 @@ export function parsePairingUrl(url: string): PairingUrlParts {
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-
     return { host: parsed.toString().replace(/\/$/, ""), code };
   } catch {
     return { host: trimmed, code: "" };
@@ -90,17 +88,14 @@ export function parsePairingUrl(url: string): PairingUrlParts {
 
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();
-
   if (!trimmed) {
     throw new PairingQrPayloadEmptyError({});
   }
 
   try {
     const url = new URL(trimmed);
-
-    if (url.protocol === "t3code:") {
+    if (MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol)) {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
-
       if (pairingUrl.length > 0) {
         return pairingUrl;
       }

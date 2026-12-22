@@ -1,6 +1,5 @@
-import { msg } from "gt-react";
+import { type M, msg, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -90,6 +89,7 @@ export function notifyProjectRouteNotice(
   notice: ProjectRouteNotice,
   environmentId: EnvironmentId,
   navigate: ReturnType<typeof useNavigate>,
+  m: M,
 ) {
   const rejected = notice === "keyRejected";
 
@@ -162,6 +162,7 @@ export function useProjectRouteSend(input: ProjectRouteSendInput) {
   } = input;
 
   const navigate = useNavigate();
+  const m = useMessages();
   const routeProjects = useAtomCommand(projectEnvironment.route, { reportFailure: false });
 
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {

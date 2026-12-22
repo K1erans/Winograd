@@ -1,5 +1,5 @@
 import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -9,7 +9,6 @@ const isDroidForm = Schema.is(
     required: Schema.Array(Schema.String),
   }),
 );
-
 const isDroidQuestion = Schema.is(
   Schema.Struct({
     type: Schema.Literal("string"),
@@ -23,37 +22,29 @@ const isDroidQuestion = Schema.is(
     ),
   }),
 );
-
 const isDroidCompanion = Schema.is(Schema.Struct({ type: Schema.Literal("string") }));
 
 // Droid pairs each choice with an optional *_other field. The client already
 // offers custom answers, so hide the companion and restore it in the response.
 export const extractDroidElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isDroidForm(request.requestedSchema)) return undefined;
   const { properties, required } = request.requestedSchema;
   const questions: Array<OrchestrationV2UserInputQuestion> = [];
-
   for (const [id, field] of Object.entries(properties)) {
     if (!/^question_[1-9]\d*$/.test(id)) continue;
-
     if (!isDroidQuestion(field) || !isDroidCompanion(properties[`${id}_other`])) return undefined;
-
     const options = field.oneOf
       .filter((option) => option.const !== "other")
       .map((option) => ({ label: option.title, description: option.title, value: option.const }));
-
     if (options.length === 0 || !field.oneOf.some((option) => option.const === "other")) {
       return undefined;
     }
-
     questions.push({ id, header: field.title, question: field.description, options });
   }
-
   // Recognize only complete forms; leave every other schema to the ACP fallback.
   const requiredIds = new Set(required);
-
   if (
     questions.length === 0 ||
     Object.keys(properties).length !== questions.length * 2 ||
@@ -62,23 +53,18 @@ export const extractDroidElicitationForm: NonNullable<
   ) {
     return undefined;
   }
-
   return {
     questions,
     respond: (answers) => {
       const entries: Array<[string, string]> = [];
-
       for (const question of questions) {
         const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
-
         if (!Predicate.isString(answer) || answer.trim().length === 0) return { action: "cancel" };
-
         if (question.options.some((option) => option.value === answer)) {
           entries.push([question.id, answer]);
         } else {
           // Intake appends server attachment references to the selected choice ID.
           const attachmentStart = answer.indexOf("\n\n");
-
           const selectedOption = question.options.find(
             (option) =>
               option.value === answer.slice(0, attachmentStart) &&
@@ -86,15 +72,12 @@ export const extractDroidElicitationForm: NonNullable<
                 answer.slice(attachmentStart),
               ),
           );
-
           const text = selectedOption
             ? `${selectedOption.label}${answer.slice(attachmentStart)}`
             : answer;
-
           entries.push([question.id, "other"], [`${question.id}_other`, text]);
         }
       }
-
       return { action: "accept", content: Object.fromEntries(entries) };
     },
   };

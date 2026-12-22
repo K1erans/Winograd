@@ -16,11 +16,9 @@ export function orchestrationProtocolCompatibilityError(
 ): ConnectionBlockedError | null {
   // Servers shipped before negotiation use the original wire protocol.
   const serverProtocolVersion = descriptor.orchestrationProtocolVersion ?? 1;
-
   if (serverProtocolVersion === ORCHESTRATION_PROTOCOL_VERSION) {
     return null;
   }
-
   return serverProtocolVersion > ORCHESTRATION_PROTOCOL_VERSION
     ? new ConnectionBlockedError({
         reason: "unsupported",
@@ -28,27 +26,17 @@ export function orchestrationProtocolCompatibilityError(
           msg`This client is not supported by this server. Update your app or use a compatible release to connect to ${{ host: descriptor.label }}.`,
         ),
       })
-    : new ConnectionBlockedError(
-        canSelfUpdate(descriptor)
-          ? {
-              reason: "unsupported",
-              ...translatableDetail(
-                msg`This client requires a newer server. Update Winograd on ${{ host: descriptor.label }} to connect.`,
-              ),
-              serverUpdateRequired: true,
-            }
-          : {
-              reason: "unsupported",
-              ...translatableDetail(
-                msg`This client requires a newer server. Update Winograd on ${{ host: descriptor.label }} to connect.`,
-              ),
-            },
-      );
+    : new ConnectionBlockedError({
+        reason: "unsupported",
+        ...translatableDetail(
+          msg`This client requires a newer server. Update Winograd on ${{ host: descriptor.label }} to connect.`,
+        ),
+        ...(canSelfUpdate(descriptor) ? { serverUpdateRequired: true } : {}),
+      });
 }
 
 function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
   const { serverSelfUpdate, desktopAppUpdate } = descriptor.capabilities;
-
   return (
     serverSelfUpdate !== undefined &&
     (serverSelfUpdate !== "desktop-managed" || desktopAppUpdate === true)
@@ -62,6 +50,5 @@ export function appendOrchestrationProtocol(socketUrl: string): string {
     CLIENT_CAPABILITIES_QUERY_PARAM,
     [SETTINGS_SECRET_REFERENCES_CAPABILITY, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY].join(","),
   );
-
   return url.toString();
 }

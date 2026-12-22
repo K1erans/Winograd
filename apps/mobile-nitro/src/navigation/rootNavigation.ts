@@ -2,13 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
+  type ScheduledTaskId,
   type ScopedThreadRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
 import { Platform } from "nitro-ui-core";
@@ -27,7 +26,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
-import { environmentPresentations } from "../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
@@ -43,9 +42,7 @@ import {
 } from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
-
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
-
 type NavRoute = NavState["routes"][number];
 
 export interface ActiveNavigationRoute {
@@ -53,12 +50,9 @@ export interface ActiveNavigationRoute {
   readonly threadRef: ScopedThreadRef | null;
 }
 
-/** A screen's route params as the navigator keeps them: plain serializable values by name. */
-export type NavigationParams = Readonly<Record<string, Schema.Json>>;
-
 export interface SelectedSplitDetail {
   readonly name: string;
-  readonly params: NavigationParams;
+  readonly params: Readonly<Record<string, unknown>>;
 }
 
 export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
@@ -77,15 +71,11 @@ function sameSelectedDetail(
   right: SelectedSplitDetail | null,
 ): boolean {
   if (left === right) return true;
-
   if (left === null || right === null) return false;
-
   if (left.name !== right.name) return false;
   const leftKeys = Object.keys(left.params);
   const rightKeys = Object.keys(right.params);
-
   if (leftKeys.length !== rightKeys.length) return false;
-
   return leftKeys.every((key) => left.params[key] === right.params[key]);
 }
 
@@ -93,7 +83,6 @@ const tabSelectedDetailAtoms = new Map<keyof TabRoutes, Atom.Atom<SelectedSplitD
 
 function selectedDetailAtomForTab(tab: keyof TabRoutes): Atom.Atom<SelectedSplitDetail | null> {
   let atom = tabSelectedDetailAtoms.get(tab);
-
   if (atom === undefined) {
     atom = Atom.map(selectedSplitDetailsAtom, (map) => map[tab] ?? null).pipe(
       Atom.withEquality(sameSelectedDetail),
@@ -101,7 +90,6 @@ function selectedDetailAtomForTab(tab: keyof TabRoutes): Atom.Atom<SelectedSplit
     );
     tabSelectedDetailAtoms.set(tab, atom);
   }
-
   return atom;
 }
 
@@ -111,7 +99,6 @@ function selectedDetailAtomForTab(tab: keyof TabRoutes): Atom.Atom<SelectedSplit
  */
 export function useSelectedSplitDetail(tab: keyof TabRoutes): SelectedSplitDetail | null {
   const expanded = useIsSplitExpanded();
-
   return useAtomValue(expanded ? selectedDetailAtomForTab(tab) : NULL_DETAIL_ATOM);
 }
 
@@ -127,18 +114,14 @@ export function attachRootNavigation(ref: Container | null): void {
 export function flushRootNavigation(): void {
   const link = queued;
   queued = null;
-
-  if (link !== null) openAppLink(link);
   syncComposeTabVisibility();
+  // Before the link: its thread is not on a stack yet, so recording would drop its pending prompt.
   recordRootNavigationState();
+  if (link !== null) openAppLink(link);
 }
 
 function tabsState(): NavState | undefined {
   const tabs = container?.getRootState()?.routes[0]?.state;
-
-  // SAFETY: the first route of the root state is the tab navigator, whose nested state has the
-  // shape of NavState; a partial state only lacks fields this module does not read from it (it
-  // reads `routes` and `index`, and stackOf checks `key` before using a tab's stack).
   return tabs === undefined ? undefined : (tabs as NavState);
 }
 
@@ -148,11 +131,8 @@ function hasTab(tab: keyof TabRoutes): boolean {
 
 function stackOf(tab: keyof TabRoutes): NavState | undefined {
   const stack = tabsState()?.routes.find((route) => route.name === tab)?.state;
-
   // A partial state (no key) belongs to a tab that has not mounted yet.
-  // SAFETY: a nested state with a string key was created by the navigator, so it is complete and
-  // has the shape of NavState; the key check in this expression rules out the partial states.
-  return Predicate.isString(stack?.key) ? (stack as NavState) : undefined;
+  return typeof stack?.key === "string" ? (stack as NavState) : undefined;
 }
 
 function activeTabEntry():
@@ -160,15 +140,9 @@ function activeTabEntry():
   | undefined {
   const tabs = tabsState();
   const selected = tabs?.routes[tabs.index ?? 0];
-
   if (selected === undefined) return undefined;
   const stack = selected.state;
-
-  if (!Predicate.isString(stack?.key)) return undefined;
-
-  // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its route
-  // names are keys of TabRoutes, and the string key checked above rules out a partial state, so
-  // the stack has the shape of NavState.
+  if (typeof stack?.key !== "string") return undefined;
   return { name: selected.name as keyof TabRoutes, stack: stack as NavState };
 }
 
@@ -183,12 +157,8 @@ export function syncComposeTabVisibility(): void {
   const routes = selected?.state?.routes ?? [];
   const presented = routes.findIndex((route) => isPresentedRoute(route.name));
   const visibleBaseRouteCount = presented < 0 ? routes.length : presented;
-
-  // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its route
-  // names are keys of TabRoutes.
   const splitLayout =
     selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
-
   const platform = Platform.OS === "android" ? "android" : "ios";
   setComposeTabHidden(shouldHideComposeTabBar({ platform, splitLayout, visibleBaseRouteCount }));
 }
@@ -196,24 +166,19 @@ export function syncComposeTabVisibility(): void {
 /** Whether the active tab stack has a poppable screen (respecting expanded split root depth). */
 export function canGoBackInActiveStack(): boolean {
   const active = activeTabEntry();
-
   if (active === undefined) return false;
   const layout = getTabSplitLayout(active.name);
   const top = topOf(active.stack);
-
   if (top !== undefined && isPresentedRoute(top.name)) return active.stack.routes.length > 1;
   const minDepth = layout !== null && !layout.isCollapsed ? 2 : 1;
-
   return active.stack.routes.length > minDepth;
 }
 
 /** Pops the active tab stack when a poppable screen is open. */
 export function goBackInActiveStack(): void {
   if (container === null || !container.isReady()) return;
-
   if (!canGoBackInActiveStack()) return;
   const active = activeTabEntry();
-
   if (active === undefined) return;
   container.dispatch({ type: "POP", payload: { count: 1 }, target: active.stack.key });
 }
@@ -221,38 +186,30 @@ export function goBackInActiveStack(): void {
 /** Whether the active tab is in expanded split view and can toggle its sidebar. */
 export function canToggleActiveSidebar(): boolean {
   const active = activeTabEntry();
-
   if (active === undefined) return false;
   const controller = getTabSplitController(active.name);
-
   return controller !== null && !controller.isCollapsed();
 }
 
 /** Toggles the active split navigator's sidebar column. */
 export function toggleActiveSidebar(): boolean {
   const active = activeTabEntry();
-
   if (active === undefined) return false;
   const controller = getTabSplitController(active.name);
-
   if (controller === null || controller.isCollapsed()) return false;
-
   if (controller.displayMode() === "detailOnly") {
     controller.showSidebar();
   } else {
     controller.hideSidebar();
   }
-
   return true;
 }
 
 /** Whether the active tab's focused detail screen has an inspector pane to toggle. */
 export function canToggleActiveInspector(): boolean {
   const active = activeTabEntry();
-
   if (active === undefined) return false;
   const controller = getTabSplitController(active.name);
-
   return (
     controller !== null &&
     (!controller.isCollapsed() || controller.isInspectorVisible()) &&
@@ -263,10 +220,8 @@ export function canToggleActiveInspector(): boolean {
 /** Toggles the active split navigator's 3rd Inspector column. */
 export function toggleActiveInspector(): boolean {
   const active = activeTabEntry();
-
   if (active === undefined) return false;
   const controller = getTabSplitController(active.name);
-
   if (
     controller === null ||
     (controller.isCollapsed() && !controller.isInspectorVisible()) ||
@@ -274,9 +229,7 @@ export function toggleActiveInspector(): boolean {
   ) {
     return false;
   }
-
   controller.toggleInspector();
-
   return true;
 }
 
@@ -287,14 +240,25 @@ export function openNewChatWithDraft(): void {
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
-/** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
-export function openTabDetail(tab: keyof TabRoutes, name: string, params?: NavigationParams): void {
+/** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
+export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
   if (container === null || !container.isReady()) return;
-  const screen = params === undefined ? { name } : { name, params };
+  showDetailInTab(
+    "SettingsTab",
+    { name: "ScheduledTasks" },
+    [{ name: "ScheduledTask", params: { environmentId, taskId } }],
+    (route) =>
+      route.name === "ScheduledTask" &&
+      routeParams(route).environmentId === environmentId &&
+      routeParams(route).taskId === taskId,
+  );
+}
 
-  pushInTab(tab, [screen], (route) => {
+/** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
+export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
+  if (container === null || !container.isReady()) return;
+  pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
     if (route.name !== name) return false;
-
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
   });
 }
@@ -311,27 +275,22 @@ function showDetailInTab(
 ): void {
   if (container === null) return;
   const stack = stackOf(tab);
-
   if (stack === undefined) {
     const last = followUps.at(-1) ?? primary;
     container.navigate("Tabs", {
       screen: tab,
       params: { screen: last.name, params: last.params, initial: false },
     });
-
     return;
   }
-
   container.navigate("Tabs", { screen: tab });
   const top = topOf(stack);
-
   if (top !== undefined && isOpen(top)) return;
   container.dispatch({
     type: "SHOW_DETAIL",
     payload: primary.params === undefined ? { name: primary.name } : primary,
     target: stack.key,
   });
-
   for (const screen of followUps) {
     container.dispatch({
       type: "PUSH",
@@ -351,25 +310,19 @@ function pushInTab(
 ): void {
   if (container === null) return;
   const stack = stackOf(tab);
-
   if (stack === undefined) {
     // Nested params open one screen above the tab's root, so an unmounted tab gets the last one.
     const last = screens.at(-1);
-
     if (last === undefined) return;
     container.navigate("Tabs", {
       screen: tab,
       params: { screen: last.name, params: last.params, initial: false },
     });
-
     return;
   }
-
   container.navigate("Tabs", { screen: tab });
   const top = topOf(stack);
-
   if (top !== undefined && isOpen(top)) return;
-
   for (const screen of screens) {
     container.dispatch({
       type: "PUSH",
@@ -384,28 +337,21 @@ function threadParams(environmentId: string, threadId: string) {
     environmentId: EnvironmentId.make(environmentId),
     threadId: ThreadId.make(threadId),
   };
-
   const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-
   const project = shell
     ? appAtomRegistry
         .get(environmentProjects.projectsAtom)
         .find((entry) => entry.environmentId === ref.environmentId && entry.id === shell.projectId)
     : undefined;
-
   return { ...ref, title: shell?.title ?? "", subtitle: project?.title ?? "" };
 }
 
-// SAFETY: route params are set only from the serializable param objects of routes.ts (strings,
-// numbers, booleans, null, arrays and plain objects), which the navigator stores as given.
 const routeParams = (route: { readonly params?: object }) =>
-  (route.params ?? {}) as NavigationParams;
+  (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
-  const chats = stackOf("Chats");
-
+  const chats = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab");
   if (!chats) return false;
-
   return chats.routes.some(
     (route) =>
       route.name === "Thread" &&
@@ -431,50 +377,54 @@ const promptLinkNav = {
 };
 
 function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | null {
-  const presentations = [
-    ...appAtomRegistry.get(environmentPresentations.presentationsAtom).values(),
-  ];
-
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   if (preferred) {
-    const match = presentations.find((entry) => entry.entry.target.environmentId === preferred);
-
-    if (match) return match.entry.target.environmentId;
-
+    for (const entry of presentations.values()) {
+      if (entry.entry.target.environmentId === preferred) {
+        return entry.entry.target.environmentId;
+      }
+    }
     return EnvironmentId.make(preferred);
   }
-
-  const connected = presentations.find(
+  const ordered = [
+    ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+  ].flatMap((environmentId) => {
+    const presentation = presentations.get(environmentId);
+    return presentation !== undefined ? [presentation] : [];
+  });
+  const connected = ordered.find(
     (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
   );
-
-  return (
-    connected?.entry.target.environmentId ?? presentations[0]?.entry.target.environmentId ?? null
-  );
+  return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
 export function openAppLink(link: AppLink): void {
   if (container === null || !container.isReady()) {
     queued = link;
-
     return;
   }
-
   switch (link.kind) {
     case "chats":
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
-
       return;
     case "usage":
-      container.navigate("Tabs", { screen: hasTab("UsageTab") ? "UsageTab" : "SettingsTab" });
-
+      if (hasTab("UsageTab")) {
+        container.navigate("Tabs", { screen: "UsageTab" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowUsage" },
+          [],
+          (route) => route.name === "OverflowUsage",
+        );
+      }
       return;
     case "workflows":
       selectForgeList("workflows");
       container.navigate("Tabs", {
         screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
       });
-
       return;
     case "workflow-run": {
       const params = {
@@ -482,7 +432,6 @@ export function openAppLink(link: AppLink): void {
         runId: link.runId,
         title: m(msg("Workflow")),
       };
-
       showDetailInTab(
         hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
         { name: "WorkflowRun", params },
@@ -492,23 +441,17 @@ export function openAppLink(link: AppLink): void {
           routeParams(route).environmentId === link.environmentId &&
           routeParams(route).runId === link.runId,
       );
-
       return;
     }
-
     case "new-chat":
       beginNewChat();
-
       if (link.promptSearch) {
         takeNewTaskPromptLink(link.promptSearch);
       }
-
       openNewChatWithDraft();
-
       if (link.promptSearch) {
         resolvePendingNewTaskPromptLink(promptLinkNav);
       }
-
       return;
     case "thread":
     case "thread-review":
@@ -523,11 +466,9 @@ export function openAppLink(link: AppLink): void {
     case "thread-mcp-app": {
       const thread = threadParams(link.environmentId, link.threadId);
       const ref = { environmentId: thread.environmentId, threadId: thread.threadId };
-
       if (link.kind === "thread" && link.promptSearch) {
         takeThreadPromptLink(ref, link.promptSearch);
       }
-
       const detail = (() => {
         switch (link.kind) {
           case "thread":
@@ -559,56 +500,54 @@ export function openAppLink(link: AppLink): void {
             return { name: "GitCommit" as const, params: ref };
           case "thread-git-branches":
             return { name: "GitBranches" as const, params: ref };
-          case "thread-mcp-app": {
-            const app = { ...ref, itemId: TurnItemId.make(link.itemId) };
-
-            const conversational = link.conversationThreadId
-              ? { ...app, conversationThreadId: ThreadId.make(link.conversationThreadId) }
-              : app;
-
-            const revised = link.revision
-              ? { ...conversational, revision: link.revision }
-              : conversational;
-
+          case "thread-mcp-app":
             return {
               name: "McpApp" as const,
-              params: { ...revised, title: link.title ?? "" },
+              params: {
+                ...ref,
+                itemId: TurnItemId.make(link.itemId),
+                ...(link.conversationThreadId
+                  ? { conversationThreadId: ThreadId.make(link.conversationThreadId) }
+                  : {}),
+                ...(link.revision ? { revision: link.revision } : {}),
+                title: link.title ?? "",
+              },
             };
-          }
         }
       })();
-
       const isThread = (route: NavRoute) =>
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
-
+      // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
+      const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+      const tabMounted = stackOf(tab) !== undefined;
       showDetailInTab(
-        hasTab("Chats") ? "Chats" : "SettingsTab",
+        tab,
         { name: "Thread", params: thread },
         detail === null ? [] : [detail],
         (route) =>
           route.name === (detail === null ? "Thread" : detail.name) &&
           isThread(route) &&
+          (!("deviceKey" in link) || routeParams(route).deviceKey === link.deviceKey) &&
+          (!("terminalId" in link) || routeParams(route).terminalId === link.terminalId) &&
+          (!("tabId" in link) || routeParams(route).tabId === link.tabId) &&
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
-
-      if (link.kind === "thread" && link.promptSearch) {
+      if (link.kind === "thread" && link.promptSearch && tabMounted) {
         resolvePendingThreadPromptLink(isThreadOnActiveStack);
       }
-
       return;
     }
-
     case "pull-request": {
-      const head = {
+      const params = {
         environmentId: EnvironmentId.make(link.environmentId),
         projectId: ProjectId.make(link.projectId),
+        ...(link.host ? { host: link.host } : {}),
+        repository: link.repository,
+        number: link.number,
+        title: `#${link.number}`,
       };
-
-      const tail = { repository: link.repository, number: link.number, title: `#${link.number}` };
-      const params = link.host ? { ...head, host: link.host, ...tail } : { ...head, ...tail };
-
       showDetailInTab(
         hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
         { name: "PullRequest", params },
@@ -619,26 +558,23 @@ export function openAppLink(link: AppLink): void {
           routeParams(route).repository === link.repository &&
           routeParams(route).number === link.number,
       );
-
       return;
     }
-
     case "issue": {
-      const head = {
+      const params = {
         environmentId: EnvironmentId.make(link.environmentId),
         projectId: ProjectId.make(link.projectId),
         tracker: link.tracker,
+        ...(link.host ? { host: link.host } : {}),
+        scope: link.scope,
+        issueKey: link.issueKey,
+        title: `#${link.issueKey}`,
       };
-
-      const tail = { scope: link.scope, issueKey: link.issueKey, title: `#${link.issueKey}` };
-      const params = link.host ? { ...head, host: link.host, ...tail } : { ...head, ...tail };
-
       const targetTab: keyof TabRoutes = hasTab("IssuesTab")
         ? "IssuesTab"
         : hasTab("PullRequests")
           ? "PullRequests"
           : "SettingsTab";
-
       showDetailInTab(
         targetTab,
         { name: "Issue", params },
@@ -649,14 +585,11 @@ export function openAppLink(link: AppLink): void {
           routeParams(route).scope === link.scope &&
           routeParams(route).issueKey === link.issueKey,
       );
-
       return;
     }
-
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);
-
         if (environmentId === null) {
           showDetailInTab(
             "SettingsTab",
@@ -664,10 +597,8 @@ export function openAppLink(link: AppLink): void {
             [],
             (route) => route.name === "ScheduledTasks",
           );
-
           return;
         }
-
         const taskParams = { environmentId, taskId: null };
         showDetailInTab(
           "SettingsTab",
@@ -678,21 +609,15 @@ export function openAppLink(link: AppLink): void {
             routeParams(route).environmentId === environmentId &&
             routeParams(route).taskId === null,
         );
-
         return;
       }
-
       const { name, ...params } = link.screen;
-
       if (name === "Settings") {
         container.navigate("Tabs", { screen: "SettingsTab" });
-
         return;
       }
-
       const stack = stackOf("SettingsTab");
       const top = stack === undefined ? undefined : topOf(stack);
-
       // A pairing link over an open Add Environment form fills that form instead of stacking another.
       if (name === "AddEnvironment" && stack !== undefined && top?.name === "AddEnvironment") {
         container.navigate("Tabs", { screen: "SettingsTab" });
@@ -702,27 +627,23 @@ export function openAppLink(link: AppLink): void {
           source: top.key,
           target: stack.key,
         });
-
         return;
       }
-
       const environmentParams =
         "environmentId" in params
-          ? { environmentId: EnvironmentId.make(params.environmentId) }
+          ? { ...params, environmentId: EnvironmentId.make(params.environmentId) }
           : params;
-
-      const settingsDetail =
-        Object.keys(environmentParams).length > 0 ? { name, params: environmentParams } : { name };
-
       showDetailInTab(
         "SettingsTab",
-        settingsDetail,
+        {
+          name,
+          ...(Object.keys(environmentParams).length > 0 ? { params: environmentParams } : {}),
+        },
         [],
         (route) =>
           route.name === name &&
           JSON.stringify(route.params ?? {}) === JSON.stringify(environmentParams),
       );
-
       return;
     }
   }
@@ -732,9 +653,8 @@ export function openAppLink(link: AppLink): void {
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
   const params = route ? routeParams(route) : {};
-
   const threadRef: ScopedThreadRef | null =
-    Predicate.isString(params.environmentId) && Predicate.isString(params.threadId)
+    typeof params.environmentId === "string" && typeof params.threadId === "string"
       ? {
           environmentId: EnvironmentId.make(params.environmentId),
           threadId: ThreadId.make(params.threadId),
@@ -743,7 +663,6 @@ export function recordRootNavigationState(): void {
 
   const current = appAtomRegistry.get(activeNavigationRouteAtom);
   const nextName = route?.name ?? null;
-
   if (
     current.name !== nextName ||
     current.threadRef?.environmentId !== threadRef?.environmentId ||
@@ -754,31 +673,22 @@ export function recordRootNavigationState(): void {
 
   // Record each tab's root detail route (route index 1) for expanded split sidebar highlighting.
   const tabs = tabsState();
-
   if (tabs !== undefined) {
     const prevMap = appAtomRegistry.get(selectedSplitDetailsAtom);
     let changed = false;
     const nextMap: Partial<Record<keyof TabRoutes, SelectedSplitDetail>> = {};
-
     for (const tabRoute of tabs.routes) {
-      // SAFETY: the tab navigator is created as createBottomTabNavigator<TabRoutes>(), so its
-      // route names are keys of TabRoutes.
       const tabName = tabRoute.name as keyof TabRoutes;
       const tabStackRoutes = tabRoute.state?.routes ?? [];
       const firstDetail = tabStackRoutes[1];
-
       const nextDetail =
         firstDetail !== undefined && !isPresentedRoute(firstDetail.name)
           ? { name: firstDetail.name, params: routeParams(firstDetail) }
           : null;
-
       if (nextDetail !== null) nextMap[tabName] = nextDetail;
-
       if (!sameSelectedDetail(prevMap[tabName] ?? null, nextDetail)) changed = true;
     }
-
     if (!changed && Object.keys(prevMap).length !== Object.keys(nextMap).length) changed = true;
-
     if (changed) appAtomRegistry.set(selectedSplitDetailsAtom, nextMap);
   }
 
@@ -786,7 +696,6 @@ export function recordRootNavigationState(): void {
     route?.name === "Thread" && threadRef !== null
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
-
   t3Platform().setForegroundSuppressedDeepLink(onScreen);
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
@@ -802,12 +711,10 @@ export function installAppLinks(): void {
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
     const link = parseAppLink(url);
-
     if (link !== null) openAppLink(link);
   });
   platform.setNotificationResponseListener((body) => {
     const link = notificationLinkFromBody(body);
-
     if (link !== null) openAppLink(link);
   });
 }

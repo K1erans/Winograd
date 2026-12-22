@@ -7,21 +7,17 @@ describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
     const laptop = EnvironmentId.make("laptop");
     const vps = EnvironmentId.make("vps");
-
     const projects = [
       { environmentId: laptop, id: ProjectId.make("web") },
       { environmentId: laptop, id: ProjectId.make("api") },
       { environmentId: vps, id: ProjectId.make("docs") },
     ];
-
     const input = { state: "open" } as const;
-
     const hidden = [
       [laptop, ProjectId.make("api")],
       [laptop, ProjectId.make("removed")],
       [vps, ProjectId.make("docs")],
     ] as const;
-
     expect(issueListTargets([laptop, vps], projects, hidden, input)).toEqual([
       { environmentId: laptop, input: { state: "open", excludeProjectIds: ["api"] } },
     ]);

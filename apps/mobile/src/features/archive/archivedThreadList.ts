@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import type { ArchivedSnapshotEntry } from "@t3tools/client-runtime/state/threads";
 import {
   scopeProject,
@@ -5,7 +6,6 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -17,6 +17,7 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
+import { threadOpens } from "../../state/threadOpens";
 
 export type ArchivedThreadSortOrder = "newest" | "oldest";
 
@@ -28,12 +29,11 @@ export interface ArchivedThreadGroup {
 
 function archiveTimestamp(thread: EnvironmentThreadShell): number {
   const timestamp = Date.parse(thread.archivedAt ?? thread.updatedAt);
-
   return Number.isNaN(timestamp) ? 0 : timestamp;
 }
 
 function matchesQuery(value: string | null, query: string): boolean {
-  return value?.toLocaleLowerCase().includes(query) ?? false;
+  return value !== null && foldSearchText(value).includes(query);
 }
 
 export function buildArchivedThreadGroups(input: {
@@ -43,7 +43,7 @@ export function buildArchivedThreadGroups(input: {
   readonly searchQuery: string;
   readonly sortOrder: ArchivedThreadSortOrder;
 }): ReadonlyArray<ArchivedThreadGroup> {
-  const query = input.searchQuery.trim().toLocaleLowerCase();
+  const query = foldSearchText(input.searchQuery.trim());
   const foldedQuery = foldSearchQuery(input.searchQuery);
   const groups: ArchivedThreadGroup[] = [];
 
@@ -54,12 +54,10 @@ export function buildArchivedThreadGroups(input: {
 
     const environmentLabel = input.environmentLabels[entry.environmentId] ?? null;
     const threadsByProjectId = new Map<string, EnvironmentThreadShell[]>();
-
     for (const thread of entry.snapshot.threads) {
       if (thread.archivedAt === null) {
         continue;
       }
-
       const threads = threadsByProjectId.get(thread.projectId) ?? [];
       threads.push(scopeThreadShell(entry.environmentId, thread));
       threadsByProjectId.set(thread.projectId, threads);
@@ -68,18 +66,16 @@ export function buildArchivedThreadGroups(input: {
     for (const rawProject of entry.snapshot.projects) {
       const project = scopeProject(entry.environmentId, rawProject);
       const projectThreads = threadsByProjectId.get(project.id) ?? [];
-
       const groupMatches =
         query.length === 0 ||
         matchesQuery(project.title, query) ||
         matchesQuery(projectSearchPathTerm(project.workspaceRoot), query) ||
         matchesQuery(environmentLabel, query);
-
       // Threads match as in every other thread search; the list keeps its own order.
       const matchingThreads = groupMatches
         ? projectThreads
         : rankSearchItems(projectThreads, (thread, options) =>
-            scoreThreadSearch(foldedQuery, threadSearchSubject(thread, null), 0, {
+            scoreThreadSearch(foldedQuery, threadOpens.subject(thread, null), 0, {
               ...options,
               picks: false,
             }),
@@ -109,7 +105,6 @@ export function buildArchivedThreadGroups(input: {
   }
 
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
-
   return Arr.sort(
     groups,
     Order.mapInput(

@@ -1,4 +1,4 @@
-import { AssetResource, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -7,9 +7,6 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -40,32 +37,33 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-const OverflowMessage = Schema.Struct({
-  type: Schema.Literal(OVERFLOW_MESSAGE_TYPE),
-  x: Schema.Boolean,
-  y: Schema.Boolean,
-});
-
-const decodeOverflowMessage = Schema.decodeUnknownOption(Schema.fromJsonString(OverflowMessage));
-
 function readOverflowMessage(data: string): Overflow | null {
-  const message = decodeOverflowMessage(data);
-
-  return Option.isSome(message) ? { x: message.value.x, y: message.value.y } : null;
+  let message: unknown;
+  try {
+    message = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  return typeof message === "object" &&
+    message !== null &&
+    "type" in message &&
+    message.type === OVERFLOW_MESSAGE_TYPE &&
+    "x" in message &&
+    typeof message.x === "boolean" &&
+    "y" in message &&
+    typeof message.y === "boolean"
+    ? { x: message.x, y: message.y }
+    : null;
 }
 
-const AttachmentAssetResource = AssetResource.members[3];
-
 function htmlRenderResource(attachmentId: string, title: string) {
-  return AttachmentAssetResource.make(
-    {
-      attachmentId,
-      fileName: htmlRenderFileName(title),
-      mimeType: "text/html",
-      disposition: "inline",
-    },
-    { disableChecks: true },
-  );
+  return {
+    _tag: "attachment",
+    attachmentId,
+    fileName: htmlRenderFileName(title),
+    mimeType: "text/html",
+    disposition: "inline",
+  } as const;
 }
 
 /**
@@ -90,22 +88,17 @@ function HtmlRenderFrame(props: {
     shownTheme.current = theme;
     post.current?.(htmlRenderThemeMessage(theme));
   }, [theme]);
-
   const restart = () => {
     crashes.current += 1;
-
     if (crashes.current > 1) {
       props.onLoadError?.();
-
       return;
     }
-
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
-
   return (
     <View
       layout={
@@ -125,7 +118,6 @@ function HtmlRenderFrame(props: {
         {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
         onAttach={(send) => {
           post.current = send;
-
           return () => {
             if (post.current === send) post.current = null;
           };
@@ -133,14 +125,12 @@ function HtmlRenderFrame(props: {
         onLoadEnd={() => {
           setLoaded(true);
           shownTheme.current = theme;
-
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
           const next = props.nested ? readOverflowMessage(data) : null;
-
           if (next !== null) setOverflow(next);
         }}
       />
@@ -179,19 +169,15 @@ export function TimelineHtmlRender(props: {
   const asset = useAssetUrlState(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-
-  if (uri === null && Predicate.isTagged(asset, "Success")) setUri(asset.url);
+  if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
-
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
-
       return;
     }
-
     retried.current = true;
     void refreshAssetUrl(props.environmentId, resource).then((next) => {
       if (next === null) setFailed(true);
@@ -199,9 +185,7 @@ export function TimelineHtmlRender(props: {
       else setAttempt((value) => value + 1);
     });
   };
-
   const showing = uri !== null && !failed;
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -247,12 +231,11 @@ export function TimelineHtmlRender(props: {
             nested
             onLoadError={handleLoadError}
           />
-        ) : failed || Predicate.isTagged(asset, "Failure") ? (
+        ) : failed || asset._tag === "Failure" ? (
           <Pressable
             onPress={() => {
               retried.current = false;
               setFailed(false);
-
               if (uri === null) {
                 void refreshAssetUrl(props.environmentId, resource).then(
                   (next) => next !== null && setUri(next),
@@ -279,20 +262,17 @@ export function TimelineHtmlRender(props: {
 export function HtmlRenderScreen() {
   const theme = useTheme();
   const m = useMessages();
-  // SAFETY: detailScreens registers this component only as the HtmlRender screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const asset = useAssetUrlState(params.environmentId, resource);
   const [uri, setUri] = useState<string | null>(null);
-
-  if (uri === null && Predicate.isTagged(asset, "Success")) setUri(asset.url);
+  if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {uri !== null && !failed ? (
         <HtmlRenderFrame uri={uri} nested={false} onLoadError={() => setFailed(true)} />
-      ) : failed || Predicate.isTagged(asset, "Failure") ? (
+      ) : failed || asset._tag === "Failure" ? (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Page unavailable"))}

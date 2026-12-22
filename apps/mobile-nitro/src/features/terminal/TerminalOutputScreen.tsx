@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
@@ -16,6 +17,7 @@ import { addComposerDraftRecord, readComposerDraft } from "../../state/composerD
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -30,9 +32,9 @@ import { queueComposerDraft } from "../thread/Composer.tsx";
 export function TerminalOutputScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const footerBottom = useFloatingBottom(0, 16);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: detailScreens registers this component only as the ThreadTerminalOutput screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadTerminalOutput"];
   const [lines] = useState(() => params.text.replace(/\n+$/, "").split("\n"));
   const [range, setRange] = useState({ start: 0, end: lines.length - 1 });
@@ -42,7 +44,6 @@ export function TerminalOutputScreen() {
 
   const attach = () => {
     if (!selectedText.trim() || tooLarge) return;
-
     const record: ComposerContextRecord = {
       version: 1,
       kind: "terminal",
@@ -56,22 +57,22 @@ export function TerminalOutputScreen() {
       lineEnd: range.end + 1,
       text: selectedText,
     };
-
     const threadRef = { environmentId: params.environmentId, threadId: params.threadId };
     const draftKey = `${params.environmentId}:${params.threadId}`;
-
     if (!addComposerDraftRecord(draftKey, record)) {
       alert(
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );
-
       return;
     }
-
     const draft = readComposerDraft(draftKey).text;
-    const separator = draft === "" || /\s$/.test(draft) ? "" : " ";
-    queueComposerDraft(threadRef, `${draft}${separator}${formatComposerContextReference(record)} `);
+    const separator = leadingBoundary(draft, draft.length);
+    queueComposerDraft(
+      threadRef,
+      `${draft}${separator}${formatComposerContextReference(record)} `,
+      "append",
+    );
     // Back past the terminal to the thread, whose composer now holds the chip.
     navigation.pop(2);
   };
@@ -90,7 +91,6 @@ export function TerminalOutputScreen() {
         >
           {lines.map((line, index) => {
             const selected = index >= range.start && index <= range.end;
-
             return (
               <Pressable
                 // oxlint-disable-next-line react/no-array-index-key -- selection is addressed by line number in this captured snapshot
@@ -131,7 +131,7 @@ export function TerminalOutputScreen() {
           paddingLeft: insets.left + 20,
           paddingRight: insets.right + 20,
           paddingTop: 16,
-          paddingBottom: Math.max(16, insets.bottom),
+          paddingBottom: footerBottom,
         }}
       >
         {tooLarge ? (

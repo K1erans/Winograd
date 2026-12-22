@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Long-lived git batch processes per object store; plain timers bound each read and idle life.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Long-lived git batch processes per object store; plain timers bound each read and idle life.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 
@@ -286,7 +286,10 @@ const make = Effect.gen(function* () {
   const stores = new Map<string, GitObjectStore>();
 
   yield* Effect.addFinalizer(() =>
-    Effect.promise(() => Promise.all([...stores.values()].map((r) => r.close()))),
+    Effect.forEach([...stores.values()], (r) => Effect.promise(() => r.close()), {
+      concurrency: "unbounded",
+      discard: true,
+    }),
   );
 
   const open = (dir: string) => {

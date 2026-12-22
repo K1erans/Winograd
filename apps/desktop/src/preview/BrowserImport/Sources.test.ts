@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds a Chromium-shaped cookie
 // table with the same native bindings the source reads.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -26,22 +25,17 @@ const helium = BROWSER_IMPORT_SOURCES.find((source) => source.id === "helium")!;
 const withSourceHome = Effect.fnUntraced(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-sources-" });
-
   const context = yield* sourcePathContext.pipe(
     Effect.provideService(HostProcess.Environment, { HOME: home }),
     Effect.provideService(HostProcess.Platform, "darwin"),
   );
-
   yield* fileSystem.makeDirectory(userDataDirectory(context), { recursive: true });
-
   return context;
 });
 
 const userDataDirectory = (context: BrowserImportPathContext) => {
   const root = helium.userDataDirectory(context);
-
   if (root === undefined) throw new Error("Helium has no macOS user-data directory");
-
   return root;
 };
 
@@ -58,7 +52,6 @@ const writeCookieDatabase = (file: string, count: number) =>
     const database = new NodeSqlite.DatabaseSync(file);
     database.exec("create table cookies (host_key text, name text)");
     const insert = database.prepare("insert into cookies (host_key, name) values (?, ?)");
-
     for (let index = 0; index < count; index += 1) insert.run("example.test", `c${index}`);
     database.close();
   });
@@ -72,9 +65,7 @@ const writeFirefoxCookieDatabase = (
     const database = new NodeSqlite.DatabaseSync(file);
     database.exec("create table moz_cookies (originAttributes text not null)");
     const insert = database.prepare("insert into moz_cookies (originAttributes) values (?)");
-
     for (let index = 0; index < defaultContainerCount; index += 1) insert.run("");
-
     for (let index = 0; index < containerCount; index += 1) insert.run("^userContextId=2");
     database.close();
   });
@@ -88,15 +79,12 @@ describe("isSourceInstalled", () => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-sources-xdg-" });
-
           const xdgConfigHome =
             configHome === "relocated" || configHome === "chrome-override"
               ? path.join(home, "config")
               : configHome;
-
           const chromeConfigHome =
             configHome === "chrome-override" ? path.join(home, "chrome-config") : undefined;
-
           const context = yield* sourcePathContext.pipe(
             Effect.provideService(HostProcess.Environment, {
               HOME: home,
@@ -105,11 +93,9 @@ describe("isSourceInstalled", () => {
             }),
             Effect.provideService(HostProcess.Platform, "linux"),
           );
-
           const configRoot =
             chromeConfigHome ??
             (configHome === "relocated" ? path.join(home, "config") : path.join(home, ".config"));
-
           const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === sourceId)!;
           const root = path.join(configRoot, directory);
           const database = path.join(root, "Default", "Network", "Cookies");
@@ -140,16 +126,13 @@ describe("Firefox Snap profiles", () => {
       run(
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
-
           const home = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3code-firefox-snap-",
           });
-
           const context = yield* sourcePathContext.pipe(
             Effect.provideService(HostProcess.Environment, { HOME: home }),
             Effect.provideService(HostProcess.Platform, "linux"),
           );
-
           const root = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
           const directory = context.path.join(root, "abcd.default");
           yield* fileSystem.makeDirectory(directory, { recursive: true });
@@ -188,16 +171,13 @@ describe("listSourceProfiles Firefox fallback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-
         const home = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3code-firefox-counts-",
         });
-
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
-
         const root = firefox.userDataDirectory(context)!;
         const declaredDirectory = path.join(root, "Profiles", "declared.default");
         yield* fileSystem.makeDirectory(declaredDirectory, { recursive: true });
@@ -251,10 +231,8 @@ describe("Safari profiles", () => {
     const library = context.path.dirname(root);
     yield* fileSystem.makeDirectory(root, { recursive: true });
     yield* fileSystem.writeFileString(context.path.join(root, "Cookies.binarycookies"), "default");
-
     const store = (uuid: string) =>
       context.path.join(library, "WebKit", "WebsiteDataStore", uuid.toLowerCase(), "Cookies");
-
     for (const uuid of [workUuid, otherUuid]) {
       yield* fileSystem.makeDirectory(store(uuid), { recursive: true });
       yield* fileSystem.writeFileString(
@@ -262,10 +240,8 @@ describe("Safari profiles", () => {
         uuid,
       );
     }
-
     yield* fileSystem.makeDirectory(context.path.join(library, "Safari"), { recursive: true });
     const metadata = context.path.join(library, "Safari", "SafariTabs.db");
-
     return { context, root, store, metadata };
   });
 
@@ -275,18 +251,15 @@ describe("Safari profiles", () => {
         const { context, root, store, metadata } = yield* fixture();
         yield* Effect.sync(() => {
           const database = new NodeSqlite.DatabaseSync(metadata);
-
           try {
             database.exec(`CREATE TABLE bookmarks (
             title TEXT, external_uuid TEXT, parent INTEGER DEFAULT 0,
             type INTEGER DEFAULT 1, subtype INTEGER DEFAULT 2,
             deleted INTEGER DEFAULT 0, order_index INTEGER DEFAULT 0
           )`);
-
             const insert = database.prepare(
               "INSERT INTO bookmarks (title, external_uuid, deleted) VALUES (?, ?, ?)",
             );
-
             insert.run("", "DefaultProfile", 0);
             insert.run("Ping", workUuid, 0);
             insert.run("Deleted", otherUuid, 1);

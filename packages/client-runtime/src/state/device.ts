@@ -7,19 +7,17 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function createDeviceEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   const scheduler = createAtomCommandScheduler();
-
   const concurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { environmentId: string }) => environmentId,
   };
-
   // Starting an Expo Simulator can take minutes; it must not hold up powering off
   // another device or turning device support off, so each device opens in its
   // own lane. Every Expo start opens the same catalog device, so the thread is
@@ -39,11 +37,11 @@ export function createDeviceEnvironmentAtoms<R, E>(
     }) =>
       JSON.stringify([environmentId, "open", input.threadId, input.hostId ?? null, input.deviceId]),
   };
-
   return {
     state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:device:state",
       tag: WS_METHODS.subscribeDeviceState,
+      idleTtlMs: 30_000,
     }),
     configure: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:configure",
@@ -100,10 +98,9 @@ export function createDeviceEnvironmentAtoms<R, E>(
 
 export function deviceToolVersionLabels(
   tools: DeviceToolVersions | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (!tools) return [resolve(msg("Device tool versions have not been checked."))];
-
   return (
     [
       [resolve(msg("Device hub")), tools.hub],
@@ -113,7 +110,6 @@ export function deviceToolVersionLabels(
     const installed = tool.installedVersions.length
       ? tool.installedVersions.join(", ")
       : resolve(msg({ context: "no installed versions" })`none`);
-
     return tool.runningVersion
       ? resolve(
           msg`${{ name }}: installed ${{ installed }}; required ${{ required: tool.requiredVersion }}; running ${{ running: tool.runningVersion }}.`,
@@ -126,16 +122,14 @@ export function deviceToolVersionLabels(
 
 export function deviceToolUpdatePolicy(
   tools: DeviceToolVersions | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (!tools)
     return resolve(msg("Versions have not been checked. Reconnect the host and check versions."));
-
   const outdated = [tools.hub, tools.agent].filter(
     (tool) =>
       tool.installedVersions.length > 0 && !tool.installedVersions.includes(tool.requiredVersion),
   );
-
   return outdated.length > 0
     ? resolve(
         msg(
@@ -148,7 +142,6 @@ export function deviceToolUpdatePolicy(
         ),
       );
 }
-
 export const deviceToolUpdateOwnership = msg(
   "This environment's T3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
 );

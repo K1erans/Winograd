@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
@@ -49,7 +49,6 @@ describe("RelayTokens", () => {
   it.effect("issues a user-bound environment link challenge", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
-
       const token = yield* relayTokens.issueLinkChallenge({
         userId: "user_123",
         request: {
@@ -61,7 +60,6 @@ describe("RelayTokens", () => {
         issuedAtEpochSeconds: 100,
         expiresAtEpochSeconds: 200,
       });
-
       yield* TestClock.setTime(150_000);
 
       expect(
@@ -92,7 +90,6 @@ describe("RelayTokens", () => {
   it.effect("issues and verifies DPoP access tokens bound to one proof-key thumbprint", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
-
       const token = yield* relayTokens.issueDpopAccessToken({
         userId: "user_123",
         proofKeyThumbprint: "proof-key-thumbprint",
@@ -118,7 +115,6 @@ describe("RelayTokens", () => {
   it.effect("issues tunnel-only DPoP access tokens to web public clients", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
-
       const token = yield* relayTokens.issueDpopAccessToken({
         userId: "user_123",
         proofKeyThumbprint: "web-proof-key-thumbprint",
@@ -141,7 +137,6 @@ describe("RelayTokens", () => {
   it.effect("rejects signed DPoP tokens whose scope is outside the relay policy", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
-
       const token = yield* signRelayJwt({
         privateKey: keyPair.privateKey,
         typ: "t3-relay-dpop-access+jwt",
@@ -166,7 +161,6 @@ describe("RelayTokens", () => {
   it.effect("rejects mobile registration scope on a web public client token", () =>
     Effect.gen(function* () {
       const relayTokens = yield* RelayTokens.RelayTokens;
-
       const token = yield* signRelayJwt({
         privateKey: keyPair.privateKey,
         typ: "t3-relay-dpop-access+jwt",

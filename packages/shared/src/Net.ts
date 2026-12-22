@@ -37,8 +37,14 @@ const isErrnoExceptionWithCode = (
 
 const isOptionalIpv6ProbeHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
-
   return normalized === "::1" || normalized === "::";
+};
+
+// Node resolves a bracketed literal like "[::1]" through DNS and fails, so unwrap it before binding.
+/** @public */
+export const unwrapBracketedIpv6Host = (host: string): string => {
+  const inner = /^\s*\[(.*)\]\s*$/u.exec(host)?.[1];
+  return inner !== undefined && NodeNet.isIPv6(inner) ? inner : host;
 };
 
 const closeServer = (server: NodeNet.Server) => {
@@ -47,7 +53,7 @@ const closeServer = (server: NodeNet.Server) => {
   } catch {}
 };
 
-export interface NetServiceApi {
+export interface NetServiceShape {
   readonly canListenOnHost: (port: number, host: string) => Effect.Effect<boolean>;
 
   /** Like `canListenOnHost`, but only EADDRINUSE yields `false`; other bind errors fail. */
@@ -65,14 +71,18 @@ export interface NetServiceApi {
   readonly findAvailablePort: (preferred: number, host?: string) => Effect.Effect<number, NetError>;
 }
 
-export class NetService extends Context.Service<NetService, NetServiceApi>()(
+export class NetService extends Context.Service<NetService, NetServiceShape>()(
   "@t3tools/shared/Net/NetService",
 ) {}
 
 /** @public */
 export const make = () => {
-  const probeListenOnHost = (port: number, host: string): Effect.Effect<boolean, NetListenError> =>
+  const probeListenOnHost = (
+    port: number,
+    rawHost: string,
+  ): Effect.Effect<boolean, NetListenError> =>
     Effect.callback<boolean, NetListenError>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const server = NodeNet.createServer();
       let settled = false;
 
@@ -86,23 +96,18 @@ export const make = () => {
 
       server.once("error", (cause) => {
         const code = isErrnoExceptionWithCode(cause) ? cause.code : "UNKNOWN";
-
         // Missing IPv6 addresses or kernel support do not mean the port is occupied.
         if (
           (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") &&
           isOptionalIpv6ProbeHost(host)
         ) {
           settle(Effect.succeed(true));
-
           return;
         }
-
         if (code === "EADDRINUSE") {
           settle(Effect.succeed(false));
-
           return;
         }
-
         settle(Effect.fail(new NetListenError({ host, port, code, cause })));
       });
 
@@ -124,8 +129,9 @@ export const make = () => {
       Effect.catchTags({ NetListenError: () => Effect.succeed(false) }),
     );
 
-  const hasListenerOnHost = (port: number, host: string): Effect.Effect<boolean> =>
+  const hasListenerOnHost = (port: number, rawHost: string): Effect.Effect<boolean> =>
     Effect.callback<boolean>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const socket = NodeNet.createConnection({ host, port });
       let settled = false;
 
@@ -161,7 +167,6 @@ export const make = () => {
       hasListenerOnHost(port, "::1"),
       (ipv4, ipv6) => ipv4 || ipv6,
     );
-
     if (hasListener) {
       return false;
     }
@@ -180,20 +185,18 @@ export const make = () => {
     if (host === undefined || isWildcardHost(host) || host === "") {
       return yield* isPortAvailableOnLoopback(port);
     }
-
     if (listensOnLoopback(host) && !(yield* isPortAvailableOnLoopback(port))) {
       return false;
     }
-
     if (yield* hasListenerOnHost(port, host)) {
       return false;
     }
-
     return yield* canListenOnHost(port, host);
   });
 
-  const reserveLoopbackPort = (host = "127.0.0.1"): Effect.Effect<number, NetError> =>
+  const reserveLoopbackPort = (rawHost = "127.0.0.1"): Effect.Effect<number, NetError> =>
     Effect.callback<number, NetError>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const probe = NodeNet.createServer();
       let settled = false;
 
@@ -209,14 +212,12 @@ export const make = () => {
 
       probe.listen(0, host, () => {
         const address = probe.address();
-        const port = address === null || Predicate.isString(address) ? 0 : address.port;
+        const port = typeof address === "object" && address !== null ? address.port : 0;
         probe.close(() => {
           if (port > 0) {
             settle(Effect.succeed(port));
-
             return;
           }
-
           settle(Effect.fail(new NetError({ message: "Failed to reserve loopback port" })));
         });
       });
@@ -233,12 +234,9 @@ export const make = () => {
     hasListenerOnHost,
     reserveLoopbackPort,
     findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
-      // Node resolves a bracketed IPv6 literal like "[::1]" through DNS and fails.
-      const host = rawHost === undefined ? undefined : normalizeHostname(rawHost);
-
+      const host = rawHost === undefined ? undefined : unwrapBracketedIpv6Host(rawHost);
       const wildcardHost =
         host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
-
       if (
         preferred > 0 &&
         (yield* isPortAvailableForHost(preferred, host)) &&
@@ -246,7 +244,6 @@ export const make = () => {
       ) {
         return preferred;
       }
-
       if (wildcardHost === undefined) {
         return yield* reserveLoopbackPort(host);
       }
@@ -254,13 +251,11 @@ export const make = () => {
       // A wildcard bind can succeed while another address family owns the localhost port.
       for (let attempt = 0; attempt < WILDCARD_PORT_ATTEMPTS; attempt += 1) {
         const port = yield* reserveLoopbackPort(wildcardHost);
-
         if (yield* isPortAvailableOnLoopback(port)) return port;
       }
-
       return yield* new NetError({ message: "Failed to find an available wildcard port" });
     }),
-  } satisfies NetServiceApi;
+  } satisfies NetServiceShape;
 };
 
 export const layer = Layer.sync(NetService, make);

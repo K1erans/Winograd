@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -39,7 +38,6 @@ export function AboutScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
-
   return (
     <SettingsPage>
       <GroupedSection
@@ -63,7 +61,7 @@ export function AboutScreen() {
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="Nitro UI 0.3.0"
+          detail="Nitro UI 0.6.1"
         />
         <GroupedRow
           icon="cpu"
@@ -131,20 +129,16 @@ function useCacheSizes(
         .split("\n")
         .filter(Boolean)
         .map(async (id) => {
-          // SAFETY: key is the caller's environmentIds joined with newlines and environment ids are single-line tokens, so each non-empty segment is one of those EnvironmentIds.
           const environmentId = id as EnvironmentId;
-
           return [environmentId, await environmentCacheSize(environmentId)] as const;
         }),
     ).then((entries) => {
       if (!cancelled) setSizes(new Map(entries));
     });
-
     return () => {
       cancelled = true;
     };
   }, [key, busy]);
-
   return sizes;
 }
 
@@ -152,42 +146,38 @@ export function ClientStorageScreen() {
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-
   const [state, setState] = useState<{ readonly busy: boolean; readonly message: string | null }>({
     busy: false,
     message: null,
   });
-
   const entries = [...catalog.entries.entries()];
-
   const sizes = useCacheSizes(
     entries.map(([environmentId]) => environmentId),
     state.busy,
   );
-
   const clear = (environmentIds: ReadonlyArray<(typeof entries)[number][0]>) => {
     setState({ busy: true, message: null });
     void runAtomCommand(appAtomRegistry, clearEnvironmentCaches, environmentIds).then((result) =>
       setState({
         busy: false,
-        message: AsyncResult.isSuccess(result)
-          ? mNow(msg("Cleared."))
-          : mNow(msg("Could not clear the cache.")),
+        message:
+          result._tag === "Success"
+            ? mNow(msg("Cleared."))
+            : mNow(msg("Could not clear the cache.")),
       }),
     );
   };
-
   return (
     <SettingsPage>
       <Note>
         {isAndroid
           ? m(
               msg(
-                "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+                "This device caches each environment's thread list, opened threads, their images and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
               ),
             )
           : m(
-              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
+              msg`This device caches each environment's thread list, opened threads, their images and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
             )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>
@@ -282,7 +272,12 @@ export function LicensesScreen() {
                     <Text fontSize={16} color={theme.foreground} numberOfLines={2}>
                       {entry.name}
                     </Text>
-                    <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+                    <Text
+                      fontSize={13}
+                      color={theme.secondary}
+                      numberOfLines={1}
+                      iosRenderer="core-text"
+                    >
                       {`${m(entry.version)} · ${entry.license}`}
                     </Text>
                   </View>
@@ -301,7 +296,6 @@ export function LicenseDetailScreen() {
   const m = useMessages();
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  // SAFETY: LicenseDetailScreen is mounted only as the "LicenseDetail" route in SettingsTab, and every push to it supplies { entryKey }.
   const { entryKey } = useRoute().params as SettingsRoutes["LicenseDetail"];
   const entry = findNitroLicense(NITRO_LICENSES, entryKey);
   const sourceUrl = entry?.source.match(/^https?:\/\//) ? entry.source : null;
@@ -372,7 +366,6 @@ function isLegalDocumentUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
   const identity = `${url.origin}${url.pathname.replace(/\/+$/, "") || "/"}`;
-
   return LEGAL_DOCUMENT_URLS.includes(identity);
 }
 
@@ -388,7 +381,6 @@ export function LegalScreen() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState(LEGAL_URL);
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -415,7 +407,6 @@ export function LegalScreen() {
           layout={{ flex: 1 }}
           onLoadEnd={(url) => {
             setLoaded(true);
-
             if (isLegalDocumentUrl(url)) setCurrentUrl(url);
           }}
           onLoadError={(status, description) =>
@@ -437,7 +428,7 @@ export function LegalScreen() {
             paddingRight: 32,
           }}
         >
-          <Icon name="exclamationmark.triangle" size={32} color={theme.iconSubtle} />
+          <Icon name="exclamationmark.triangle" size={32} color={theme.icon} />
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text fontSize={18} fontWeight="bold" color={theme.foreground} textAlign="center">
               {m(msg("Couldn't load the legal documents"))}
@@ -449,7 +440,7 @@ export function LegalScreen() {
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Button
               label={m(msg("Try Again"))}
-              tone="primary"
+              tone="contrast"
               onPress={() => {
                 setError(null);
                 setLoaded(false);
@@ -486,7 +477,6 @@ export function LegalScreen() {
 function appIdentity() {
   const version = t3Platform().appVersion();
   const match = version.match(/^([^(]+?)(?:\s*\(([^)]+)\))?$/);
-
   return {
     version: match?.[1]?.trim() || version || "0.0.0",
     build: match?.[2]?.trim() || "nitro",
@@ -497,7 +487,6 @@ function CrashRow(props: { readonly record: StartupCrashRecord }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const timestamp = new Date(props.record.timestamp).toLocaleString();
-
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={12} color={theme.tertiary}>
@@ -526,12 +515,10 @@ export function DiagnosticsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
-
   const [crashState, setCrashState] = useState<
     | { readonly status: "loading" }
     | { readonly status: "ready"; readonly records: ReadonlyArray<StartupCrashRecord> }
   >({ status: "loading" });
-
   const [copiedCrash, setCopiedCrash] = useState(false);
   const [sharingCrash, setSharingCrash] = useState(false);
   const [on, setOn] = useState(() => hitchRecorder.isOn());
@@ -542,7 +529,6 @@ export function DiagnosticsScreen() {
     void loadStartupCrashRecords().then((records) => {
       if (!cancelled) setCrashState({ status: "ready", records });
     });
-
     return () => {
       cancelled = true;
     };

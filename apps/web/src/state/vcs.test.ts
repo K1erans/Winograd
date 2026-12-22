@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { chatGitStatusAtom } from "./vcs";
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-
 vi.mock("@t3tools/client-runtime/state/vcs", () => ({
   createVcsActionManager: () => ({}),
   createVcsEnvironmentAtoms: () => ({}),
@@ -31,7 +30,6 @@ describe("chatGitStatusAtom", () => {
   it("notifies only when a field the chat view reads changes", () => {
     const registry = AtomRegistry.make();
     const source = Atom.make<AsyncResult.AsyncResult<VcsStatusResult, never>>(status());
-    // SAFETY: the selector only maps the status result, whatever the real atom's error type.
     const selected = chatGitStatusAtom(source as never);
     const notified: unknown[] = [];
     const unsubscribe = registry.subscribe(selected, (value) => notified.push(value));
@@ -58,7 +56,6 @@ describe("chatGitStatusAtom", () => {
       headRef: "feature",
       state: "open" as const,
     });
-
     const linked = { refName: "feature", hasWorkingTreeChanges: false };
     registry.set(source, status({ ...linked, pr: pr() }));
     expect(notified).toHaveLength(3);

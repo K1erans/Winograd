@@ -1,32 +1,17 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PLAN = "```md\n```\u00a0\n# Sample heading\n```\n\n# Release plan\n\nRun a smoke check.";
-
-const SettingsJson = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      providerInstances: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-    }),
-    [Schema.Record(Schema.String, Schema.Json)],
-  ),
-);
-
-const decodeStartedThread = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
-);
-
+const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
 const encodeSettings = Schema.encodeEffect(SettingsJson);
-
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -55,7 +40,6 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "plan-agent.mjs": ACP });
-
     const restoreSettings = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -63,7 +47,6 @@ test(
         const settingsPath = path.join(T3_HOME, "userdata/settings.json");
         const original = yield* fs.readFileString(settingsPath);
         const settings = yield* decodeSettings(original);
-
         const planAgent = {
           driver: "acpRegistry",
           displayName: "Plan Agent",
@@ -74,17 +57,14 @@ test(
             commandArgs: [path.join(project, "plan-agent.mjs")],
           },
         };
-
         const providerInstances = {
-          ...settings.providerInstances,
+          ...(settings.providerInstances as object),
           "plan-agent": planAgent,
         };
-
         yield* fs.writeFileString(
           settingsPath,
           yield* encodeSettings({ ...settings, providerInstances }),
         );
-
         return fs.writeFileString(settingsPath, original);
       }),
     );
@@ -95,23 +75,18 @@ test(
           const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) =>
-              Match.value(event)
-                .pipe(
-                  Match.when({ type: "snapshot" }, (snapshot) => snapshot.config.providers),
-                  Match.when(
-                    { type: "providerStatuses" },
-                    (statuses) => statuses.payload.providers,
-                  ),
-                  Match.orElse(() => []),
-                )
-                .some((provider) => provider.instanceId === "plan-agent"),
+              (event.type === "snapshot"
+                ? event.config.providers
+                : event.type === "providerStatuses"
+                  ? event.payload.providers
+                  : []
+              ).some((provider) => provider.instanceId === "plan-agent"),
             ),
             Stream.runHead,
           );
         }).pipe(Effect.scoped),
       );
-      const { cli } = createState(T3_HOME);
-
+      const { cli } = makeState(T3_HOME);
       const started = await runPromise(
         cli([
           "thread",
@@ -128,8 +103,7 @@ test(
           "--json",
         ]),
       );
-
-      const { threadId } = decodeStartedThread(started.stdout);
+      const { threadId } = JSON.parse(started.stdout) as { threadId: string };
       await t3.open({ threadId });
       await screen.getByRole("button", "Plan actions").waitFor();
       await app.screenshot("proposed-plan-title");

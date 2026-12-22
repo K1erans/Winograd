@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests kill the server or its helper and watch commands through a FIFO.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -14,15 +14,16 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as ProcessRunner from "./processRunner.ts";
-import { Predicate } from "effect";
 
 type ChildProcessCommand = {
   readonly command: string;
@@ -32,8 +33,7 @@ type ChildProcessCommand = {
   };
 };
 
-function asChildProcessCommand(command: ChildProcess.Command): ChildProcessCommand {
-  // SAFETY: ProcessRunner spawns only standard commands built from plain string arguments.
+function asChildProcessCommand(command: unknown): ChildProcessCommand {
   return command as ChildProcessCommand;
 }
 
@@ -42,10 +42,9 @@ function makeHandle(input: {
   readonly stderr?: string | Stream.Stream<Uint8Array>;
   readonly code?: number;
   readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
-  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
 }) {
   const exitCode = input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(input.code ?? 0));
-
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode,
@@ -54,12 +53,14 @@ function makeHandle(input: {
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
     stdin: input.stdin ?? Sink.drain,
-    stdout: Predicate.isString(input.stdout)
-      ? Stream.encodeText(Stream.make(input.stdout))
-      : (input.stdout ?? Stream.empty),
-    stderr: Predicate.isString(input.stderr)
-      ? Stream.encodeText(Stream.make(input.stderr))
-      : (input.stderr ?? Stream.empty),
+    stdout:
+      typeof input.stdout === "string"
+        ? Stream.encodeText(Stream.make(input.stdout))
+        : (input.stdout ?? Stream.empty),
+    stderr:
+      typeof input.stderr === "string"
+        ? Stream.encodeText(Stream.make(input.stderr))
+        : (input.stderr ?? Stream.empty),
     all: Stream.empty,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -106,7 +107,6 @@ describe("runProcess", () => {
         );
         expect(command.args).toEqual([]);
         expect(command.options.shell).toBe(true);
-
         return makeHandle({ stdout: "[]" });
       }),
     );
@@ -133,6 +133,24 @@ describe("runProcess", () => {
     );
   });
 
+  it.effect("hands a shell-mode command line to cmd.exe unquoted", () => {
+    const line = 'node -e "process.exit(0)" && echo "done"';
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.command).toBe(line);
+        expect(command.args).toEqual([]);
+        expect(command.options.shell).toBe("C:\\Windows\\System32\\cmd.exe");
+        return makeHandle({ stdout: "" });
+      }),
+    );
+
+    return runWith(spawner)({ command: "cmd.exe", args: [line], shell: true }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { PATH: "C:\\Windows\\System32" }),
+      Effect.provideService(SpawnExecutableResolution, () => "C:\\Windows\\System32\\cmd.exe"),
+    );
+  });
+
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
       const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "x".repeat(2048) })));
@@ -144,11 +162,9 @@ describe("runProcess", () => {
       }).pipe(Effect.flip);
 
       expect(error._tag).toBe("ProcessOutputLimitError");
-
-      if (!Predicate.isTagged(error, "ProcessOutputLimitError")) {
+      if (error._tag !== "ProcessOutputLimitError") {
         return expect.fail("Expected ProcessOutputLimitError");
       }
-
       expect(error).toMatchObject({
         stream: "stdout",
         maxBytes: 128,
@@ -182,14 +198,12 @@ describe("runProcess", () => {
     Effect.gen(function* () {
       const stdinWritten = yield* Deferred.make<void>();
       const decoder = new TextDecoder();
-
       const spawner = makeSpawner(() =>
         Effect.succeed(
           makeHandle({
             stdout: "stdin payload",
             stdin: Sink.forEach((chunk: Uint8Array) => {
               const text = decoder.decode(chunk, { stream: true });
-
               return text.includes("stdin payload")
                 ? Deferred.succeed(stdinWritten, undefined)
                 : Effect.void;
@@ -209,6 +223,109 @@ describe("runProcess", () => {
       expect(result.code).toBe(0);
     }),
   );
+
+  it.effect("still reports ProcessStdinError when stdin write and exitCode both fail", () =>
+    Effect.gen(function* () {
+      const spawner = makeSpawner(() =>
+        Effect.succeed(
+          makeHandle({
+            stdin: Sink.fail(
+              PlatformError.systemError({ _tag: "Unknown", module: "Stream", method: "write" }),
+            ),
+            exitCode: Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "exitCode",
+              }),
+            ),
+          }),
+        ),
+      );
+
+      const error = yield* runWith(spawner)({
+        command: "fake",
+        args: ["stdin-broken"],
+        stdin: "payload",
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("ProcessStdinError");
+    }),
+  );
+
+  it.effect("waits for a healthy process-table poll before taking a fresh snapshot", () =>
+    Effect.gen(function* () {
+      const finish = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = makeSpawner(() =>
+        Effect.sync(() => {
+          spawns += 1;
+          return spawns === 1
+            ? makeHandle({
+                stdout: "idle",
+                exitCode: Deferred.await(finish).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              })
+            : makeHandle({ stdout: "active" });
+        }),
+      );
+      const run = runWith(spawner);
+      const input = { command: "ps", args: [], pollSemaphore: yield* Semaphore.make(1) };
+      const poll = yield* run(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      const check = yield* run({ ...input, timeout: "1 second" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust(0);
+      expect(check.pollUnsafe()).toBeUndefined();
+      expect(spawns).toBe(1);
+      yield* Deferred.succeed(finish, undefined);
+      expect((yield* Fiber.join(poll)).stdout).toBe("idle");
+      expect((yield* Fiber.join(check)).stdout).toBe("active");
+    }),
+  );
+
+  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
+  it.effect("returns on timeout but does not repeat a poll until the killed child exits", () =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
+      );
+      const run = runWith(spawner);
+      const poll = {
+        command: "lsof",
+        args: [],
+        timeout: "1 second",
+        pollSemaphore: yield* Semaphore.make(1),
+      } satisfies ProcessRunner.ProcessRunInput;
+      const fiber = yield* run(poll).pipe(Effect.flip, Effect.forkDetach);
+      yield* TestClock.adjust("30 seconds");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit, "run returned within its timeout").toBeDefined();
+      expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+      const retry = yield* run({ ...poll, timeoutBehavior: "timedOutResult" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(retry)).timedOut).toBe(true);
+      expect(spawns).toBe(1);
+      expect((yield* run({ ...poll, pollSemaphore: yield* Semaphore.make(1) })).timedOut).toBe(
+        false,
+      );
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(3);
+    }),
+  );
 });
 
 // The server's spawner stack, as server.ts builds it.
@@ -219,7 +336,6 @@ const expectHelperPid = (stdout: string) => {
   expect(stdout.trim()).toMatch(/^[1-9]\d*$/);
   const pid = Number(stdout.trim());
   expect(pid, "the command's parent process is the server process itself").not.toBe(process.pid);
-
   return pid;
 };
 
@@ -237,7 +353,6 @@ describe("ProcessRunner.layer", () => {
         // reader then blocks the server's own writes, so the helper must open its own.
         for (const fd of [1, 2]) {
           const own = NodeFS.readlinkSync(`/proc/${process.pid}/fd/${fd}`);
-
           // Output discarded to /dev/null matches the helper's own /dev/null, so there is no signal.
           if (own !== "/dev/null")
             expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
@@ -251,14 +366,12 @@ describe("ProcessRunner.layer", () => {
     () =>
       Effect.gen(function* () {
         const runner = yield* ProcessRunner.ProcessRunner;
-
         const error = yield* runner
           .run({ command: "t3code-missing-command", args: [] })
           .pipe(Effect.flip);
 
         expect(error._tag).toBe("ProcessSpawnError");
         expect(error.cause).toBeInstanceOf(PlatformError.PlatformError);
-        // SAFETY: the preceding assertion checked that the cause is a PlatformError.
         expect((error.cause as PlatformError.PlatformError).reason._tag).toBe("NotFound");
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
@@ -270,7 +383,6 @@ describe("ProcessRunner.layer", () => {
         const fs = yield* FileSystem.FileSystem;
         const runner = yield* ProcessRunner.ProcessRunner;
         const started = yield* Deferred.make<number>();
-
         const run = yield* runner
           .run({
             command: "sh",
@@ -280,19 +392,15 @@ describe("ProcessRunner.layer", () => {
               Deferred.doneUnsafe(started, Exit.succeed(Number(new TextDecoder().decode(chunk)))),
           })
           .pipe(Effect.forkChild);
-
         const descendant = yield* Deferred.await(started);
-
         const ignored = (yield* fs.readFileString(`/proc/${descendant}/status`)).match(
           /^SigIgn:\s*([0-9a-f]+)$/m,
         )?.[1];
-
         expect(
           BigInt(`0x${ignored ?? "0"}`) & (1n << 14n),
           "the descendant ignores SIGTERM",
         ).not.toBe(0n);
         yield* Fiber.interrupt(run);
-
         // A killed process stays a zombie until reaped, and a PID namespace's init may never reap it.
         const state = yield* fs.readFileString(`/proc/${descendant}/stat`).pipe(
           Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
@@ -309,29 +417,23 @@ describe("ProcessRunner.layer", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-
         const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
           "node:child_process",
         );
-
         const spawn = childProcess.spawn;
         let helper: NodeChildProcess.ChildProcess | undefined;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            // SAFETY: the wrapper forwards the same arguments to spawn and returns its ChildProcess.
             childProcess.spawn = ((
               command: string,
               args: ReadonlyArray<string>,
               ...rest: Array<never>
             ) => {
               if (helper !== undefined) return spawn(command, args, ...rest);
-
               // Ends the helper right after its disconnect handlers, so its exit means they ran.
               const preload =
                 "--import=data:text/javascript,process.on('disconnect',()=>setImmediate(()=>process.kill(process.pid,'SIGKILL')))";
-
               helper = spawn(command, [preload, ...args], ...rest);
-
               return helper;
             }) as typeof spawn;
             NodeModule.syncBuiltinESMExports();
@@ -345,7 +447,6 @@ describe("ProcessRunner.layer", () => {
         const scope = yield* Scope.make();
         const context = yield* Layer.buildWithScope(ProcessLauncher.layerServer, scope);
         const spawner = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
-
         const pid = yield* spawner
           .spawn(
             ChildProcess.make("sleep", ["1000"], {
@@ -360,7 +461,6 @@ describe("ProcessRunner.layer", () => {
             Effect.map((handle) => handle.pid),
             Effect.scoped,
           );
-
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             try {
@@ -369,14 +469,11 @@ describe("ProcessRunner.layer", () => {
           }),
         );
         const launcher = helper;
-
         if (launcher === undefined) return expect.fail("the helper was not started");
-
         const exited = Effect.callback<void>((resume) => {
           if (launcher.exitCode !== null || launcher.signalCode !== null) resume(Effect.void);
           else launcher.once("exit", () => resume(Effect.void));
         });
-
         yield* Scope.close(scope, Exit.void);
         yield* exited;
         // The command may still be starting (running, not sleeping), so look for a kill instead:
@@ -385,7 +482,6 @@ describe("ProcessRunner.layer", () => {
         const status = yield* fs.readFileString(`/proc/${pid}/status`);
         const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
         const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-
         const pending = ["SigPnd", "ShdPnd"].map((name) =>
           BigInt(`0x${new RegExp(`^${name}:\\s*(\\w+)`, "m").exec(status)?.[1]}`),
         );
@@ -405,22 +501,17 @@ describe("ProcessRunner.layer", () => {
         const tmpdir = yield* fs.makeTempDirectoryScoped();
         vi.stubEnv("TMPDIR", tmpdir);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-
         const runner = Context.get(
           yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
           ProcessRunner.ProcessRunner,
         );
-
         const parentPid = runner
           .run({ command: "sh", args: ["-c", "echo $PPID"] })
           .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
-
         yield* parentPid;
-
         const proxyDirectories = (yield* fs.readDirectory(tmpdir)).filter((name) =>
           name.startsWith("effect-proxy-"),
         );
-
         expect(proxyDirectories).toHaveLength(1);
         yield* fs.remove(`${tmpdir}/${proxyDirectories[0]}`, { recursive: true });
 
@@ -430,5 +521,21 @@ describe("ProcessRunner.layer", () => {
 
         expect(result.stdout.trim()).toBe("still launching");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reports exit code and stderr when a child exits before reading stdin",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({
+          command: "sh",
+          args: ["-c", "echo boom >&2; exit 3"],
+          stdin: "x".repeat(256 * 1024),
+        });
+
+        expect(result.code).toBe(3);
+        expect(result.stderr).toBe("boom\n");
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 });

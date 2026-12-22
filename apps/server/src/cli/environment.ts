@@ -1,5 +1,6 @@
 import {
   AuthMcpClientAccess,
+  ENVIRONMENT_NAME_MAX_LENGTH,
   EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
@@ -20,17 +21,24 @@ import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { resolveServerEnvironmentLabel } from "../environment/ServerEnvironmentLabel.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { expandHomePath } from "../os-jank.ts";
-import { authLocationFlags, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  authLocationFlags,
+  baseDirFlag,
+  type CliAuthLocationFlags,
+  resolveCliAuthConfig,
+} from "./config.ts";
+import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
 /**
  * Links live in this environment's database and secret store, so these
@@ -43,7 +51,6 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
-
   return yield* PeerLinks.PeerLinks.pipe(
     Effect.flatMap(run),
     // A refused or unreachable link is an expected outcome: print its message, not a stack.
@@ -52,13 +59,7 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
     ),
     Effect.provide(
       PeerLinks.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ServerSecretStore.layer,
-            SqlitePersistence.layerCliConfig,
-            FetchHttpClient.layer,
-          ),
-        ),
+        Layer.provide(Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig)),
         Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         Layer.provide(
           ServerSettings.layer.pipe(
@@ -133,7 +134,6 @@ const FAILURE_KIND_LABELS = {
  */
 const linkBatchEntryName = (entry: { readonly line: number; readonly url: string }) => {
   const parsed = URL.parse(entry.url);
-
   return parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")
     ? parsed.origin
     : `line ${entry.line}`;
@@ -143,10 +143,8 @@ const linkBatchEntryName = (entry: { readonly line: number; readonly url: string
 const parseLinkBatch = (text: string) =>
   text.split(/\r?\n/).flatMap((raw, index) => {
     const fields = raw.trim().split(/\s+/);
-
     if (raw.trim().length === 0 || raw.trim().startsWith("#")) return [];
     const [url, pairingCode] = fields;
-
     return [
       url !== undefined && pairingCode !== undefined && fields.length === 2
         ? { line: index + 1, url, pairingCode }
@@ -160,13 +158,11 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
   access: AuthMcpClientAccess,
 ) {
   const entries = parseLinkBatch(text);
-
   if (entries.length === 0) {
     return yield* new EnvironmentLinkUsageError({
       detail: "Nothing to link: expected lines of `<url> <pairing-code>`.",
     });
   }
-
   // Results never include a pairing code, only where it was sent.
   const outcomes = yield* Effect.forEach(
     entries,
@@ -192,12 +188,10 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
           ),
     { concurrency: LINK_BATCH_CONCURRENCY },
   );
-
   const failed = outcomes.filter((outcome) => !outcome.linked).length;
   yield* Console.log(
     `${outcomes.map((outcome) => outcome.text).join("\n")}\n\n${outcomes.length - failed} of ${outcomes.length} linked.\n`,
   );
-
   if (failed > 0) {
     return yield* new EnvironmentLinkBatchError({ failed, total: outcomes.length });
   }
@@ -209,9 +203,7 @@ const readLinkBatch = Effect.fn("environment.readLinkBatch")(function* (from: st
       Effect.flatMap((stdio) => stdio.stdin.pipe(Stream.decodeText(), Stream.mkString)),
     );
   }
-
   const fs = yield* FileSystem.FileSystem;
-
   return yield* fs.readFileString(yield* expandHomePath(from));
 });
 
@@ -259,21 +251,16 @@ const environmentLinkCommand = Command.make("link", {
             detail: "--from takes its addresses and pairing codes from the file.",
           });
         }
-
         const text = yield* readLinkBatch(flags.from.value);
-
         return yield* runWithPeerLinks(flags, (links) => linkBatch(links, text, flags.access));
       }
-
       if (Option.isNone(flags.url) || Option.isNone(flags.pairingCode)) {
         return yield* new EnvironmentLinkUsageError({
           detail: "Give an address and --pairing-code, or --from <file>.",
         });
       }
-
       const url = flags.url.value;
       const pairingCode = flags.pairingCode.value;
-
       return yield* runWithPeerLinks(flags, (links) =>
         Effect.gen(function* () {
           const linked = yield* links.link({
@@ -282,7 +269,6 @@ const environmentLinkCommand = Command.make("link", {
             pairingCode,
             access: flags.access,
           });
-
           yield* Console.log(
             `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access, until ${DateTime.formatIso(linked.expiresAt)}.\n`,
           );
@@ -333,9 +319,79 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNameUsageError>()(
+  "EnvironmentNameUsageError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/**
+ * Writes `environmentName` in settings.json, so it works with the server stopped; a running
+ * server reads the file as it is saved and renames itself on every connected client.
+ */
+const environmentNameCommand = Command.make("name", {
+  baseDir: baseDirFlag,
+  reset: Flag.Boolean("reset").pipe(
+    Flag.withDescription("Use the machine's name again."),
+    Flag.withDefault(false),
+  ),
+  name: Argument.String("name").pipe(
+    Argument.withDescription("The new name. Leave it out to show the current one."),
+    Argument.optional,
+  ),
+}).pipe(
+  Command.withDescription("Show or change this environment's name on every device."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* resolveSettingsPaths(flags.baseDir);
+      const name = Option.map(flags.name, (value) => value.trim());
+      if (flags.reset && Option.isSome(name)) {
+        return yield* new EnvironmentNameUsageError({
+          detail: "Pass a name or --reset, not both.",
+        });
+      }
+      if (flags.reset) {
+        yield* updateSettingsFile(settingsPath, ({ environmentName: _name, ...rest }) => rest);
+        yield* Console.log("This environment uses its machine name again.\n");
+        return;
+      }
+      if (Option.isNone(name)) {
+        const { settings } = yield* readSettingsObject(settingsPath);
+        const saved =
+          typeof settings.environmentName === "string" ? settings.environmentName.trim() : "";
+        if (saved.length > 0) {
+          yield* Console.log(`${saved}\n`);
+          return;
+        }
+        const machineName = yield* resolveServerEnvironmentLabel({ cwdBaseName: "" }).pipe(
+          Effect.provide(ProcessRunner.layer),
+        );
+        yield* Console.log(`${machineName} (the machine name)\n`);
+        return;
+      }
+      if (name.value.length === 0 || name.value.length > ENVIRONMENT_NAME_MAX_LENGTH) {
+        return yield* new EnvironmentNameUsageError({
+          detail: `Use a name of 1 to ${ENVIRONMENT_NAME_MAX_LENGTH} characters, or --reset for the machine name.`,
+        });
+      }
+      yield* updateSettingsFile(settingsPath, (settings) => ({
+        ...settings,
+        environmentName: name.value,
+      }));
+      yield* Console.log(`Renamed this environment to ${name.value}.\n`);
+    }),
+  ),
+);
+
 export const environmentCommand = Command.make("environment").pipe(
-  Command.withDescription("Link other Winograd environments, so agents here can work there."),
+  Command.withDescription(
+    "Name this environment, or link other Winograd environments so agents here can work there.",
+  ),
   Command.withSubcommands([
+    environmentNameCommand,
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,

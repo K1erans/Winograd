@@ -15,6 +15,10 @@ export function isTerminalPhase(state: RelayAgentActivityState): boolean {
 // Dead environments never publish terminal states; expire their rows so activeCount cannot remain inflated.
 const RUNNING_AGENT_ACTIVITY_ROW_TTL_MS = 2 * 60 * 60 * 1_000;
 const WAITING_AGENT_ACTIVITY_ROW_TTL_MS = 24 * 60 * 60 * 1_000;
+export const MAX_AGENT_ACTIVITY_ROW_TTL_MS = Math.max(
+  RUNNING_AGENT_ACTIVITY_ROW_TTL_MS,
+  WAITING_AGENT_ACTIVITY_ROW_TTL_MS,
+);
 
 export function agentActivityExpiresAt(
   state: Pick<RelayAgentActivityState, "phase" | "updatedAt">,
@@ -23,16 +27,13 @@ export function agentActivityExpiresAt(
     onNone: () => Number.NaN,
     onSome: (dt) => dt.epochMilliseconds,
   });
-
   if (Number.isNaN(updatedAtMs)) {
     return Number.NaN;
   }
-
   const ttlMs =
     state.phase === "running" || state.phase === "starting"
       ? RUNNING_AGENT_ACTIVITY_ROW_TTL_MS
       : WAITING_AGENT_ACTIVITY_ROW_TTL_MS;
-
   return updatedAtMs + ttlMs;
 }
 
@@ -41,24 +42,20 @@ export function isExpiredAgentActivityState(
   nowMs: number,
 ): boolean {
   const expiresAt = agentActivityExpiresAt(state);
-
   return !Number.isFinite(expiresAt) || nowMs > expiresAt;
 }
 
 export const MAX_SUMMARY_TEXT_LENGTH = 120;
 const MAX_STATUS_TEXT_LENGTH = 40;
 const MAX_DEEP_LINK_LENGTH = 512;
-
 // Banners render five rows; the expanded Dynamic Island shows the top three.
 export const MAX_ACTIVITY_ROWS = 5;
 
 export function truncateText(value: string, maxLength: number): string {
   const trimmed = value.trim();
-
   if (trimmed.length <= maxLength) {
     return trimmed;
   }
-
   return (
     trimmed
       .slice(0, maxLength - 3)
@@ -69,11 +66,9 @@ export function truncateText(value: string, maxLength: number): string {
 
 function sanitizeDeepLink(value: string): string {
   const trimmed = value.trim();
-
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     return "/";
   }
-
   return truncateText(trimmed, MAX_DEEP_LINK_LENGTH);
 }
 
@@ -118,7 +113,6 @@ export function notificationForActivity(
   row: RelayAgentActivityAggregateRow,
 ): ApnsNotificationPayload {
   const activity = sanitizeAgentActivityAggregateRow(row);
-
   return sanitizeApnsNotificationPayload({
     title: activity.threadTitle,
     body: `${activity.status}: ${activity.projectTitle}`,

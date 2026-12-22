@@ -10,14 +10,11 @@ const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGT
 export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );
-
 export const PREVIEW_TITLE_MAX_LENGTH = 512;
-
 export const truncatePreviewTitle = (title: string) => {
   const cut = title.slice(0, PREVIEW_TITLE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
   // Regional indicators pair from the start of a run, so an odd run before the cut splits a flag.
   const indicators = /\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
-
   return indicators % 4 === 2 && /^\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
 };
 
@@ -29,7 +26,6 @@ export const HtmlPreviewColor = Schema.String.check(
     /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\([a-z\d.,%+ /-]+\))$/i,
   ),
 );
-
 export const HtmlPreviewTheme = Schema.Struct({
   appearance: Schema.Literals(["dark", "light"]),
   colors: Schema.Record(
@@ -37,11 +33,9 @@ export const HtmlPreviewTheme = Schema.Struct({
     HtmlPreviewColor,
   ).check(Schema.makeFilter((colors) => Object.keys(colors).length <= 48)),
 });
-
 export type HtmlPreviewTheme = typeof HtmlPreviewTheme.Type;
 
 export const PreviewTabId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
-
 export type PreviewTabId = typeof PreviewTabId.Type;
 
 export const PREVIEW_VIEWPORT_MIN_DIMENSION = 240;
@@ -65,7 +59,6 @@ export const PreviewViewportSize = Schema.Struct({
   width: PreviewViewportDimension,
   height: PreviewViewportDimension,
 }).check(viewportAreaFilter);
-
 export type PreviewViewportSize = typeof PreviewViewportSize.Type;
 
 /** Fill mode can measure below selectable minimum sizes; validate measurements separately. */
@@ -73,7 +66,6 @@ export const PreviewRenderedViewportSize = Schema.Struct({
   width: Schema.Int.check(Schema.isGreaterThan(0)),
   height: Schema.Int.check(Schema.isGreaterThan(0)),
 });
-
 export type PreviewRenderedViewportSize = typeof PreviewRenderedViewportSize.Type;
 
 export const PREVIEW_VIEWPORT_PRESET_IDS = [
@@ -97,7 +89,6 @@ export const PREVIEW_VIEWPORT_PRESET_IDS = [
 ] as const;
 
 export const PreviewViewportPresetId = Schema.Literals(PREVIEW_VIEWPORT_PRESET_IDS);
-
 export type PreviewViewportPresetId = typeof PreviewViewportPresetId.Type;
 
 const LEGACY_PREVIEW_VIEWPORT_PRESET_IDS = [
@@ -116,10 +107,8 @@ const StoredPreviewViewportPresetId = Schema.Literals([
   ...LEGACY_PREVIEW_VIEWPORT_PRESET_IDS,
 ]);
 
-const FillPreviewViewportSetting = Schema.TaggedStruct("fill", {});
-
 export const PreviewViewportSetting = Schema.Union([
-  FillPreviewViewportSetting,
+  Schema.TaggedStruct("fill", {}),
   Schema.TaggedStruct("freeform", {
     ...PreviewViewportSize.fields,
   }).check(viewportAreaFilter),
@@ -128,10 +117,11 @@ export const PreviewViewportSetting = Schema.Union([
     presetId: StoredPreviewViewportPresetId,
   }).check(viewportAreaFilter),
 ]);
-
 export type PreviewViewportSetting = typeof PreviewViewportSetting.Type;
 
-export const FILL_PREVIEW_VIEWPORT = FillPreviewViewportSetting.make({});
+export const FILL_PREVIEW_VIEWPORT = {
+  _tag: "fill",
+} as const satisfies PreviewViewportSetting;
 
 /** Shared steps keep settings aligned with desktop Chromium zoom controls. */
 export const PREVIEW_ZOOM_LEVELS = [
@@ -139,13 +129,11 @@ export const PREVIEW_ZOOM_LEVELS = [
 ] as const;
 
 export const PreviewZoomFactor = Schema.Literals(PREVIEW_ZOOM_LEVELS);
-
 export type PreviewZoomFactor = typeof PreviewZoomFactor.Type;
 
 export const DEFAULT_PREVIEW_ZOOM_FACTOR: PreviewZoomFactor = 1.0;
 
 export const PreviewAppearancePreference = Schema.Literals(["system", "light", "dark"]);
-
 export type PreviewAppearancePreference = typeof PreviewAppearancePreference.Type;
 
 export const DEFAULT_PREVIEW_APPEARANCE: PreviewAppearancePreference = "system";
@@ -170,11 +158,9 @@ export const PreviewNavStatus = Schema.Union([
     download: Schema.optional(PreviewFileDownload),
   }),
 ]);
-
 export type PreviewNavStatus = typeof PreviewNavStatus.Type;
 
 export const PreviewRuntime = Schema.Literals(["desktop", "server"]);
-
 export type PreviewRuntime = typeof PreviewRuntime.Type;
 
 /** Sent as a `hostSetup` message, then as the JSON reason for close code 4503 (shortened to fit 123 bytes). */
@@ -182,10 +168,10 @@ export const PreviewStreamHostSetup = Schema.Struct({
   need: Schema.Literals(["sandbox", "libraries"]),
   command: Schema.String,
 });
-
 export type PreviewStreamHostSetup = typeof PreviewStreamHostSetup.Type;
-
 export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
+/** The server's browser cannot start (not installed, still installing, unsupported). Preceded by an `unavailable` message with its reason. */
+export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
 
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,
@@ -204,9 +190,10 @@ export const PreviewSessionSnapshot = Schema.Struct({
   automationOwner: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
+  /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
+  openerTabId: Schema.optional(PreviewTabId),
   updatedAt: Schema.String,
 });
-
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
 
 export const PreviewOpenInput = Schema.Struct({
@@ -219,7 +206,6 @@ export const PreviewOpenInput = Schema.Struct({
   zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
 });
-
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
 
 export const PreviewReportStatusInput = Schema.Struct({
@@ -229,7 +215,6 @@ export const PreviewReportStatusInput = Schema.Struct({
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,
 });
-
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
 
 export const PreviewResizeInput = Schema.Struct({
@@ -237,7 +222,6 @@ export const PreviewResizeInput = Schema.Struct({
   tabId: PreviewTabId,
   viewport: PreviewViewportSetting,
 });
-
 export type PreviewResizeInput = typeof PreviewResizeInput.Type;
 
 /** Requires no tab control, unlike page input. */
@@ -249,21 +233,17 @@ export const PreviewAdjustInput = Schema.Struct({
   hardReload: Schema.optional(Schema.Boolean),
   clear: Schema.optional(Schema.Literals(["cookies", "cache"])),
 });
-
 export type PreviewAdjustInput = typeof PreviewAdjustInput.Type;
 
 export const PreviewCloseInput = Schema.Struct({
   threadId: ThreadId,
   tabId: Schema.optional(PreviewTabId),
 });
-
 export type PreviewCloseInput = typeof PreviewCloseInput.Type;
 
 export const BROWSER_RECORDING_FRAME_RATES = [30, 60] as const;
 export const BrowserRecordingFrameRate = Schema.Literals(BROWSER_RECORDING_FRAME_RATES);
-
 export type BrowserRecordingFrameRate = typeof BrowserRecordingFrameRate.Type;
-
 export const DEFAULT_BROWSER_RECORDING_FRAME_RATE: BrowserRecordingFrameRate = 30;
 
 export const PreviewReportProfilesInput = Schema.Struct({
@@ -272,19 +252,16 @@ export const PreviewReportProfilesInput = Schema.Struct({
   /** Optional so older clients keep reporting; omitting it keeps the last reported rate. */
   recordingFrameRate: Schema.optional(BrowserRecordingFrameRate),
 });
-
 export type PreviewReportProfilesInput = typeof PreviewReportProfilesInput.Type;
 
 export const PreviewClearProfileInput = Schema.Struct({
   profileId: BrowserProfileId,
 });
-
 export type PreviewClearProfileInput = typeof PreviewClearProfileInput.Type;
 
 export const PreviewListInput = Schema.Struct({
   threadId: ThreadId,
 });
-
 export type PreviewListInput = typeof PreviewListInput.Type;
 
 export const PreviewListResult = Schema.Struct({
@@ -293,7 +270,6 @@ export const PreviewListResult = Schema.Struct({
   serverEpoch: TrimmedNonEmptyString,
   revision: NonNegativeInt,
 });
-
 export type PreviewListResult = typeof PreviewListResult.Type;
 
 const PreviewEventBaseSchema = Schema.Struct({
@@ -337,6 +313,9 @@ const PreviewFailedEvent = Schema.Struct({
   code: Schema.Int,
   description: Schema.String,
   download: Schema.optional(PreviewFileDownload),
+  // Optional so clients still accept failures from servers that predate them.
+  canGoBack: Schema.optional(Schema.Boolean),
+  canGoForward: Schema.optional(Schema.Boolean),
 });
 
 const PreviewClosedEvent = Schema.Struct({
@@ -351,7 +330,6 @@ export const PreviewEvent = Schema.Union([
   PreviewFailedEvent,
   PreviewClosedEvent,
 ]);
-
 export type PreviewEvent = typeof PreviewEvent.Type;
 
 const LocalServerPort = Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThan(65536));
@@ -371,14 +349,12 @@ export const DiscoveredLocalServer = Schema.Struct({
   /** Started by the thread's agent. Older servers omit it. */
   agent: Schema.optionalKey(Schema.NullOr(Schema.Struct({ threadId: ThreadId }))),
 });
-
 export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
 
 export const PreviewStopLocalServerInput = Schema.Struct({
   pid: PositiveInt,
   port: LocalServerPort,
 });
-
 export type PreviewStopLocalServerInput = typeof PreviewStopLocalServerInput.Type;
 
 export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopLocalServerError>()(
@@ -407,7 +383,6 @@ export const DiscoveredLocalServerList = Schema.Struct({
   scannedAt: Schema.String,
   configuredUrlProbing: Schema.optional(Schema.Literal(true)),
 });
-
 export type DiscoveredLocalServerList = typeof DiscoveredLocalServerList.Type;
 
 export class PreviewSessionLookupError extends Schema.TaggedError<PreviewSessionLookupError>()(
@@ -433,7 +408,6 @@ export class PreviewInvalidUrlError extends Schema.TaggedError<PreviewInvalidUrl
 ) {
   override get message() {
     const protocol = this.protocol === undefined ? "" : `: ${this.protocol}`;
-
     return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). Use an http(s) URL or a schemeless host such as localhost:5173. With preview_open, omit url when creating a new tab to open a blank tab.`;
   }
 }
@@ -461,5 +435,4 @@ export const PreviewError = Schema.Union([
   PreviewInvalidUrlError,
   PreviewControlRequiredError,
 ]);
-
 export type PreviewError = typeof PreviewError.Type;

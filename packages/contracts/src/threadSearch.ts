@@ -10,7 +10,6 @@ import {
 } from "./baseSchemas.ts";
 
 export const OrchestrationThreadSearchSource = Schema.Literals(["user", "assistant"]);
-
 export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSource.Type;
 
 /** Longer queries are cut to this before they are sent. */
@@ -25,7 +24,6 @@ export const OrchestrationSearchThreadsInput = Schema.Struct({
   ),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
 });
-
 export type OrchestrationSearchThreadsInput = typeof OrchestrationSearchThreadsInput.Type;
 
 export const OrchestrationThreadSearchMatch = Schema.Struct({
@@ -46,13 +44,11 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
 });
-
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
 export const OrchestrationSearchThreadsResult = Schema.Struct({
   matches: Schema.Array(OrchestrationThreadSearchMatch),
 });
-
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 
 export class OrchestrationSearchThreadsError extends Schema.TaggedError<OrchestrationSearchThreadsError>()(

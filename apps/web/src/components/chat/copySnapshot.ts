@@ -2,17 +2,17 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-    throw new Error(m(msg("Snapshot copying requires a secure browser connection.")));
+  if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
+    throw new Error(
+      (await getMessages())(msg("Snapshot copying requires a secure browser connection.")),
+    );
   }
-
   const formats = {
     "image/png": readMediaPng(src),
     "text/plain": new Blob([text], { type: "text/plain" }),
@@ -20,10 +20,9 @@ export async function copySnapshot(src: string, text: string, fragment: string):
       type: "text/html",
     }),
   };
-
   // Start writing within the click gesture, before the image fetch or decode completes.
   try {
-    await navigator.clipboard.write([
+    await focusedClipboard().write([
       new ClipboardItem({
         ...formats,
         [COMPOSER_CONTEXT_CLIPBOARD_MIME]: new Blob([fragment], {
@@ -33,6 +32,6 @@ export async function copySnapshot(src: string, text: string, fragment: string):
     ]);
   } catch {
     // HTML carries the same snapshot metadata when custom clipboard formats are unsupported.
-    await navigator.clipboard.write([new ClipboardItem(formats)]);
+    await focusedClipboard().write([new ClipboardItem(formats)]);
   }
 }

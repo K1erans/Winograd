@@ -1,37 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off - compiles real source files on disk.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { Predicate } from "effect";
 
 const mobileRoot = NodePath.resolve(__dirname, "..");
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
-
-interface BabelTransformOptions {
-  readonly babelrc: boolean;
-  readonly configFile: boolean;
-  readonly cwd: string;
-  readonly code: boolean;
-  readonly ast?: boolean;
-  readonly plugins?: ReadonlyArray<unknown>;
-  readonly presets: ReadonlyArray<readonly [string, object]>;
-  readonly caller: typeof metroCaller;
-}
-
-interface BabelFileResult {
-  readonly ast?: AstNode | null;
-}
-
 const babel: {
-  transformFileSync: (file: string, options: BabelTransformOptions) => BabelFileResult | null;
+  transformFileSync: (file: string, options: Record<string, unknown>) => unknown;
 } = requireFromMobile("@babel/core");
-
 const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
   requireFromMobile("./metro.config.js");
 
 // Remove bailout entries and manual memoization when compilation starts; this check rejects stale entries.
-const KNOWN_BAILOUTS = {
+const KNOWN_BAILOUTS: Record<string, string> = {
   "src/components/ui/Menu.tsx": "ref read during render",
   "src/features/diffs/nativeReviewDiffSurface.ts": "ref read during render",
   "src/features/home/thread-swipe-actions.tsx": "ref read during render",
@@ -39,7 +20,7 @@ const KNOWN_BAILOUTS = {
   "src/features/voice-input/useVoiceInputController.ts": "ref read during render",
   "src/native/T3ComposerEditor.ios.tsx": "ref read during render",
   "src/native/T3ComposerEditor.native.tsx": "ref read during render",
-} satisfies Readonly<Record<string, string>>;
+};
 
 // Use Metro's iOS release flags; experiments.reactCompiler enables supportsReactCompiler.
 const metroCaller = {
@@ -55,11 +36,8 @@ const metroCaller = {
 
 const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recursive: true })
   .map(String)
-  .flatMap((file) =>
-    /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file)
-      ? [`src/${file.split(NodePath.sep).join("/")}`]
-      : [],
-  )
+  .filter((file) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file))
+  .map((file) => `src/${file.split(NodePath.sep).join("/")}`)
   .sort();
 
 type CompilerLoc = { readonly start?: { readonly line?: number } } | null;
@@ -78,13 +56,8 @@ interface CompilerEvent {
 
 // babel.config.js is the file Metro loads; the logger rides on the preset's
 // own react-compiler option so the plugin runs with Metro's exact settings.
-function compileLikeMetro(
-  file: string,
-  events: CompilerEvent[],
-  output: Pick<BabelTransformOptions, "ast">,
-) {
+function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<string, unknown>) {
   const babelConfig = requireFromMobile("./babel.config.js")({ cache: () => {} });
-
   const presets = babelConfig.presets.map(([name, options]: [string, object]) =>
     name === "babel-preset-expo"
       ? [
@@ -98,7 +71,6 @@ function compileLikeMetro(
         ]
       : [name, options],
   );
-
   return babel.transformFileSync(NodePath.join(mobileRoot, file), {
     babelrc: false,
     configFile: false,
@@ -114,38 +86,31 @@ function compileLikeMetro(
 function compilerBailouts(file: string): string[] {
   const events: CompilerEvent[] = [];
   compileLikeMetro(file, events, {});
-
-  return events.flatMap((event) =>
-    event.kind === "CompileError" || event.kind === "CompileSkip"
-      ? [
-          `line ${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: ${event.detail?.options?.category ?? event.kind} ${event.detail?.options?.reason ?? ""}`,
-        ]
-      : [],
-  );
+  return events
+    .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
+    .map(
+      (event) =>
+        `line ${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: ${event.detail?.options?.category ?? event.kind} ${event.detail?.options?.reason ?? ""}`,
+    );
 }
 
 interface AstNode {
   readonly type: string;
-  readonly callee?: AstNode;
-  readonly name?: string;
-  readonly consequent?: AstNode;
-  readonly test?: AstNode;
+  readonly [key: string]: unknown;
 }
 
-const isAstNode = <Value>(value: Value): value is Value & AstNode =>
-  Predicate.isObjectOrArray(value) && "type" in value && Predicate.isString(value.type);
+const isAstNode = (value: unknown): value is AstNode =>
+  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
 
-function walkAst<Value>(
-  value: Value,
+function walkAst(
+  value: unknown,
   visit: (node: AstNode, ancestors: readonly AstNode[]) => void,
   ancestors: readonly AstNode[] = [],
 ) {
-  if (!Predicate.isObjectOrArray(value)) return;
+  if (typeof value !== "object" || value === null) return;
   const node = isAstNode(value) ? value : null;
-
   if (node) visit(node, ancestors);
   const childAncestors = node ? [...ancestors, node] : ancestors;
-
   for (const child of Object.values(value)) walkAst(child, visit, childAncestors);
 }
 
@@ -154,11 +119,9 @@ function walkAst<Value>(
 function compilerCachedCalls(file: string, callee: string): boolean[] {
   const result = compileLikeMetro(file, [], { ast: true });
   const cached: boolean[] = [];
-
-  if (!Predicate.isObjectOrArray(result) || !("ast" in result)) return cached;
+  if (typeof result !== "object" || result === null || !("ast" in result)) return cached;
   walkAst(result.ast, (node, ancestors) => {
-    if (node.type !== "CallExpression" || !node.callee) return;
-
+    if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
     if (node.callee.type !== "Identifier" || node.callee.name !== callee) return;
     cached.push(
       ancestors.some(
@@ -169,7 +132,6 @@ function compilerCachedCalls(file: string, callee: string): boolean[] {
       ),
     );
   });
-
   return cached;
 }
 
@@ -177,12 +139,10 @@ describe("React Compiler coverage", () => {
   it("Metro's transformer applies the compiler", async () => {
     const { transformer } = await metroConfig;
     const metroTransformer = requireFromMobile(transformer.babelTransformerPath);
-
     const filename = NodePath.join(
       mobileRoot,
       "src/features/archive/ArchivedThreadsRouteScreen.tsx",
     );
-
     const transformed = (reactCompiler: string) => {
       const { ast } = metroTransformer.transform({
         filename,
@@ -199,17 +159,14 @@ describe("React Compiler coverage", () => {
           customTransformOptions: { reactCompiler, routerRoot: "app" },
         },
       });
-
       return JSON.stringify(ast.program.body);
     };
-
     expect(transformed("true")).toContain("react/compiler-runtime");
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
   it.each(sourceFiles)("compiles %s", (file) => {
     const bailouts = compilerBailouts(file);
-
     if (file in KNOWN_BAILOUTS) {
       expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
     } else {

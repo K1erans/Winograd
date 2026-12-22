@@ -1,5 +1,5 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -69,38 +69,22 @@ describe("resolveWorktreeSetupSnapshot", () => {
   it("anchors a setup that settles after a follow-up at the end of that turn", () => {
     const id = ThreadId.make("thread-1");
     const running = snapshot(id, 1, "running");
-
-    const row = (role: "user" | "assistant", createdAt: string): ThreadFeedEntry => ({
-      type: "message",
-      id: `message-${createdAt}`,
-      createdAt,
-      message: {
-        id: MessageId.make(`message-${createdAt}`),
-        role,
-        text: "",
-        attachments: [],
-        runId: null,
-        streaming: false,
-        visibility: "local",
-        sourceThreadId: id,
-        createdAt,
-        updatedAt: createdAt,
-      },
-    });
-
+    const row = (role: "user" | "assistant", createdAt: string) =>
+      ({
+        type: "message",
+        message: { role, createdAt },
+      }) as unknown as ThreadFeedEntry;
     const feed = [
       row("user", "2026-01-01T00:00:00.000Z"),
       row("assistant", "2026-01-01T00:00:10.000Z"),
       row("user", "2026-01-01T00:01:00.000Z"),
       row("assistant", "2026-01-01T00:01:10.000Z"),
     ];
-
     const settled = (endedAt: string): WorktreeSetupSnapshot => ({
       ...running,
       phase: "done",
       endedAt,
     });
-
     expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-01-01T00:02:00.000Z"))).toBe(3);
     expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-01-01T00:00:30.000Z"))).toBe(0);
     expect(resolveWorktreeSetupAnchorIndex(feed, null)).toBe(0);

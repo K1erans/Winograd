@@ -11,7 +11,6 @@ layer("069_ThreadMessageSearch", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 68 });
-
       const insert = (
         id: string,
         role: string,
@@ -27,7 +26,6 @@ layer("069_ThreadMessageSearch", (it) => {
           '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', ${JSON.stringify({ text, createdBy })}
         )
       `;
-
       yield* insert("user", "user", 0, "needle from the user");
       yield* insert("assistant", "assistant", 0, "needle from the agent");
       yield* insert("streaming", "assistant", 1, "needle still streaming");
@@ -47,7 +45,6 @@ layer("069_ThreadMessageSearch", (it) => {
           WHERE orchestration_v2_message_search MATCH '"needle"'
           ORDER BY messages.message_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.messageId)));
-
       assert.deepEqual(yield* indexed(), ["assistant", "legacy", "user"]);
 
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'user'`;
@@ -82,7 +79,6 @@ it.effect.each(["message", "thread"])(
           ${timestamp}, ${timestamp}, ${JSON.stringify({ text: "needle" })}
         )
       `;
-
       if (corrupt === "message") {
         yield* sql`
           INSERT INTO orchestration_v2_projection_messages (
@@ -93,12 +89,10 @@ it.effect.each(["message", "thread"])(
             ('corrupt-user', 'thread-1', 'user', 0, ${timestamp}, ${timestamp}, '{not json')
         `;
       }
-
       yield* runMigrations({ toMigrationInclusive: 99 });
       // Migration 100's index still stops on a damaged user message, a separate fix.
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'corrupt-user'`;
       yield* runMigrations();
-
       const indexed = () =>
         sql<{ readonly messageId: string }>`
           SELECT messages.message_id AS "messageId"
@@ -106,7 +100,6 @@ it.effect.each(["message", "thread"])(
           INNER JOIN orchestration_v2_projection_messages AS messages ON messages.rowid = search.rowid
           ORDER BY messages.message_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.messageId)));
-
       assert.deepEqual(yield* indexed(), ["valid"]);
 
       yield* sql`

@@ -7,8 +7,10 @@ import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
+import { useThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatView from "../ChatView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -19,7 +21,6 @@ function useOpenThreadPage(): (
   viaEnvironmentId?: EnvironmentId,
 ) => void {
   const navigate = useNavigate();
-
   return (threadRef, viaEnvironmentId) =>
     void (viaEnvironmentId === undefined
       ? navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) })
@@ -42,7 +43,6 @@ export default function WorkflowThreadPane({
   readonly threadRef: ScopedThreadRef;
 }) {
   const threadOpen = useWorkflowThreadOpen(viaEnvironmentId, threadRef.environmentId);
-
   if (threadOpen.open === "linked" && threadOpen.label !== null) {
     const surface = linkedThreadSurface({
       viaEnvironmentId,
@@ -50,10 +50,8 @@ export default function WorkflowThreadPane({
       label: threadOpen.label,
       title: null,
     });
-
     return <LinkedThread key={surface.id} panelRef={null} surface={surface} visible />;
   }
-
   return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
 }
 
@@ -62,15 +60,15 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
-
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
-
+  if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}

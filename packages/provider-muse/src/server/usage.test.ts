@@ -43,30 +43,8 @@ const entry = () => ({
     },
   },
 });
-
 const decodeSettings = Schema.decodeSync(MuseSettings);
-const parse = <A>(value: A) => museUsageFormat.parseLine(JSON.stringify(value), undefined);
-
-function makeStubMuseHost(
-  museHome: string | undefined,
-  close: MuseSdk.MuseSdkHost["close"] = async () => {},
-): MuseSdk.MuseSdkHost {
-  return {
-    initializeResult:
-      museHome === undefined ? { grantedCapabilities: [] } : { grantedCapabilities: [], museHome },
-    connection: {
-      request: async () => ({}),
-      command: async () => ({}),
-      mintCommandId: () => "test-command",
-      onNotification: () => {},
-      onServerRequest: () => {},
-      onProtocolError: () => {},
-      closed: new Promise(() => {}),
-    },
-    exited: new Promise(() => {}),
-    close,
-  };
-}
+const parse = (value: unknown) => museUsageFormat.parseLine(JSON.stringify(value), undefined);
 
 it("normalizes inclusive cache and reasoning counters without doubling the subsets", () => {
   const [record] = parse(entry());
@@ -115,13 +93,13 @@ describe("Muse history discovery", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const close = vi.fn(async () => {});
-
-        using create = vi
-          .spyOn(MuseSdk, "createMuseSdkHostEffect")
-          .mockReturnValue(Effect.succeed(makeStubMuseHost("/native/configured-home", close)));
-
+        using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
+          Effect.succeed({
+            initializeResult: { grantedCapabilities: [], museHome: "/native/configured-home" },
+            close,
+          } as unknown as MuseSdk.MuseSdkHost),
+        );
         if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
-
         const directories = yield* museUsageReader.directories(
           {
             instanceId: ProviderInstanceId.make("muse-other"),
@@ -131,7 +109,6 @@ describe("Muse history discovery", () => {
           },
           AWAIT_REFRESH,
         );
-
         expect(directories).toEqual([
           { dir: path.join("/native/configured-home", "sessions"), fileName: "session.jsonl" },
         ]);
@@ -161,9 +138,7 @@ describe("Muse history discovery", () => {
   it.effect("reports no history without starting Muse when its CLI is not installed", () =>
     Effect.gen(function* () {
       using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect");
-
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
-
       const directories = yield* museUsageReader.directories(
         {
           instanceId: ProviderInstanceId.make("muse"),
@@ -173,7 +148,6 @@ describe("Muse history discovery", () => {
         },
         { awaitRefresh: false },
       );
-
       expect(directories).toEqual([]);
       expect(create).not.toHaveBeenCalled();
     }).pipe(
@@ -188,22 +162,20 @@ describe("Muse history discovery", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const close = vi.fn(async () => {});
-
-        using create = vi
-          .spyOn(MuseSdk, "createMuseSdkHostEffect")
-          .mockReturnValue(Effect.succeed(makeStubMuseHost("/native/home", close)));
-
+        using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
+          Effect.succeed({
+            initializeResult: { museHome: "/native/home" },
+            close,
+          } as unknown as MuseSdk.MuseSdkHost),
+        );
         if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
-
         const instance = {
           instanceId: ProviderInstanceId.make("disabled-muse"),
           configured: true,
           config: decodeSettings({ binaryPath: "~/bin/muse", enabled: false }),
           environment: { PATH: "/bin", XDG_DATA_HOME: "/data" },
         };
-
         const first = yield* museUsageReader.directories(instance, AWAIT_REFRESH);
-
         const second = yield* museUsageReader.directories(
           {
             ...instance,
@@ -221,7 +193,6 @@ describe("Muse history discovery", () => {
           },
           AWAIT_REFRESH,
         );
-
         expect(second).toEqual(first);
         expect(first).toEqual([
           { dir: path.join("/native/home", "sessions"), fileName: "session.jsonl" },
@@ -242,18 +213,17 @@ describe("Muse history discovery", () => {
       const path = yield* Path.Path;
       const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "muse-home-state-" });
       const museHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "muse-home-data-" });
-
-      // SAFETY: MuseUsageHome only reads the host's state paths.
       const hostLayer = Layer.succeed(ProviderHost, {
         paths: { baseDir: stateDir, stateDir },
-      } as ProviderHost["Service"]);
+      } as unknown as ProviderHost["Service"]);
 
-      using create = vi
-        .spyOn(MuseSdk, "createMuseSdkHostEffect")
-        .mockReturnValue(Effect.succeed(makeStubMuseHost(museHome)));
-
+      using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
+        Effect.succeed({
+          initializeResult: { museHome },
+          close: async () => {},
+        } as unknown as MuseSdk.MuseSdkHost),
+      );
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
-
       const instance = {
         instanceId: ProviderInstanceId.make("muse"),
         configured: false,
@@ -264,7 +234,6 @@ describe("Muse history discovery", () => {
       const first = yield* museUsageReader
         .directories(instance, AWAIT_REFRESH)
         .pipe(Effect.provide(Layer.fresh(MuseUsageHome.layer).pipe(Layer.provide(hostLayer))));
-
       expect(first).toEqual([{ dir: path.join(museHome, "sessions"), fileName: "session.jsonl" }]);
       expect(create).toHaveBeenCalledTimes(1);
 
@@ -272,7 +241,6 @@ describe("Muse history discovery", () => {
       const second = yield* museUsageReader
         .directories(instance, { awaitRefresh: false })
         .pipe(Effect.provide(Layer.fresh(MuseUsageHome.layer).pipe(Layer.provide(hostLayer))));
-
       expect(second).toEqual([{ dir: path.join(museHome, "sessions"), fileName: "session.jsonl" }]);
       expect(create).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer]), onPath),

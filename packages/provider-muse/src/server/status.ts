@@ -1,18 +1,19 @@
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as ChildProcess from "effect/process/ChildProcess";
 
-import { createMuseEnvironment, createMuseSdkHost } from "./sdk.ts";
+import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
 import { parseMuseVersion } from "./maintenance.ts";
 import {
   discoverMuseModels,
   museModelCapabilities,
+  resolveMuseProbeTimeoutMs,
   resolveMuseStartupTimeoutMs,
 } from "./modelCatalog.ts";
 import {
@@ -31,13 +32,13 @@ const MUSE_PRESENTATION = {
   displayName: "Muse Code",
   showInteractionModeToggle: false,
   reportsContextWindow: true,
-  // Muse has no accept-edits mode; map only :ask-me and :unrestricted.
-  supportedRuntimeModes: ["approval-required", "full-access"],
+  // Muse has no accept-edits mode.
+  supportedRuntimeModes: ["approval-required", "auto", "full-access"],
 } as const;
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
 
-export const createPendingMuseProvider = Effect.fn("createPendingMuseProvider")(function* (
+export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
 ) {
   return buildServerProvider({
@@ -64,10 +65,10 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
   cwd?: string,
   createHost: typeof createMuseSdkHost = createMuseSdkHost,
 ) {
-  if (!settings.enabled) return yield* createPendingMuseProvider(settings);
+  if (!settings.enabled) return yield* makePendingMuseProvider(settings);
+  const platform = yield* HostProcess.Platform;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const museEnvironment = providerProbeEnvironment(environment ?? createMuseEnvironment());
-
+  const museEnvironment = providerProbeEnvironment(environment ?? makeMuseEnvironment());
   const snapshot = (probe: ProviderProbeResult, models: ReadonlyArray<ServerProviderModel> = []) =>
     buildServerProvider({
       presentation: MUSE_PRESENTATION,
@@ -77,32 +78,25 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe,
     });
-
   const versionResult = yield* Effect.gen(function* () {
     const spawnCommand = yield* resolveSpawnCommand(settings.binaryPath, ["--version"], {
       env: museEnvironment,
     });
-
     return yield* spawnAndCollect(
       settings.binaryPath,
-      ChildProcess.make(
-        spawnCommand.command,
-        spawnCommand.args,
-        cwd
-          ? { env: museEnvironment, shell: spawnCommand.shell, cwd }
-          : { env: museEnvironment, shell: spawnCommand.shell },
-      ),
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        env: museEnvironment,
+        shell: spawnCommand.shell,
+        ...(cwd ? { cwd } : {}),
+      }),
     );
   }).pipe(
-    Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("muse", DEFAULT_TIMEOUT_MS, museEnvironment),
-    ),
+    Effect.timeoutOption(resolveMuseProbeTimeoutMs(DEFAULT_TIMEOUT_MS, platform, museEnvironment)),
     Effect.result,
   );
 
   if (Result.isFailure(versionResult)) {
     const missing = isCommandMissingCause(versionResult.failure);
-
     return snapshot({
       installed: !missing,
       version: null,
@@ -113,7 +107,6 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
         : "Failed to execute Muse Code CLI. Check its binary path on this T3 server host.",
     });
   }
-
   if (Option.isNone(versionResult.success)) {
     return snapshot({
       installed: true,
@@ -123,10 +116,8 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       message: "Muse Code CLI version check timed out.",
     });
   }
-
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput, parseMuseVersion);
-
   if (versionOutput.code !== 0) {
     return snapshot({
       installed: true,
@@ -144,10 +135,9 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
   const catalog = yield* discoverMuseModels(settings, museEnvironment, cwd, createHost).pipe(
     Effect.scoped,
     // Startup shares the override, so the catalog keeps its 4 seconds on top of it.
-    Effect.timeoutOption(resolveMuseStartupTimeoutMs(museEnvironment) + 4_000),
+    Effect.timeoutOption(resolveMuseStartupTimeoutMs(platform, museEnvironment) + 4_000),
     Effect.result,
   );
-
   if (Result.isFailure(catalog) || Option.isNone(catalog.success)) {
     return snapshot({
       installed: true,
@@ -158,9 +148,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
         "Muse Code SDK could not read the model catalog. Check your Muse installation and run `muse login` on this T3 server host.",
     });
   }
-
   const models = catalog.success.value;
-
   // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.
   return snapshot(
     {

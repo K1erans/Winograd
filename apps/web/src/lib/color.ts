@@ -14,7 +14,6 @@ export function hexToHsv(hex: string): HsvColor {
   const delta = max - min;
 
   let hue = 0;
-
   if (delta !== 0) {
     if (max === red) {
       hue = ((green - blue) / delta) % 6;
@@ -23,9 +22,7 @@ export function hexToHsv(hex: string): HsvColor {
     } else {
       hue = (red - green) / delta + 4;
     }
-
     hue *= 60;
-
     if (hue < 0) hue += 360;
   }
 
@@ -41,7 +38,6 @@ export function hsvToHex(hue: number, saturation: number, value: number) {
   const chroma = value * saturation;
   const x = chroma * (1 - Math.abs(((normalizedHue / 60) % 2) - 1));
   const match = value - chroma;
-
   const [red, green, blue] =
     normalizedHue < 60
       ? [chroma, x, 0]

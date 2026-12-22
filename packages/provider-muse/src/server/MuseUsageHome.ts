@@ -18,12 +18,10 @@ import * as Semaphore from "effect/Semaphore";
 import { createMuseSdkHostEffect, MuseSdkError } from "./sdk.ts";
 
 const MUSE_HOME_CACHE_FILE_NAME = "usage-muse-home-cache-v1.json";
-
 const MuseHomeCacheSchema = Schema.Struct({
   version: Schema.Literal(1),
   entries: Schema.Record(Schema.String, Schema.String),
 });
-
 const decodeMuseHomeCache = Schema.decodeUnknownOption(Schema.fromJsonString(MuseHomeCacheSchema));
 const encodeMuseHomeCache = Schema.encodeEffect(Schema.fromJsonString(MuseHomeCacheSchema));
 const textEncoder = new TextEncoder();
@@ -72,9 +70,7 @@ const make = Effect.gen(function* () {
       : persistence.fileSystem.readFileString(persistence.cachePath).pipe(
           Effect.map((raw) => {
             const decoded = decodeMuseHomeCache(raw);
-
             if (Option.isNone(decoded)) return;
-
             for (const [hash, dir] of Object.entries(decoded.value.entries)) {
               savedHomes.set(hash, dir);
             }
@@ -88,12 +84,10 @@ const make = Effect.gen(function* () {
     readonly environment: Record<string, string>;
   }) => {
     if (persistence === undefined) return Effect.succeed<string | undefined>(undefined);
-
     const canonical = JSON.stringify([
       key.binaryPath,
       Object.entries(key.environment).sort(([a], [b]) => a.localeCompare(b)),
     ]);
-
     return persistence.digest
       .digestHex(Digest.sha256, textEncoder.encode(canonical))
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -129,26 +123,21 @@ const make = Effect.gen(function* () {
               }).pipe(Effect.ignore),
             { interruptible: true },
           );
-
           return host.initializeResult.museHome;
         }),
       ).pipe(Effect.orElseSucceed(() => undefined));
-
       if (museHome && persistence !== undefined) {
         const cleanEnv = Object.fromEntries(
           Object.entries(input.environment).filter(
             (entry): entry is [string, string] => entry[1] !== undefined,
           ),
         );
-
         const hash = yield* keyHash({ binaryPath: input.binaryPath, environment: cleanEnv });
-
         if (hash !== undefined && savedHomes.get(hash) !== museHome) {
           savedHomes.set(hash, museHome);
           yield* persistSavedHomes;
         }
       }
-
       return museHome;
     }),
     {
@@ -158,7 +147,6 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) && exit.value ? Duration.infinity : Duration.seconds(30),
     },
   );
-
   const resolve: MuseUsageHome["Service"]["resolve"] = Effect.fn("MuseUsageHome.resolve")(
     function* ({ binaryPath, environment, awaitRefresh }) {
       // Cache keys compare structurally. Omitted and undefined variables both
@@ -171,50 +159,38 @@ const make = Effect.gen(function* () {
           ),
         ),
       };
-
       const settled = yield* Cache.getSuccess(cache, key);
-
       if (Option.isSome(settled)) return settled;
-
       if (persistence !== undefined) {
         yield* ensureLoaded;
         const hash = yield* keyHash(key);
         const saved = hash === undefined ? undefined : savedHomes.get(hash);
-
         if (saved !== undefined) {
           const exists = yield* persistence.fileSystem
             .exists(saved)
             .pipe(Effect.catchCause(() => Effect.succeed(false)));
-
           if (exists) {
             yield* Cache.set(cache, key, saved);
-
             return Option.some(saved);
           }
         }
       }
-
       // Spawn failures surface asynchronously; without this a missing CLI would report as pending.
       const resolveExecutable = yield* SpawnExecutableResolution;
       const platform = yield* HostProcess.Platform;
-
       const resolved = yield* Effect.promise(async () =>
         resolveExecutable(binaryPath, platform, environment),
       );
-
       if (resolved === undefined) {
         return Option.some(undefined);
       }
-
       if (awaitRefresh) return Option.some(yield* Cache.get(cache, key));
       // Awaited in the layer scope so a departing caller cannot cancel discovery.
       yield* Effect.forkIn(Cache.get(cache, key), scope, { startImmediately: true });
-
       // A lookup that settled synchronously needs no refresh.
       return yield* Cache.getSuccess(cache, key);
     },
   );
-
   return MuseUsageHome.of({ resolve });
 });
 

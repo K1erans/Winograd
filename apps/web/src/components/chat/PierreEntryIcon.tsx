@@ -4,7 +4,7 @@ import { memo } from "react";
 import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";
 import { cn } from "~/lib/utils";
 
-const ICON_COLORS = {
+const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   astro: ["#a631be", "#d568ea"],
   babel: ["#d5a910", "#ffd452"],
   bash: ["#199f43", "#5ecc71"],
@@ -57,14 +57,12 @@ const ICON_COLORS = {
   yml: ["#d52c36", "#ff6762"],
   zig: ["#d47628", "#ffa359"],
   zip: ["#d47628", "#ffa359"],
-} satisfies Record<string, readonly [light: string, dark: string]>;
+};
 
-const ICON_COLORS_BY_TOKEN = new Map<string, readonly [light: string, dark: string]>(
-  Object.entries(ICON_COLORS),
-);
-
-// Every icon references the one shared sprite, so it is in the document before any renders.
-ensurePierreIconSprite();
+// Every icon references the one shared sprite. The first icon to mount adds it, before paint.
+function attachPierreIconSprite(node: SVGSVGElement | null) {
+  if (node) ensurePierreIconSprite(node.ownerDocument);
+}
 
 export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   pathValue: string;
@@ -83,10 +81,10 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
     );
   }
 
-  const colors = ICON_COLORS_BY_TOKEN.get(icon.token ?? "default") ?? ICON_COLORS.default;
-
+  const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;
   return (
     <svg
+      ref={attachPierreIconSprite}
       aria-hidden="true"
       data-pierre-icon={icon.name}
       data-icon-token={icon.token}

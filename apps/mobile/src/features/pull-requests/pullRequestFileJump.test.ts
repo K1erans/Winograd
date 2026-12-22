@@ -7,7 +7,6 @@ describe("pull request file jumps", () => {
     const nearest: string[] = [];
     const stopEarlier = subscribePullRequestFileJump("file-1", (path) => earlier.push(path));
     const stopNearest = subscribePullRequestFileJump("file-2", (path) => nearest.push(path));
-
     const routes = [
       { key: "pr", name: "PullRequest" },
       { key: "file-1", name: "PullRequestFile" },
@@ -15,7 +14,6 @@ describe("pull request file jumps", () => {
       { key: "file-2", name: "PullRequestFile" },
       { key: "files", name: "PullRequestFiles" },
     ];
-
     requestPullRequestFileJump(routes, "src/x.ts");
     requestPullRequestFileJump(routes, "src/x.ts");
     stopNearest();

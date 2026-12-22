@@ -11,7 +11,6 @@ export function PierreEntryIcon(props: {
   readonly style?: StyleProp<ImageStyle>;
 }) {
   const size = props.size ?? 16;
-
   if (props.kind === "directory") {
     return (
       <SymbolView

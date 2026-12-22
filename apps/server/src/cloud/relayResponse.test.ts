@@ -2,33 +2,25 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpClientError from "effect/http/HttpClientError";
-import * as Schema from "effect/Schema";
-import {
-  RelayAuthInvalidError,
-  RelayEnvironmentLinkProofExpiredError,
-  RelayProtectedError,
-} from "@t3tools/contracts/relay";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   filterRelayResponse,
-  RelayRequestError,
   relayRequestError,
   shouldRetryRelayRequest,
 } from "./relayResponse.ts";
-import { Predicate } from "effect";
-
-const encodeRelayError = Schema.encodeSync(RelayProtectedError);
 
 const response = (
   status: number,
-  body: string | typeof RelayProtectedError.Encoded,
+  body: string | Record<string, unknown>,
   headers?: Record<string, string>,
 ) =>
   HttpClientResponse.fromWeb(
     HttpClientRequest.post("https://relay.example.test/v1/client/environment-links"),
-    Predicate.isString(body)
-      ? new Response(body, headers ? { status, headers } : { status })
-      : Response.json(body, headers ? { status, headers } : { status }),
+    typeof body === "string"
+      ? new Response(body, { status, ...(headers ? { headers } : {}) })
+      : Response.json(body, { status, ...(headers ? { headers } : {}) }),
   );
 
 it("reports a transport failure category without exposing request or cause details", () => {
@@ -42,8 +34,7 @@ it("reports a transport failure category without exposing request or cause detai
     }),
   );
 
-  expect(error).toBeInstanceOf(RelayRequestError);
-  expect(error).toMatchObject({ rejection: "unavailable" });
+  expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
   expect(error.message).toContain("TransportError");
   expect(error.message).toContain("network connection");
   expect(error.message).not.toContain("relay.example.test");
@@ -51,35 +42,44 @@ it("reports a transport failure category without exposing request or cause detai
   expect(shouldRetryRelayRequest(error)).toBe(true);
 });
 
+it.effect(
+  "reports a relay request that hit its deadline as a timeout, not an unexpected response",
+  () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.never.pipe(
+        Effect.timeout("10 seconds"),
+        Effect.mapError(relayRequestError),
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      const error = yield* Fiber.join(fiber);
+
+      expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
+      expect(error.message).not.toContain("unexpected response");
+      expect(error.message).toMatch(/timed out|did not respond/i);
+    }),
+);
+
 it.effect("retries an expired link proof but not a revoked bearer, both 401", () =>
   Effect.gen(function* () {
     const expired = yield* filterRelayResponse(
-      response(
-        401,
-        encodeRelayError(
-          new RelayEnvironmentLinkProofExpiredError({
-            code: "environment_link_proof_expired",
-            traceId: "trace-expired",
-          }),
-        ),
-      ),
+      response(401, {
+        _tag: "RelayEnvironmentLinkProofExpiredError",
+        code: "environment_link_proof_expired",
+        traceId: "trace-expired",
+      }),
     ).pipe(Effect.mapError(relayRequestError), Effect.flip);
-
     const revoked = yield* filterRelayResponse(
-      response(
-        401,
-        encodeRelayError(
-          new RelayAuthInvalidError({
-            code: "auth_invalid",
-            reason: "invalid_bearer",
-            traceId: "trace-auth",
-          }),
-        ),
-      ),
+      response(401, {
+        _tag: "RelayAuthInvalidError",
+        code: "auth_invalid",
+        reason: "invalid_bearer",
+        traceId: "trace-auth",
+      }),
     ).pipe(Effect.mapError(relayRequestError), Effect.flip);
 
-    expect(expired).toBeInstanceOf(RelayRequestError);
-    expect(expired).toMatchObject({ rejection: "unavailable" });
+    expect(expired).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
     expect(expired.message).toContain("Relay environment link proof expired");
     expect(expired.message).toContain("date and time");
     expect(expired.message).toContain("Trace ID: trace-expired");
@@ -96,17 +96,14 @@ it.effect.each([
 ])("stops rejected startup links but retries temporary failures: $status", ({ status, attempts }) =>
   Effect.gen(function* () {
     let requests = 0;
-
     const result = yield* Effect.suspend(() => {
       requests++;
-
       return filterRelayResponse(response(requests === 1 ? status : 200, "{}"));
     }).pipe(
       Effect.mapError(relayRequestError),
       Effect.retry({ while: shouldRetryRelayRequest, times: 1 }),
       Effect.result,
     );
-
     expect(requests).toBe(attempts);
     expect(result._tag).toBe(attempts === 1 ? "Failure" : "Success");
   }),

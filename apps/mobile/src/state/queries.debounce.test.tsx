@@ -18,8 +18,8 @@ const mocks = vi.hoisted(() => ({
   searchEntriesAtom: {},
   pendingSearchAtom: {},
   pullRequestListAtom: {},
-  searchEntries: vi.fn(() => mocks.searchEntriesAtom),
-  pullRequestList: vi.fn(() => mocks.pullRequestListAtom),
+  searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
+  pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
   listRefs: vi.fn(),
   threadSearch: vi.fn(),
   refresh: vi.fn(),
@@ -28,37 +28,29 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
-
 vi.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: "connected", error: null } },
+    connection: { phase: "connected", error: null },
   }),
 }));
-
 vi.mock("./pull-requests", () => ({
   composerPullRequests: { list: mocks.pullRequestList },
 }));
-
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
-
 vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
-
 vi.mock("./orchestration", () => ({
   orchestrationEnvironment: { threadSearch: mocks.threadSearch },
 }));
-
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
-
 vi.mock("./threads", () => ({
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));
-
 vi.mock("./query", () => ({
-  useEnvironmentQuery: <QueryAtom,>(atom: QueryAtom) => ({
+  useEnvironmentQuery: (atom: unknown) => ({
     data:
       atom === mocks.sessionAtom
         ? sessionData
@@ -75,7 +67,6 @@ vi.mock("./query", () => ({
 
 const sessionData = { authenticated: true, scopes: [AuthFilesystemReadScope] };
 const searchEntriesData = { entries: [{ path: "src/only-in-original.ts", kind: "file" }] };
-
 const pullRequestListData = {
   entries: [
     {
@@ -116,17 +107,14 @@ import {
 } from "./queries";
 
 function setup() {
-  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   mocks.searchEntries.mockReset();
-  mocks.searchEntries.mockImplementation(() => mocks.searchEntriesAtom);
+  mocks.searchEntries.mockImplementation((): unknown => mocks.searchEntriesAtom);
   const root = createRoot(document.createElement("div"));
   let latest: ReturnType<typeof useComposerPathSearch> | null = null;
-
   function Probe({ target }: { readonly target: ComposerPathSearchTarget }) {
     latest = useComposerPathSearch(target);
-
     return null;
   }
 
@@ -198,14 +186,10 @@ it.each([
 });
 
 it("keeps compiled branch results stable and resets pagination for a new target or refresh", () => {
-  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
-
   const pages = Atom.family((key: string) => {
-    // SAFETY: listRefs keys are JSON tuples of [environmentId, cwd, cursor] built by the mock below.
     const [, cwd, cursor] = JSON.parse(key) as [string, string, number | null];
-
     return Atom.make(
       AsyncResult.success({
         refs: [
@@ -218,7 +202,6 @@ it("keeps compiled branch results stable and resets pagination for a new target 
       }),
     );
   });
-
   mocks.listRefs.mockImplementation(
     ({
       environmentId,
@@ -230,25 +213,20 @@ it("keeps compiled branch results stable and resets pagination for a new target 
   );
   mocks.refresh.mockClear();
   const root = createRoot(document.createElement("div"));
-
   using _cleanup = {
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
     },
   };
-
   let current: ReturnType<typeof usePaginatedBranches>;
-
   function Probe({ target }: { target: VcsRefTarget }) {
     const result = usePaginatedBranches(target);
     useLayoutEffect(() => {
       current = result;
     });
-
     return null;
   }
-
   const render = (cwd: string | null, options: Partial<VcsRefTarget> = {}) =>
     act(() =>
       root.render(
@@ -257,7 +235,6 @@ it("keeps compiled branch results stable and resets pagination for a new target 
         </RegistryContext.Provider>,
       ),
     );
-
   render("/repo");
   const first = current!;
   render("/repo");
@@ -297,7 +274,6 @@ it("keeps compiled branch results stable and resets pagination for a new target 
 });
 
 it("keeps ordering unlocked through the final environment response and resets after clearing", () => {
-  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   const registry = AtomRegistry.make();
@@ -305,7 +281,6 @@ it("keeps ordering unlocked through the final environment response and resets af
   const envB = EnvironmentId.make("env-b");
   const projectA = ProjectId.make("proj-a");
   const projectB = ProjectId.make("proj-b");
-
   const atomA = Atom.make(
     AsyncResult.success({
       matches: [
@@ -319,16 +294,13 @@ it("keeps ordering unlocked through the final environment response and resets af
       ],
     }),
   ).pipe(Atom.keepAlive);
-
   const atomB = Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
     AsyncResult.initial(true),
   ).pipe(Atom.keepAlive);
-
   mocks.threadSearch.mockImplementation(({ environmentId }: { environmentId: EnvironmentId }) =>
     environmentId === envA ? atomA : atomB,
   );
   const root = createRoot(document.createElement("div"));
-
   using _cleanup = {
     [Symbol.dispose]() {
       act(() => root.unmount());
@@ -336,32 +308,25 @@ it("keeps ordering unlocked through the final environment response and resets af
       vi.useRealTimers();
     },
   };
-
   let latestSearch: ReturnType<typeof useThreadSearch> | null = null;
   let latestOrder: ShownOrder | null = null;
-
   function Probe({ query }: { readonly query: string }) {
     const search = useThreadSearch([envA, envB], query);
     const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-
     // Rank envB ahead of envA to verify the final response can take slot 0 before locking.
     const ranked = [...search.matches]
       .sort((left, right) => right.environmentId.localeCompare(left.environmentId))
       .map((match) => `${match.environmentId}:${match.threadId}`);
-
     const order = nextShownOrder(shownOrder, search.query, ranked, 1, {
       locked: search.isSettled,
     });
-
     if (order !== shownOrder) setShownOrder(order);
     useLayoutEffect(() => {
       latestSearch = search;
       latestOrder = order;
     });
-
     return null;
   }
-
   const render = (query: string) =>
     act(() =>
       root.render(

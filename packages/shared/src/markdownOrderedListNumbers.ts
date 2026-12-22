@@ -1,6 +1,5 @@
-import type { Properties } from "hast";
 import type { Root } from "mdast";
-import type { Processor, Transformer } from "unified";
+import type { Transformer } from "unified";
 
 interface MarkdownListNode {
   readonly type: string;
@@ -9,7 +8,7 @@ interface MarkdownListNode {
   readonly position?:
     | { readonly start?: { readonly offset?: number | undefined } | undefined }
     | undefined;
-  data?: { hProperties?: Properties | undefined } | undefined;
+  data?: { hProperties?: Record<string, unknown> | undefined } | undefined;
   children?: MarkdownListNode[] | undefined;
 }
 
@@ -22,38 +21,33 @@ const WRITTEN_NUMBER = /[ \t]*(\d{1,9})[.)]/y;
  */
 export function keepOrderedListNumbers(node: MarkdownListNode, source: string): void {
   if (!node.children) return;
-
   if (node.type === "list" && node.ordered) {
     let expected = node.start ?? 1;
-
     for (const item of node.children) {
       const offset = item.position?.start?.offset;
       WRITTEN_NUMBER.lastIndex = offset ?? 0;
       const digits = offset === undefined ? undefined : WRITTEN_NUMBER.exec(source)?.[1];
       const value = digits === undefined ? expected : Number(digits);
-
       if (value !== expected) {
         item.data = {
           ...item.data,
           hProperties: { ...item.data?.hProperties, value: String(value) },
         };
       }
-
       expected = value + 1;
     }
   }
-
   for (const child of node.children) keepOrderedListNumbers(child, source);
 }
 
-const enabledProcessors = new WeakSet<Processor>();
+const enabledProcessors = new WeakSet<object>();
 
-export function keepsOrderedListNumbers(processor: Processor): boolean {
+export function keepsOrderedListNumbers(processor: object): boolean {
   return enabledProcessors.has(processor);
 }
 
 /** Sits before list recovery so offsets still point into the file. */
-export function remarkKeepOrderedListNumbers(this: Processor): Transformer<Root> {
+export function remarkKeepOrderedListNumbers(this: object): Transformer<Root> {
   return (tree, file) => {
     if (enabledProcessors.has(this)) keepOrderedListNumbers(tree, String(file));
   };

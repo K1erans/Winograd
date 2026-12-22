@@ -14,7 +14,6 @@ test(
       "current/Handoff.txt": "Current support handoff",
       "archive/HANDOFF.txt": "Archived support handoff",
     });
-
     const thread = await t3.thread({
       project,
       title: "Find the handoff",

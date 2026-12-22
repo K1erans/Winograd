@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Computes SHA-256 fixtures and checks zlib constants for binary pack round-trip tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Computes SHA-256 fixtures and checks zlib constants for binary pack round-trip tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";

@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -13,47 +14,45 @@ import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
-  createPiRecordingSpawner,
+  makePiRecordingSpawner,
   PI_REPLAY_ANY,
   PI_RPC_REPLAY_PROTOCOL,
   PiOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/PiAdapterV2.testkit.ts";
-import * as PiAdapterV2Testkit from "../src/orchestration-v2/Adapters/PiAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
+import * as PiAdapterTestkit from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
 import { PI_PROVIDER } from "@t3tools/provider-pi/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
+import {
+  enabledInstanceSettings,
+  runOrchestratorV2ProviderReplayScenario,
+} from "../testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,
 } from "@t3tools/provider-testing/replayWorkspace";
-import { Predicate } from "effect";
 
 // Exclude user context; --approve lets the throwaway workspace's `.pi/settings.json` load.
 const HERMETIC_LAUNCH_ARGS =
   "--no-extensions --no-skills --no-prompt-templates --no-context-files --approve";
-
 // Pi excludes ~20k recent tokens from compaction; lower the budget for this short fixture.
 const WORKSPACE_PI_SETTINGS = { compaction: { keepRecentTokens: 50 } };
 const CLOCK_TICK = Duration.millis(20);
 
 function readArgValue(name: string): string | undefined {
   const index = process.argv.indexOf(name);
-
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
 const scenario = readArgValue("--scenario");
 const fixture = ORCHESTRATOR_REPLAY_FIXTURES.find((entry) => entry.name === scenario);
 const variant = fixture?.providers.find((provider) => provider.driver === PI_PROVIDER);
-
 if (fixture === undefined || variant === undefined) {
   const names = ORCHESTRATOR_REPLAY_FIXTURES.filter((entry) =>
     entry.providers.some((provider) => provider.driver === PI_PROVIDER),
   ).map((entry) => entry.name);
-
   throw new Error(`Pass --scenario with a fixture that registers Pi: ${names.join(", ")}`);
 }
 
@@ -70,10 +69,8 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-type Json = Schema.Json;
-
-function isRecord(value: Json | undefined): value is Schema.JsonObject {
-  return Predicate.isObject(value);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // Normalize both directions consistently so echoed paths, UUIDs and times still match on replay.
@@ -86,27 +83,21 @@ function normalizeEntries(input: {
   const sessionFiles = new Map<string, string>();
   const uuids = new Map<string, string>();
   let timeAnchorMs: number | undefined;
-
   const shiftTime = (ms: number): number => {
     timeAnchorMs ??= ms;
-
     return NORMALIZED_EPOCH_MS + (ms - timeAnchorMs);
   };
-
   const sessionFilePattern = new RegExp(
     `${escapeRegExp(input.sessionDir)}/[^\\s"']+?\\.jsonl`,
     "gu",
   );
-
   const normalizeString = (value: string): string =>
     value
       .replace(sessionFilePattern, (file) => {
         const existing = sessionFiles.get(file);
-
         if (existing !== undefined) return existing;
         const next = `/pi-sessions/session-${sessionFiles.size + 1}.jsonl`;
         sessionFiles.set(file, next);
-
         return next;
       })
       .replaceAll(input.sessionDir, "/pi-sessions")
@@ -123,21 +114,15 @@ function normalizeEntries(input: {
       )
       .replace(UUID_PATTERN, (uuid) => {
         const existing = uuids.get(uuid.toLowerCase());
-
         if (existing !== undefined) return existing;
         const next = `00000000-0000-4000-8000-${String(uuids.size + 1).padStart(12, "0")}`;
         uuids.set(uuid.toLowerCase(), next);
-
         return next;
       });
-
-  const normalizeValue = (value: Json): Json => {
-    if (Predicate.isString(value)) return normalizeString(value);
-
+  const normalizeValue = (value: unknown): unknown => {
+    if (typeof value === "string") return normalizeString(value);
     if (Array.isArray(value)) return value.map(normalizeValue);
-
     if (!isRecord(value)) return value;
-
     // Pi's unread system messages contain machine-specific context; retain only their shape.
     if (value.role === "system" && isRecord(value.sections)) {
       return {
@@ -147,32 +132,27 @@ function normalizeEntries(input: {
         ),
       };
     }
-
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         key,
         key === "thinkingSignature" || key === "textSignature"
           ? "<signature>"
-          : key === "timestamp" && Predicate.isNumber(entry)
+          : key === "timestamp" && typeof entry === "number"
             ? shiftTime(entry)
             : normalizeValue(entry),
       ]),
     );
   };
-
-  const normalizeFrame = (frame: Json): Json => {
+  const normalizeFrame = (frame: unknown): unknown => {
     if (!isRecord(frame)) return normalizeValue(frame);
     const args = frame.args;
-
     if (frame.type === "process_start" && Array.isArray(args)) {
       return normalizeValue({
         ...frame,
         args: args.map((arg, index) => (args[index - 1] === "--extension" ? PI_REPLAY_ANY : arg)),
       });
     }
-
     const data = frame.data;
-
     if (frame.command === "get_available_models" && isRecord(data) && Array.isArray(data.models)) {
       return normalizeValue({
         ...frame,
@@ -184,15 +164,10 @@ function normalizeEntries(input: {
         },
       });
     }
-
     return normalizeValue(frame);
   };
-
   return input.entries.map((entry) =>
-    entry.type === "runtime_exit"
-      ? entry
-      : // SAFETY: the Pi recording spawner records JSON frames parsed from or written to its RPC stream.
-        { ...entry, frame: normalizeFrame(entry.frame as Json) },
+    entry.type === "runtime_exit" ? entry : { ...entry, frame: normalizeFrame(entry.frame) },
   );
 }
 
@@ -200,7 +175,6 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function encodeTranscriptNdjson(transcript: ProviderReplayTranscript): string {
   const { entries, ...metadata } = transcript;
-
   return [
     encodeJson({ type: "transcript_start", ...metadata }),
     ...entries.map((entry) => encodeJson(entry)),
@@ -218,7 +192,6 @@ const followWallClock = Effect.gen(function* () {
 
 const readPiVersion = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   return (yield* spawner.string(ChildProcess.make(piBinary, ["--version"]))).trim();
 });
 
@@ -228,11 +201,9 @@ const record = Effect.gen(function* () {
   const piVersion = yield* readPiVersion;
   const outputPath = readArgValue("--out") ?? (yield* path.fromFileUrl(variant.transcriptFile));
   const fixtureInput = fixture.buildInput();
-
   const workspace = yield* Effect.promise(() =>
     makeCheckpointWorkspace(`pi-rpc-record-${fixture.name}`, fixtureInput.workspaceFiles),
   );
-
   yield* fs.makeDirectory(path.join(workspace, ".pi"));
   yield* fs.writeFileString(
     path.join(workspace, ".pi", "settings.json"),
@@ -247,7 +218,6 @@ const record = Effect.gen(function* () {
   );
 
   const entries: Array<ProviderReplayEntry> = [];
-
   const placeholder: ProviderReplayTranscript = {
     provider: PI_PROVIDER,
     protocol: PI_RPC_REPLAY_PROTOCOL,
@@ -255,11 +225,10 @@ const record = Effect.gen(function* () {
     scenario: fixture.name,
     entries: [],
   };
-
   const layerRecordingSpawner = Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.map(Effect.service(ChildProcessSpawner.ChildProcessSpawner), (live) =>
-      createPiRecordingSpawner(live, entries),
+      makePiRecordingSpawner(live, entries),
     ),
   ).pipe(Layer.provide(NodeServices.layer));
 
@@ -269,9 +238,6 @@ const record = Effect.gen(function* () {
     driver: variant.driver,
     modelSelection: variant.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer));
-
-  const continuationOptions =
-    variant.runContinuationWorker === true ? { runContinuationWorker: true } : {};
 
   yield* Effect.gen(function* () {
     yield* followWallClock.pipe(Effect.forkScoped);
@@ -289,7 +255,7 @@ const record = Effect.gen(function* () {
         driver: PI_PROVIDER,
         decodeTranscript: Effect.succeed,
         makeProviderAdapterRegistryLayer: () =>
-          PiAdapterV2Testkit.layer({
+          PiAdapterTestkit.layer({
             scenario: fixture.name,
             binaryPath: piBinary,
             launchArgs,
@@ -300,7 +266,7 @@ const record = Effect.gen(function* () {
             spawner: layerRecordingSpawner,
           }),
       },
-      continuationOptions,
+      { settings: enabledInstanceSettings(variant) },
     );
   }).pipe(Effect.scoped, provideDeterministicTestRuntime);
 
@@ -324,7 +290,6 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const replayWorkspace = yield* checkpointWorkspace(fixture.name, fixtureInput.workspaceFiles);
     const materialized = yield* materializeInput;
-
     const replayResult = yield* runOrchestratorV2ProviderReplayScenario(
       {
         name: `${fixture.name}/pi:verify`,
@@ -335,9 +300,8 @@ const record = Effect.gen(function* () {
         runtimePolicyOverride: { ...variant.runtimePolicyOverride, cwd: replayWorkspace },
       },
       PiOrchestratorReplayHarness,
-      continuationOptions,
+      { settings: enabledInstanceSettings(variant) },
     );
-
     variant.assertOutput(replayResult, transcript);
   }).pipe(Effect.scoped, provideDeterministicTestRuntime);
 
@@ -346,4 +310,9 @@ const record = Effect.gen(function* () {
   yield* Console.log(`Wrote ${transcript.entries.length} Pi RPC replay entries to ${outputPath}`);
 });
 
-await Effect.runPromise(record.pipe(Effect.scoped, Effect.provide(NodeServices.layer)));
+await Effect.runPromise(
+  record.pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+  ),
+);

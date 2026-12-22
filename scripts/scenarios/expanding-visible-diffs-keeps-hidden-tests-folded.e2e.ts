@@ -12,7 +12,6 @@ test(
       "notes.txt": "Old implementation notes\n",
       "notes.test.ts": "const expected = 1;\n",
     });
-
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -29,7 +28,6 @@ test(
 
     const fileToggle = (path: string, expanded: boolean) =>
       screen.getByRole("button", `${expanded ? "Collapse" : "Expand"} ${path}`, { exact: true });
-
     for (const path of ["notes.test.ts", "notes.txt"]) {
       // Open each file once to load its patch before testing the saved folds.
       await fileToggle(path, false).tap();

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Tests CacheLayout, Diagnostics, ConnectionManager (Audit 3 M4), PrewarmCoordinator (Audit 4 M6), PackHydrator (Audit 1 H4/Audit 3 H2/M9), StandbyPool (Audit 3 C1/M9/Audit 4 H6), CacheManager (Audit 4 H5/H6/H7/M3/M4), and SingleFileEngine (Audit 1 H4/Audit 3 M6/L2).
+// oxlint-disable effecttsgo/node-builtin-import -- Tests CacheLayout, Diagnostics, ConnectionManager (Audit 3 M4), PrewarmCoordinator (Audit 4 M6), PackHydrator (Audit 1 H4/Audit 3 H2/M9), StandbyPool (Audit 3 C1/M9/Audit 4 H6), CacheManager (Audit 4 H5/H6/H7/M3/M4), and SingleFileEngine (Audit 1 H4/Audit 3 M6/L2).
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as C from "@t3tools/contracts";

@@ -1,7 +1,8 @@
 import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { connectPairing } from "../../connection/onboarding";
@@ -16,12 +17,10 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { m, type MessageResolver } from "../../i18n/messages";
-import { Predicate, Match } from "effect";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function PairingPendingSurface() {
   const gt = useGT();
-
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -55,14 +54,13 @@ export function PairingRouteSurface({
 
     const submitError = await submitServerAuthCredential(nextCredential).then(
       () => null,
-      (error) => errorMessageFromUnknown(error),
+      (error) => errorMessageFromUnknown(error, messages),
     );
 
     setIsSubmitting(false);
 
     if (submitError) {
       setErrorMessage(submitError);
-
       return;
     }
 
@@ -113,6 +111,7 @@ export function PairingRouteSurface({
             onChange={(event) => setCredential(event.currentTarget.value)}
             placeholder={gt`Paste a one-time token or pairing secret`}
             spellCheck={false}
+            data-broadcast-field
             value={credential}
           />
         </div>
@@ -146,16 +145,14 @@ export function PairingRouteSurface({
 }
 
 export function HostedPairingRouteSurface() {
+  const m = useMessages();
   const connectPairingEnvironment = useAtomCommand(connectPairing, {
     reportFailure: false,
   });
-
   const [request] = useState(readHostedPairingRequest);
-
   // The origin shows the scheme along with the host.
   const [origin] = useState(() => {
     if (!request) return null;
-
     try {
       return new URL(
         resolveRemotePairingTarget({ host: request.host, pairingCode: request.token }).httpBaseUrl,
@@ -164,13 +161,10 @@ export function HostedPairingRouteSurface() {
       return null;
     }
   });
-
   const gt = useGT();
-
   const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
     origin ? "confirm" : "error",
   );
-
   const [message, setMessage] = useState(() =>
     origin
       ? m(msg("This link adds a backend to this browser. Continue only if you trust it."))
@@ -178,7 +172,6 @@ export function HostedPairingRouteSurface() {
         ? m(msg("This pairing link has an invalid backend host."))
         : m(msg("This pairing link is missing its backend host or token.")),
   );
-
   const [canRetry, setCanRetry] = useState(false);
   // Nothing is sent to the link's host until the user confirms.
   // The token stays in the URL until then: the root route picks this page from it.
@@ -189,7 +182,6 @@ export function HostedPairingRouteSurface() {
       setStatus("error");
       setMessage(gt`This pairing link is missing its backend host or token.`);
       setCanRetry(false);
-
       return;
     }
 
@@ -199,7 +191,6 @@ export function HostedPairingRouteSurface() {
         gt`This one-time pairing token was already submitted. Request a new pairing link.`,
       );
       setCanRetry(false);
-
       return;
     }
 
@@ -213,15 +204,13 @@ export function HostedPairingRouteSurface() {
       host: request.host,
       pairingCode: request.token,
     });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       setStatus("paired");
       setMessage(
         request.label
           ? gt`${{ environment: request.label }} is saved in this browser.`
           : gt`The environment is saved in this browser.`,
       );
-
       return;
     }
 
@@ -229,19 +218,22 @@ export function HostedPairingRouteSurface() {
     setStatus("error");
     setCanRetry(true);
     setMessage(
-      gt`${{ error: errorMessageFromUnknown(squashAtomCommandFailure(result)) }} If the backend accepted this one-time token, request a new pairing link before retrying.`,
+      gt`${{ error: errorMessageFromUnknown(squashAtomCommandFailure(result), m) }} If the backend accepted this one-time token, request a new pairing link before retrying.`,
     );
   };
 
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={Match.value(status).pipe(
-          Match.when("paired", () => gt`Backend paired`),
-          Match.when("error", () => gt`Pairing failed`),
-          Match.when("confirm", () => gt`Add this backend?`),
-          Match.orElse(() => gt`Pairing backend`),
-        )}
+        title={
+          status === "paired"
+            ? gt`Backend paired`
+            : status === "error"
+              ? gt`Pairing failed`
+              : status === "confirm"
+                ? gt`Add this backend?`
+                : gt`Pairing backend`
+        }
         description={message}
       />
 
@@ -303,13 +295,12 @@ export function HostedPairingRouteSurface() {
   );
 }
 
-function errorMessageFromUnknown(cause: unknown): string {
-  if (cause instanceof Error && cause.message.trim().length > 0) {
-    return cause.message;
-  }
+function errorMessageFromUnknown(error: unknown, m: M): string {
+  const detail = errorDisplayMessage(error, m);
+  if (detail !== null) return detail;
 
-  if (Predicate.isString(cause) && cause.trim().length > 0) {
-    return cause;
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error;
   }
 
   return m(msg("Authentication failed."));

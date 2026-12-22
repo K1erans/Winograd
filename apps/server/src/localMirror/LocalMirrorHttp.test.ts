@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Integration test drives a real ephemeral Node HTTP/WS server with fetch.
+// oxlint-disable effecttsgo/node-builtin-import -- Integration test drives a real ephemeral Node HTTP/WS server with fetch.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

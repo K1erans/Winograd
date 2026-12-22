@@ -33,20 +33,15 @@ export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTar
     input.event.button === 1
   )
     return "system";
-
   if (input.preference !== "app") return "system";
-
   if (!input.canOpenInApp) return "system";
-
   if (!isWebUrl(input.url)) return "system";
-
   return "app";
 }
 
 /** Before hydration, the default "system" would ignore a saved "app" link target. */
 export async function resolveBrowserLinkTargetPreference(): Promise<BrowserLinkTarget> {
   await ensureClientSettingsHydrated();
-
   return getClientSettings().browserLinkTarget;
 }
 

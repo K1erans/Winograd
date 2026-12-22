@@ -4,7 +4,6 @@ import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
 
 export type UsageMetric = UsageChartMetric | "limits";
-
 export const METRIC_OPTIONS = [
   { value: "cost", label: msg("Cost"), command: "usage.cost" },
   { value: "tokens", label: msg("Tokens"), command: "usage.tokens" },
@@ -23,7 +22,6 @@ export function resolveUsageShortcut(
   keybindings: ResolvedKeybindingsConfig,
 ) {
   const target = event.target;
-
   if (
     target instanceof HTMLElement &&
     (target.tagName === "INPUT" ||

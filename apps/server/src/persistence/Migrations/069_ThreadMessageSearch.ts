@@ -39,7 +39,6 @@ export default Effect.gen(function* () {
         ).pipe(Effect.as(false)),
     ),
   );
-
   if (!created) return;
   yield* createMessageSearchTriggers(sql);
   yield* sql`

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - synchronous fixture writer used from plain and Effect tests alike.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous fixture writer used from plain and Effect tests alike.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -38,7 +38,6 @@ export function writeFakeCli(options: FakeCliOptions): string {
       ),
       "utf8",
     );
-
     return launcherPath;
   }
 
@@ -49,6 +48,5 @@ export function writeFakeCli(options: FakeCliOptions): string {
     "utf8",
   );
   NodeFS.chmodSync(launcherPath, 0o755);
-
   return launcherPath;
 }

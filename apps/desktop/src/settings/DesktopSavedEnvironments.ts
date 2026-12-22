@@ -7,7 +7,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Types from "effect/Types";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -61,7 +60,6 @@ const SavedEnvironmentRegistryDocumentSchema = Schema.Struct({
 const SavedEnvironmentRegistryDocumentJson = fromLenientJson(
   SavedEnvironmentRegistryDocumentSchema,
 );
-
 const decodeSavedEnvironmentRegistryDocumentJson = Schema.decodeEffect(
   SavedEnvironmentRegistryDocumentJson,
 );
@@ -149,7 +147,7 @@ export class DesktopSavedEnvironments extends Context.Service<
 function toPersistedSavedEnvironmentRecord(
   record: PersistedSavedEnvironmentStorageRecord,
 ): PersistedSavedEnvironmentRecord {
-  const nextRecord: Types.Mutable<PersistedSavedEnvironmentRecord> = {
+  const nextRecord = {
     environmentId: record.environmentId,
     label: record.label,
     httpBaseUrl: record.httpBaseUrl,
@@ -157,12 +155,11 @@ function toPersistedSavedEnvironmentRecord(
     createdAt: record.createdAt,
     lastConnectedAt: record.lastConnectedAt,
   };
-
-  if (record.desktopSsh) nextRecord.desktopSsh = record.desktopSsh;
-
-  if (record.relayManaged) nextRecord.relayManaged = record.relayManaged;
-
-  return nextRecord;
+  return {
+    ...nextRecord,
+    ...(record.desktopSsh ? { desktopSsh: record.desktopSsh } : {}),
+    ...(record.relayManaged ? { relayManaged: record.relayManaged } : {}),
+  };
 }
 
 function normalizeSavedEnvironmentRegistryDocument(
@@ -179,9 +176,15 @@ function readRegistryDocument(
   registryPath: string,
 ): Effect.Effect<SavedEnvironmentRegistryDocument, DesktopSavedEnvironmentsReadRegistryError> {
   return fileSystem.readFileString(registryPath).pipe(
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed<string | null>(null)),
-    Effect.mapError(
-      (error) => new DesktopSavedEnvironmentsReadError({ registryPath, cause: error }),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed<string | null>(null)
+        : Effect.fail(
+            new DesktopSavedEnvironmentsReadError({
+              registryPath,
+              cause: error,
+            }),
+          ),
     ),
     Effect.flatMap((raw) =>
       raw === null
@@ -235,21 +238,17 @@ export const make = Effect.gen(function* () {
 
     getSecret: Effect.fn("desktop.savedEnvironments.getSecret")(function* (environmentId) {
       yield* Effect.annotateCurrentSpan({ environmentId });
-
       const document = yield* readRegistryDocument(
         fileSystem,
         environment.savedEnvironmentRegistryPath,
       );
-
       const encoded = Option.fromNullishOr(
         document.records.find((record) => record.environmentId === environmentId)
           ?.encryptedBearerToken,
       );
-
       if (Option.isNone(encoded)) {
         return Option.none<string>();
       }
-
       const encryptionAvailable = yield* safeStorage.isEncryptionAvailable.pipe(
         Effect.mapError(
           (cause) =>
@@ -261,7 +260,6 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-
       if (!encryptionAvailable) {
         return Option.none<string>();
       }
@@ -271,7 +269,6 @@ export const make = Effect.gen(function* () {
         environment.savedEnvironmentRegistryPath,
         encoded.value,
       );
-
       return Option.some(
         yield* safeStorage.decryptString(secretBytes).pipe(
           Effect.mapError(

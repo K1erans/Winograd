@@ -6,9 +6,7 @@ import {
   ProviderCompatibilityPolicy,
   resolveProviderCompatibility,
 } from "./providerCompatibility.ts";
-
 const driver = ProviderDriverKind.make("codex");
-
 const policy: ProviderCompatibilityPolicy = {
   driver,
   t3CodeRange: ">=0.0.0",
@@ -21,7 +19,6 @@ const policy: ProviderCompatibilityPolicy = {
     { range: ">=2.0.0 <3.0.0", status: "supported" },
   ],
 };
-
 const provider: ServerProvider = {
   driver,
   instanceId: ProviderInstanceId.make("codex-work"),
@@ -41,7 +38,6 @@ describe("provider compatibility", () => {
   it("keeps releases before V2 on the OpenCode 1 policy they shipped with", () => {
     // Older builds fetch main's manifest; their V1 orchestrator cannot drive OpenCode 2.
     const opencode = ProviderDriverKind.make("opencode");
-
     for (const [version, expected] of [
       ["1.14.19", "supported"],
       ["2.0.18", "broken"],
@@ -53,11 +49,9 @@ describe("provider compatibility", () => {
         version,
         "0.0.45",
       );
-
       assert.strictEqual(advisory?.status, expected, `OpenCode ${version} on 0.0.45`);
       assert.strictEqual(advisory?.recommendedVersion, "1.14.19");
     }
-
     // The current policy rates a prerelease or build by its base version.
     for (const [version, expected] of [
       ["1.13.0-beta.1", "broken"],
@@ -74,7 +68,6 @@ describe("provider compatibility", () => {
         `OpenCode ${version}`,
       );
     }
-
     assert.isUndefined(
       resolveProviderCompatibility(
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
@@ -87,7 +80,6 @@ describe("provider compatibility", () => {
 
   it("compares Cursor build dates without treating semver prereleases as stable", () => {
     const cursor = ProviderDriverKind.make("cursor");
-
     const cursorPolicy: ProviderCompatibilityPolicy = {
       driver: cursor,
       t3CodeRange: policy.t3CodeRange,
@@ -97,7 +89,6 @@ describe("provider compatibility", () => {
         { range: ">=2026.05.09", status: "supported" },
       ],
     };
-
     for (const [version, expected] of [
       ["2026.05.08-a1b2c3d", "unsupported"],
       ["2026.05.09-a1b2c3d", "supported"],
@@ -110,7 +101,6 @@ describe("provider compatibility", () => {
         expected,
       );
     }
-
     assert.strictEqual(
       resolveProviderCompatibility([policy], driver, "2.0.0-a1b2c3d")?.status,
       "unknown",

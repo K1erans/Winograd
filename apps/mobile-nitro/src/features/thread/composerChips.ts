@@ -1,4 +1,8 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import {
@@ -21,13 +25,12 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { videoMimeType } from "@t3tools/shared/video";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { currentFormattingLocale, m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 
 import type { ComposerChip } from "../../ui/ComposerEditor.tsx";
-import { chipIcon, fileIconAsset } from "../../ui/icons/chipIcons.ts";
+import { chipIcons, fileIconAssets } from "../../ui/icons/chipIcons.ts";
 import type { Theme } from "../../ui/theme.ts";
 
 /**
@@ -42,9 +45,10 @@ interface Look {
 }
 
 const PRESENTATIONS = {
-  image: { accent: "#0090cd", symbol: "photo", icon: "image" },
-  video: { accent: "#d06217", symbol: "film", icon: "film" },
-  file: { accent: "#0090cd", symbol: "doc", icon: null },
+  // Attachments take the text's color: their tiles show them, the words only name them.
+  image: { accent: "", symbol: "photo", icon: "image" },
+  video: { accent: "", symbol: "film", icon: "film" },
+  file: { accent: "", symbol: "doc", icon: null },
   mention: { accent: "#0096af", symbol: "doc", icon: null },
   terminal: { accent: "#009f6e", symbol: "terminal", icon: "terminal" },
   element: { accent: "#b87501", symbol: "cursorarrow.click", icon: "mouse-pointer-click" },
@@ -55,9 +59,15 @@ const PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
   citation: { accent: "#8a70dd", symbol: "text.bubble", icon: "message-circle" },
+  "pull-request": {
+    accent: "#7079e4",
+    symbol: "arrow.triangle.pull",
+    icon: "git-pull-request-arrow",
+  },
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
+  secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 
@@ -79,24 +89,17 @@ function knownRecord(record: ComposerContextRecord | undefined): KnownRecord | u
 
 function presentation(kind: string, record: KnownRecord | undefined) {
   if (record === undefined) return UNAVAILABLE;
-
   if (record.kind === "file" && videoMimeType(record) !== null) return PRESENTATIONS.video;
-
   if (record.kind === "file" && imageMimeType(record) !== null) return PRESENTATIONS.image;
-
   if (record.kind === "review-comment" && record.sectionId.startsWith("pull-request:")) {
     const pullRequest = record.pullRequest;
-
     const state =
       pullRequest?.state === "open" && pullRequest.isDraft ? "draft" : (pullRequest?.state ?? "");
-
     if (Object.hasOwn(PULL_REQUEST_PRESENTATIONS, state)) {
-      // SAFETY: Object.hasOwn just confirmed `state` is an own key of PULL_REQUEST_PRESENTATIONS, whose keys are exactly keyof typeof PULL_REQUEST_PRESENTATIONS.
       return PULL_REQUEST_PRESENTATIONS[state as keyof typeof PULL_REQUEST_PRESENTATIONS];
     }
+    return PRESENTATIONS["pull-request"];
   }
-
-  // SAFETY: the Object.hasOwn check makes `kind` an own key of PRESENTATIONS, whose keys are exactly keyof typeof PRESENTATIONS.
   return Object.hasOwn(PRESENTATIONS, kind)
     ? PRESENTATIONS[kind as keyof typeof PRESENTATIONS]
     : UNAVAILABLE;
@@ -106,36 +109,29 @@ const readableAccents = new WeakMap<Theme, Map<string, string>>();
 
 /** apps/mobile's contextChipAccent: the accent at a readable contrast on the composer's surfaces. */
 function chipColor(theme: Theme, accent: string): string {
-  if (accent === "") return "";
+  // Android's Color.parseColor throws on an empty string, so "no accent" is the text's own color.
+  if (accent === "") return theme.foreground;
   let cache = readableAccents.get(theme);
-
   if (cache === undefined) {
     cache = new Map();
     readableAccents.set(theme, cache);
   }
-
   let color = cache.get(accent);
-
   if (color === undefined) {
     const v = theme.variables;
     const darkText = isDarkThemeColor(v["--color-foreground"]);
-
     const surfaces = (
       [
         ["--color-user-bubble", "--color-user-bubble-foreground"],
         ["--color-thread-canvas", "--color-md-body"],
         ["--color-composer-surface", "--color-foreground"],
       ] as const
-    ).flatMap(([surface, text]) =>
-      isDarkThemeColor(v[text]) === darkText
-        ? [flattenThemeColor(v[surface], v["--color-screen"])]
-        : [],
-    );
-
+    )
+      .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
+      .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
     color = themeAccentWithContrast(accent, surfaces, 5);
     cache.set(accent, color);
   }
-
   return color;
 }
 
@@ -159,6 +155,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's model mentions, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -167,48 +165,55 @@ export interface ComposerChipInputs {
  * apps/mobile's composerContextEditorTokens as native chips: file mentions and `$skill`s, context
  * references to the draft's records, `model:` mentions and assistant quotes. Formulas stay text.
  */
-export function composerChips(input: ComposerChipInputs) {
+export function composerChips(input: ComposerChipInputs): {
+  readonly chips: ReadonlyArray<ComposerChip>;
+  readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
+} {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
   const findMath = text.includes("$") ? markdownMathRanges : undefined;
-  const tokenOptions = { preserveTrailingFrom: input.previous };
-
-  const inlineTokens = collectComposerInlineTokens(
-    text,
-    findMath ? { ...tokenOptions, findMath } : tokenOptions,
-  );
-
   const references = collectComposerContextReferences(text);
+  const inlineTokens = collectComposerInlineTokens(text, {
+    preserveTrailingFrom: input.previous,
+    // The formula scan needs the references too; hand them over instead of a second parse.
+    ...(findMath ? { findMath, contextReferences: references } : {}),
+  });
   const citations = collectAssistantCitations(text);
-
+  const secrets = pastedSecretReferenceFiles(text).map((secret) => ({
+    ...secret,
+    source: text.slice(secret.start, secret.end),
+  }));
   const overlaps = (
     range: { readonly start: number; readonly end: number },
     others: ReadonlyArray<{ readonly start: number; readonly end: number }>,
   ) => others.some((other) => range.start < other.end && range.end > other.start);
-
   const inline = inlineTokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || input.skillLabels.has(token.value)) &&
       !overlaps(token, references) &&
-      !overlaps(token, citations),
+      !overlaps(token, citations) &&
+      !overlaps(token, secrets),
   );
-
   const taken = [
     ...inline,
     ...references,
     ...citations,
+    ...secrets,
     ...(findMath ? composerMathRanges(text, findMath) : []),
   ];
-
-  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`.
+  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
+  // and a chip already shown stays one when backspace removes the space after it.
   const models = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      /\s/u.test(text[mention.end] ?? "") &&
+      (/\s/u.test(text[mention.end] ?? "") ||
+        input.previousModels.some(
+          (token) => token.start === mention.start && token.source === mention.source,
+        )) &&
       !overlaps(mention, taken),
   );
-
   const chip = (
     range: { readonly source: string; readonly start: number; readonly end: number },
     label: string,
@@ -227,15 +232,13 @@ export function composerChips(input: ComposerChipInputs) {
       look.icon === null
         ? path === ""
           ? ""
-          : (fileIconAsset(resolveMarkdownFileIcon(path)) ?? "")
-        : (chipIcon(look.icon)?.asset ?? ""),
+          : (fileIconAssets[resolveMarkdownFileIcon(path)] ?? "")
+        : (chipIcons[look.icon]?.asset ?? ""),
     tintsIcon: look.icon !== null,
     color: chipColor(theme, look.accent),
   });
-
   const resolve = input.resolve ?? mNow;
   const locale = input.locale ?? currentFormattingLocale();
-
   const chips: ComposerChip[] = [
     ...inline.map((token) =>
       token.type === "skill"
@@ -245,7 +248,6 @@ export function composerChips(input: ComposerChipInputs) {
     ...references.map((reference) => {
       const record = input.records.find((entry) => entry.contextId === reference.contextId);
       const known = knownRecord(record);
-
       return chip(
         reference,
         record === undefined
@@ -257,9 +259,9 @@ export function composerChips(input: ComposerChipInputs) {
           : reference.label,
         presentation(reference.kind, known),
         sizeDetail(known, resolve, locale),
-        known !== undefined && "path" in known && Predicate.isString(known.path)
+        known !== undefined && "path" in known && typeof known.path === "string"
           ? known.path
-          : known !== undefined && "name" in known && Predicate.isString(known.name)
+          : known !== undefined && "name" in known && typeof known.name === "string"
             ? known.name
             : "",
       );
@@ -274,7 +276,7 @@ export function composerChips(input: ComposerChipInputs) {
     ...citations.map((citation) =>
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
+    ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }

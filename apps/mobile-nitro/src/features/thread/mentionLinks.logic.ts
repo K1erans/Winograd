@@ -3,7 +3,6 @@ import {
   formatComposerModelMention,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import type * as Types from "effect/Types";
 
 import { type MarkdownLinkEntry, markdownLinkPill } from "../markdown/markdownDocument.ts";
 
@@ -27,25 +26,26 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
 
 // apps/mobile's accents (lib/composerChipPresentation.ts, lib/contextChipIcons.generated.ts).
 export const SKILL_CHIP_ACCENT = "#b261be";
-
 // Paths in the markdown module's `icons` folder once scripts/vendor.sh copies apps/mobile's
 // `context-chip-icons` there; until then the renderer draws these chips without a glyph.
 const SKILL_CHIP_ICON = "context-chip-icons/skill.png";
 const MODEL_CHIP_ICON = "context-chip-icons/bot.png";
-
-const PROVIDER_CHIPS = new Map<string, { readonly accent?: string }>([
-  ["claudeAgent", { accent: "#D97757" }],
-  ["codex", {}],
-  ["cursor", {}],
-  ["fx", {}],
-  ["kiro", { accent: "#9046FF" }],
-  ["muse", { accent: "#0081fb" }],
-  ["opencode", {}],
-  ["pi", {}],
-]);
+const PROVIDER_CHIPS: Readonly<Record<string, { readonly accent?: string }>> = {
+  claudeAgent: { accent: "#D97757" },
+  codex: {},
+  cursor: {},
+  fx: {},
+  kiro: { accent: "#9046FF" },
+  muse: { accent: "#0081fb" },
+  opencode: {},
+  pi: {},
+};
 
 /** Whether `text` can hold a `$skill` or a model mention: the cheap test before any state is read. */
-export function mentionCandidates(text: string) {
+export function mentionCandidates(text: string): {
+  readonly skills: boolean;
+  readonly models: boolean;
+} {
   return { skills: SKILL_SIGN.test(text), models: text.includes("model:") };
 }
 
@@ -60,11 +60,9 @@ export function mentionedSkills<Skill extends MentionSkill>(
   skills: ReadonlyArray<Skill>,
 ): ReadonlyArray<Skill> {
   const seen = new Set<string>();
-
   return skills.filter((skill) => {
     if (skill.name === "" || seen.has(skill.name) || !text.includes(skill.name)) return false;
     seen.add(skill.name);
-
     return true;
   });
 }
@@ -88,13 +86,11 @@ export function mentionModels(
       .filter((model) => sources.has(formatComposerModelMention(provider.instanceId, model.slug)))
       .map((model) => {
         const qualifier = model.subProvider?.trim();
-
         const label = qualifier
           ? model.name
               .replace(new RegExp(`^${escapeRegExp(qualifier)}(?:\\s*[.:/-]\\s*|\\s+)`, "iu"), "")
               .trim() || model.name
           : model.name;
-
         return {
           source: formatComposerModelMention(provider.instanceId, model.slug),
           label,
@@ -121,20 +117,17 @@ export function mentionLinkPattern(
   models: ReadonlyArray<MentionModel>,
 ): string | null {
   const patterns: string[] = [];
-
   if (skills.length > 0) {
     patterns.push(
       `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
     );
   }
-
   if (models.length > 0) {
     // LRM and RLM can open a paragraph whose first word runs against the text direction.
     patterns.push(
       `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives(models.map((model) => model.source))})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
     );
   }
-
   return patterns.length === 0 ? null : patterns.map((pattern) => `(?:${pattern})`).join("|");
 }
 
@@ -155,7 +148,6 @@ export function mentionLinkTarget(
   models: ReadonlyArray<MentionModel>,
 ): MentionLinkTarget | null {
   const model = models.find((candidate) => candidate.source === url);
-
   if (model !== undefined) {
     return {
       kind: "model",
@@ -163,23 +155,17 @@ export function mentionLinkTarget(
       details: `${model.providerLabel}\n${model.source}`,
     };
   }
-
   // Only `$name`: that is the spelling each skill's pill is keyed on.
   const name = /^\p{Sc}(.+)$/u.exec(url)?.[1];
   const skill = name === undefined ? undefined : skills.find((entry) => entry.name === name);
-
   if (skill === undefined) return null;
   const path = skill.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;
-
-  const target: Types.Mutable<Extract<MentionLinkTarget, { readonly kind: "skill" }>> = {
+  return {
     kind: "skill",
     name: skill.name,
     title: formatProviderSkillDisplayName(skill),
+    ...(path === undefined ? {} : { instructionsPath: path }),
   };
-
-  if (path !== undefined) target.instructionsPath = path;
-
-  return target;
 }
 
 /**
@@ -197,14 +183,11 @@ export function mentionLinksJson(
   },
 ): string {
   const pattern = mentionLinkPattern(skills, models);
-
   if (pattern === null) return "";
   const font = look.fontFamily === "" ? {} : { fontFamily: look.fontFamily };
-
   const entries: Array<MarkdownLinkEntry | { readonly textLinkPattern: string }> = [
     { textLinkPattern: pattern },
   ];
-
   for (const skill of skills) {
     const color = look.color(SKILL_CHIP_ACCENT);
     entries.push({
@@ -219,23 +202,18 @@ export function mentionLinksJson(
       pill: markdownLinkPill(formatProviderSkillDisplayName(skill)),
     });
   }
-
   for (const model of models) {
-    const chip = PROVIDER_CHIPS.get(model.driver) ?? null;
+    const chip = Object.hasOwn(PROVIDER_CHIPS, model.driver) ? PROVIDER_CHIPS[model.driver] : null;
     const color = look.color(chip?.accent);
-
-    const entry: Types.Mutable<MarkdownLinkEntry> = {
+    entries.push({
       url: model.source,
       color,
       ...font,
       icon: chip ? `context-chip-icons/provider-${model.driver}.png` : MODEL_CHIP_ICON,
-    };
-
-    // A logo with its own accent keeps its colors.
-    if (chip?.accent === undefined) entry.iconTint = color;
-    entry.pill = markdownLinkPill(model.label);
-    entries.push(entry);
+      // A logo with its own accent keeps its colors.
+      ...(chip?.accent === undefined ? { iconTint: color } : {}),
+      pill: markdownLinkPill(model.label),
+    });
   }
-
   return JSON.stringify(entries);
 }

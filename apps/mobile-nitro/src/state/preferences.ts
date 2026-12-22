@@ -1,17 +1,14 @@
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
-import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { setAndroidNavigationStyle } from "../ui/uikit.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   type Preferences,
 } from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -35,54 +32,39 @@ export const preferencesLoadedAtom = Atom.make(false).pipe(
 /** The device's languages in preference order, for the "system" language setting. */
 function systemLocales(): ReadonlyArray<string> {
   const locales: string[] = [];
-
   try {
     locales.push(...new T3Voice().preferredLocales());
   } catch {}
-
   // Android's T3Voice lists none; Hermes reports the device locale.
   try {
     locales.push(Intl.DateTimeFormat().resolvedOptions().locale);
   } catch {}
-
   return locales;
 }
 
-let loaded: Promise<void> | undefined;
+let loaded = false;
 let writes: Promise<void> = Promise.resolve();
-let changedBeforeLoad = false;
 
-function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
-  if (Platform.OS !== "android") return;
-
+/**
+ * Reads the saved preferences and applies the theme, once, before the app module loads. The
+ * file is small and read synchronously, so the first render already has the saved shelves,
+ * filters and theme, and nothing can save a preference before they are read.
+ */
+export function loadPreferences(): void {
+  if (loaded) return;
+  loaded = true;
+  let raw: string | undefined;
   try {
-    const manufacturer = t3Platform().deviceManufacturer();
-    setAndroidNavigationStyle(resolveAndroidNavigationStyle(preference, manufacturer));
+    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
   } catch {
-    // Non-fatal on stub or non-Android runtimes.
+    raw = undefined;
   }
-}
-
-/** Reads the saved preferences and applies the theme. Call once at app start. */
-export function loadPreferences(): Promise<void> {
-  loaded ??= t3Platform()
-    .readCacheFile(PREFERENCES_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      if (!changedBeforeLoad) {
-        const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
-
-        if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
-        Appearance.setColorScheme(preferences.theme);
-        applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-        applyAndroidNav(preferences.androidNavigationStyle);
-        void applyLanguage(preferences.language, systemLocales());
-      }
-
-      appAtomRegistry.set(preferencesLoadedAtom, true);
-    });
-
-  return loaded;
+  const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
+  Appearance.setColorScheme(preferences.theme);
+  applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
+  void applyLanguage(preferences.language, systemLocales());
+  appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
 export function readPreferences(): Preferences {
@@ -91,25 +73,15 @@ export function readPreferences(): Preferences {
 
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  changedBeforeLoad = true;
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
-
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
-
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
-
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
-
-  if (patch.androidNavigationStyle !== undefined) {
-    applyAndroidNav(patch.androidNavigationStyle);
-  }
-
   writes = writes
     .catch(() => undefined)
     .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
-
   return writes;
 }

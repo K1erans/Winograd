@@ -5,10 +5,8 @@ import {
   ThreadId,
   type ClientSettings,
   type DesktopPreviewBridge,
-  type PreviewNavStatus,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
-import * as Data from "effect/Data";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
@@ -31,10 +29,8 @@ vi.mock(import("~/state/session"), async (original) => ({
 
 vi.mock(import("~/localApi"), async (original) => {
   const actual = await original();
-
   return {
     ...actual,
-    // SAFETY: the host reads and writes only client settings through persistence.
     ensureLocalApi: () => ({ ...actual.ensureLocalApi(), persistence: mocks as never }),
   };
 });
@@ -42,7 +38,6 @@ vi.mock(import("~/localApi"), async (original) => {
 // The Electron desktop bridge; a browser has none.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
-  // SAFETY: the host uses only these bridge methods while hosting webviews.
   previewBridge: {
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
@@ -73,10 +68,7 @@ const threadRef = scopeThreadRef(
 const snapshot = (tabId: string, updatedAt: string): PreviewSessionSnapshot => ({
   threadId: threadRef.threadId,
   tabId,
-  navStatus: Data.taggedEnum<PreviewNavStatus>().Success({
-    url: `https://example.com/${tabId}`,
-    title: tabId,
-  }),
+  navStatus: { _tag: "Success", url: `https://example.com/${tabId}`, title: tabId },
   canGoBack: false,
   canGoForward: false,
   updatedAt,
@@ -94,7 +86,6 @@ function setup(): Disposable {
     webPreferences: "contextIsolation=yes",
     preloadUrl: null,
   });
-
   return {
     [Symbol.dispose]() {
       resetPreviewStateForTests();
@@ -105,7 +96,6 @@ function setup(): Disposable {
 
 async function renderHost() {
   await using stack = new AsyncDisposableStack();
-
   const screen = stack.use(
     await render(
       <AppAtomRegistryProvider>
@@ -113,7 +103,6 @@ async function renderHost() {
       </AppAtomRegistryProvider>,
     ),
   );
-
   // Unmounting releases each tab on a close timer; run it now so it never fires in a later test.
   stack.defer(async () => {
     using _timers = fakeTimers();
@@ -122,7 +111,6 @@ async function renderHost() {
   });
   await act(() => ensureClientSettingsHydrated());
   const environment = stack.move();
-
   return { container: screen.container, [Symbol.asyncDispose]: () => environment.disposeAsync() };
 }
 
@@ -150,11 +138,9 @@ describe("ElectronBrowserHost", () => {
     // Electron destroys a webview's guest when its element leaves the DOM, so a reorder that
     // detaches and re-inserts the element blanks the tab.
     const detached: Node[] = [];
-
     const observer = new MutationObserver((records) => {
       for (const record of records) detached.push(...record.removedNodes);
     });
-
     observer.observe(host, { childList: true, subtree: true });
 
     await act(async () => {

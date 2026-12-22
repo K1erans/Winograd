@@ -55,7 +55,6 @@ import { Label } from "./ui/label";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
-import { Predicate } from "effect";
 
 const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string | Msg }> = [
   { id: "play", label: msg({ context: "icon name, play symbol" })`Play` },
@@ -74,15 +73,10 @@ export function ScriptIcon({
   className?: string;
 }) {
   if (icon === "test") return <FlaskConicalIcon className={className} />;
-
   if (icon === "lint") return <ListChecksIcon className={className} />;
-
   if (icon === "configure") return <WrenchIcon className={className} />;
-
   if (icon === "build") return <HammerIcon className={className} />;
-
   if (icon === "debug") return <BugIcon className={className} />;
-
   return <PlayIcon className={className} />;
 }
 
@@ -174,37 +168,33 @@ export function ProjectScriptEditorDialog({
 }) {
   const gt = useGT();
   const canEditActions = useEnvironmentScope(environmentId, editScope);
-
   // Scope errors by request so late saves cannot overwrite a newer request's error.
   const [errorState, setErrorState] = useState<{
     readonly request: ProjectScriptEditorRequest;
     readonly message: string | null;
   } | null>(null);
-
   const validationError =
     request === null
       ? null
       : errorState?.request === request
         ? errorState.message
         : (request.error ?? null);
-
   const setValidationError = (message: string | null) => {
     if (request !== null) setErrorState({ request, message });
   };
-
   // The last opened request stays shown while the dialog animates closed. Each
   // new request mounts a fresh form, which drops the previous request's save.
   const [shown, setShown] = useState<{
     readonly request: ProjectScriptEditorRequest;
     readonly key: number;
   } | null>(request === null ? null : { request, key: 0 });
-
   if (request !== null && request !== shown?.request) {
     setShown({ request, key: (shown?.key ?? 0) + 1 });
   }
-
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useComposerMenuState(!canEditActions);
   const [deleteName, setDeleteName] = useState("");
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <>
@@ -217,10 +207,11 @@ export function ProjectScriptEditorDialog({
         }}
       >
         {/* The form owns its fields so a keystroke re-renders it, not the dialog chrome. */}
-        <DialogPopup>
+        <DialogPopup {...(canEditActions ? { initialFocus: nameInputRef } : {})}>
           {shown ? (
             <ProjectScriptEditorForm
               key={shown.key}
+              nameInputRef={nameInputRef}
               environmentId={environmentId}
               editScope={editScope}
               request={shown.request}
@@ -259,13 +250,10 @@ export function ProjectScriptEditorDialog({
               disabled={!canEditActions}
               onClick={() => {
                 if (!request?.scriptId) return;
-
                 if (!readEnvironmentScope(environmentId, editScope)) {
                   setValidationError(gt`This connection cannot change project actions.`);
-
                   return;
                 }
-
                 setDeleteConfirmOpen(false);
                 onClose();
                 onDelete(request.scriptId);
@@ -290,6 +278,7 @@ function ProjectScriptEditorForm({
   onSubmit,
   onRequestDelete,
   onClose,
+  nameInputRef,
 }: {
   environmentId: EnvironmentId;
   editScope: typeof AuthOrchestrationOperateScope | typeof AuthSettingsWriteScope;
@@ -300,6 +289,7 @@ function ProjectScriptEditorForm({
   onSubmit: ProjectScriptSubmit;
   onRequestDelete: (name: string) => void;
   onClose: () => void;
+  nameInputRef: React.Ref<HTMLInputElement>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -310,11 +300,9 @@ function ProjectScriptEditorForm({
   const [command, setCommand] = useState(request.initial.command);
   const [icon, setIcon] = useState<ProjectScriptIcon>(request.initial.icon);
   const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditActions);
-
   const [runOnWorktreeCreate, setRunOnWorktreeCreate] = useState(
     request.initial.runOnWorktreeCreate,
   );
-
   const [waitForSetup, setWaitForSetup] = useState(request.initial.waitForSetup);
   const [runOnSettle, setRunOnSettle] = useState(request.initial.runOnSettle);
   const [stopOnSettle, setStopOnSettle] = useState(request.initial.stopOnSettle ?? false);
@@ -335,6 +323,12 @@ function ProjectScriptEditorForm({
   );
 
   const isEditing = request.scriptId != null;
+  // Another window can delete the action and add one with the same name, so the same id. Once
+  // gone it stays gone, so Save never overwrites the replacement.
+  const [removed, setRemoved] = useState(false);
+  if (!removed && isEditing && !scripts.some((script) => script.id === request.scriptId)) {
+    setRemoved(true);
+  }
 
   const close = () => {
     pendingSubmissionRef.current = null;
@@ -345,73 +339,56 @@ function ProjectScriptEditorForm({
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
     if (!readEnvironmentScope(environmentId, editScope)) return;
-
     if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
-
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
     if (event.key === "Tab") return;
     const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
-
     // Leave bare Escape unhandled so it keeps dismissing the dialog.
     if (event.key === "Escape" && !hasModifier) return;
     event.preventDefault();
     event.stopPropagation();
-
     if ((event.key === "Backspace" || event.key === "Delete") && !hasModifier) {
       setKeybinding("");
-
       return;
     }
-
-    const next = keybindingFromKeyboardEvent(event, navigator.platform);
-
+    const next = keybindingFromKeyboardEvent(event, navigator.platform, { layoutCharacter: true });
     if (!next) return;
     setKeybinding(next);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-
     if (pendingSubmissionRef.current !== null) return;
-
     if (!readEnvironmentScope(environmentId, editScope)) {
       setValidationError(gt`This connection cannot change project actions.`);
-
       return;
     }
-
     const changesKeybinding =
       (keybinding.trim() || null) !== (request.initial.keybinding?.trim() || null);
-
     const canChangeKeybinding = readEnvironmentScope(environmentId, AuthSettingsWriteScope);
-
     if (changesKeybinding && !canChangeKeybinding) {
       setValidationError(gt`This connection cannot change keyboard shortcuts.`);
-
       return;
     }
-
     const trimmedName = name.trim();
     const trimmedCommand = command.trim();
-
     if (trimmedName.length === 0) {
       setValidationError(gt`Name is required.`);
-
       return;
     }
-
     if (trimmedCommand.length === 0) {
       setValidationError(gt`Command is required.`);
-
       return;
     }
 
+    if (removed) {
+      setValidationError(m(msg("Script not found.")));
+      return;
+    }
     setValidationError(null);
     const createdScriptId = createdScriptIdRef.current;
     const scriptId = request.scriptId ?? createdScriptId;
     let payload: NewProjectScriptInput;
-
     try {
       const scriptIdForValidation =
         scriptId ??
@@ -419,42 +396,27 @@ function ProjectScriptEditorForm({
           trimmedName,
           scripts.map((script) => script.id),
         );
-
       const keybindingRule = decodeProjectScriptKeybindingRule({
         keybinding,
         command: commandForProjectScript(scriptIdForValidation),
       });
-
       const trimmedPreviewUrl = previewUrl.trim();
-      payload = (
-        (request.scriptId === null && canChangeKeybinding) || changesKeybinding
-          ? {
-              name: trimmedName,
-              command: trimmedCommand,
-              icon,
-              runOnWorktreeCreate,
-              waitForSetup: runOnWorktreeCreate && waitForSetup,
-              runOnSettle,
-              stopOnSettle,
-              keybinding: keybindingRule?.key ?? null,
-              previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
-              autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
-            }
-          : {
-              name: trimmedName,
-              command: trimmedCommand,
-              icon,
-              runOnWorktreeCreate,
-              waitForSetup: runOnWorktreeCreate && waitForSetup,
-              runOnSettle,
-              stopOnSettle,
-              previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
-              autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
-            }
-      ) satisfies NewProjectScriptInput;
+      payload = {
+        name: trimmedName,
+        command: trimmedCommand,
+        icon,
+        runOnWorktreeCreate,
+        waitForSetup: runOnWorktreeCreate && waitForSetup,
+        runOnSettle,
+        stopOnSettle,
+        ...((request.scriptId === null && canChangeKeybinding) || changesKeybinding
+          ? { keybinding: keybindingRule?.key ?? null }
+          : {}),
+        previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
+        autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
+      } satisfies NewProjectScriptInput;
     } catch (error) {
       setValidationError(thrownErrorMessage(error, m) ?? gt`Failed to save action.`);
-
       return;
     }
 
@@ -462,7 +424,6 @@ function ProjectScriptEditorForm({
     pendingSubmissionRef.current = submission;
     setIsSaving(true);
     setIconPickerOpen(false);
-
     try {
       const result = await onSubmit(
         scriptId,
@@ -474,9 +435,8 @@ function ProjectScriptEditorForm({
         },
         createdScriptId !== null,
       );
-
       if (pendingSubmissionRef.current === submission) {
-        if (Predicate.isTagged(result, "Failure")) {
+        if (result._tag === "Failure") {
           if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
             setValidationError(thrownErrorMessage(error, m) ?? gt`Failed to save action.`);
@@ -490,7 +450,6 @@ function ProjectScriptEditorForm({
         setValidationError(thrownErrorMessage(error, m) ?? gt`Failed to save action.`);
       }
     }
-
     if (pendingSubmissionRef.current === submission) {
       pendingSubmissionRef.current = null;
       setIsSaving(false);
@@ -530,11 +489,11 @@ function ProjectScriptEditorForm({
                     <div className="grid grid-cols-3 gap-2">
                       {SCRIPT_ICONS.map((entry) => {
                         const isSelected = entry.id === icon;
-
                         return (
                           <button
                             key={entry.id}
                             type="button"
+                            aria-pressed={isSelected}
                             className={`relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs dark:border-transparent ${
                               isSelected
                                 ? "border-primary/70 bg-primary/10 ring-inset dark:ring-1 dark:ring-primary/30"
@@ -555,7 +514,8 @@ function ProjectScriptEditorForm({
                 </Popover>
                 <Input
                   id="script-name"
-                  autoFocus
+                  dir="auto"
+                  ref={nameInputRef}
                   placeholder={gt({ context: "example action name" })`Test`}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -664,7 +624,11 @@ function ProjectScriptEditorForm({
                 onCheckedChange={(checked) => setAutoOpenPreview(Boolean(checked))}
               />
             </label>
-            {validationError && <p className="text-sm text-destructive">{validationError}</p>}
+            {validationError && (
+              <p role="alert" className="text-sm text-destructive">
+                {validationError}
+              </p>
+            )}
           </fieldset>
         </form>
       </DialogPanel>
@@ -675,7 +639,7 @@ function ProjectScriptEditorForm({
             variant="destructive-outline"
             className="mr-auto"
             disabled={isSaving || !canEditActions}
-            onClick={() => onRequestDelete(name)}
+            onClick={() => onRequestDelete(request.initial.name)}
           >
             <T context="verb, delete the action">Delete</T>
           </Button>

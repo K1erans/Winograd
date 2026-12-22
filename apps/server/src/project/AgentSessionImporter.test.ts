@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
@@ -22,54 +24,54 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as ServerConfig from "../config.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import {
-  CLAUDE_MODEL_SELECTION,
-  CODEX_MODEL_SELECTION,
-} from "../orchestration-v2/testkit/fixtures/shared.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
-
-const { AgentSessionRecentThread } = AgentSessionScanner;
-
+import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
 const now = DateTime.makeUnsafe(timestamp);
-
 const stores = Layer.mergeAll(
   EventStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-
 const persistence = Layer.mergeAll(
   stores,
   EventSink.layer.pipe(Layer.provide(stores)),
   ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   IdAllocator.layer,
   ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-);
-
-type ImportableThread = Extract<
-  AgentSessionScanner.AgentSessionRecentThread,
-  { readonly _tag: "Importable" }
->;
+).pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom));
 
 function candidate(
   modelSelection: typeof CODEX_MODEL_SELECTION,
@@ -77,7 +79,6 @@ function candidate(
   provider: AgentSessionSource = "codex",
 ) {
   const providerInstanceId = modelSelection.instanceId;
-
   return {
     _tag: "Importable" as const,
     source: {
@@ -105,8 +106,7 @@ function candidate(
         { role: "assistant" as const, text: "Fixed", createdAt: timestamp },
       ],
     },
-    // SAFETY: widens the fixture's worktree from null so a test can give it one.
-    worktree: null as ImportableThread["worktree"],
+    worktree: null as { path: string; branch: string | null } | null,
   } satisfies AgentSessionScanner.AgentSessionRecentThread;
 }
 
@@ -132,7 +132,6 @@ const seedOwner = Effect.fn(function* (
   const nativeThreadId = nativeId(source);
   const threadId = ThreadId.make(`owner:${providerInstanceId}:${providerSessionId}`);
   const driver = ProviderDriverKind.make(provider);
-
   const providerThread: OrchestrationV2ProviderThread = {
     id: ids.derive.providerThread({ driver, nativeThreadId }),
     driver,
@@ -150,7 +149,6 @@ const seedOwner = Effect.fn(function* (
     createdAt: now,
     updatedAt: now,
   };
-
   const thread: OrchestrationV2AppThread = {
     createdBy: "user",
     creationSource: "web",
@@ -174,7 +172,6 @@ const seedOwner = Effect.fn(function* (
     settledAt: null,
     lastVisitedAt: null,
   };
-
   yield* sink.write({
     events: [
       {
@@ -193,45 +190,109 @@ const seedOwner = Effect.fn(function* (
       },
     ],
   });
-
   return threadId;
+});
+
+const makeSnapshotRuntime = (
+  input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  readThreadSnapshot: ProviderAdapter.ProviderAdapterSessionRuntime["readThreadSnapshot"],
+): ProviderAdapter.ProviderAdapterSessionRuntime => ({
+  instanceId: CODEX_MODEL_SELECTION.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  providerSessionId: input.providerSessionId,
+  providerSession: {
+    id: input.providerSessionId,
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
+    status: "ready",
+    cwd: input.runtimePolicy.cwd ?? "/workspace/project",
+    model: CODEX_MODEL_SELECTION.model,
+    capabilities: CodexProviderCapabilities,
+    createdAt: now,
+    updatedAt: now,
+    lastError: null,
+  },
+  events: Stream.empty,
+  ensureThread: () => Effect.die("unused in AgentSessionImporter tests"),
+  resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+  startTurn: () => Effect.die("unused in AgentSessionImporter tests"),
+  steerTurn: () => Effect.die("unused in AgentSessionImporter tests"),
+  interruptTurn: () => Effect.die("unused in AgentSessionImporter tests"),
+  respondToRuntimeRequest: () => Effect.die("unused in AgentSessionImporter tests"),
+  readThreadSnapshot,
+  rollbackThread: () => Effect.die("unused in AgentSessionImporter tests"),
+  forkThread: () => Effect.die("unused in AgentSessionImporter tests"),
+});
+
+const makeSnapshotAdapter = (
+  openSession: ProviderAdapter.ProviderAdapter["Service"]["openSession"],
+): ProviderAdapter.ProviderAdapter["Service"] => ({
+  instanceId: CODEX_MODEL_SELECTION.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession,
 });
 
 const makeImporter = Effect.fn(function* (
   candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
   beforeTransaction: Effect.Effect<void> = Effect.void,
-  getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Api["get"],
+  getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
   settings: Layer.Layer<
     ServerSettings.ServerSettingsService,
     ServerSettingsError
   > = ServerSettings.layerTest(),
-  realScan?: {
-    readonly workspaceRoot: string;
-    readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
-  },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const published: Array<ApplicationStoredEvent> = [];
-
-  const withTransaction: typeof sql.withTransaction = (effect) =>
-    beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)));
-
-  const importSql = new Proxy(sql, {
-    get: (target, key) => {
-      if (key === "withTransaction") return withTransaction;
-
-      // SAFETY: the SQL client holds only data properties, so every other read indexes the client itself.
-      return target[key as keyof typeof target];
-    },
-  });
-
-  const sinkLayer = Layer.fresh(EventSink.layer).pipe(
+  const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest("/workspace/project", {
+    prefix: "t3-agent-importer-",
+  }).pipe(Layer.provide(layerNode));
+  const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
+  const layerSeedProject = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const store = yield* ProjectStore.ProjectStoreV2;
+      yield* store.apply({
+        type: "project.created",
+        eventId: EventId.make(`seed:project:${projectId}`),
+        sequence: 1,
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: timestamp,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      });
+    }),
+  ).pipe(Layer.provide(layerProjectStore));
+  const baseSinkLayer = Layer.fresh(EventSink.layerFromStores).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(SqlClient.SqlClient, importSql),
+        layerDatabase,
+        layerProjectStore,
+        CommandReceiptStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+        TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ThreadViewers.layer,
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
         Layer.succeed(EventStore.EventStoreV2, {
           ...events,
@@ -247,11 +308,71 @@ const makeImporter = Effect.fn(function* (
       ),
     ),
   );
-
+  const sinkLayer = Layer.effect(
+    EventSink.EventSinkV2,
+    Effect.map(EventSink.EventSinkV2, (sink) => ({
+      ...sink,
+      write: (input) => beforeTransaction.pipe(Effect.andThen(sink.write(input))),
+    })),
+  ).pipe(Layer.provide(baseSinkLayer));
+  const layerProjectService = ProjectService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerProjectStore,
+        layerSeedProject,
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+        baseSinkLayer,
+        Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
+        LegacyV1ThreadImporter.layer.pipe(Layer.provide(baseSinkLayer)),
+        layerConfig,
+        settings,
+        ProjectEnrichmentService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+                resolve: () => Effect.succeed(null),
+              }),
+              ProjectFaviconResolver.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    layerWorkspacePaths,
+                    T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+                    NodeServices.layer,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ).pipe(
+        Layer.provideMerge(layerDatabase),
+        Layer.provideMerge(layerWorkspacePaths),
+        Layer.provideMerge(layerNode),
+      ),
+    ),
+  );
+  const layerAdapterRegistry =
+    getAdapter === undefined
+      ? ProviderAdapterRegistry.layerFromAdapters([])
+      : Layer.succeed(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            get: getAdapter,
+            list: () => Effect.succeed([]),
+          }),
+        );
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "agent-session-importer" },
+    layerAdapterRegistry,
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  );
   const context = yield* Layer.build(
     AgentSessionImporter.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerOrchestrator,
+          layerProjectService,
+          layerAdapterRegistry,
           sinkLayer,
           settings,
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
@@ -263,36 +384,12 @@ const makeImporter = Effect.fn(function* (
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
             yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
           ),
-          realScan === undefined
-            ? Layer.mock(AgentSessionScanner.AgentSessionScanner)({
-                recentThreads: () => Stream.fromIterable(candidates),
-              })
-            : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
-          Layer.mock(ProjectService.ProjectService)({
-            getById: () =>
-              Effect.succeedSome({
-                id: projectId,
-                title: "Project",
-                workspaceRoot: realScan?.workspaceRoot ?? "/workspace/project",
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: timestamp,
-                updatedAt: timestamp,
-                deletedAt: null,
-              }),
-          }),
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            getThreadRecords: (threadId, fields) =>
-              projections
-                .getThreadRecords(threadId, fields)
-                .pipe(
-                  Effect.mapError(
-                    (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
-                  ),
-                ),
-          }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)(
-            getAdapter === undefined ? {} : { get: getAdapter },
+          Layer.succeed(
+            AgentSessionScanner.AgentSessionScanner,
+            AgentSessionScanner.AgentSessionScanner.of({
+              scan: Effect.die("unused in AgentSessionImporter tests"),
+              recentThreads: () => Stream.fromIterable(candidates),
+            }),
           ),
           Layer.succeed(
             ThreadCommandExecutor.ThreadCommandExecutor,
@@ -302,9 +399,7 @@ const makeImporter = Effect.fn(function* (
       ),
     ),
   );
-
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
-
   return {
     run: importer.importRecentAgentThreads({ projectId }),
     importNativeHistory: importer.importNativeHistory,
@@ -320,38 +415,31 @@ it.effect(
       const events = yield* EventStore.EventStoreV2;
       const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const active = candidate(CODEX_MODEL_SELECTION, "active");
-
       const archived = candidate(
         CLAUDE_MODEL_SELECTION,
         "020e7f00-dce6-406b-8ec6-ed90498945d6",
         "claudeAgent",
       );
-
       const deleted = candidate(CODEX_MODEL_SELECTION, "deleted");
       const ownedPi = candidate(PI_MODEL_SELECTION, "owned-pi", "pi");
-
       const owners = [
         yield* seedOwner(active),
         yield* seedOwner(archived, "archived"),
         yield* seedOwner(deleted, "deleted"),
         yield* seedOwner(ownedPi),
       ];
-
       const before = yield* Effect.forEach(owners, (id) =>
         projections.getThreadRecords(id, ["providerThreads"]),
       );
-
       const otherInstance = candidate(
         { ...CLAUDE_MODEL_SELECTION, instanceId: ProviderInstanceId.make("claude-other") },
         archived.source.providerSessionId,
         "claudeAgent",
       );
-
       const unowned = candidate(CODEX_MODEL_SELECTION, "unowned");
       unowned.thread.omittedMessageCount = 1;
-      unowned.worktree = { path: "/workspace/project/.claude/worktrees/feat", branch: "feat" };
+      unowned.worktree = { path: "/workspace/project/.claude/worktrees/feat ", branch: "feat" };
       const unownedPi = candidate(PI_MODEL_SELECTION, "unowned-pi", "pi");
-
       const importer = yield* makeImporter([
         active,
         archived,
@@ -363,14 +451,12 @@ it.effect(
       ]);
 
       expect(yield* importer.run).toEqual({ importedCount: 3, skippedCount: 0 });
-
       for (const source of [active, archived, deleted, ownedPi]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
         expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
         expect(yield* runtimes.getByThreadId({ threadId })).toEqual(Option.none());
       }
-
       expect(
         yield* Effect.forEach(owners, (id) =>
           projections.getThreadRecords(id, ["providerThreads"]),
@@ -383,19 +469,15 @@ it.effect(
           ),
         ),
       ).toEqual(new Set([importId(otherInstance), importId(unowned), importId(unownedPi)]));
-
       for (const source of [otherInstance, unowned, unownedPi]) {
         const threadId = importId(source);
-
         const records = yield* projections.getThreadRecords(threadId, [
           "messages",
           "turnItems",
           "providerThreads",
         ]);
-
         expect(records.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
         const notices = records.turnItems.filter((item) => item.type === "system_notice");
-
         if (source === unowned) {
           expect(records.turnItems[0]).toBe(notices[0]);
           expect(notices).toMatchObject([
@@ -408,7 +490,6 @@ it.effect(
         } else {
           expect(notices).toEqual([]);
         }
-
         expect(records.thread.historyOrigin).toBe("v1_import");
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
@@ -477,13 +558,11 @@ it.effect("counts only new threads when re-importing cached and recovered transc
   Effect.gen(function* () {
     const events = yield* EventStore.EventStoreV2;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-
     const cached = candidate(
       CLAUDE_MODEL_SELECTION,
       "020e7f00-dce6-406b-8ec6-ed90498945d6",
       "claudeAgent",
     );
-
     const recovered = candidate(CODEX_MODEL_SELECTION, "recovered");
     const initial = yield* makeImporter([cached, recovered]);
     expect(yield* initial.run).toEqual({ importedCount: 2, skippedCount: 0 });
@@ -493,13 +572,12 @@ it.effect("counts only new threads when re-importing cached and recovered transc
     recovered.source.mtimeMs += 1;
     const duplicate = { ...recovered.source, filePath: "/tmp/duplicate.jsonl" };
     const fresh = candidate(CODEX_MODEL_SELECTION, "fresh");
-
     const repeated = yield* makeImporter([
-      AgentSessionRecentThread.AlreadyImported({ source: cached.source }),
+      { _tag: "AlreadyImported", source: cached.source },
       recovered,
-      AgentSessionRecentThread.Duplicate({ source: duplicate }),
+      { _tag: "Duplicate", source: duplicate },
       fresh,
-      AgentSessionRecentThread.Skipped(),
+      { _tag: "Skipped" },
     ]);
 
     expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
@@ -522,13 +600,11 @@ it.effect("counts only new threads when re-importing cached and recovered transc
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-
     const first = candidate(
       CLAUDE_MODEL_SELECTION,
       "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
       "claudeAgent",
     );
-
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
     expect((yield* projections.getThreadRecords(threadId, ["runs"])).runs).toEqual([]);
@@ -538,7 +614,6 @@ it.effect("re-import brings a continued transcript into an import thread with no
       first.source.providerSessionId,
       "claudeAgent",
     );
-
     continued.source.size = 200;
     continued.source.mtimeMs = 3;
     continued.thread.messages.push(
@@ -559,13 +634,11 @@ it.effect("re-import brings back a deleted import thread with its continued tran
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sink = yield* EventSink.EventSinkV2;
-
     const first = candidate(
       CLAUDE_MODEL_SELECTION,
       "8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
       "claudeAgent",
     );
-
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
     const { thread } = yield* projections.getThreadRecords(threadId, []);
@@ -581,13 +654,11 @@ it.effect("re-import brings back a deleted import thread with its continued tran
         },
       ],
     });
-
     const continued = candidate(
       CLAUDE_MODEL_SELECTION,
       first.source.providerSessionId,
       "claudeAgent",
     );
-
     continued.source.size = 200;
     continued.source.mtimeMs = 3;
     continued.thread.messages.push(
@@ -656,6 +727,36 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed"]);
+
+    // A turn run here, then a transcript window that no longer reaches back to "Fixed".
+    const turn = [
+      { role: "user" as const, text: "Continue here", createdAt: timestamp },
+      { role: "assistant" as const, text: "Continued here", createdAt: timestamp },
+    ];
+    yield* sink.write({
+      events: turn.flatMap((message, index) =>
+        ImportedHistory.importedMessageEvents({
+          prefix: "turn",
+          threadId,
+          index: index + 2,
+          message,
+        }),
+      ),
+    });
+    const windowed = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+    windowed.source.size = 300;
+    windowed.source.mtimeMs = 4;
+    windowed.thread.messages.splice(1, 1, ...turn);
+
+    expect(yield* (yield* makeImporter([windowed])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -667,10 +768,9 @@ it.effect(
       const source = candidate(CODEX_MODEL_SELECTION, "native-history");
       const threadId = yield* seedOwner(source);
       const resolved: Array<ProviderInstanceId> = [];
-      const opened: Array<ProviderAdapter.ProviderAdapterV2OpenSessionInput> = [];
+      const opened: Array<ProviderAdapter.ProviderAdapterOpenSessionInput> = [];
       let closed = false;
       let failRead = true;
-
       const replayed = (role: "user" | "assistant", text: string) => ({
         createdBy: role === "user" ? ("user" as const) : ("agent" as const),
         creationSource: "provider" as const,
@@ -685,49 +785,41 @@ it.effect(
         createdAt: now,
         updatedAt: now,
       });
-
-      // SAFETY: the importer only opens a session on the adapter and reads its snapshot.
-      const adapter = {
-        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
-          Effect.acquireRelease(
+      const adapter = makeSnapshotAdapter((input) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            opened.push(input);
+            return makeSnapshotRuntime(input, ({ providerThread }) =>
+              failRead
+                ? Effect.fail(
+                    new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
+                      driver: providerThread.driver,
+                      providerThreadId: providerThread.id,
+                    }),
+                  )
+                : Effect.succeed({
+                    providerThread,
+                    providerTurns: [],
+                    runtimeRequests: [],
+                    reasoningMessageIds: [MessageId.make("replayed:Check the build log")],
+                    messages: [
+                      replayed("user", "Fix the build"),
+                      replayed("assistant", "Check the build log"),
+                      replayed("assistant", "Fixed it"),
+                      replayed("assistant", " "),
+                    ],
+                  }),
+            );
+          }),
+          () =>
             Effect.sync(() => {
-              opened.push(input);
-
-              // SAFETY: the importer reads nothing from the session but its snapshot.
-              return {
-                readThreadSnapshot: ({ providerThread }) =>
-                  failRead
-                    ? Effect.fail(
-                        new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
-                          driver: providerThread.driver,
-                          providerThreadId: providerThread.id,
-                        }),
-                      )
-                    : Effect.succeed({
-                        providerThread,
-                        providerTurns: [],
-                        runtimeRequests: [],
-                        reasoningMessageIds: [MessageId.make("replayed:Check the build log")],
-                        messages: [
-                          replayed("user", "Fix the build"),
-                          replayed("assistant", "Check the build log"),
-                          replayed("assistant", "Fixed it"),
-                          replayed("assistant", " "),
-                        ],
-                      }),
-              } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">;
+              closed = true;
             }),
-            () =>
-              Effect.sync(() => {
-                closed = true;
-              }),
-          ),
-      } as never;
-
+        ),
+      );
       const importer = yield* makeImporter([], Effect.void, (instanceId) =>
         Effect.sync(() => {
           resolved.push(instanceId);
-
           return adapter;
         }),
       );
@@ -784,65 +876,54 @@ it.effect("releases the ACP import lock when a native session never answers", ()
     const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "native-history-hang"));
     const opened = yield* Deferred.make<void>();
     let closed = false;
-
     // An agent that only resumes sessions and never answers its first session/resume.
-    // SAFETY: the importer only opens a session on the adapter and reads its snapshot.
-    const adapter = {
-      openSession: () =>
-        Effect.suspend(() => {
-          if (!closed) {
-            return Effect.addFinalizer(() =>
-              Effect.sync(() => {
-                closed = true;
-              }),
-            ).pipe(
-              Effect.andThen(Deferred.succeed(opened, undefined)),
-              Effect.andThen(Effect.never),
-            );
-          }
-
-          // SAFETY: the importer reads nothing from the session but its snapshot.
-          return Effect.succeed({
-            readThreadSnapshot: ({ providerThread }) =>
-              Effect.succeed({
-                providerThread,
-                providerTurns: [],
-                runtimeRequests: [],
-                messages: [
-                  {
-                    createdBy: "user",
-                    creationSource: "provider",
-                    id: MessageId.make("replayed:hang"),
-                    threadId,
-                    runId: null,
-                    nodeId: null,
-                    role: "user",
-                    text: "Fix the build",
-                    attachments: [],
-                    streaming: false,
-                    createdAt: now,
-                    updatedAt: now,
-                  },
-                ],
-              }),
-          } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">);
-        }),
-    } as never;
-
+    const adapter = makeSnapshotAdapter((input) =>
+      Effect.suspend(() => {
+        if (!closed) {
+          return Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              closed = true;
+            }),
+          ).pipe(Effect.andThen(Deferred.succeed(opened, undefined)), Effect.andThen(Effect.never));
+        }
+        return Effect.succeed(
+          makeSnapshotRuntime(input, ({ providerThread }) =>
+            Effect.succeed({
+              providerThread,
+              providerTurns: [],
+              runtimeRequests: [],
+              messages: [
+                {
+                  createdBy: "user",
+                  creationSource: "provider",
+                  id: MessageId.make("replayed:hang"),
+                  threadId,
+                  runId: null,
+                  nodeId: null,
+                  role: "user",
+                  text: "Fix the build",
+                  attachments: [],
+                  streaming: false,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              ],
+            }),
+          ),
+        );
+      }),
+    );
     const importer = yield* makeImporter([], Effect.void, () => Effect.succeed(adapter));
-
     const importHistory = coordinator.withSessionMutation(
       importer.importNativeHistory({ threadId, workspaceRoot: "/workspace/project" }),
     );
 
     const importing = yield* importHistory.pipe(Effect.flip, Effect.forkChild);
     yield* Deferred.await(opened);
-
     // Any other ACP import or delete waits for the same lock.
     const next = yield* coordinator
       .withSessionMutation(Effect.succeed("next"))
       .pipe(Effect.forkChild);
-
     yield* TestClock.adjust("2 minutes");
 
     expect((yield* Fiber.join(importing))._tag).toBe("TimeoutError");
@@ -877,38 +958,35 @@ const importDuringCommand = Effect.fn(function* (
   const importerCommitting = yield* Deferred.make<void>();
   const commandWritten = yield* Deferred.make<void>();
   const committing = Deferred.succeed(importerCommitting, undefined);
-
-  // SAFETY: the importer only opens a session on the adapter and reads its snapshot.
-  const adapter = {
-    openSession: () =>
-      Effect.succeed({
-        readThreadSnapshot: ({ providerThread }) =>
-          Deferred.await(loaded).pipe(
-            Effect.as({
-              providerThread,
-              providerTurns: [],
-              runtimeRequests: [],
-              messages: [
-                {
-                  createdBy: "user" as const,
-                  creationSource: "provider" as const,
-                  id: MessageId.make(`replayed:${name}`),
-                  threadId,
-                  runId: null,
-                  nodeId: null,
-                  role: "user" as const,
-                  text: "Fix the build",
-                  attachments: [],
-                  streaming: false,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              ],
-            }),
-          ),
-      } as Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "readThreadSnapshot">),
-  } as never;
-
+  const adapter = makeSnapshotAdapter((input) =>
+    Effect.succeed(
+      makeSnapshotRuntime(input, ({ providerThread }) =>
+        Deferred.await(loaded).pipe(
+          Effect.as({
+            providerThread,
+            providerTurns: [],
+            runtimeRequests: [],
+            messages: [
+              {
+                createdBy: "user" as const,
+                creationSource: "provider" as const,
+                id: MessageId.make(`replayed:${name}`),
+                threadId,
+                runId: null,
+                nodeId: null,
+                role: "user" as const,
+                text: "Fix the build",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          }),
+        ),
+      ),
+    ),
+  );
   const importer = yield* makeImporter(
     [],
     committing.pipe(Effect.andThen(Deferred.await(commandWritten))),
@@ -918,7 +996,6 @@ const importDuringCommand = Effect.fn(function* (
       withLock: (key, effect) => committing.pipe(Effect.andThen(lock.withLock(key, effect))),
     },
   );
-
   const commanding = yield* Effect.forkScoped(
     lock.withLock(
       threadId,
@@ -931,16 +1008,13 @@ const importDuringCommand = Effect.fn(function* (
       }),
     ),
   );
-
   const imported = yield* importer.importNativeHistory({
     threadId,
     workspaceRoot: "/workspace/project",
   });
-
   yield* Fiber.join(commanding);
   const records = yield* projections.getThreadRecords(threadId, ["runs"]);
   const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
-
   return { imported, thread: records.thread, runs: records.runs, items: page.items };
 });
 
@@ -971,9 +1045,26 @@ it.effect("skips the native history when a run starts while it loads", () =>
         },
       },
     ]);
-
     expect(result.imported).toBe(0);
     expect(result.runs).toHaveLength(1);
+    expect(result.thread.historyOrigin).toBeUndefined();
+    expect(result.items).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("skips the native history when the thread is deleted while it loads", () =>
+  Effect.gen(function* () {
+    const result = yield* importDuringCommand("deleted-during-load", (thread) => [
+      {
+        id: EventId.make(`${thread.id}:deleted`),
+        type: "thread.deleted",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: { ...thread, deletedAt: now, updatedAt: now },
+      },
+    ]);
+    expect(result.imported).toBe(0);
+    expect(result.thread.deletedAt).toEqual(now);
     expect(result.thread.historyOrigin).toBeUndefined();
     expect(result.items).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
@@ -985,7 +1076,6 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const source = candidate(CODEX_MODEL_SELECTION, "ceiling");
     const threadId = importId(source);
-
     const importer = yield* makeImporter(
       [source],
       Effect.void,
@@ -1000,7 +1090,6 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
         },
       ),
     );
-
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
     expect((yield* projections.getThread(threadId)).runtimeMode).toBe("auto-accept-edits");
     expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimeMode).toBe(

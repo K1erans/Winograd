@@ -11,7 +11,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** The states a sample thread can be in; each maps to the status the sidebar row derives. */
 export type PreviewStatus =
@@ -180,12 +180,10 @@ const STATUSES: ReadonlyArray<PreviewStatus> = [
 // Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
 export function seededPreviewRandom(seed: number): () => number {
   let state = seed >>> 0;
-
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = Math.imul(state ^ (state >>> 15), state | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
@@ -193,15 +191,16 @@ export function seededPreviewRandom(seed: number): () => number {
 /** A new mix of sample threads, for checking a layout against threads it was not tuned for. */
 function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
   const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(random() * values.length)]!;
-  // Each title once, in a random order.
-  const titles = TITLES.map((_, index) => index).sort(() => random() - 0.5);
-
+  // Each title once, in a random order. A random sort comparator favors the original order.
+  const titles = TITLES.map((_, index) => index);
+  for (let index = titles.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(random() * (index + 1));
+    [titles[index], titles[swap]] = [titles[swap]!, titles[index]!];
+  }
   return titles.map((title) => {
     const status = pick(STATUSES);
-
     const running =
       status === "working" || status === "waiting" || status === "input" || status === "approval";
-
     return {
       title,
       status,
@@ -244,7 +243,6 @@ function previewProjects(
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     }) satisfies EnvironmentProject;
-
   return [
     project("preview-project-app", "t3code", "T3", "blue"),
     project("preview-project-site", "website", "WS", "emerald"),
@@ -268,16 +266,13 @@ function previewThread(
   const title = context.resolve(TITLES[spec.title]) ?? "";
   const at = (minutesAgo: number) => DateTime.makeUnsafe(iso(now, minutesAgo));
   const ran = spec.status !== "idle" || spec.minutesAgo < 600;
-
   const running =
     spec.status === "working" ||
     spec.status === "waiting" ||
     spec.status === "input" ||
     spec.status === "approval";
-
   // Seen after the run ended, except where the status needs the run to be unseen.
   const unseen = spec.status === "done" || spec.status === "failed" || spec.status === "woke";
-
   const shell: OrchestrationV2ThreadShell = {
     id,
     projectId: project.id,
@@ -330,7 +325,7 @@ function previewThread(
       ? [
           {
             host: "github.com",
-            repository: "K1erans/Winograd",
+            repository: "pingdotgg/t3code",
             number: spec.pullRequest.number,
             url: `https://github.com/K1erans/Winograd/pull/${spec.pullRequest.number}`,
             source: "manual",
@@ -351,7 +346,7 @@ function previewThread(
     issues: Array.from({ length: spec.issues }, (_, issue) => ({
       tracker: IssueTrackerKind.make("github"),
       host: "github.com",
-      scope: "K1erans/Winograd",
+      scope: "pingdotgg/t3code",
       key: String(41 + issue),
       projectId: project.id,
       url: `https://github.com/K1erans/Winograd/issues/${41 + issue}`,
@@ -361,7 +356,6 @@ function previewThread(
       title: title,
     })),
   };
-
   return {
     thread: presentThreadShell(environmentId, shell),
     project,
@@ -381,11 +375,9 @@ export function previewThreads(input: {
 }): ReadonlyArray<PreviewThread> {
   const context = {
     ...input,
-    resolve: input.resolve ?? mFallback,
+    resolve: input.resolve ?? mSource,
     projects: previewProjects(input.environmentId),
   };
-
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
-
   return specs.map((spec, index) => previewThread(spec, index, context));
 }

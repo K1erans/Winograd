@@ -40,7 +40,6 @@ it("times a tap from its touch end, and counts only what happened after it", () 
     { case: "switch-long", step: "open", visit: "first", round: 1 },
     "target",
   );
-
   expect(step).toMatchObject({ contentMs: 235, settledMs: 240, commits: 2, commitMs: 42 });
 });
 
@@ -54,7 +53,6 @@ it("takes each run's median as one sample, so steps of one launch never pass for
       { case: "switch-short", step: "open", visit: "revisit", round: 1 },
       "t",
     );
-
   const metrics: MobileMetrics = {
     meta: {},
     runs: [
@@ -62,7 +60,6 @@ it("takes each run's median as one sample, so steps of one launch never pass for
       { steps: [step(400)], memory: [{ label: "launch", heapMB: 80, processMB: null }] },
     ],
   };
-
   const flat = flatten(metrics);
   expect(flat.get("switch-short.open.revisit.contentMs")).toEqual([200, 400]);
   expect(flat.get("memory.launch.heapMB")).toEqual([80]);

@@ -26,14 +26,11 @@ export const make = Effect.gen(function* () {
     request: SourceControlMediaRequest,
   ) {
     let target = URL.parse(request.url);
-
     for (let hop = 0; target !== null && !target.username && !target.password; hop += 1) {
       const host = sourceHost(target);
-
       // Signed out still loads public assets.
       const credential =
         host === null ? null : yield* credentials.get(host).pipe(Effect.orElseSucceed(() => null));
-
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
         .execute(
           HttpClientRequest.get(target.toString()).pipe(
@@ -52,19 +49,16 @@ export const make = Effect.gen(function* () {
           Effect.provideService(FetchHttpClient.RequestInit, MANUAL_REDIRECT),
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
-
       // The source may hold a newer token than the one that was refused.
-      if (response.status === 401 && host !== null) yield* credentials.invalidate(host);
-
-      if (response.status < 300 || response.status >= 400) return response;
+      if (response.status === 401 && credential !== null) yield* credentials.invalidate(credential);
+      if (response.status === 304 || response.status < 300 || response.status >= 400) {
+        return response;
+      }
       const location = response.headers.location;
-
       if (!location || hop >= MAX_REDIRECTS) return null;
       target = URL.parse(location, target.href);
-
       if (target?.protocol !== "https:") return null;
     }
-
     return null;
   });
 });

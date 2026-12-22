@@ -11,18 +11,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
-import { Predicate } from "effect";
 
 export const PullRequestRoutingPermission = Schema.Literals(["off", "read", "read-write"]);
-
 export type PullRequestRoutingPermission = typeof PullRequestRoutingPermission.Type;
-
 export const StoredPullRequestRoutingPermission = Schema.Struct({
   environmentId: EnvironmentId,
   connectionKey: Schema.String,
   permission: PullRequestRoutingPermission,
 });
-
 export type StoredPullRequestRoutingPermission = typeof StoredPullRequestRoutingPermission.Type;
 
 /**
@@ -36,13 +32,10 @@ export function pullRequestRoutingConnectionKey(entry: ConnectionCatalogEntry): 
     ...(entry.alternateRoutes ?? []),
   ].filter((route) => {
     const profile = Option.getOrNull(route.profile);
-
     return !(profile?._tag === "BearerConnectionProfile" && profile.learned === true);
   });
-
   if (routes.length === 1) return routeConnectionKey(routes[0]!.target, routes[0]!.profile);
   const keys = routes.map((route) => routeConnectionKey(route.target, route.profile));
-
   return keys.every((key) => key !== null) ? JSON.stringify([...keys].sort()) : null;
 }
 
@@ -51,36 +44,29 @@ function routeConnectionKey(
   routeProfile: ConnectionCatalogEntry["profile"],
 ): string | null {
   const entry = { profile: routeProfile };
-
-  if (Predicate.isTagged(target, "RelayConnectionTarget"))
+  if (target._tag === "RelayConnectionTarget")
     return JSON.stringify([target._tag, target.environmentId]);
   const profile = Option.getOrNull(entry.profile);
-
-  if (Predicate.isTagged(target, "SshConnectionTarget")) {
+  if (target._tag === "SshConnectionTarget") {
     if (profile?._tag !== "SshConnectionProfile") return null;
     const { alias, hostname, username, port } = profile.target;
-
     return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
   }
-
-  const baseUrls = Predicate.isTagged(target, "PrimaryConnectionTarget")
-    ? [target.httpBaseUrl, target.wsBaseUrl]
-    : profile?._tag === "BearerConnectionProfile"
-      ? [profile.httpBaseUrl, profile.wsBaseUrl]
-      : null;
-
+  const baseUrls =
+    target._tag === "PrimaryConnectionTarget"
+      ? [target.httpBaseUrl, target.wsBaseUrl]
+      : profile?._tag === "BearerConnectionProfile"
+        ? [profile.httpBaseUrl, profile.wsBaseUrl]
+        : null;
   if (baseUrls === null) return null;
-
   try {
     const urls = baseUrls.map((baseUrl) => new URL(baseUrl));
-
     if (
       !["http:", "https:"].includes(urls[0]!.protocol) ||
       !["ws:", "wss:"].includes(urls[1]!.protocol) ||
       urls.some((url) => url.username || url.password)
     )
       return null;
-
     return JSON.stringify([
       target._tag,
       target.environmentId,
@@ -96,7 +82,6 @@ export function pullRequestRoutingPermissionFor(
   permissions: ReadonlyArray<StoredPullRequestRoutingPermission>,
 ): PullRequestRoutingPermission {
   const key = pullRequestRoutingConnectionKey(entry);
-
   return key === null
     ? "off"
     : (permissions.find((permission) => permission.connectionKey === key)?.permission ?? "off");
@@ -139,7 +124,6 @@ export const makePullRequestRoutingPermissions = Effect.fn("makePullRequestRouti
   }) {
     const state = yield* SubscriptionRef.make(yield* storage.read);
     const lock = yield* Semaphore.make(1);
-
     const update = (
       transform: (
         current: ReadonlyArray<StoredPullRequestRoutingPermission>,
@@ -149,13 +133,11 @@ export const makePullRequestRoutingPermissions = Effect.fn("makePullRequestRouti
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
           const next = transform(current);
-
           if (next === current) return;
           yield* storage.write(next);
           yield* SubscriptionRef.set(state, next);
         }),
       );
-
     return PullRequestRoutingPermissions.of({
       get: Effect.fn("PullRequestRoutingPermissions.get")(function (entry) {
         return SubscriptionRef.get(state).pipe(
@@ -165,7 +147,6 @@ export const makePullRequestRoutingPermissions = Effect.fn("makePullRequestRouti
       changes: SubscriptionRef.changes(state),
       set: Effect.fn("PullRequestRoutingPermissions.set")(function (entry, permission) {
         const connectionKey = pullRequestRoutingConnectionKey(entry);
-
         if (connectionKey === null)
           return Effect.fail(
             new ConnectionBlockedError({
@@ -175,7 +156,6 @@ export const makePullRequestRoutingPermissions = Effect.fn("makePullRequestRouti
               ),
             }),
           );
-
         return update((current) => [
           ...current.filter((value) => value.environmentId !== entry.target.environmentId),
           ...(permission === "off"

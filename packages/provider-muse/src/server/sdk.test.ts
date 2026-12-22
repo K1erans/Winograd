@@ -1,97 +1,57 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Mock native realpath to exercise macOS case correction on every platform.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Mock native realpath to exercise macOS case correction on every platform.
 import * as NodeFSP from "node:fs/promises";
-import { spawnMspConnection } from "@muse-code/sdk";
+import { spawnMspConnection, type MspHandshake, type SpawnedMspConnection } from "@muse-code/sdk";
 import { it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, onTestFinished, vi } from "vite-plus/test";
 import {
-  createMuseEnvironment,
   createMuseSdkHost,
   createMuseSdkHostEffect,
+  makeMuseEnvironment,
   museApprovalMode,
   museLaunch,
   museWorkspaceRoot,
-  type MuseSdkHandshake,
   type MuseSdkHost,
-  type MuseSdkHostOptions,
-  type MuseSdkSpawnedConnection,
-  type MuseSdkSpawner,
 } from "./sdk.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
-const decodePidResponse = Schema.decodeUnknownSync(Schema.Struct({ pid: Schema.Number }));
+vi.mock("@muse-code/sdk", () => ({ spawnMspConnection: vi.fn() }));
 
 function pending<A>() {
   let resolve = (_value: A) => {};
-  let reject = (_error: Error) => {};
-
+  let reject = (_error: unknown) => {};
   const promise = new Promise<A>((yes, no) => {
     resolve = yes;
     reject = no;
   });
-
   return { promise, resolve, reject };
 }
 
-function makeStubConnection(): MuseSdkHost["connection"] {
-  return {
-    request: async () => ({}),
-    command: async () => ({}),
-    mintCommandId: () => "test-command",
-    onNotification: () => {},
-    onServerRequest: () => {},
-    onProtocolError: () => {},
-    closed: new Promise(() => {}),
-  };
-}
-
-function makeStubHost(overrides: Partial<MuseSdkHost> = {}): MuseSdkHost {
-  return {
-    connection: makeStubConnection(),
-    initializeResult: { grantedCapabilities: [] },
-    exited: new Promise(() => {}),
-    close: async () => {},
-    ...overrides,
-  };
-}
-
 function mockSpawn() {
-  const startup = pending<MuseSdkSpawnedConnection>();
+  const startup = pending<SpawnedMspConnection>();
   const shutdown = pending<{ code: number; signal: null }>();
   const closing = pending<void>();
   const initializing = pending<void>();
-
   const initialize = vi.fn(() => {
     initializing.resolve();
-
     return startup.promise;
   });
-
   const close = vi.fn(() => {
     closing.resolve();
-
     return shutdown.promise;
   });
-
-  const handshake: MuseSdkHandshake = {
-    child: { stderrTail: [] },
-    initialize,
-    close,
-  };
-
-  const spawn = vi.fn<MuseSdkSpawner>(() => handshake);
-
-  const ready: MuseSdkSpawnedConnection = {
-    connection: makeStubConnection(),
+  const handshake = { initialize, close } as unknown as MspHandshake;
+  vi.mocked(spawnMspConnection).mockReturnValue(handshake);
+  const ready = {
+    connection: {},
     initializeResult: { grantedCapabilities: [], schema: { version: 1 } },
     exited: shutdown.promise,
-  };
-
-  return { startup, shutdown, closing, initializing, initialize, close, ready, spawn };
+    fingerprintWarning: { warning: "additive optional" },
+  } as unknown as SpawnedMspConnection;
+  return { startup, shutdown, closing, initializing, initialize, close, ready };
 }
 
 afterEach(() => {
@@ -104,13 +64,11 @@ describe("Muse SDK host", () => {
     "excludes %s without reading its value or mutating the supplied environment",
     (key) => {
       const source: NodeJS.ProcessEnv = { PATH: "/bin", MUSE_TEST: "yes" };
-
       const read = vi.fn(() => {
         throw new Error("The API override must not be read.");
       });
-
       Object.defineProperty(source, key, { enumerable: true, get: read });
-      expect(createMuseEnvironment(source)).toEqual({
+      expect(makeMuseEnvironment(source)).toEqual({
         PATH: "/bin",
         MUSE_TEST: "yes",
         MUSE_NO_AUTO_UPDATE: "1",
@@ -123,18 +81,13 @@ describe("Muse SDK host", () => {
   it("selects full access explicitly and keeps other runtime modes sandboxed", async () => {
     for (const mode of ["approval-required", "auto-accept-edits", "auto", "full-access"] as const) {
       const fake = mockSpawn();
-
-      const running = createMuseSdkHost(
-        {
-          binaryPath: "/custom/muse",
-          cwd: "/workspace",
-          runtimeMode: mode,
-          environment: { PATH: "/bin" },
-        },
-        fake.spawn,
-      );
-
-      expect(fake.spawn.mock.lastCall?.[0]).toMatchObject({
+      const running = createMuseSdkHost({
+        binaryPath: "/custom/muse",
+        cwd: "/workspace",
+        runtimeMode: mode,
+        environment: { PATH: "/bin" },
+      });
+      expect(vi.mocked(spawnMspConnection).mock.lastCall?.[0]).toMatchObject({
         command: "/custom/muse",
         cwd: "/workspace",
         args:
@@ -158,12 +111,11 @@ describe("Muse SDK host", () => {
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         yield* Effect.promise(async () => {
+          const sdk = await vi.importActual<typeof import("@muse-code/sdk")>("@muse-code/sdk");
           const processExited = pending<{ code: number | null; signal: NodeJS.Signals | null }>();
-
           const holderSource = `process.send("ready", () => {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       });`;
-
           const fixture = `
         const { spawn } = require("node:child_process");
         require("node:readline").createInterface({ input: process.stdin }).on("line", async line => {
@@ -181,10 +133,8 @@ describe("Muse SDK host", () => {
             () => { if (frame.method === "fixture/exit") process.exit(7); });
         });
       `;
-
           let holderPid: number | undefined;
           let host: MuseSdkHost | undefined;
-
           const reap = () => {
             if (holderPid !== undefined) {
               try {
@@ -192,16 +142,13 @@ describe("Muse SDK host", () => {
               } catch {
                 /* Already reaped. */
               }
-
               holderPid = undefined;
             }
           };
-
           onTestFinished(async () => {
             reap();
             await host?.close();
           });
-
           try {
             host = await createMuseSdkHost(
               {
@@ -209,7 +156,7 @@ describe("Muse SDK host", () => {
                 launch: { command: process.execPath, args: ["-e", fixture] },
                 onProcessExit: processExited.resolve,
               },
-              spawnMspConnection,
+              sdk.spawnMspConnection,
             );
             let sdkExited = false;
             let connectionClosed = false;
@@ -221,7 +168,7 @@ describe("Muse SDK host", () => {
             });
             const response = await host.connection.request("fixture/exit", {});
             expect(response).toMatchObject({ pid: expect.any(Number) });
-            holderPid = decodePidResponse(response).pid;
+            holderPid = Number((response as { pid: number }).pid);
             expect(await processExited.promise).toEqual({ code: 7, signal: null });
             expect(sdkExited).toBe(false);
             expect(connectionClosed).toBe(false);
@@ -240,7 +187,6 @@ describe("Muse SDK host", () => {
 
 describe("Muse launch", () => {
   const CMD = "C:\\Windows\\system32\\cmd.exe";
-
   const onWindows = (resolved: string | undefined, env: NodeJS.ProcessEnv = { ComSpec: CMD }) =>
     museLaunch("muse", env).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
@@ -275,15 +221,12 @@ describe("Muse launch", () => {
   it.effect("launches through env on Linux, which enters the cwd and searches PATH", () =>
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) !== "linux") return;
-
       const launched = (options: Parameters<typeof createMuseSdkHostEffect>[0]) =>
         Effect.gen(function* () {
-          const createHost = vi.fn(async (_options: MuseSdkHostOptions) => makeStubHost());
+          const createHost = vi.fn(async (_options: unknown) => ({}) as MuseSdkHost);
           yield* createMuseSdkHostEffect(options, createHost);
-
           return createHost.mock.calls[0]?.[0];
         });
-
       const throughEnv = yield* launched({ binaryPath: "muse", cwd: "/work space" });
       expect(throughEnv).toMatchObject({
         launch: { command: "/usr/bin/env", args: ["-C", "/work space", "--", "muse"] },

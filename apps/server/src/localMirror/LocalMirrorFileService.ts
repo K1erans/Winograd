@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Needs O_NOFOLLOW/O_NONBLOCK file handles, streaming SHA-256, chmod, and atomic rename.
+// oxlint-disable effecttsgo/node-builtin-import -- Needs O_NOFOLLOW/O_NONBLOCK file handles, streaming SHA-256, chmod, and atomic rename.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

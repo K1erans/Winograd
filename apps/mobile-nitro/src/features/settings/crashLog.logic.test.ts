@@ -6,9 +6,9 @@ import {
   createStartupCrashRecord,
   decodeStartupCrashRecords,
   encodeStartupCrashRecords,
-  formatStartupCrashReport,
   pruneStartupCrashRecords,
 } from "./crashLog.logic.ts";
+import { createStartupCrashLog } from "./crashLog.ts";
 
 describe("crashLog.logic", () => {
   it("compacts JS stack frames to function and basename", () => {
@@ -22,38 +22,73 @@ describe("crashLog.logic", () => {
     const now = Date.parse("2026-12-01T12:00:00Z");
     const recent = createStartupCrashRecord(new Error("boom"), undefined, now - 10_000);
     const older = createStartupCrashRecord(new Error("earlier"), undefined, now - 60_000);
-
     const expired = createStartupCrashRecord(
       new Error("stale"),
       undefined,
       now - CRASH_LOG_WINDOW_MS - 1,
     );
-
     const encoded = encodeStartupCrashRecords([older, expired, recent]);
     const decoded = decodeStartupCrashRecords(encoded, now);
     expect(decoded.map((r) => r.description)).toEqual(["Error: boom", "Error: earlier"]);
   });
 
-  it("formats empty and populated crash reports", () => {
-    expect(formatStartupCrashReport([], { version: "1.0 (34)" })).toBe(
-      "T3 Code 1.0 (34)\nNo startup crashes recorded.",
-    );
+  it("keeps the error line once when the stack already starts with it", () => {
+    const error = new TypeError("boom");
+    expect(createStartupCrashRecord(error).detail).toBe(error.stack);
 
-    const record = createStartupCrashRecord(
-      new TypeError("cannot read x"),
-      "    at Screen (/app/Screen.tsx:10:2)",
-      Date.parse("2026-12-01T12:00:00Z"),
-    );
+    const emptyMessageError = new Error("");
+    emptyMessageError.stack = "Error\n    at App (App.tsx:42:5)";
+    const record = createStartupCrashRecord(emptyMessageError);
+    expect(record.description).toBe("Error");
+    expect(record.detail).toBe(emptyMessageError.stack);
+  });
 
-    expect(record.frames).toContain("Screen (Screen.tsx:10:2)");
-    const report = formatStartupCrashReport([record], { version: "1.0 (34)" });
-    expect(report).toContain("T3 Code 1.0 (34)");
-    expect(report).toContain("2026-12-01T12:00:00.000Z");
-    expect(report).toContain("TypeError: cannot read x");
+  it("keeps the current message when the stack header is stale", () => {
+    const error = new Error("boom");
+    const stack = error.stack;
+    error.message = "boo";
+    expect(createStartupCrashRecord(error).detail).toBe(`Error: boo\n${stack}`);
   });
 
   it("handles corrupt crash log JSON safely", () => {
     expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
     expect(pruneStartupCrashRecords([])).toEqual([]);
+  });
+});
+
+describe("crashLog", () => {
+  it("runs overlapping records and clears in call order", async () => {
+    let raw: string | undefined;
+    const releaseFirstRead = Promise.withResolvers<void>();
+    let gate: Promise<void> | undefined = releaseFirstRead.promise;
+    const log = createStartupCrashLog({
+      readCacheFile: async () => {
+        const pending = gate;
+        gate = undefined;
+        await pending;
+        return raw;
+      },
+      writeCacheFile: async (_path, contents) => {
+        raw = contents;
+      },
+      removeCacheFiles: async () => {
+        raw = undefined;
+      },
+    });
+
+    const pending = [
+      log.recordStartupCrash(new Error("cleared")),
+      log.clearStartupCrashRecords(),
+      log.recordStartupCrash(new Error("first")),
+      log.recordStartupCrash(new Error("second")),
+    ];
+    releaseFirstRead.resolve();
+    await Promise.all(pending);
+
+    const records = await log.loadStartupCrashRecords();
+    expect(records.map((record) => record.description).toSorted()).toEqual([
+      "Error: first",
+      "Error: second",
+    ]);
   });
 });

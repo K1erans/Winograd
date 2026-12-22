@@ -7,17 +7,14 @@ import { test, WEB } from "./t3.ts";
 async function documentWithContents() {
   const opening =
     '<w:p><w:hyperlink w:anchor="appendix"><w:r><w:t>Appendix</w:t></w:r></w:hyperlink></w:p>';
-
   const chapters = Array.from(
     { length: 19 },
     (_, i) =>
       `<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Chapter ${i + 1}</w:t></w:r></w:p>` +
       "<w:p><w:r><w:t>Chapter text</w:t></w:r></w:p>".repeat(19),
   ).join("");
-
   const appendix =
     '<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:bookmarkStart w:id="1" w:name="appendix"/><w:r><w:t>Appendix details</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>';
-
   return new JSZip()
     .file(
       "[Content_Types].xml",
@@ -51,20 +48,13 @@ test(
           Worker.prototype.postMessage = postMessage;
           document.addEventListener(
             "resume-docx-layout",
-            () =>
-              postMessage.call(
-                this,
-                request,
-                Array.isArray(options) ? { transfer: options } : options,
-              ),
+            () => Reflect.apply(postMessage, this, [request, options]),
             { once: true },
           );
           document.documentElement.dataset.docxLayoutHeld = "true";
-
           return;
         }
-
-        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
+        Reflect.apply(postMessage, this, [request, options]);
       };
     });
     await t3.open();
@@ -79,7 +69,6 @@ test(
     await screen.getByRole("link", "Appendix", { exact: true }).tap();
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("resume-docx-layout"));
-
       return null;
     });
     await browser.locator('[aria-label="Page 21"]').waitFor({ state: "attached" });
@@ -90,7 +79,6 @@ test(
           browser.evaluate(() => {
             const page = document.querySelector('[aria-label="Page 21"]')?.getBoundingClientRect();
             const viewport = document.querySelector("[data-office-pages]")?.getBoundingClientRect();
-
             return !!page && !!viewport && page.top < viewport.bottom && page.bottom > viewport.top;
           }),
         )
@@ -109,15 +97,11 @@ test(
 
     const scrollPosition = () =>
       browser.evaluate(() => document.querySelector("[data-office-pages]")?.scrollTop ?? 0);
-
     const bounds = await browser.evaluate(() => {
       const rect = document.querySelector("[data-office-pages]")?.getBoundingClientRect();
-
       if (!rect) throw new Error("Document scroller did not open");
-
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     });
-
     await browser.mouse.move(bounds.x, bounds.y);
     await browser.mouse.wheel(0, 320);
     await expect.poll(scrollPosition).toBeGreaterThan(0);
@@ -125,7 +109,6 @@ test(
 
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("resume-docx-layout"));
-
       return null;
     });
     await browser.locator('[aria-label="Page 21"]').waitFor({ state: "attached" });

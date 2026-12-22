@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import { T3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
@@ -20,22 +20,15 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
   const source = await t3.project("Source checkout", repository);
   const origin = app.baseUrl ?? "";
   const server = startSecondServer(origin);
-
   try {
     const { host } = await server.ready;
-    const remote = createState(SECOND_HOME);
+    const remote = makeState(SECOND_HOME);
     await remote.state.project("First checkout", repository);
     const second = await remote.state.project("Second checkout", repository);
     await runPromise(
       Effect.gen(function* () {
         yield* run("git", ["fetch", "-u", source, "+main:main"], { cwd: second });
         const primary = yield* rpcClient(T3_HOME, origin);
-        const destination = yield* rpcClient(SECOND_HOME, host);
-
-        for (const client of [primary, destination]) {
-          yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-        }
-
         const pairing = yield* remote.cli(["auth", "pairing", "create", "--json"]);
         const { credential } = yield* decodePairing(pairing.stdout);
         yield* primary["peerLinks.link"]({
@@ -51,7 +44,6 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
       title: "Ready to move",
       messages: ["Start"],
     });
-
     await t3.open(thread);
     await screen.getByRole("button", "Thread actions for Ready to move").tap();
     await screen.getByRole("menuitem", "Continue on another machine…").tap();
@@ -62,12 +54,11 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
     await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
     await screen.getByRole("option", /^Second checkout/).tap();
     await screen.getByRole("button", /^Move to /).tap();
-    await screen.getByText(/^This thread continues on /).waitFor();
+    await screen.getByText("Thread moved", { exact: true }).waitFor();
     await runPromise(
       Effect.gen(function* () {
         const destination = yield* rpcClient(SECOND_HOME, host);
         const item = yield* destination["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
-
         if (item._tag !== "Some" || item.value.kind !== "snapshot") throw Error("No snapshot");
         const { projects, threads } = item.value.snapshot;
         const moved = threads.find(({ title }) => title === "Ready to move");

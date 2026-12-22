@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Seed a local recording for the dev Replay agent.
+// oxlint-disable effecttsgo/node-builtin-import -- Seed a local recording for the dev Replay agent.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -7,10 +7,9 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const answer = "Let me be clear: no files were changed, and the original data is intact.";
-
 const followUp =
   "I also checked the backup schedule. It runs each night after the reporting job finishes, and the dashboard lists the last seven successful runs. The latest backup finished this morning. If you need older copies, they are listed separately in the archive.";
 
@@ -47,12 +46,10 @@ test(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
     );
-
     const project = await t3.project("demo", {
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": transcript,
     });
-
     const instanceId = ProviderInstanceId.make("scenario-short-answer-agent");
     await runPromise(
       Effect.gen(function* () {
@@ -76,8 +73,7 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    const { cli } = createState(T3_HOME);
-
+    const { cli } = makeState(T3_HOME);
     const started = await runPromise(
       cli([
         "thread",
@@ -94,8 +90,6 @@ test(
         "--json",
       ]),
     );
-
-    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts).
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
 

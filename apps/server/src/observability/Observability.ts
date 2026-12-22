@@ -5,7 +5,6 @@ import * as SharedObservability from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as LogLevel from "effect/LogLevel";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
@@ -55,7 +54,6 @@ export const layer = Layer.unwrap(
               durationMs: stats.durationMs,
             }),
         });
-
         const delegate =
           config.otlpTracesUrl === undefined
             ? undefined
@@ -66,37 +64,23 @@ export const layer = Layer.unwrap(
                 resource,
               }).pipe(Effect.provide(OtlpExportFailures.layer("traces")));
 
-        const tracer = yield* makeLocalFileTracer(
-          delegate
-            ? {
-                filePath: config.serverTracePath,
-                maxBytes: config.traceMaxBytes,
-                maxFiles: config.traceMaxFiles,
-                batchWindowMs: config.traceBatchWindowMs,
-                sink,
-                sampleRoutineSpans:
-                  config.traceTimingEnabled &&
-                  LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
-                delegate,
-              }
-            : {
-                filePath: config.serverTracePath,
-                maxBytes: config.traceMaxBytes,
-                maxFiles: config.traceMaxFiles,
-                batchWindowMs: config.traceBatchWindowMs,
-                sink,
-                sampleRoutineSpans:
-                  config.traceTimingEnabled &&
-                  LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
-              },
-        );
+        const sampleRoutineSpans = ServerConfig.sampleRoutineSpans(config);
+        const tracer = yield* makeLocalFileTracer({
+          filePath: config.serverTracePath,
+          maxBytes: config.traceMaxBytes,
+          maxFiles: config.traceMaxFiles,
+          batchWindowMs: config.traceBatchWindowMs,
+          sink,
+          sampleRoutineSpans,
+          ...(delegate ? { delegate } : {}),
+        });
 
         const heapAttribution = yield* HeapAttribution.make(tracer);
         yield* heapAttribution.run;
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          BrowserTraceCollector.layer(sink),
+          BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher), Layer.provideMerge(layerSerialization));

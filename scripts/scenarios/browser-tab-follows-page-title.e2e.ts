@@ -1,10 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - one fixture page for the server's browser to load
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- one fixture page for the server's browser to load
 import * as NodeHttp from "node:http";
 
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
-import { Predicate } from "effect";
 
 // A page that renames itself on a click, with no navigation.
 const PAGE = `<!doctype html>
@@ -21,13 +20,10 @@ test(
       response.writeHead(200, { "content-type": "text/html" });
       response.end(PAGE);
     });
-
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
     try {
       const address = server.address();
-
-      if (address === null || Predicate.isString(address)) throw new Error("No page port.");
+      if (address === null || typeof address === "string") throw new Error("No page port.");
       const project = await t3.project("demo");
       const thread = await t3.thread({ project, title: "Rename check", messages: ["first"] });
       await t3.open(thread);

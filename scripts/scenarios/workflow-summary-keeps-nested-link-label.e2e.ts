@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const DEFINITION = `export default T3.workflow("review-links", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () {
@@ -41,7 +41,7 @@ test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen
     await workflowsOn(true);
 
     const started = await runPromise(
-      createState(T3_HOME).cli(["workflow", "start", "review-links", "--key", "one", "--json"]),
+      makeState(T3_HOME).cli(["workflow", "start", "review-links", "--key", "one", "--json"]),
     );
 
     const { run } = JSON.parse(started.stdout);

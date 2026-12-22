@@ -20,21 +20,18 @@ test(
     await git("switch", "main");
 
     const input = { project, title: "Commit work", messages: ["Start"] };
-
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-
       return t3.thread(input);
     });
-
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
         fs.writeFileString(`${project}/README.md`, "A local edit\n"),
       ),
     );
-    await t3.open(thread);
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Add local notes");
@@ -59,7 +56,6 @@ test(
         process.exit(result.status ?? 1);
       `,
     });
-
     try {
       await screen.getByRole("button", "Commit on new branch", { exact: true }).tap();
       const success = screen.getByText(/^Committed [0-9a-f]+$/);
@@ -70,7 +66,6 @@ test(
         (await success.isVisible()) &&
         (await git("log", "-1", "--format=%s", "HEAD^")).stdout.trim() ===
           "Unrelated branch commit";
-
       await app.screenshot("feature-commit-after-switch");
       expect(unexpectedBase).toBe(false);
       // The injected switch must have landed and stopped the action before any branch was made.

@@ -19,15 +19,13 @@ import {
 } from "../ui/combobox";
 import { SelectButton } from "../ui/select";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Predicate } from "effect";
 
 const DEFAULT_FONT_VALUE = "__default__";
 
 function supportsFontEnumeration(): boolean {
   return (
     typeof window !== "undefined" &&
-    "queryLocalFonts" in window &&
-    Predicate.isFunction(window.queryLocalFonts)
+    typeof (window as { queryLocalFonts?: unknown }).queryLocalFonts === "function"
   );
 }
 
@@ -39,13 +37,11 @@ type FontEnumerationState =
 let enumerationState: FontEnumerationState = supportsFontEnumeration()
   ? { status: "unknown" }
   : { status: "unavailable" };
-
 const enumerationListeners = new Set<() => void>();
 
 function subscribeToEnumeration(listener: () => void): () => void {
   probeAlreadyGrantedPermission();
   enumerationListeners.add(listener);
-
   return () => enumerationListeners.delete(listener);
 }
 
@@ -64,7 +60,6 @@ export function discoverInstalledFonts(): void {
         ? { status: "granted", families: result.families }
         : { status: "unavailable" };
     enumerationLoad = null;
-
     for (const listener of enumerationListeners) listener();
   });
 }
@@ -76,9 +71,7 @@ function probeAlreadyGrantedPermission(): void {
   if (grantedProbeStarted || enumerationState.status !== "unknown") return;
   grantedProbeStarted = true;
   const permissions = typeof navigator !== "undefined" ? navigator.permissions : undefined;
-
-  if (!Predicate.isFunction(permissions?.query)) return;
-  // SAFETY: Chromium accepts the local-fonts permission, which lib.dom's PermissionName omits.
+  if (typeof permissions?.query !== "function") return;
   permissions.query({ name: "local-fonts" as PermissionName }).then(
     (status) => {
       if (status.state === "granted") discoverInstalledFonts();
@@ -119,35 +112,35 @@ export function FontFamilyPicker({
   }, [openAfterMount]);
   const listRef = useRef<LegendListRef | null>(null);
   const [listHeight, setListHeight] = useState(288);
-
   const handleMetricsChange = () => {
     const metrics = listRef.current?.getState();
-
     if (metrics) setListHeight(Math.min(metrics.contentLength, 288));
   };
-
   const scrollRef = useLegendListRef(listRef, handleMetricsChange);
   const enumeration = useFontEnumeration();
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-
     if (nextOpen) setQuery("");
   };
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
+  const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {
     const trimmedQuery = query.trim().toLowerCase();
     const result: string[] = [];
-
-    if (trimmedQuery.length === 0) result.push(DEFAULT_FONT_VALUE);
+    if (
+      defaultFamily.toLowerCase().includes(trimmedQuery) ||
+      defaultLabel.toLowerCase().includes(trimmedQuery)
+    ) {
+      result.push(DEFAULT_FONT_VALUE);
+    }
     result.push(
       ...families.filter(
         (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
       ),
     );
-
     return result;
   })();
 
@@ -155,7 +148,6 @@ export function FontFamilyPicker({
 
   const handlePick = (value: string) => {
     setOpen(false);
-
     if (value !== DEFAULT_FONT_VALUE && requireMonospace && !isMonospaceFamily(value)) {
       toastManager.add(
         stackedThreadToast({
@@ -164,17 +156,14 @@ export function FontFamilyPicker({
           description: gt`Code and terminal need a fixed-width font, so the current font was kept.`,
         }),
       );
-
       return;
     }
-
     onSelect(value === DEFAULT_FONT_VALUE ? "" : value);
   };
 
   const renderItem = (item: string, index: number) => {
     const isDefault = item === DEFAULT_FONT_VALUE;
     const family = isDefault ? defaultFamily : item;
-
     return (
       <ComboboxItem hideIndicator index={index} key={item} value={item}>
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
@@ -183,9 +172,7 @@ export function FontFamilyPicker({
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             {isDefault ? (
-              <span className="text-3xs text-muted-foreground/60">
-                {gt({ context: "marks the default font" })`default`}
-              </span>
+              <span className="text-3xs text-muted-foreground/60">{defaultLabel}</span>
             ) : null}
             {item === selectedValue ? (
               <CheckIcon className="size-3.5 text-muted-foreground" />
@@ -208,7 +195,7 @@ export function FontFamilyPicker({
       onOpenChange={handleOpenChange}
       value={selectedValue}
       onValueChange={(next) => {
-        if (Predicate.isString(next)) handlePick(next);
+        if (typeof next === "string") handlePick(next);
       }}
       onItemHighlighted={(_value, eventDetails) => {
         if (!open || eventDetails.index < 0 || eventDetails.reason !== "keyboard") return;

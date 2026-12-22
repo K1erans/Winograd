@@ -47,7 +47,6 @@ export const ConnectionTarget = Schema.Union([
   RelayConnectionTarget,
   SshConnectionTarget,
 ]);
-
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 
 export const PersistedConnectionTarget = Schema.Union([
@@ -55,7 +54,6 @@ export const PersistedConnectionTarget = Schema.Union([
   RelayConnectionTarget,
   SshConnectionTarget,
 ]);
-
 export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
 
 export type NetworkStatus = "unknown" | "offline" | "online";
@@ -70,7 +68,6 @@ export const ConnectionTransientReason = Schema.Literals([
   "session-pending",
   "approval-pending",
 ]);
-
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
 export const ConnectionBlockedReason = Schema.Literals([
@@ -79,25 +76,26 @@ export const ConnectionBlockedReason = Schema.Literals([
   "permission",
   "unsupported",
 ]);
-
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
 /** A part of the path to an environment: this device, T3 Connect, the host's tunnel, or Winograd on the host. */
 export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
-
 export type ConnectionHop = typeof ConnectionHop.Type;
 
 /** The relay's endpoint failures plus the causes the client can name from other errors. */
 export const ConnectionFailureCause = Schema.Literals([
   ...RelayEnvironmentEndpointFailure.literals,
   "clock_skew",
+  "session_expired",
+  "session_revoked",
+  "missing_credential",
+  "dpop_proof_rejected",
   "not_linked",
   "relay_error",
   "tunnel_pending",
   "tunnel_not_enabled",
   "approval_pending",
 ]);
-
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 
 /**
@@ -202,6 +200,11 @@ export interface SupervisorConnectionState {
   readonly retryAt: number | null;
   /** While connected: saved routes whose host refused this device's credential on the way. */
   readonly refusedRouteIds: ReadonlyArray<string>;
+  /**
+   * Counts returns of the app from the background after which the live socket answered its
+   * probe, so it had delivered every earlier update. Missing until the first.
+   */
+  readonly confirmedResumes?: number;
 }
 
 export const NO_REFUSED_ROUTES: ReadonlyArray<string> = Object.freeze([]);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise the Node filesystem build boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the Node filesystem build boundary.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -8,17 +8,9 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue | undefined };
-
 const tempDirectories: string[] = [];
 
-async function writeJson(path: string, value: JsonValue): Promise<void> {
+async function writeJson(path: string, value: unknown): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
   await NodeFSP.writeFile(path, `${JSON.stringify(value)}\n`, "utf8");
 }
@@ -64,7 +56,6 @@ async function createFixture(): Promise<{
     ],
     packageOverrides: [],
   });
-
   return { appManifest, configFile, dependencyRoot, root };
 }
 
@@ -79,7 +70,6 @@ afterEach(async () => {
 describe("third-party license generation", () => {
   it("collects production packages and custom asset notices", async () => {
     const fixture = await createFixture();
-
     const manifest = await generateThirdPartyLicenseManifest({
       configFile: fixture.configFile,
       packageManifests: [{ bundle: "web", path: fixture.appManifest }],
@@ -108,6 +98,33 @@ describe("third-party license generation", () => {
         },
       ],
     });
+  });
+
+  it("lists every package behind sibling symlinked bundled modules", async () => {
+    const { dependencyRoot, root } = await createFixture();
+    const otherRoot = NodePath.join(root, "node_modules", "other-dependency");
+    await writeJson(NodePath.join(otherRoot, "package.json"), {
+      name: "other-dependency",
+      version: "2.0.0",
+      license: "MIT",
+    });
+    await NodeFSP.writeFile(NodePath.join(otherRoot, "LICENSE"), "Other license\n", "utf8");
+    await NodeFSP.writeFile(NodePath.join(otherRoot, "index.js"), "export {};\n", "utf8");
+    const links = NodePath.join(root, "node_modules", ".links");
+    await NodeFSP.mkdir(links);
+    await NodeFSP.symlink(NodePath.join(dependencyRoot, "index.js"), NodePath.join(links, "a.js"));
+    await NodeFSP.symlink(NodePath.join(otherRoot, "index.js"), NodePath.join(links, "b.js"));
+
+    const manifest = await generateThirdPartyLicenseManifest({
+      packageManifests: [],
+      bundleName: "web",
+      bundledModuleIds: [NodePath.join(links, "a.js"), NodePath.join(links, "b.js")],
+    });
+
+    expect(manifest.entries.map((entry) => entry.name)).toEqual([
+      "demo-dependency",
+      "other-dependency",
+    ]);
   });
 
   it("fails when a production package has no distributable notice text", async () => {

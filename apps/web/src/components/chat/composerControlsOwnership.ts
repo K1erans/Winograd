@@ -15,12 +15,10 @@ export function resolveComposerControlsOwnership(input: {
     : input.collapsed
       ? ("icon" as const)
       : ("label" as const);
-
   const showModeBlock = accessDisplay !== "hidden";
   const modeHidden = showModeBlock && input.measuredHiddenBlockCount > 0;
   const hiddenBlockIds = modeHidden ? (["mode"] as const) : ([] as const);
   const overflowShowsPermissions = modeHidden;
-
   return {
     accessDisplay,
     showModeBlock,

@@ -19,7 +19,6 @@ import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
 import * as Json from "./tanStackSourceJson.ts";
 import * as Listing from "./tanStackSourceListing.ts";
-import { Predicate, Match } from "effect";
 
 const KIND = IssueTrackerKind.make(definition.kind);
 
@@ -42,20 +41,19 @@ const CLOSED: IssueState = { category: "closed", name: "Closed" };
 const STATES: ReadonlyArray<IssueState> = [OPEN, CLOSED];
 
 /** Source keeps no update time; the newest timeline entry stands in where one was read. */
-const EVENT_KINDS = new Map<string, IssueEvent["kind"]>([
-  ["closed", "closed"],
-  ["reopened", "reopened"],
-  ["labeled", "labeled"],
-  ["unlabeled", "unlabeled"],
-  ["assigned", "assigned"],
-  ["unassigned", "unassigned"],
-  ["renamed", "renamed"],
-  ["linked_from", "referenced"],
-  ["referenced", "referenced"],
-]);
+const EVENT_KINDS: Readonly<Record<string, IssueEvent["kind"]>> = {
+  closed: "closed",
+  reopened: "reopened",
+  labeled: "labeled",
+  unlabeled: "unlabeled",
+  assigned: "assigned",
+  unassigned: "unassigned",
+  renamed: "renamed",
+  linked_from: "referenced",
+  referenced: "referenced",
+};
 
 const Assignee = Schema.Union([Schema.String, Schema.Struct({ username: Schema.String })]);
-
 const IssueRow = Schema.Struct({
   number: Schema.Int,
   title: Schema.String,
@@ -67,9 +65,7 @@ const IssueRow = Schema.Struct({
   createdAt: Schema.Finite,
   moderation: Schema.optional(Schema.String),
 });
-
 type IssueRow = typeof IssueRow.Type;
-
 const IssueRows = Schema.Struct({
   items: Schema.Array(IssueRow),
   next: Schema.NullOr(Schema.String),
@@ -84,7 +80,6 @@ const TimelineEntry = Schema.Struct({
   at: Schema.Finite,
   moderation: Schema.optional(Schema.String),
 });
-
 const IssueDetail = Schema.Struct({
   ...IssueRow.fields,
   kind: Schema.optional(Schema.String),
@@ -96,38 +91,35 @@ const IssueDetail = Schema.Struct({
     Schema.Array(Schema.Struct({ number: Schema.Int, title: Schema.String, state: Schema.String })),
   ),
 });
-
 type IssueDetail = typeof IssueDetail.Type;
-
 const Created = Schema.Struct({ number: Schema.Int });
 const PAGE_LIMIT = 5;
 
 const issueUrl = (host: string, scope: string, number: number | string) =>
   `https://${host}/@${scope}/issues/${number}`;
-
 const assigneeLogin = (assignee: typeof Assignee.Type) =>
-  Predicate.isString(assignee) ? assignee : assignee.username;
-
+  typeof assignee === "string" ? assignee : assignee.username;
 const pullState = (state: string) =>
-  Match.value(state).pipe(
-    Match.when("merged", () => "merged" as const),
-    Match.when("closed", () => "closed" as const),
-    Match.orElse(() => "open" as const),
-  );
+  state === "merged"
+    ? ("merged" as const)
+    : state === "closed"
+      ? ("closed" as const)
+      : ("open" as const);
 
 export const make = Effect.gen(function* () {
   const api = yield* TanStackSourceApi.TanStackSourceApi;
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
-    new IssueTrackerError(
-      cause === undefined
-        ? { tracker: KIND, operation, reason: "failed", detail }
-        : { tracker: KIND, operation, reason: "failed", detail, cause },
-    );
+    new IssueTrackerError({
+      tracker: KIND,
+      operation,
+      reason: "failed",
+      detail,
+      ...(cause === undefined ? {} : { cause }),
+    });
 
   const base = (operation: string, input: IssueScopeTarget) => {
     const repository = Hosts.tanStackSourceRepositoryPath(input.scope);
-
     return Hosts.tanStackSourceHost(input.host) !== null && repository !== null
       ? Effect.succeed(`/repos/${repository}`)
       : Effect.fail(failure(operation, "TanStack Source issues live in owner/name repositories."));
@@ -145,20 +137,18 @@ export const make = Effect.gen(function* () {
     request: Omit<TanStackSourceApi.TanStackSourceApiRequest, "operation" | "host">,
   ) =>
     api.request({ ...request, host: input.host, operation }).pipe(
-      Effect.mapError((error) => {
-        const fields = {
-          tracker: KIND,
-          operation,
-          // A refused write is the request's, not a reason to switch the tracker off.
-          reason: error.reason === "forbidden" ? ("failed" as const) : error.reason,
-          detail: error.detail,
-          cause: error,
-        };
-
-        return new IssueTrackerError(
-          error.retryAt === undefined ? fields : { ...fields, retryAt: error.retryAt },
-        );
-      }),
+      Effect.mapError(
+        (error) =>
+          new IssueTrackerError({
+            tracker: KIND,
+            operation,
+            // A refused write is the request's, not a reason to switch the tracker off.
+            reason: error.reason === "forbidden" ? "failed" : error.reason,
+            detail: error.detail,
+            ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+            cause: error,
+          }),
+      ),
     );
 
   const read = <S extends Schema.Codec<unknown, unknown, never, never>>(
@@ -183,7 +173,6 @@ export const make = Effect.gen(function* () {
     updatedAt = issue.createdAt,
   ): TrackerIssueSummary => {
     const created = Json.iso(issue.createdAt);
-
     return {
       key: String(issue.number),
       displayKey: `#${issue.number}`,
@@ -197,7 +186,6 @@ export const make = Effect.gen(function* () {
       closedAt: null,
       assignees: (issue.assignees ?? []).flatMap((assignee) => {
         const actor = Json.toActor(assigneeLogin(assignee), input.host);
-
         return actor === null ? [] : [actor];
       }),
       labels: (issue.labels ?? []).map((name) => ({ name, color: null })),
@@ -208,13 +196,10 @@ export const make = Effect.gen(function* () {
   const toConversation = (detail: IssueDetail, input: IssueScopeTarget & { key: string }) => {
     const comments: Array<IssueComment> = [];
     const events: Array<IssueEvent> = [];
-
     for (const [index, entry] of detail.timeline.entries()) {
       if (entry.moderation !== undefined && entry.moderation !== "visible") continue;
-
       if (entry.event !== undefined) {
-        const kind = EVENT_KINDS.get(entry.event);
-
+        const kind = EVENT_KINDS[entry.event];
         if (kind !== undefined)
           events.push({
             id: `${input.key}:${entry.at}:${index}`,
@@ -225,7 +210,6 @@ export const make = Effect.gen(function* () {
           });
         continue;
       }
-
       if (entry.id === undefined) continue;
       comments.push({
         id: String(entry.id),
@@ -235,7 +219,6 @@ export const make = Effect.gen(function* () {
         url: `${issueUrl(input.host, input.scope, input.key)}#comment-${entry.id}`,
       });
     }
-
     return { comments, events };
   };
 
@@ -244,7 +227,6 @@ export const make = Effect.gen(function* () {
     input: IssueScopeTarget & { readonly key: string },
   ) {
     const path = yield* issuePath(operation, input);
-
     return yield* read(operation, input, { path }, IssueDetail);
   });
 
@@ -259,22 +241,16 @@ export const make = Effect.gen(function* () {
     listIssues: Effect.fn("TanStackSourceIssueTracker.listIssues")(function* (input) {
       const path = yield* base("listIssues", input);
       const query = new URLSearchParams();
-
       if (input.query?.trim()) query.set("query", input.query.trim());
       // Source narrows by one label; the rest are matched below.
       const [label, ...moreLabels] = input.labels ?? [];
-
       if (label !== undefined) query.set("label", label);
-
       // An explicit assignee narrows on Source; being assigned too is checked on the rows.
       if (input.assignee !== undefined) query.set("assignee", input.assignee);
       else if (input.involvement === "assigned") query.set("assignee", "@me");
-
       if (input.involvement === "authored") query.set("author", "@me");
-
       if (input.involvement === "mentioned") query.set("mention", "@me");
       const viewer = input.involvement === "all" ? null : input.viewer.toLowerCase();
-
       const listing = yield* Listing.readMerged({
         states: input.state === "all" ? ["open", "closed"] : [input.state],
         cursor: input.cursor,
@@ -283,9 +259,7 @@ export const make = Effect.gen(function* () {
         readPage: (state, page) => {
           const params = new URLSearchParams(query);
           params.set("state", state);
-
           if (page !== null) params.set("cursor", page);
-
           return read("listIssues", input, { path: `${path}/issues?${params}` }, IssueRows);
         },
         keep: (issue) =>
@@ -297,7 +271,6 @@ export const make = Effect.gen(function* () {
               (assignee) => assigneeLogin(assignee).toLowerCase() === viewer,
             )),
       });
-
       return {
         items: listing.items.map((issue) => toSummary(issue, input)),
         nextCursor: listing.next,
@@ -312,12 +285,10 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
-
       if (detail.kind === "pull")
         return yield* failure("getIssue", `#${input.key} is a pull request, not an issue.`);
       const { comments, events } = toConversation(detail, input);
       const latest = detail.timeline.reduce((newest, entry) => Math.max(newest, entry.at), 0);
-
       return {
         ...toSummary(detail, input, latest),
         commentCount: detail.comments ?? comments.length,
@@ -348,36 +319,31 @@ export const make = Effect.gen(function* () {
 
     getComments: Effect.fn("TanStackSourceIssueTracker.getComments")(function* (input) {
       const path = yield* issuePath("getComments", input);
-
       const detail = yield* read(
         "getComments",
         input,
         { path: `${path}?${new URLSearchParams({ cursor: input.cursor })}` },
         IssueDetail,
       );
-
       return { comments: toConversation(detail, input).comments, nextCursor: detail.next };
     }),
 
     create: Effect.fn("TanStackSourceIssueTracker.create")(function* (input) {
       const path = yield* base("create", input);
-
       const created = yield* read(
         "create",
         input,
         {
           method: "POST",
           path: `${path}/issues`,
-          body:
-            input.body.trim() === ""
-              ? { title: input.title }
-              : { title: input.title, body: input.body },
+          body: {
+            title: input.title,
+            ...(input.body.trim() === "" ? {} : { body: input.body }),
+          },
         },
         Created,
       );
-
       const key = String(created.number);
-
       // Source takes labels and assignees on their own routes.
       if (input.labels.length > 0)
         yield* send("create", input, {
@@ -385,14 +351,12 @@ export const make = Effect.gen(function* () {
           path: `${path}/issues/${key}/labels`,
           body: { labels: input.labels },
         });
-
       if (input.assignees.length > 0)
         yield* send("create", input, {
           method: "PUT",
           path: `${path}/issues/${key}/assignees`,
           body: { assignees: input.assignees },
         });
-
       return { key, displayKey: `#${key}`, url: issueUrl(input.host, input.scope, key) };
     }),
 
@@ -407,29 +371,21 @@ export const make = Effect.gen(function* () {
 
     update: Effect.fn("TanStackSourceIssueTracker.update")(function* (input) {
       const path = yield* issuePath("update", input);
-
-      if (input.title !== undefined || input.body !== undefined) {
-        interface UpdateIssueBody {
-          title?: string;
-          body?: string;
-        }
-
-        const body: UpdateIssueBody = {};
-
-        if (input.title !== undefined) body.title = input.title;
-
-        if (input.body !== undefined) body.body = input.body;
-
-        yield* send("update", input, { method: "PATCH", path, body });
-      }
-
+      if (input.title !== undefined || input.body !== undefined)
+        yield* send("update", input, {
+          method: "PATCH",
+          path,
+          body: {
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.body === undefined ? {} : { body: input.body }),
+          },
+        });
       if (input.labels !== undefined)
         yield* send("update", input, {
           method: "PUT",
           path: `${path}/labels`,
           body: { labels: input.labels },
         });
-
       if (input.assignees !== undefined)
         yield* send("update", input, {
           method: "PUT",
@@ -440,7 +396,6 @@ export const make = Effect.gen(function* () {
 
     setState: Effect.fn("TanStackSourceIssueTracker.setState")(function* (input) {
       const state = STATES.find((candidate) => candidate.name === input.state);
-
       if (state === undefined)
         return yield* failure("setState", `TanStack Source issues have no "${input.state}" state.`);
       const path = yield* issuePath("setState", input);
@@ -453,7 +408,6 @@ export const make = Effect.gen(function* () {
 
     listCandidates: Effect.fn("TanStackSourceIssueTracker.listCandidates")(function* (input) {
       const path = yield* base("listCandidates", input);
-
       const [labels, viewer] = yield* Effect.all(
         [
           read("listCandidates", input, { path: `${path}/labels` }, Json.SourceLabels),
@@ -461,9 +415,7 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
-
       const self = Json.toActor(viewer, input.host);
-
       return {
         labels: labels.map((label) => ({
           name: label.name,
@@ -476,6 +428,5 @@ export const make = Effect.gen(function* () {
       };
     }),
   };
-
   return tracker;
 });

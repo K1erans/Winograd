@@ -22,7 +22,6 @@ const notebook = {
     },
   ],
 };
-
 const fifteenthOutputFrame = '[data-notebook-output="0-14"] iframe';
 const lastOutput = '[data-notebook-output="0-16"]';
 
@@ -44,16 +43,13 @@ test(
     // Leave room for the final output and fewer than sixteen preceding outputs.
     const height = await browser.evaluate((selector) => {
       const viewport = document.querySelector(selector)!.closest(".scrollbar-gutter-both")!;
-
       return window.innerHeight - viewport.clientHeight + 940;
     }, lastOutput);
-
     await browser.setViewport({ width: 1440, height });
     await browser.locator(fifteenthOutputFrame).waitFor({ timeout: 30_000 });
     await browser.evaluate((selector) => {
       const viewport = document.querySelector(selector)!.closest(".scrollbar-gutter-both")!;
       viewport.scrollTop = 170;
-
       return null;
     }, lastOutput);
 
@@ -63,13 +59,10 @@ test(
           browser.evaluate((selector) => {
             const output = document.querySelector(selector);
             const viewport = output?.closest(".scrollbar-gutter-both");
-
             if (!output || !viewport) return null;
             const bounds = viewport.getBoundingClientRect();
             const row = output.getBoundingClientRect();
-
             if (row.top < bounds.top || row.bottom > bounds.bottom) return null;
-
             return (
               output.querySelector("iframe")?.contentDocument?.body?.textContent?.trim() ||
               "Output is in view but blank"

@@ -2,11 +2,8 @@ import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   sessionError: null as string | null,
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   phase: "connected" as "connected" | "offline",
   sessionAtom: {},
   searchAtom: {},
@@ -20,48 +17,36 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(value: A) => [value, vi.fn()],
 }));
-
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   // The testing entry renders the English source with no provider and no React.
   const sourceGT = await gt.getGT();
-
-  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
-
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
-
 vi.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: state.phase, error: null } },
+    connection: { phase: state.phase, error: null },
   }),
 }));
-
 vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
-
 vi.mock("./projects", () => ({
   projectEnvironment: {
-    searchEntries: <Target>(target: Target) => {
+    searchEntries: (target: unknown) => {
       state.searchRequests(target);
-
       return state.searchAtom;
     },
   },
 }));
-
 vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
-
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
-
 vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
-
 vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
-
 vi.mock("./query", () => ({
-  useEnvironmentQuery: <QueryAtom>(atom: QueryAtom) => ({
+  useEnvironmentQuery: (atom: unknown) => ({
     data:
       atom === state.sessionAtom
         ? state.session

@@ -35,12 +35,10 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
   expect(style.listStyleImage).toBe("none");
   expect(style.borderImageSource).toBe("none");
   expect(style.maskImage).toBe("none");
-
   const themeCssText = () =>
     document.adoptedStyleSheets
       .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
       .join("\n");
-
   expect(themeCssText()).not.toContain("example.com");
   expect(themeCssText()).toContain(
     "background: var(--theme-background-image) center / cover no-repeat;",

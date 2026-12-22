@@ -1,3 +1,7 @@
+import {
+  pullRequestAuthorPriority,
+  pullRequestMergeReadinessTier,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
@@ -5,7 +9,6 @@ import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
-  PullRequestListProjectError,
   PullRequestListResult,
   ProjectId,
   RepositoryIdentity,
@@ -23,20 +26,18 @@ import type {
 } from "@t3tools/contracts";
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
+import {
+  compareUpdateTimestamps,
+  sortPullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindingMatching";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
-import { Match, type Types } from "effect";
-
-export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
-  readonly environmentId: EnvironmentId;
-}
 
 export interface EnvironmentPullRequestStat extends PullRequestDiffStat {
-  readonly environmentId: EnvironmentId;
-}
-
-export interface EnvironmentPullRequestError extends PullRequestListProjectError {
   readonly environmentId: EnvironmentId;
 }
 
@@ -73,22 +74,18 @@ const GROUP_LABELS: Record<PullRequestGroupKey, string> = {
 
 function normalize(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase() ?? "";
-
   return trimmed.length > 0 ? trimmed : null;
 }
 
-// Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
 function filterQueryMatcher(query: string): (value: string) => boolean {
   const plain = query.trim().toLowerCase();
   const folded = foldPullRequestCompletionSearch(query.trim());
-
   return (value) =>
     value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
 }
 
 export function pullRequestLabelColor(color: string | null): string | null {
   const hex = color?.trim().replace(/^#/, "") ?? "";
-
   return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : null;
 }
 
@@ -99,13 +96,10 @@ export function collectPullRequestListFacets(
   const authors = new Map<string, PullRequestAuthorFacet>();
   const labels = new Map<string, PullRequestLabelFacet>();
   const uniqueEntries = new Map(entries.map((entry) => [pullRequestEntryKey(entry), entry]));
-
   for (const entry of uniqueEntries.values()) {
     const inState = state === "all" || entry.state === state;
-
     if (entry.author !== null) {
       const key = normalize(entry.author.login);
-
       if (key !== null) {
         const held = authors.get(key);
         authors.set(key, {
@@ -115,12 +109,9 @@ export function collectPullRequestListFacets(
         });
       }
     }
-
     if (!inState) continue;
-
     for (const label of entry.labels) {
       const key = normalize(label.name);
-
       if (key === null) continue;
       const held = labels.get(key);
       labels.set(key, {
@@ -131,7 +122,6 @@ export function collectPullRequestListFacets(
       });
     }
   }
-
   return {
     authors: [...authors.values()]
       .filter((author) => author.count > 0)
@@ -161,23 +151,18 @@ export function pullRequestAuthorChoices(
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
   const matches = filterQueryMatcher(query);
-
   const loaded = facets.filter(
     (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
-
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
   const added: PullRequestAuthorFacet[] = [];
-
   for (const actor of hosted) {
     const key = normalize(actor.login);
-
     if (seen.has(key)) continue;
     seen.add(key);
     added.push(known.get(key) ?? { actor, count: 0, mergedCount: 0 });
   }
-
   // The picker shows a short list, and loaded matches alone could fill it.
   return [...loaded.slice(0, HOSTED_CHOICE_ROOM), ...added, ...loaded.slice(HOSTED_CHOICE_ROOM)];
 }
@@ -193,7 +178,6 @@ export function selectedPullRequestAuthor(
 ): PullRequestAuthorFacet | undefined {
   if (value === undefined) return undefined;
   const key = normalize(value);
-
   return (
     facets.find((facet) => normalize(facet.actor.login) === key) ?? {
       actor: hosted.find((actor) => normalize(actor.login) === key) ?? {
@@ -215,7 +199,6 @@ export function selectedPullRequestLabels(
 ): ReadonlyArray<PullRequestLabelFacet> {
   return values.map((name) => {
     const key = normalize(name);
-
     return (
       facets.find((facet) => normalize(facet.name) === key) ?? {
         ...(hosted.find((label) => normalize(label.name) === key) ?? { name, color: null }),
@@ -238,23 +221,17 @@ function rememberHostAnswers<Item>(
 ): ReadonlyArray<Item> {
   if (hosted.length === 0) return seen;
   const answered = new Map<string | null, Item>();
-
   for (const item of hosted) {
     const itemKey = key(item);
-
     if (!answered.has(itemKey)) answered.set(itemKey, item);
   }
-
   const next = [...answered.values(), ...seen.filter((held) => !answered.has(key(held)))];
-
   const unchanged =
     next.length === seen.length &&
     next.every((item, index) => {
       const held = seen[index];
-
       return held !== undefined && same(item, held);
     });
-
   return unchanged ? seen : next;
 }
 
@@ -296,15 +273,12 @@ export function pullRequestLabelChoices(
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];
-
   for (const label of hosted) {
     const key = normalize(label.name);
-
     if (seen.has(key)) continue;
     seen.add(key);
     added.push(known.get(key) ?? { ...label, count: 0 });
   }
-
   return [...loaded, ...added];
 }
 
@@ -312,24 +286,20 @@ export function pullRequestEntryViewer(
   entry: ScopedEntry,
   viewers: PullRequestViewers,
 ): string | null {
-  return normalize(viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
+  return normalize(entry.viewer ?? viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
 }
 
 function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): boolean {
   const viewer = pullRequestEntryViewer(entry, viewers);
-
   return viewer !== null && normalize(entry.author?.login) === viewer;
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
   const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
-
   if (normalizedQuery.length === 0) return true;
-
   const haystack = foldPullRequestCompletionSearch(
     `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
   );
-
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
@@ -341,11 +311,9 @@ export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
   if (involvement === "reviewing") {
     return entries.filter((entry) => entry.viewerReviewRequested);
   }
-
   if (involvement === "authored") {
     return entries.filter((entry) => isAuthoredByViewer(entry, viewers));
   }
-
   return entries;
 }
 
@@ -372,7 +340,6 @@ export function matchesPullRequestFilters(
 ): boolean {
   const labels = entry.labels.map((label) => label.name.trim().toLowerCase());
   const holds = (label: string) => labels.includes(label.trim().toLowerCase());
-
   return (
     (filters.draft === undefined || entry.isDraft === (filters.draft === "only")) &&
     (filters.review === undefined ||
@@ -399,7 +366,6 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
     authored: [],
     others: [],
   };
-
   for (const entry of entries) {
     if (isAuthoredByViewer(entry, viewers)) {
       buckets.authored.push(entry);
@@ -409,15 +375,13 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
       buckets.others.push(entry);
     }
   }
-
-  return (["authored", "reviewRequested", "others"] as const).flatMap((key) =>
-    buckets[key].length > 0 ? [{ key, label: GROUP_LABELS[key], entries: buckets[key] }] : [],
-  );
+  return (["authored", "reviewRequested", "others"] as const)
+    .filter((key) => buckets[key].length > 0)
+    .map((key) => ({ key, label: GROUP_LABELS[key], entries: buckets[key] }));
 }
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
-
   return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
 }
 
@@ -453,11 +417,9 @@ export function pullRequestStatsKeysToRequest(
   statsByRow: ReadonlyMap<string, unknown>,
 ): ReadonlySet<string> {
   const requested = new Set(batches.flatMap((batch) => [...batch.keys]));
-
   return new Set(
     [...enteredKeys].filter((key) => {
       const entry = entriesByKey.get(key);
-
       return (
         entry !== undefined &&
         entry.additions === 0 &&
@@ -480,10 +442,8 @@ export function pullRequestStatsBatches(
       readonly ref: PullRequestStatsTarget["input"]["refs"][number];
     }>
   >();
-
   for (const key of keys) {
     const entry = entriesByKey.get(key);
-
     if (entry === undefined) continue;
     const rows = byEnvironment.get(entry.environmentId) ?? [];
     rows.push({
@@ -497,10 +457,8 @@ export function pullRequestStatsBatches(
     });
     byEnvironment.set(entry.environmentId, rows);
   }
-
   return [...byEnvironment].flatMap(([environmentId, rows]) => {
     const batches: PullRequestStatsBatch[] = [];
-
     for (let index = 0; index < rows.length; index += MAX_PULL_REQUEST_STATS_REFS) {
       const batch = rows.slice(index, index + MAX_PULL_REQUEST_STATS_REFS);
       batches.push({
@@ -509,7 +467,6 @@ export function pullRequestStatsBatches(
         keys: new Set(batch.map((row) => row.key)),
       });
     }
-
     return batches;
   });
 }
@@ -531,11 +488,9 @@ export function pullRequestStatsRequestBatches({
   readonly refresh?: boolean;
 }): ReadonlyArray<PullRequestStatsBatch> {
   const requestedKeys = policy === "eager" ? new Set(entriesByKey.keys()) : candidateKeys;
-
   const keys = refresh
     ? requestedKeys
     : pullRequestStatsKeysToRequest(entriesByKey, requestedKeys, activeBatches, statsByRow);
-
   return pullRequestStatsBatches(entriesByKey, keys);
 }
 
@@ -555,7 +510,6 @@ export function pullRequestStatsRefreshBatches({
   if (requestedScope.key !== currentScope.key || requestedScope.policy !== currentScope.policy) {
     return null;
   }
-
   return pullRequestStatsRequestBatches({
     entriesByKey,
     candidateKeys,
@@ -574,7 +528,6 @@ export function retainVisiblePullRequestStatsBatches(
     for (const key of batch.keys) {
       if (visibleKeys.has(key)) return true;
     }
-
     return false;
   });
 }
@@ -587,18 +540,14 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
 ): ReadonlyArray<PullRequestGroup<Entry>> {
   // Matched by URL: each list may hold the pull request under a different environment.
   const authoredByKey = new Map(authored.map((entry) => [entry.url, entry]));
-
   const reviewByKey = new Map(
     reviewRequested.flatMap((entry) =>
       authoredByKey.has(entry.url) ? [] : [[entry.url, entry] as const],
     ),
   );
-
   const others: Entry[] = [];
-
   for (const entry of entries) {
     const key = entry.url;
-
     if (authoredByKey.has(key)) {
       authoredByKey.set(key, entry);
     } else if (reviewByKey.has(key)) {
@@ -607,22 +556,21 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
       others.push(entry);
     }
   }
-
   return (
     [
       {
         key: "authored",
-        entries: [...authoredByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortPullRequestsByRecency([...authoredByKey.values()]),
       },
       {
         key: "reviewRequested",
-        entries: [...reviewByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortPullRequestsByRecency([...reviewByKey.values()]),
       },
       { key: "others", entries: others },
     ] as const
-  ).flatMap((group) =>
-    group.entries.length > 0 ? [{ ...group, label: GROUP_LABELS[group.key] }] : [],
-  );
+  )
+    .filter((group) => group.entries.length > 0)
+    .map((group) => ({ ...group, label: GROUP_LABELS[group.key] }));
 }
 
 export type PullRequestDiffStats = ReadonlyMap<
@@ -645,14 +593,12 @@ export function mergePullRequestDiffStats(
 ): PullRequestDiffStats {
   if (stats.length === 0) return previous;
   const next = new Map(previous);
-
   for (const stat of stats) {
     next.set(pullRequestDiffStatKey(stat), {
       additions: stat.additions,
       deletions: stat.deletions,
     });
   }
-
   return next;
 }
 
@@ -673,106 +619,20 @@ export const readPullRequestDiffStat = <Stat>(
   statsByRow.get(pullRequestDiffStatKey(row)) ??
   statsByRow.get(pullRequestDiffStatKey({ ...row, host: undefined }));
 
-export const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
-  JSON.stringify([environmentId, projectId]);
-
-export interface MergedPullRequestList {
-  readonly viewers: PullRequestViewers;
-  readonly providers: PullRequestListResult["providers"];
-  readonly refinedProjectKeys: ReadonlySet<string>;
-  readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
-  readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
-  readonly truncated: boolean;
-  readonly nextCursors: Readonly<Record<string, PullRequestListCursors>>;
-  readonly truncatedEnvironments: ReadonlyArray<string>;
-}
-
-export function mergePullRequestLists(
-  answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>,
-): MergedPullRequestList | null {
-  if (answers.length === 0) return null;
-  const viewers: Record<string, string> = {};
-  const truncatedEnvironments = new Set<string>();
-  const providers = new Map<string, PullRequestListResult["providers"][number]>();
-  const refinedProjectKeys = new Set<string>();
-  const entries = new Map<string, EnvironmentPullRequestEntry>();
-  const errors: EnvironmentPullRequestError[] = [];
-  const nextCursors: Record<string, PullRequestListCursors> = {};
-  let truncated = false;
-
-  for (const [environmentId, answer] of answers) {
-    for (const [host, login] of Object.entries(answer.viewers)) {
-      viewers[`${environmentId} ${host}`] = login;
-    }
-
-    for (const provider of answer.providers) {
-      for (const id of provider.projectIds ?? [])
-        refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
-      const held = providers.get(provider.host);
-      providers.set(
-        provider.host,
-        held === undefined
-          ? provider
-          : {
-              ...(held.configured ? held : provider),
-              projectCount: held.projectCount + provider.projectCount,
-              searchesOnHost: held.searchesOnHost && provider.searchesOnHost,
-              configured: held.configured || provider.configured,
-            },
-      );
-    }
-
-    for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
-
-      // The first environment to answer keeps a pull request that several of them read.
-      if (
-        held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
-      ) {
-        entries.set(entry.url, { ...entry, environmentId });
-      }
-    }
-
-    errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));
-    truncated ||= answer.truncated;
-
-    if (answer.truncated) truncatedEnvironments.add(environmentId);
-
-    if (Object.keys(answer.nextCursors).length > 0) {
-      nextCursors[environmentId] = { ...nextCursors[environmentId], ...answer.nextCursors };
-    }
-  }
-
-  return {
-    viewers,
-    providers: [...providers.values()],
-    refinedProjectKeys,
-    entries: [...entries.values()].toSorted(comparePullRequestsByRecency),
-    errors,
-    truncated,
-    nextCursors,
-    truncatedEnvironments: [...truncatedEnvironments],
-  };
-}
-
 /** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
 export function samePullRequestListCursors(
   left: Readonly<Record<string, PullRequestListCursors>>,
   right: Readonly<Record<string, PullRequestListCursors>> | null,
 ): boolean {
   if (right === null) return false;
-
   const flatten = (cursors: Readonly<Record<string, PullRequestListCursors>>) =>
     Object.entries(cursors)
       .flatMap(([environmentId, byRepository]) =>
         Object.entries(byRepository).map(([key, cursor]) => `${environmentId} ${key} ${cursor}`),
       )
       .toSorted();
-
   const leftKeys = flatten(left);
   const rightKeys = flatten(right);
-
   return (
     leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index])
   );
@@ -802,7 +662,6 @@ export function resolveProjectScope<Id extends string>(
   projectsKnown: boolean,
 ): Id | undefined {
   if (projectId === undefined || !projectsKnown) return projectId;
-
   return projects.some((project) => project.id === projectId) ? projectId : undefined;
 }
 
@@ -815,11 +674,9 @@ export function findScopedProject<
 ): Project | undefined {
   if (projectId === undefined) return undefined;
   const matches = projects.filter((project) => project.id === projectId);
-
   if (environmentId === null || environmentId === undefined) {
     return matches.length === 1 ? matches[0] : undefined;
   }
-
   return matches.find((project) => project.environmentId === environmentId);
 }
 
@@ -833,13 +690,12 @@ export function resolveQueryEnvironmentIds<Id extends string>(
   if (scopedProject !== undefined) {
     return environmentIds.filter((environmentId) => environmentId === scopedProject.environmentId);
   }
-
   if (scopedProjectId === undefined || !projectsKnown) return environmentIds;
-
   const holders = new Set(
-    projects.flatMap((project) => (project.id === scopedProjectId ? [project.environmentId] : [])),
+    projects
+      .filter((project) => project.id === scopedProjectId)
+      .map((project) => project.environmentId),
   );
-
   return environmentIds.filter((environmentId) => holders.has(environmentId));
 }
 
@@ -850,36 +706,25 @@ export function resolveSelectedEnvironmentId<Id extends string>(
   fallbackEnvironmentId: Id | null,
 ): Id | null {
   if (namedEnvironmentId === undefined) return fallbackEnvironmentId;
-
   return knownEnvironmentIds.has(namedEnvironmentId) ? namedEnvironmentId : fallbackEnvironmentId;
 }
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
   const needle = foldPullRequestCompletionSearch(query.trim());
-
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
-
   if (String(entry.number) === number) return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
-
   if (title === needle) return 90;
-
   if (title.includes(needle)) return 80;
-
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-
   if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
-
   if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
-
   if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
-
   if (terms.some((term) => title.includes(term))) return 30;
-
   return 10;
 }
 
@@ -888,87 +733,55 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
   query: string,
 ): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
-
-  return entries.toSorted((left, right) => {
-    const byScore = scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query);
-
-    return byScore !== 0 ? byScore : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({
+      entry,
+      score: scorePullRequestMatch(entry, query),
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
+    .map(({ entry }) => entry);
 }
 
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   hasMeasuredSize: (entry: Entry) => boolean = (entry) => entry.additions + entry.deletions > 0,
 ): ReadonlyArray<Entry> {
-  const tier = (entry: Entry) => {
-    if (entry.mergeability === "conflicting") return 4;
-
-    if (entry.state !== "open") return 3;
-
-    if (entry.isDraft) return 2;
-
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 0;
-
-    if (entry.checksState === "passing") return 1;
-
-    return 2;
-  };
-
-  return entries.toSorted((left, right) => {
-    const byTier = tier(left) - tier(right);
-
-    if (byTier !== 0) return byTier;
-    const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-    const sized = left.additions + left.deletions - (right.additions + right.deletions);
-
-    return measured || sized || comparePullRequestsByRecency(left, right);
-  });
-}
-
-export function comparePullRequestsByRecency(
-  left: PullRequestListEntry,
-  right: PullRequestListEntry,
-) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-
-  if (measured !== 0) return measured;
-
-  if (leftUpdated === null || rightUpdated === null) return 0;
-
-  return rightUpdated - leftUpdated;
+  return entries
+    .map((entry) => ({
+      entry,
+      tier: pullRequestMergeReadinessTier(entry),
+      measured: Number(hasMeasuredSize(entry)),
+      size: entry.additions + entry.deletions,
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier ||
+        right.measured - left.measured ||
+        left.size - right.size ||
+        compareUpdateTimestamps(left.updated, right.updated),
+    )
+    .map(({ entry }) => entry);
 }
 
 function rankByTierThenRecency<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   tier: (entry: Entry) => number,
 ): ReadonlyArray<Entry> {
-  return entries.toSorted((left, right) => {
-    const byTier = tier(left) - tier(right);
-
-    return byTier !== 0 ? byTier : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({ entry, tier: tier(entry), updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier || compareUpdateTimestamps(left.updated, right.updated),
+    )
+    .map(({ entry }) => entry);
 }
 
 function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
-  return rankByTierThenRecency(entries, (entry) => {
-    if (entry.state !== "open") return 6;
-
-    if (entry.mergeability === "conflicting") return 0;
-
-    if (entry.reviewDecision === "changes-requested") return 1;
-
-    if (entry.checksState === "failing") return 2;
-
-    if (entry.isDraft) return 3;
-
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 5;
-
-    return 4;
-  });
+  return rankByTierThenRecency(entries, pullRequestAuthorPriority);
 }
 
 function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(
@@ -992,56 +805,46 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
       ? sortWithinGroups((entries) => rankPullRequestsByMergeReadiness(entries, hasMeasuredSize))
       : groups;
   }
-
   if (sort === "blocked") {
     if (searchText.trim().length > 0) return groups;
-
     const role = (key: PullRequestGroupKey) =>
-      Match.value(key).pipe(
-        Match.when("others", () => involvement),
-        Match.when("authored", () => "authored"),
-        Match.orElse(() => "reviewing"),
-      );
-
+      key === "others" ? involvement : key === "authored" ? "authored" : "reviewing";
     return groups.map((group) => {
       const groupRole = role(group.key);
-
       if (groupRole === "all") return group;
-
       const rank =
         groupRole === "authored"
           ? rankPullRequestsBlockedOnAuthor
           : rankPullRequestsBlockedOnReviewer;
-
       return { ...group, entries: rank(group.entries) };
     });
   }
-
   if (sort === "updated") return groups;
 
-  const timestamp = (entry: Entry) =>
-    toSortableTimestamp(entry.updatedAt) ?? toSortableTimestamp(entry.createdAt) ?? 0;
-
+  // Both modes rank by whether a row has a value, then the value; missing values go last.
+  const byDate = sort === "newest" || sort === "oldest";
+  const direction = sort === "newest" || sort === "largest" ? -1 : 1;
   return sortWithinGroups((entries) =>
-    entries.toSorted((left, right) => {
-      if (sort === "newest" || sort === "oldest") {
-        const leftCreated = toSortableTimestamp(left.createdAt);
-        const rightCreated = toSortableTimestamp(right.createdAt);
-        const measured = Number(rightCreated !== null) - Number(leftCreated !== null);
-        const dated = (leftCreated ?? 0) - (rightCreated ?? 0);
-
-        return (
-          measured || (sort === "newest" ? -dated : dated) || timestamp(right) - timestamp(left)
-        );
-      }
-
-      const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-      const sized = left.additions + left.deletions - (right.additions + right.deletions);
-
-      return (
-        measured || (sort === "largest" ? -sized : sized) || timestamp(right) - timestamp(left)
-      );
-    }),
+    entries
+      .map((entry) => {
+        const updated = toSortableTimestamp(entry.updatedAt);
+        if (byDate) {
+          const created = toSortableTimestamp(entry.createdAt);
+          const at = updated ?? created ?? 0;
+          return { entry, known: Number(created !== null), value: created ?? 0, at };
+        }
+        return {
+          entry,
+          known: Number(hasMeasuredSize(entry)),
+          value: entry.additions + entry.deletions,
+          at: updated ?? toSortableTimestamp(entry.createdAt) ?? 0,
+        };
+      })
+      .sort(
+        (left, right) =>
+          right.known - left.known || direction * (left.value - right.value) || right.at - left.at,
+      )
+      .map(({ entry }) => entry),
   );
 }
 
@@ -1053,7 +856,6 @@ export function withDiffStat<
 ): Entry {
   if (entry.additions !== 0 || entry.deletions !== 0) return entry;
   const stat = readPullRequestDiffStat(statsByRow, entry);
-
   return stat === undefined ? entry : { ...entry, ...stat };
 }
 
@@ -1077,24 +879,17 @@ export function pullRequestOverrideAfterAction(
 ): PullRequestListOverride | null {
   if (reply !== undefined) {
     const { state, isDraft, updatedAt, observedAt } = reply;
-
-    const override: Types.Mutable<PullRequestListOverride> = {
+    return {
       state,
+      ...(isDraft === undefined ? {} : { isDraft }),
       updatedAt,
+      ...(observedAt === undefined ? {} : { observedAt }),
       fromReply: true,
       token,
       at: now.getTime(),
     };
-
-    if (isDraft !== undefined) override.isDraft = isDraft;
-
-    if (observedAt !== undefined) override.observedAt = observedAt;
-
-    return override;
   }
-
   const stamp = { updatedAt: now.toISOString(), token, at: now.getTime() };
-
   switch (action) {
     case "close":
       return { state: "closed", ...stamp };
@@ -1119,17 +914,13 @@ export function applyPullRequestOverrides<Entry extends PullRequestListEntry>(
 ): ReadonlyArray<Entry> {
   if (overrides.size === 0 && state === "all") return entries;
   const out: Entry[] = [];
-
   for (const entry of entries) {
     const held = overrides.get(keyOf(entry));
-
     const override =
       held?.fromReply === true && isStalePullRequestReply(entry, held) ? undefined : held;
-
     if (state !== "all" && (override?.state ?? entry.state) !== state) continue;
     out.push(override === undefined ? entry : { ...entry, ...override });
   }
-
   return overrides.size === 0 && out.length === entries.length ? entries : out;
 }
 
@@ -1141,19 +932,14 @@ export function reusePullRequestEntries<Entry extends PullRequestListEntry>(
   if (previous.length === 0) return next;
   const held = new Map(previous.map((entry) => [keyOf(entry), entry]));
   let reused = 0;
-
   const out = next.map((entry) => {
     const before = held.get(keyOf(entry));
-
     if (before !== undefined && JSON.stringify(before) === JSON.stringify(entry)) {
       reused += 1;
-
       return before;
     }
-
     return entry;
   });
-
   return reused === next.length &&
     previous.length === next.length &&
     previous.every((entry, index) => keyOf(entry) === keyOf(next[index]!))
@@ -1173,24 +959,18 @@ export function settlePullRequestOverrides<Entry extends PullRequestListEntry>(
   if (overrides.size === 0) return overrides;
   const byKey = new Map(answered.map((entry) => [keyOf(entry), entry]));
   const kept = new Map<string, PullRequestListOverride>();
-
   for (const [key, override] of overrides) {
     const row = byKey.get(key);
-
     if (row === undefined) {
       kept.set(key, override);
       continue;
     }
-
     const agrees =
       row.state === override.state &&
       (override.isDraft === undefined || row.isDraft === override.isDraft);
-
     const outranked = now - override.at > PULL_REQUEST_OVERRIDE_TRUST_MS;
-
     if (!agrees && !outranked) kept.set(key, override);
   }
-
   return kept.size === overrides.size ? overrides : kept;
 }
 
@@ -1208,9 +988,7 @@ export function pullRequestHostActions(
         : [[provider.host.toLowerCase(), new Set(provider.actions)] as const],
     ),
   );
-
   const none = new Set<PullRequestAction>();
-
   return (entry) =>
     byHost.get(entry.host.toLowerCase()) ??
     sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported ??
@@ -1229,7 +1007,6 @@ export function pullRequestQuickActions(
         : entry.isDraft
           ? ["close", "ready"]
           : ["close", "merge"];
-
   return forState.filter((action) => hostActions.has(action));
 }
 
@@ -1237,17 +1014,14 @@ export function largestPullRequestReadCount(
   entries: ReadonlyArray<EnvironmentPullRequestEntry>,
 ): number {
   const counts = new Map<string, number>();
-
   for (const entry of entries) {
     const read = `${entry.environmentId} ${entry.host.toLowerCase()} ${
       sourceControlClients.find(entry.provider)?.changeRequestListScope === "host"
         ? ""
         : entry.repository.toLowerCase()
     }`;
-
     counts.set(read, (counts.get(read) ?? 0) + 1);
   }
-
   return Math.max(0, ...counts.values());
 }
 
@@ -1269,7 +1043,6 @@ export function findProjectForRepository<
 ): Project | undefined {
   const repository = input.repository.toLowerCase();
   const host = input.host?.toLowerCase();
-
   const candidates = projects.filter((project) => {
     if (
       input.selectedEnvironmentId != null &&
@@ -1277,25 +1050,20 @@ export function findProjectForRepository<
     ) {
       return false;
     }
-
     const identity = project.repositoryIdentity;
-
     if (
       !identity ||
       sourceControlClients.repositorySelector(identity)?.toLowerCase() !== repository
     ) {
       return false;
     }
-
     return (
       host === undefined ||
       sourceControlClients.changeRequestHost(identity, identity.provider) === host
     );
   });
-
   // Azure repository names can collide across projects on the same host.
   const scoped = findScopedProject(candidates, input.scopedEnvironmentId, input.scopedProjectId);
-
   return scoped ?? candidates[0];
 }
 
@@ -1319,4 +1087,13 @@ export function linkedPullRequestRowDetails(
         ? summary.updatedAt
         : snapshot?.updatedAt,
   };
+}
+
+export function isPullRequestSearchShortcut(event: ShortcutEventLike): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    resolveEventKeys(event).has("f")
+  );
 }

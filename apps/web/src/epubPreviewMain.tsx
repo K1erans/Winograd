@@ -1,3 +1,4 @@
+import "./i18n/initializeI18n";
 import { epubPreviewRequest } from "@t3tools/shared/filePreview";
 import { T } from "gt-react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +12,6 @@ import { refreshTheme } from "./hooks/useTheme";
 
 const request = epubPreviewRequest(new URL(location.href));
 const root = document.getElementById("t3-epub-preview");
-
 if (root) {
   refreshTheme();
   startI18n();

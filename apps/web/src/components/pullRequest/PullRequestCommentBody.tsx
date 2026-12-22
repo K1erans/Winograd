@@ -17,12 +17,10 @@ export function PullRequestCommentBody({
 }: ComponentProps<typeof PullRequestMarkdown> & { expandedKey: string }) {
   const gt = useGT();
   const [expanded, setExpandedState] = useState(() => expandedComments.get(expandedKey) ?? false);
-
   const setExpanded = (next: boolean) => {
     expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
     setExpandedState(next);
   };
-
   const [overflowing, setOverflowing] = useState(false);
   const clip = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -38,7 +36,6 @@ export function PullRequestCommentBody({
         <div
           ref={(element) => {
             if (element === null) return;
-
             return observeResize(element, ([entry]) => {
               if (entry) setOverflowing(entry.contentRect.height > 240);
             });

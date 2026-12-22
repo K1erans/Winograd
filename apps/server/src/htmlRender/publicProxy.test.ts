@@ -1,75 +1,24 @@
-// @effect-diagnostics nodeBuiltinImport:off - raw sockets speak SOCKS5 to the proxy.
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import type * as NodeDns from "node:dns";
-import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { publicProxy } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
 
-vi.mock("node:os", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeOS>();
-
-  return {
-    ...actual,
-    networkInterfaces: () => ({
-      ...actual.networkInterfaces(),
-      "t3-test": [
-        {
-          address: OWN_PUBLIC_IPV4,
-          netmask: "255.255.255.0",
-          family: "IPv4",
-          mac: "00:00:00:00:00:00",
-          internal: false,
-          cidr: `${OWN_PUBLIC_IPV4}/24`,
-        },
-      ],
-    }),
-  };
-});
-
-// Clash and Mihomo answer every name from 198.18.0.0/16 in fake-IP mode.
-const TEST_DNS = new Map<string, ReadonlyArray<{ address: string; family: number }>>([
-  ["cdn.fake-ip.test", [{ address: "198.18.2.40", family: 4 }]],
-  [
-    "mixed.fake-ip.test",
-    [
-      { address: "93.184.215.14", family: 4 },
-      { address: "198.18.2.41", family: 4 },
-    ],
-  ],
-]);
-
-vi.mock("node:dns/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeDnsPromises>();
-
-  return {
-    ...actual,
-    lookup: (host: string, options: NodeDns.LookupOptions) => {
-      const records = TEST_DNS.get(host);
-
-      return records ? Promise.resolve(records) : actual.lookup(host, options);
-    },
-  };
-});
-
-const connectThrough = (proxyPort: number, target: Buffer, version = 5) =>
+const connectThrough = (proxyPort: number, target: Buffer) =>
   Effect.callback<{ readonly code: number; readonly socket: NodeNet.Socket }>((resume) => {
     const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
       socket.write(Buffer.from([5, 1, 0]));
-      socket.write(Buffer.concat([Buffer.from([version, 1, 0]), target]));
+      socket.write(Buffer.concat([Buffer.from([5, 1, 0]), target]));
     });
-
     // The proxy may reset a refused connection.
     socket.on("error", () => {});
     let received = Buffer.alloc(0);
     socket.on("data", (chunk) => {
       received = Buffer.concat([received, chunk]);
-
       if (received.length >= 12) resume(Effect.succeed({ code: received[3]!, socket }));
     });
     socket.on("close", () => resume(Effect.succeed({ code: received[3] ?? -1, socket })));
@@ -80,7 +29,6 @@ const ipv4Target = (address: string, port: number) => {
   target[0] = 1;
   address.split(".").forEach((octet, index) => (target[1 + index] = Number(octet)));
   target.writeUInt16BE(port, 5);
-
   return target;
 };
 
@@ -93,13 +41,11 @@ const ipv6Target = (address: string, port: number) => {
   const groups = [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
   groups.forEach((group, index) => target.writeUInt16BE(Number.parseInt(group, 16), 1 + index * 2));
   target.writeUInt16BE(port, 17);
-
   return target;
 };
 
 const toHexPair = (address: string) => {
   const [a = 0, b = 0, c = 0, d = 0] = address.split(".").map(Number);
-
   return `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
 };
 
@@ -110,7 +56,6 @@ const domainTarget = (host: string, port: number) => {
   target[1] = name.length;
   name.copy(target, 2);
   target.writeUInt16BE(port, 2 + name.length);
-
   return target;
 };
 
@@ -118,7 +63,6 @@ describe("publicProxy", () => {
   it.effect("refuses loopback and private targets, by address or by name", () =>
     Effect.gen(function* () {
       const { port } = yield* publicProxy;
-
       for (const target of [
         ipv4Target("127.0.0.1", 80),
         ipv4Target("10.1.2.3", 80),
@@ -135,7 +79,6 @@ describe("publicProxy", () => {
         socket.destroy();
         expect(code).toBe(2);
       }
-
       const { code, socket } = yield* connectThrough(port, ipv4Target("1.1.1.1", 0));
       socket.destroy();
       expect(code).toBe(7);
@@ -144,12 +87,25 @@ describe("publicProxy", () => {
 
   it.effect("refuses every address this machine holds, even a public one", () =>
     Effect.gen(function* () {
-      const { port } = yield* publicProxy;
-
-      const own = Object.values(NodeOS.networkInterfaces())
+      const interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
+        ...NodeOS.networkInterfaces(),
+        "t3-test": [
+          {
+            address: OWN_PUBLIC_IPV4,
+            netmask: "255.255.255.0",
+            family: "IPv4",
+            mac: "00:00:00:00:00:00",
+            internal: false,
+            cidr: `${OWN_PUBLIC_IPV4}/24`,
+          },
+        ],
+      };
+      const { port } = yield* publicProxy.pipe(
+        Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
+      );
+      const own = Object.values(interfaces)
         .flatMap((entries) => entries ?? [])
         .filter((entry) => !entry.internal && !entry.address.startsWith("fe80"));
-
       const targets = own.flatMap((entry) =>
         entry.family === "IPv6"
           ? [ipv6Target(entry.address, 80)]
@@ -159,7 +115,6 @@ describe("publicProxy", () => {
               ipv6Target(`64:ff9b::${toHexPair(entry.address)}`, 80),
             ],
       );
-
       for (const target of targets) {
         const { code, socket } = yield* connectThrough(port, target);
         socket.destroy();

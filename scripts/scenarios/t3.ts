@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 // `test` for web scenarios: e2e's web test plus `wino`, which seeds state and opens the signed-in
 // app. `t3-mobile.ts` is the same for the iOS app.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -5,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { test as base, type Cookie } from "@e2e-dev/web";
 import {
+  type ClientSettings,
   CommandId,
   EnvironmentHttpApi,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -35,7 +37,6 @@ import { Socket } from "effect/socket";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
-import { Predicate } from "effect";
 
 export interface T3State {
   /** Creates a git repository holding `files` and adds it as a project. Returns its path. */
@@ -67,7 +68,7 @@ export interface T3 extends T3State {
    * Opens the app, signed in, at a path or on a thread `t3.thread` returned. Opening the thread
    * by its link is the reliable way to reach it: a sidebar row covers its own title text.
    */
-  readonly open: (target?: string | T3Thread) => Promise<void>;
+  readonly open: (target?: string | T3Thread, settings?: Partial<ClientSettings>) => Promise<void>;
 }
 
 /** e2e's fixtures are promise functions; this is the one place an Effect becomes a promise. */
@@ -100,13 +101,12 @@ const uuid = SecureRandom.SecureRandom.pipe(
 );
 
 /** State for the server on `home`, made through the app's own CLI and API: real events, not inserted rows. */
-export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
+export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
   const cli = Effect.fn("scenario.cli")(function* (
     args: ReadonlyArray<string>,
     allowExit: ReadonlyArray<number> = [0],
   ) {
     const hostEnvironment = yield* HostProcess.Environment;
-
     return yield* run(
       yield* HostProcess.ExecutablePath,
       ["apps/server/src/bin.ts", ...args, "--base-dir", home],
@@ -123,7 +123,6 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
   const runtimeState = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-
     return yield* decodeRuntimeState(
       yield* fs.readFileString(path.join(home, "userdata", "server-runtime.json")),
     );
@@ -131,48 +130,38 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
     Effect.retry({
       schedule: Schedule.spaced("50 millis"),
       times: 100,
-      while: (error) =>
-        Predicate.isTagged(error, "PlatformError") && Predicate.isTagged(error.reason, "NotFound"),
+      while: (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
     }),
   );
-
   const connect = Effect.fn("scenario.connect")(function* (origin: string) {
     const issued = yield* cli(["auth", "session", "issue", "--token-only", "--label", "scenario"]);
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-
     return { client, headers: { authorization: `Bearer ${issued.stdout.trim()}` } };
   }, Effect.provide(FetchHttpClient.layer));
-
   const api = Effect.gen(function* () {
     const { origin, startedAt } = yield* runtimeState;
     const key = `${home}\n${origin}\n${startedAt}`;
-
     return yield* Effect.tryPromise({
       try: () => {
         const known = serverApis.get(key);
-
         if (known !== undefined) return known;
         const connecting = runPromise(connect(origin));
         serverApis.set(key, connecting);
         // A failed sign-in is not kept: the next test tries again.
         connecting.catch(() => serverApis.delete(key));
-
         return connecting;
       },
       catch: (cause) => new ScenarioError({ message: `Could not reach the server API: ${cause}` }),
     });
   });
-
   const mutate = Effect.fn("scenario.mutate")(function* (mutation: ProjectMutation) {
     const { client, headers } = yield* api;
-
     return yield* client.projects
       .mutate({ headers, payload: mutation })
       .pipe(
         Effect.mapError((cause) => new ScenarioError({ message: `${mutation.type}: ${cause}` })),
       );
   });
-
   const projects: Array<ProjectId> = [];
 
   const project = Effect.fn("scenario.project")(function* (
@@ -183,27 +172,22 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
     const path = yield* Path.Path;
     // Its own folder per test: the server and this home outlive one test.
     yield* fs.makeDirectory(path.join(home, "workspaces"), { recursive: true });
-
     const parent = yield* fs.makeTempDirectory({
       directory: path.join(home, "workspaces"),
       prefix: "w-",
     });
-
     const workspace = path.join(parent, title);
-
     for (const [file, content] of Object.entries({ "README.md": "", ...files })) {
       yield* fs.makeDirectory(path.dirname(path.join(workspace, file)), { recursive: true });
-      yield* Predicate.isString(content)
+      yield* typeof content === "string"
         ? fs.writeFileString(path.join(workspace, file), content)
         : fs.writeFile(path.join(workspace, file), content);
     }
-
     const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
     const author = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
     yield* git(["init", "--quiet", "--initial-branch=main"]);
     yield* git(["add", "--all"]);
     yield* git([...author, "commit", "--quiet", "--message", "Initial commit"]);
-
     const created = yield* mutate({
       type: "project.create",
       commandId: CommandId.make(yield* uuid),
@@ -211,9 +195,7 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
       title,
       workspaceRoot: workspace,
     });
-
     projects.push(created.id);
-
     return workspace;
   });
 
@@ -226,10 +208,8 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
     // Exit code 2 means the turn waits for an answer, which a scenario may want to start from.
     const turn = (args: ReadonlyArray<string>) =>
       cli(["thread", ...args, "--wait", "--json"], [0, 2]);
-
     const [first = "Start", ...rest] = input.messages;
     const replay = ["--provider", "devReplay", "--model", input.model ?? "multi-turn"];
-
     // Until its first ACP probe finishes, the replay provider advertises only a placeholder model.
     const started = yield* turn([
       "start",
@@ -245,11 +225,8 @@ export function createState(home: string, env: NodeJS.ProcessEnv = {}) {
         while: (error) => error.message.includes("is not advertised by provider devReplay"),
       }),
     );
-
     const { threadId } = yield* decodeLaunched(started.stdout);
-
     for (const message of rest) yield* turn(["send", threadId, message]);
-
     return { threadId } satisfies T3Thread;
   });
 
@@ -290,7 +267,6 @@ const signIn = Effect.fn("scenario.signIn")(function* (baseUrl: string) {
   const path = yield* Path.Path;
   const credential = yield* fs.readFileString(path.join(T3_HOME, "browser-dev-token"));
   const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl });
-
   // Only the cookies are read: a proof runs this against a base server whose body may differ.
   const response = yield* client.auth
     .browserSession({ payload: { credential }, responseMode: "response-only" })
@@ -301,9 +277,8 @@ const signIn = Effect.fn("scenario.signIn")(function* (baseUrl: string) {
         while: (error) => {
           if (!HttpClientError.isHttpClientError(error)) return false;
           const status = error.response?.status;
-
           return (
-            Predicate.isTagged(error.reason, "TransportError") ||
+            error.reason._tag === "TransportError" ||
             status === 502 ||
             status === 503 ||
             status === 504
@@ -312,7 +287,6 @@ const signIn = Effect.fn("scenario.signIn")(function* (baseUrl: string) {
       }),
       Effect.timeout("15 seconds"),
     );
-
   // Drops the expired cookies that only clear an older session.
   const cookies = Cookies.mergeIntoArray(
     [],
@@ -320,7 +294,6 @@ const signIn = Effect.fn("scenario.signIn")(function* (baseUrl: string) {
     response.cookies,
     yield* Clock.currentTimeMillis,
   );
-
   return cookies.map(({ name, value, options = {} }): Cookie => ({
     name,
     value,
@@ -346,8 +319,7 @@ export const environmentId = (baseUrl: string) =>
 
 /** The typed RPC client of the server on `home` at `origin`, signed in through its own CLI. */
 export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string, origin: string) {
-  const issued = yield* createState(home).cli(["auth", "session", "issue", "--token-only"]);
-
+  const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
   const { ticket } = yield* HttpClient.execute(
     HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
       HttpClientRequest.bearerToken(issued.stdout.trim()),
@@ -357,7 +329,6 @@ export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
     Effect.provide(FetchHttpClient.layer),
   );
-
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
   const protocol = yield* Layer.build(
     RpcClient.layerProtocolSocket().pipe(
@@ -370,21 +341,26 @@ export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string
       Layer.provide(NodeWS.layerWebSocketConstructor),
     ),
   );
-
   return yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
 });
 
 export const test = base.extend<{ t3: T3 }>({
   t3: async ({ app, browser }, use) => {
-    const { state, cleanup, trackProject } = createState(T3_HOME);
+    const { state, cleanup, trackProject } = makeState(T3_HOME);
     await use({
       ...state,
       trackProject,
-      open: async (target = "/") => {
+      open: async (target = "/", settings) => {
+        if (settings) {
+          await browser.addInitScript(
+            (value) => localStorage.setItem("t3code:client-settings:v1", value),
+            JSON.stringify(settings),
+          );
+        }
         const baseUrl = app.baseUrl ?? "";
         await browser.setCookies(await runPromise(signIn(baseUrl)));
         await app.open(
-          Predicate.isString(target)
+          typeof target === "string"
             ? target
             : `/${await runPromise(environmentId(baseUrl))}/${target.threadId}`,
         );

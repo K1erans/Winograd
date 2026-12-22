@@ -1,9 +1,7 @@
-import { Predicate } from "effect";
-import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 function createLocalStorageStub(): Storage {
   const store = new Map<string, string>();
-
   return {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => {
@@ -22,25 +20,14 @@ function createLocalStorageStub(): Storage {
   };
 }
 
-function getTestWindow() {
+function getTestWindow(): Window & typeof globalThis {
   const localStorage = createLocalStorageStub();
-
-  const testWindow = { localStorage };
-
+  const testWindow = {
+    localStorage,
+  } as Window & typeof globalThis;
   vi.stubGlobal("window", testWindow);
   vi.stubGlobal("localStorage", localStorage);
-
   return testWindow;
-}
-
-function thrownBy(run: () => void) {
-  try {
-    run();
-  } catch (cause) {
-    return cause;
-  }
-
-  return undefined;
 }
 
 afterEach(() => {
@@ -57,12 +44,13 @@ describe("clientPersistenceStorage", () => {
       testWindow.localStorage.setItem("t3code:client-settings:v1", value);
       const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
-      const error = thrownBy(readBrowserClientSettings);
-      assert.isTrue(Predicate.isTagged(error, "LocalStorageOperationError"));
-      expect(error).toMatchObject({
-        operation: "decode",
-        storageKey: "t3code:client-settings:v1",
-      });
+      expect(() => readBrowserClientSettings()).toThrow(
+        expect.objectContaining({
+          _tag: "LocalStorageOperationError",
+          operation: "decode",
+          storageKey: "t3code:client-settings:v1",
+        }),
+      );
       expect(testWindow.localStorage.getItem("t3code:client-settings:v1")).toBe(value);
     },
   );

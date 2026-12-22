@@ -1,5 +1,4 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import * as Predicate from "effect/Predicate";
 
 const PULL_REQUEST_GLYPH_NAMES = new Set([
   "arrow.triangle.pull",
@@ -18,19 +17,15 @@ const MESSAGE =
 
 function propertyKey(node: { key: ESTree.PropertyKey }) {
   if (node.key.type === "Identifier") return node.key.name;
-
   if (node.key.type === "Literal") return node.key.value;
-
   return null;
 }
 
 function staticString(node: ESTree.Node) {
-  if (node.type === "Literal") return Predicate.isString(node.value) ? node.value : null;
-
+  if (node.type === "Literal") return typeof node.value === "string" ? node.value : null;
   if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
     return node.quasis[0]?.value.cooked ?? null;
   }
-
   return null;
 }
 
@@ -45,7 +40,7 @@ export default defineRule({
   create(context) {
     return {
       Literal(node) {
-        if (!Predicate.isString(node.value) || !PULL_REQUEST_GLYPH_NAMES.has(node.value)) return;
+        if (typeof node.value !== "string" || !PULL_REQUEST_GLYPH_NAMES.has(node.value)) return;
         context.report({ node, message: MESSAGE });
       },
       Property(node) {
@@ -58,7 +53,6 @@ export default defineRule({
         )
           return;
         const value = staticString(node.value);
-
         if (value === null || !ANDROID_PULL_REQUEST_GLYPH_NAMES.has(value)) return;
         context.report({ node: node.value, message: MESSAGE });
       },

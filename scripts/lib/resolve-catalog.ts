@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { Predicate } from "effect";
 
 class CatalogDependencyResolutionError extends Schema.TaggedError<CatalogDependencyResolutionError>()(
   "CatalogDependencyResolutionError",
@@ -22,7 +21,7 @@ export function resolveCatalogDependencies(
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(dependencies).map(([name, spec]) => {
-      if (!Predicate.isString(spec) || !spec.startsWith("catalog:")) {
+      if (typeof spec !== "string" || !spec.startsWith("catalog:")) {
         return [name, spec];
       }
 
@@ -33,7 +32,7 @@ export function resolveCatalogDependencies(
       const lookupKey = catalogKey.length > 0 ? catalogKey : packageName;
       const resolved = catalog[lookupKey];
 
-      if (!Predicate.isString(resolved) || resolved.length === 0) {
+      if (typeof resolved !== "string" || resolved.length === 0) {
         throw new CatalogDependencyResolutionError({
           workspacePackage,
           dependencyName: name,

@@ -4,7 +4,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Predicate } from "effect";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -38,11 +37,9 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
-
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
@@ -55,23 +52,16 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     void Haptics.selectionAsync();
     setStarting(target);
     setError(null);
-
-    const input = { threadId, environmentId: target };
-
     const result = await start({
       environmentId,
-      input: projectId === undefined ? input : { ...input, projectId },
+      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
     });
-
     setStarting(null);
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
       if (navigation.isFocused()) close();
-
       return;
     }
-
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
@@ -80,7 +70,6 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const options = targets.data?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
-
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
@@ -88,7 +77,6 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     starting !== null || outboxWaiting,
     chosen?.projectChoices,
   );
-
   const content = (
     <ScrollView
       className="flex-1"
@@ -121,7 +109,6 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
             (option.reason !== null && !option.projectSelectionRequired) ||
             starting !== null ||
             outboxWaiting;
-
           return (
             <Pressable
               key={option.environmentId}

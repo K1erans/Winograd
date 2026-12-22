@@ -1,6 +1,6 @@
 import type { DevicePlatform } from "@t3tools/contracts";
 
-export interface DeviceBodyProfile {
+export interface DeviceShapeProfile {
   readonly id: "ios-phone" | "ios-tablet" | "android-phone" | "android-tablet";
   readonly bezel: number;
   readonly bodyRadius: number;
@@ -23,7 +23,7 @@ export interface DeviceBodyProfile {
   };
 }
 
-export const IOS_PHONE_PROFILE: DeviceBodyProfile = {
+export const IOS_PHONE_SHAPE: DeviceShapeProfile = {
   id: "ios-phone",
   bezel: 0.055,
   bodyRadius: 0.15,
@@ -49,7 +49,7 @@ export const IOS_PHONE_PROFILE: DeviceBodyProfile = {
   },
 };
 
-const IOS_TABLET_PROFILE: DeviceBodyProfile = {
+const IOS_TABLET_SHAPE: DeviceShapeProfile = {
   id: "ios-tablet",
   bezel: 0.065,
   bodyRadius: 0.105,
@@ -72,7 +72,7 @@ const IOS_TABLET_PROFILE: DeviceBodyProfile = {
   },
 };
 
-const ANDROID_PHONE_PROFILE: DeviceBodyProfile = {
+const ANDROID_PHONE_SHAPE: DeviceShapeProfile = {
   id: "android-phone",
   bezel: 0.035,
   bodyRadius: 0.115,
@@ -97,27 +97,26 @@ const ANDROID_PHONE_PROFILE: DeviceBodyProfile = {
   },
 };
 
-const ANDROID_TABLET_PROFILE: DeviceBodyProfile = {
-  ...IOS_TABLET_PROFILE,
+const ANDROID_TABLET_SHAPE: DeviceShapeProfile = {
+  ...IOS_TABLET_SHAPE,
   id: "android-tablet",
   backColor: 0x697b80,
 };
 
-export function resolveDeviceBodyProfile(options: {
+export function resolveDeviceShape(options: {
   platform: DevicePlatform;
   name?: string;
   portraitAspect: number;
-}): DeviceBodyProfile {
+}): DeviceShapeProfile {
   const name = options.name ?? "";
   const namedTablet = /\b(ipad|tablet)\b/i.test(name);
   const namedPhone = /\b(iphone|phone)\b/i.test(name);
   const tablet = namedTablet || (!namedPhone && options.portraitAspect >= 0.6);
-
   return options.platform === "ios"
     ? tablet
-      ? IOS_TABLET_PROFILE
-      : IOS_PHONE_PROFILE
+      ? IOS_TABLET_SHAPE
+      : IOS_PHONE_SHAPE
     : tablet
-      ? ANDROID_TABLET_PROFILE
-      : ANDROID_PHONE_PROFILE;
+      ? ANDROID_TABLET_SHAPE
+      : ANDROID_PHONE_SHAPE;
 }

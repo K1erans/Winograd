@@ -28,12 +28,10 @@ test(
             }
           }
         }
-
         return send.call(this, data);
       };
 
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: the wrapper takes (type, listener, options) like the original, and every path calls `listen` with the same type and options, wrapping only the listener of "message" subscriptions with a function listener, so it behaves as the overloaded method for every call; the wrapper's broad `type: string` is what the overloads' event-map generics cannot express.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -43,15 +41,12 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            // SAFETY: this listener is only registered for the "message" type, and a WebSocket dispatches a MessageEvent for it.
             const { data } = event as MessageEvent;
             const frames = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             if (
               frames.some(
                 (frame) =>
@@ -63,7 +58,6 @@ test(
               document.documentElement.dataset.createdProject = creating?.projectId;
               reply.resolve();
             }
-
             if (
               frames.some(
                 (frame) =>
@@ -106,7 +100,6 @@ test(
     await browser.locator("[data-command-palette]").waitFor({ state: "hidden" });
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("release-project-update"));
-
       return null;
     });
     await expect(browser.locator("[data-draft-project-trigger]")).toHaveText("next");

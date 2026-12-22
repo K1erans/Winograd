@@ -123,6 +123,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: " /home/alice/.t3-desktop ",
               }),
             ),
           ),
@@ -131,6 +132,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "computer.Winograd.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/computer.Winograd/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=Winograd (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
         assert.include(

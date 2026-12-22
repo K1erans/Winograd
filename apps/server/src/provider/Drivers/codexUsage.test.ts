@@ -11,7 +11,6 @@ import {
 function parseCodexLine(line: string, state: CodexScanState) {
   const records = parseCodexRecords(line, state);
   expect(records.length).toBeLessThanOrEqual(1);
-
   return records[0] ?? null;
 }
 
@@ -21,13 +20,11 @@ describe("parseCodexLine", () => {
     timestamp: "2026-08-01T05:17:41.289Z",
     payload: { type: "session_meta", id: "019fbbc1-b12c-7360-a685-28c181f0025f" },
   });
-
   const turnContext = JSON.stringify({
     type: "turn_context",
     timestamp: "2026-08-01T05:17:42.694Z",
     payload: { type: "turn_context", model: "gpt-5.6-sol" },
   });
-
   const tokenCount = (inputTokens: number, cached: number, output: number, reasoning: number) =>
     JSON.stringify({
       type: "event_msg",
@@ -45,7 +42,6 @@ describe("parseCodexLine", () => {
         },
       },
     });
-
   const counters = (input: number, output: number) => ({
     input_tokens: input,
     cached_input_tokens: 0,
@@ -54,8 +50,7 @@ describe("parseCodexLine", () => {
     reasoning_output_tokens: 0,
     total_tokens: input + output,
   });
-
-  const counted = <Last, Total>(last: Last, total?: Total, extra = {}) =>
+  const counted = (last: unknown, total?: unknown, extra = {}) =>
     JSON.stringify({
       type: "event_msg",
       timestamp: "2026-08-01T05:17:49.919Z",
@@ -100,8 +95,7 @@ describe("parseCodexLine", () => {
           payload: {
             id: "child",
             model_provider: "openai",
-            // JSON.stringify drops undefined fields.
-            forked_from_id: source === "fork" ? "parent" : undefined,
+            ...(source === "fork" ? { forked_from_id: "parent" } : {}),
             ...(source === "subagent"
               ? { source: { subagent: { thread_spawn: { parent_thread_id: "parent" } } } }
               : { source: "vscode" }),
@@ -110,21 +104,18 @@ describe("parseCodexLine", () => {
         state,
       );
       parseCodexLine(turnContext, state);
-
       const request = {
         ...counters(100, 20),
         cached_input_tokens: 30,
         cache_write_input_tokens: 10,
         reasoning_output_tokens: 5,
       };
-
       const cumulative = {
         ...counters(500, 60),
         cached_input_tokens: 200,
         cache_write_input_tokens: 20,
         reasoning_output_tokens: 15,
       };
-
       const first = counted(request, cumulative);
       expect(parseCodexLine(first, state)).toMatchObject({
         sessionId: "child",
@@ -155,28 +146,21 @@ describe("parseCodexLine", () => {
 
   it("bills each interrupted turn's request with the model, tier and time it was read under", () => {
     const state = initialCodexScanState();
-
-    const line = <Payload>(type: string, time: string, payload: Payload) =>
+    const line = (type: string, time: string, payload: Record<string, unknown>) =>
       JSON.stringify({ type, timestamp: `2026-11-0${time}Z`, payload });
-
     const context = (time: string, turn_id: string, model: string) =>
       line("turn_context", time, { turn_id, model });
-
     const tier = (time: string, service_tier: string) =>
       line("event_msg", time, {
         type: "thread_settings_applied",
         thread_settings: { service_tier },
       });
-
-    const request = <Usage>(time: string, usage: Usage) =>
-      line("token_usage_record", time, { usage });
-
-    const snapshot = <Last, Total>(time: string, last: Last, total: Total) =>
+    const request = (time: string, usage: unknown) => line("token_usage_record", time, { usage });
+    const snapshot = (time: string, last: unknown, total: unknown) =>
       line("event_msg", time, {
         type: "token_count",
         info: { last_token_usage: last, total_token_usage: total },
       });
-
     const parsed = [
       line("session_meta", "1T23:59:50", { id: "session-a", model_provider: "openai" }),
       context("1T23:59:50", "turn-1", "gpt-6-sol"),
@@ -253,14 +237,12 @@ describe("parseCodexLine", () => {
 
   it("bills request-ledger usage through resumed context counters and compaction", () => {
     const state = initialCodexScanState();
-
-    const request = <Usage>(response_id: string, usage: Usage) =>
+    const request = (response_id: string, usage: unknown) =>
       JSON.stringify({
         type: "token_usage_record",
         timestamp: "2026-08-01T05:17:45.000Z",
         payload: { response_id, usage },
       });
-
     parseCodexLine(sessionMeta, state);
     parseCodexLine(turnContext, state);
     parseCodexLine(counted(counters(100, 20), counters(1000, 200)), state);
@@ -337,20 +319,21 @@ describe("parseCodexLine", () => {
         payload: {
           type: "session_meta",
           id: overrides.id,
-          // JSON.stringify drops undefined fields.
-          forked_from_id: overrides.forkedFromId,
-          source:
-            overrides.spawnParentId === undefined
-              ? undefined
-              : { subagent: { thread_spawn: { parent_thread_id: overrides.spawnParentId } } },
+          ...(overrides.forkedFromId === undefined
+            ? {}
+            : { forked_from_id: overrides.forkedFromId }),
+          ...(overrides.spawnParentId === undefined
+            ? {}
+            : {
+                source: {
+                  subagent: { thread_spawn: { parent_thread_id: overrides.spawnParentId } },
+                },
+              }),
         },
       });
-
     const stamped = (timestamp: string, line: string) => {
-      // SAFETY: every fixture line passed here is a JSON object with a timestamp.
       const parsed = JSON.parse(line) as { timestamp: string };
       parsed.timestamp = timestamp;
-
       return JSON.stringify(parsed);
     };
 
@@ -378,7 +361,6 @@ describe("parseCodexLine", () => {
         stamped("2026-08-01T05:00:06.000Z", counted(counters(200, 20), counters(500, 50))),
         state,
       );
-
       expect(real).not.toBeNull();
       expect(real?.sessionId).toBe("child");
       expect(real?.totals.outputTokens).toBe(20);
@@ -387,7 +369,6 @@ describe("parseCodexLine", () => {
         stamped("2026-08-01T05:00:06.100Z", counted(counters(400, 40), counters(900, 90))),
         state,
       );
-
       expect(next).not.toBeNull();
       expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
     });

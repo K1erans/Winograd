@@ -7,9 +7,7 @@ import {
   type PreviewListResult,
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
-  PreviewNavStatus,
 } from "@t3tools/contracts";
-import { Predicate } from "effect";
 import { Atom } from "effect/reactivity";
 
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
@@ -36,6 +34,8 @@ export interface ThreadPreviewState {
   sessions: Record<string, PreviewSessionSnapshot>;
   /** Tabs intentionally closed by this client. Stale list snapshots must not resurrect them. */
   suppressedTabIds: ReadonlySet<string>;
+  /** Tabs this client is closing whose page stays mounted until the server confirms. */
+  closingTabIds: ReadonlySet<string>;
   activeTabId: string | null;
   desktopOverlay: DesktopPreviewOverlay | null;
   desktopByTabId: Record<string, DesktopPreviewOverlay>;
@@ -45,20 +45,15 @@ export interface ThreadPreviewState {
   serverRevision: number;
 }
 
-const IdleNavStatus = PreviewNavStatus.members[0];
-
-const isIdleNavStatus = <S extends PreviewNavStatus>(
-  status: S,
-): status is Extract<S, { readonly _tag: "Idle" }> => Predicate.isTagged(status, "Idle");
-
-const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze<ThreadPreviewState>({
+const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   snapshot: null,
   sessions: {},
   suppressedTabIds: new Set<string>(),
+  closingTabIds: new Set<string>(),
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
-  recentlySeenUrls: [],
+  recentlySeenUrls: [] as string[],
   listLoaded: false,
   serverEpoch: null,
   serverRevision: 0,
@@ -86,15 +81,12 @@ const activePreviewThreadKeysAtom = Atom.make<ActivePreviewThreadIndex>({
 
 const activePreviewSessionsAtom = Atom.make((get) => {
   const byThreadKey: Record<string, ThreadPreviewState> = {};
-
   for (const threadKey of get(activePreviewThreadKeysAtom).keys) {
     const state = get(previewStateAtom(threadKey));
-
     if (Object.keys(state.sessions).length > 0) {
       byThreadKey[threadKey] = state;
     }
   }
-
   return byThreadKey;
 }).pipe(Atom.withLabel("preview:active-sessions"));
 
@@ -113,10 +105,8 @@ function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): 
   appAtomRegistry.update(activePreviewThreadKeysAtom, (current) => {
     if (current.keys.has(threadKey) === active) return current;
     const next = new Set(current.keys);
-
     if (active) next.add(threadKey);
     else next.delete(threadKey);
-
     return { keys: next };
   });
 }
@@ -132,19 +122,15 @@ function updateThreadPreviewState(
   );
   const atom = previewStateAtom(threadKey);
   let nextState = appAtomRegistry.get(atom);
-
   const changed = appAtomRegistry.modify(atom, (current) => {
     nextState = update(current);
-
     return [nextState !== current, nextState];
   });
-
   if (changed) syncActivePreviewThread(threadKey, nextState);
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
   const next = [url, ...existing.filter((entry) => entry !== url)];
-
   return next.slice(0, PREVIEW_RECENT_URL_LIMIT);
 };
 
@@ -152,7 +138,7 @@ const rememberSnapshotUrl = (
   recentlySeenUrls: string[],
   snapshot: PreviewSessionSnapshot,
 ): string[] =>
-  isIdleNavStatus(snapshot.navStatus)
+  snapshot.navStatus._tag === "Idle"
     ? recentlySeenUrls
     : dedupeRecentUrls(recentlySeenUrls, snapshot.navStatus.url);
 
@@ -167,13 +153,11 @@ const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPrevie
   if (!current.sessions[tabId]) return current;
   const { [tabId]: _closed, ...sessions } = current.sessions;
   const { [tabId]: _desktop, ...desktopByTabId } = current.desktopByTabId;
-  const nextSnapshot = latestSnapshot(sessions);
-
+  const openerTabId = current.sessions[tabId].openerTabId;
+  const nextSnapshot = (openerTabId && sessions[openerTabId]) || latestSnapshot(sessions);
   const activeTabId =
     current.activeTabId === tabId ? (nextSnapshot?.tabId ?? null) : current.activeTabId;
-
   const snapshot = activeTabId ? (sessions[activeTabId] ?? nextSnapshot) : nextSnapshot;
-
   return {
     ...current,
     sessions,
@@ -186,7 +170,6 @@ const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPrevie
 
 export function useThreadPreviewState(ref: ScopedThreadRef | null | undefined): ThreadPreviewState {
   const atom = ref ? previewStateAtom(scopedThreadKey(ref)) : emptyPreviewStateAtom;
-
   return useAtomValue(atom);
 }
 
@@ -205,26 +188,21 @@ export function readThreadPreviewState(ref: ScopedThreadRef): ThreadPreviewState
 export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEvent): void {
   updateThreadPreviewState(ref, (current) => {
     if (current.serverEpoch !== null && event.serverEpoch !== current.serverEpoch) return current;
-
     if (event.revision < current.serverRevision) return current;
-
     const next = (() => {
       switch (event.type) {
         case "opened":
         case "navigated":
         case "resized": {
           const snapshot = event.snapshot;
-
           if (current.suppressedTabIds.has(snapshot.tabId)) return current;
-
-          const recentlySeenUrls = isIdleNavStatus(snapshot.navStatus)
-            ? current.recentlySeenUrls
-            : dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url);
-
+          const recentlySeenUrls =
+            snapshot.navStatus._tag === "Idle"
+              ? current.recentlySeenUrls
+              : dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url);
           const sessions = { ...current.sessions, [snapshot.tabId]: snapshot };
           const activeTabId = event.type === "opened" ? snapshot.tabId : current.activeTabId;
           const activeSnapshot = sessions[activeTabId ?? snapshot.tabId] ?? snapshot;
-
           return {
             ...current,
             sessions,
@@ -234,50 +212,39 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
             recentlySeenUrls,
           };
         }
-
         case "failed": {
           const existing = current.sessions[event.tabId];
-
           if (!existing) return current;
-
-          const failedNavStatus = {
-            _tag: "LoadFailed" as const,
-            url: event.url,
-            title: event.title,
-            code: event.code,
-            description: event.description,
-          };
-
           const failedSnapshot = {
             ...existing,
-            navStatus:
-              event.download === undefined
-                ? failedNavStatus
-                : { ...failedNavStatus, download: event.download },
+            navStatus: {
+              _tag: "LoadFailed" as const,
+              url: event.url,
+              title: event.title,
+              code: event.code,
+              description: event.description,
+              ...(event.download === undefined ? {} : { download: event.download }),
+            },
+            canGoBack: event.canGoBack ?? existing.canGoBack,
+            canGoForward: event.canGoForward ?? existing.canGoForward,
             updatedAt: event.createdAt,
           };
-
           const sessions = { ...current.sessions, [event.tabId]: failedSnapshot };
-
           return {
             ...current,
             sessions,
             snapshot: current.activeTabId === event.tabId ? failedSnapshot : current.snapshot,
           };
         }
-
         case "closed": {
           const closed = removeSession(current, event.tabId);
-
           if (!closed.suppressedTabIds.has(event.tabId)) return closed;
           const suppressedTabIds = new Set(closed.suppressedTabIds);
           suppressedTabIds.delete(event.tabId);
-
           return { ...closed, suppressedTabIds };
         }
       }
     })();
-
     return next.serverRevision === event.revision && next.serverEpoch === event.serverEpoch
       ? next
       : {
@@ -294,7 +261,6 @@ export function applyPreviewServerSnapshot(
 ): void {
   updateThreadPreviewState(ref, (current) => {
     if (!snapshot && current.snapshot === null) return current;
-
     if (!snapshot) {
       return {
         ...current,
@@ -305,13 +271,10 @@ export function applyPreviewServerSnapshot(
         desktopByTabId: {},
       };
     }
-
     if (current.suppressedTabIds.has(snapshot.tabId)) return current;
     const existing = current.sessions[snapshot.tabId];
-
     if (existing && existing.updatedAt > snapshot.updatedAt) return current;
     const recentlySeenUrls = rememberSnapshotUrl(current.recentlySeenUrls, snapshot);
-
     return {
       ...current,
       snapshot,
@@ -331,15 +294,11 @@ export function updatePreviewServerSnapshot(
   updateThreadPreviewState(ref, (current) => {
     if (current.suppressedTabIds.has(snapshot.tabId)) return current;
     const existing = current.sessions[snapshot.tabId];
-
     if (existing && existing.updatedAt > snapshot.updatedAt) return current;
     const sessions = { ...current.sessions, [snapshot.tabId]: snapshot };
-
     const activeTabId =
       current.activeTabId && sessions[current.activeTabId] ? current.activeTabId : snapshot.tabId;
-
     const activeSnapshot = sessions[activeTabId] ?? snapshot;
-
     return {
       ...current,
       sessions,
@@ -357,16 +316,13 @@ export function reconcilePreviewServerSessions(
 ): void {
   updateThreadPreviewState(ref, (current) => {
     const sameServer = current.serverEpoch === result.serverEpoch;
-
     if (sameServer && result.revision < current.serverRevision) {
       return current;
     }
-
     const snapshots = result.sessions;
     const sessions: Record<string, PreviewSessionSnapshot> = {};
     const currentSuppressedTabIds = sameServer ? current.suppressedTabIds : new Set<string>();
     let recentlySeenUrls = current.recentlySeenUrls;
-
     for (const snapshot of snapshots) {
       if (currentSuppressedTabIds.has(snapshot.tabId)) continue;
       const existing = sameServer ? current.sessions[snapshot.tabId] : undefined;
@@ -376,28 +332,22 @@ export function reconcilePreviewServerSessions(
     }
 
     const fallback = latestSnapshot(sessions);
-
     const activeTabId =
       current.activeTabId && sessions[current.activeTabId]
         ? current.activeTabId
         : (fallback?.tabId ?? null);
-
     const snapshot = activeTabId ? (sessions[activeTabId] ?? null) : null;
-
     const desktopByTabId = sameServer
       ? Object.fromEntries(
           Object.entries(current.desktopByTabId).filter(([tabId]) => sessions[tabId] !== undefined),
         )
       : {};
-
     const suppressedTabIds = new Set(
       [...currentSuppressedTabIds].filter((tabId) =>
         snapshots.some((snapshot) => snapshot.tabId === tabId),
       ),
     );
-
     const desktopOverlay = activeTabId ? (desktopByTabId[activeTabId] ?? null) : null;
-
     if (
       sameServer &&
       current.listLoaded &&
@@ -412,7 +362,6 @@ export function reconcilePreviewServerSessions(
     ) {
       return current;
     }
-
     return {
       ...current,
       sessions,
@@ -431,7 +380,6 @@ export function reconcilePreviewServerSessions(
 
 function haveSameValues<T>(left: Record<string, T>, right: Record<string, T>): boolean {
   const keys = Object.keys(left);
-
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }
 
@@ -439,14 +387,13 @@ function sameDesktopNavStatus(
   previous: DesktopPreviewOverlay["navStatus"],
   next: DesktopPreviewOverlay["navStatus"],
 ): boolean {
-  if (isIdleNavStatus(previous) || isIdleNavStatus(next)) return previous._tag === next._tag;
-
+  if (previous._tag === "Idle" || next._tag === "Idle") return previous._tag === next._tag;
   return (
     previous._tag === next._tag &&
     previous.url === next.url &&
     previous.title === next.title &&
-    (!Predicate.isTagged(previous, "LoadFailed") ||
-      !Predicate.isTagged(next, "LoadFailed") ||
+    (previous._tag !== "LoadFailed" ||
+      next._tag !== "LoadFailed" ||
       (previous.code === next.code && previous.description === next.description))
   );
 }
@@ -483,11 +430,10 @@ export function previewNavStatus(
   snapshot: PreviewSessionSnapshot | null,
   overlay: DesktopPreviewOverlay | null,
 ): PreviewSessionSnapshot["navStatus"] {
-  if (snapshot?.runtime !== "server" && overlay && !isIdleNavStatus(overlay.navStatus)) {
+  if (snapshot?.runtime !== "server" && overlay && overlay.navStatus._tag !== "Idle") {
     return overlay.navStatus;
   }
-
-  return snapshot?.navStatus ?? IdleNavStatus.make({});
+  return snapshot?.navStatus ?? { _tag: "Idle" };
 }
 
 export function applyPreviewDesktopState(
@@ -499,12 +445,9 @@ export function applyPreviewDesktopState(
     if (isPreviewStateEqual(current.desktopByTabId[tabId] ?? null, overlay)) {
       return current;
     }
-
     const desktopByTabId = { ...current.desktopByTabId };
-
     if (overlay) desktopByTabId[tabId] = overlay;
     else delete desktopByTabId[tabId];
-
     return {
       ...current,
       desktopByTabId,
@@ -513,44 +456,64 @@ export function applyPreviewDesktopState(
   });
 }
 
-export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): void {
+export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {
+  let fallbackTabId: string | undefined;
   updateThreadPreviewState(ref, (current) => {
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.add(tabId);
-
+    const next = removeSession(current, tabId);
+    if (current.activeTabId === tabId) fallbackTabId = next.snapshot?.tabId;
     return {
-      ...removeSession(current, tabId),
+      ...next,
       suppressedTabIds,
+      closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
+  return fallbackTabId;
+}
+
+/** Marks a tab as closing while its session, and so its page, stays until the server confirms. */
+export function markPreviewSessionClosing(ref: ScopedThreadRef, tabId: string): void {
+  updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) return current;
+    return { ...current, closingTabIds: new Set(current.closingTabIds).add(tabId) };
+  });
+}
+
+function withoutTabId(tabIds: ReadonlySet<string>, tabId: string): ReadonlySet<string> {
+  if (!tabIds.has(tabId)) return tabIds;
+  const next = new Set(tabIds);
+  next.delete(tabId);
+  return next;
 }
 
 export function cancelPreviewSessionClose(
   ref: ScopedThreadRef,
   snapshot: PreviewSessionSnapshot | null,
   tabId: string,
+  fallbackTabId?: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) {
+      return { ...current, closingTabIds: withoutTabId(current.closingTabIds, tabId) };
+    }
     if (!current.suppressedTabIds.has(tabId)) return current;
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.delete(tabId);
-
     if (!snapshot) {
       return { ...current, suppressedTabIds };
     }
-
-    const recentlySeenUrls = !isIdleNavStatus(snapshot.navStatus)
-      ? dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url)
-      : current.recentlySeenUrls;
-
+    // Only undo the selection made by this close. The user may have switched tabs meanwhile.
+    const active =
+      current.activeTabId === fallbackTabId ? snapshot : (current.snapshot ?? snapshot);
     return {
       ...current,
-      snapshot,
+      snapshot: active,
       sessions: { ...current.sessions, [snapshot.tabId]: snapshot },
       suppressedTabIds,
-      activeTabId: snapshot.tabId,
-      desktopOverlay: current.desktopByTabId[snapshot.tabId] ?? null,
-      recentlySeenUrls,
+      activeTabId: active.tabId,
+      desktopOverlay: current.desktopByTabId[active.tabId] ?? null,
+      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }
@@ -558,9 +521,7 @@ export function cancelPreviewSessionClose(
 export function setActivePreviewTab(ref: ScopedThreadRef, tabId: string): void {
   updateThreadPreviewState(ref, (current) => {
     const snapshot = current.sessions[tabId];
-
     if (!snapshot || current.activeTabId === tabId) return current;
-
     return {
       ...current,
       activeTabId: tabId,
@@ -578,26 +539,20 @@ export function whenPreviewTabKnown(
   timeoutMs = 5_000,
 ): () => void {
   const atom = previewStateAtom(scopedThreadKey(ref));
-
   if (appAtomRegistry.get(atom).sessions[tabId]) {
     action();
-
     return () => {};
   }
-
   const stop = () => {
     clearTimeout(timer);
     unsubscribe();
   };
-
   const unsubscribe = appAtomRegistry.subscribe(atom, (state) => {
     if (!state.sessions[tabId]) return;
     stop();
     action();
   });
-
   const timer = setTimeout(stop, timeoutMs);
-
   return stop;
 }
 
@@ -611,7 +566,6 @@ export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {
 
 export function isPreviewSupportedInRuntime(): boolean {
   if (typeof window === "undefined") return false;
-
   return Boolean(window.desktopBridge?.preview);
 }
 
@@ -626,7 +580,6 @@ export function resetPreviewStateForTests(): void {
   for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
     appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
   }
-
   appAtomRegistry.set(previewThreadRefsAtom, new Map());
   appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });
 }

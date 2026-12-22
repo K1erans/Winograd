@@ -9,27 +9,18 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { mayContainStandaloneIssueLink, resolveIssueLinkTarget } from "./issueLinks.ts";
 
-// SAFETY: fixtures set only the project fields link resolution reads.
 const project = (id: string, repository: string, origin?: string) =>
   ({
     id: ProjectId.make(id),
     environmentId: EnvironmentId.make("env"),
-    repositoryIdentity: origin
-      ? {
-          canonicalKey: `github.com/${repository}`,
-          provider: SourceControlProviderKind.make("github"),
-          displayName: repository,
-          owner: repository.split("/")[0],
-          name: repository.split("/")[1],
-          origin: { canonicalKey: `github.com/${origin}`, displayName: origin },
-        }
-      : {
-          canonicalKey: `github.com/${repository}`,
-          provider: SourceControlProviderKind.make("github"),
-          displayName: repository,
-          owner: repository.split("/")[0],
-          name: repository.split("/")[1],
-        },
+    repositoryIdentity: {
+      canonicalKey: `github.com/${repository}`,
+      provider: SourceControlProviderKind.make("github"),
+      displayName: repository,
+      owner: repository.split("/")[0],
+      name: repository.split("/")[1],
+      ...(origin ? { origin: { canonicalKey: `github.com/${origin}`, displayName: origin } } : {}),
+    },
   }) as never;
 
 describe("resolveIssueLinkTarget", () => {
@@ -76,7 +67,6 @@ describe("resolveIssueLinkTarget", () => {
         },
       },
     };
-
     const resolve = (url: string) => resolveIssueLinkTarget({ url, projects, trackers });
     expect(resolve("https://linear.app/acme/issue/WEB-17/fix-it")?.ref).toEqual({
       projectId: "p2",
@@ -104,7 +94,6 @@ describe("resolveIssueLinkTarget", () => {
     // A second account reaches its own workspace, through only the projects bound with it.
     const accountId = IssueTrackerAccountId.make("second");
     const [p1, p2] = [ProjectId.make("p1"), ProjectId.make("p2")];
-
     const both = (url: string) =>
       resolveIssueLinkTarget({
         url,
@@ -116,7 +105,6 @@ describe("resolveIssueLinkTarget", () => {
           accountBindings: { [p2]: { ...trackers.bindings[p2]!, accountId } },
         },
       })?.ref.projectId;
-
     expect([
       both("https://linear.app/othercorp/issue/WEB-17"),
       both("https://linear.app/acme/issue/WEB-17"),

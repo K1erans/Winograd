@@ -5,9 +5,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { AuthClientPresentationMetadata, EnvironmentId } from "@t3tools/contracts";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -21,44 +18,29 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { copyText, showAlert } from "../../ui/uikit.ts";
 
-const CLI_COMMAND = "npx t3 triage";
+const CLI_COMMAND = "npx wino triage";
 
 function nitroClientMetadata(): AuthClientPresentationMetadata {
   const build = t3Platform().getAppBuild();
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
-
-  const os = Match.value(Platform.OS).pipe(
-    Match.when("ios", () => "iOS" as const),
-    Match.when("android", () => "Android" as const),
-    Match.orElse(() => undefined),
-  );
-
-  const metadata: Types.Mutable<AuthClientPresentationMetadata> = {
+  return {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
     label: "T3 Code Mobile",
     deviceType: "mobile",
+    ...(Platform.OS === "ios"
+      ? { os: "iOS" as const }
+      : Platform.OS === "android"
+        ? { os: "Android" as const }
+        : {}),
+    ...(Number.isFinite(osMajorVersion) && osMajorVersion > 0 ? { osMajorVersion } : {}),
+    ...(deviceModel ? { deviceModel } : {}),
     surface: "mobile",
+    ...(build.version ? { appVersion: build.version } : {}),
   };
-
-  if (os !== undefined) metadata.os = os;
-
-  if (Number.isFinite(osMajorVersion) && osMajorVersion > 0)
-    metadata.osMajorVersion = osMajorVersion;
-
-  if (deviceModel) metadata.deviceModel = deviceModel;
-
-  if (build.version) metadata.appVersion = build.version;
-
-  return metadata;
 }
 
-function errorText(
-  failure: Parameters<typeof squashAtomCommandFailure>[0],
-  fallback: string,
-): string {
-  const error = squashAtomCommandFailure(failure);
-
+function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? (errorDisplayMessage(error, mNow) ?? error.message) : fallback;
 }
 
@@ -89,14 +71,15 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
     { environmentId, input: {} },
     { reportFailure: false },
   );
-
-  if (Predicate.isTagged(scratch, "Failure")) {
+  if (scratch._tag === "Failure") {
     if (!isAtomCommandInterrupted(scratch)) {
       showTriageFailure(
-        errorText(scratch, mNow(msg("This machine cannot start threads without a project."))),
+        errorText(
+          squashAtomCommandFailure(scratch),
+          mNow(msg("This machine cannot start threads without a project.")),
+        ),
       );
     }
-
     return;
   }
 
@@ -106,23 +89,24 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
     { environmentId, input: { client: nitroClientMetadata() } },
     { reportFailure: false },
   );
-
-  if (Predicate.isTagged(prepared, "Failure")) {
+  if (prepared._tag === "Failure") {
     if (!isAtomCommandInterrupted(prepared)) {
-      showTriageFailure(errorText(prepared, mNow(msg("The server could not prepare it."))));
+      showTriageFailure(
+        errorText(
+          squashAtomCommandFailure(prepared),
+          mNow(msg("The server could not prepare it.")),
+        ),
+      );
     }
-
     return;
   }
 
   beginNewChat();
   selectNewChatProject(environmentId, scratch.value.id);
   const draft = appAtomRegistry.get(newChatDraftAtom);
-
   if (draft !== null) {
     setComposerDraftText(`${environmentId}:${draft.threadId}`, prepared.value.prompt);
   }
-
   openNewChatWithDraft();
 }
 

@@ -19,14 +19,11 @@ import { Argument, Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { ScenarioError } from "./shell.ts";
-import { Predicate } from "effect";
 
 // The dev runner's web port is 5733 plus an offset. Mirror of BASE_WEB_PORT in dev-runner.ts.
 const BASE_WEB_PORT = 5733;
-
 // The replay agent `vp run dev` registers: free, recorded turns through the real adapter.
 const REPLAY = { instanceId: "devReplay", model: "showcase" };
-
 // Generated text (titles) cannot go to the replay agent: the server swaps an ACP agent for the
 // first enabled real provider, else its default, Codex. So every provider it could fall back to
 // is off and Codex is a command that only fails: no run reaches a paid model.
@@ -63,13 +60,11 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
       'renameSync(temp, new URL("../editor-args.txt", import.meta.url));',
     ].join("\n"),
   });
-
   const noModel = writeFakeCli({
     directory: path.join(home, "bin"),
     name: "no-model",
     source: 'process.stderr.write("scenarios run no model\\n");\nprocess.exit(1);',
   });
-
   yield* fs.writeFileString(
     path.join(home, "userdata/settings.json"),
     yield* encodeSettings({
@@ -77,9 +72,11 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
       providerInstances: Object.fromEntries(
         REAL_PROVIDERS.map((driver) => [
           driver,
-          driver === "codex"
-            ? { driver, enabled: false, config: { binaryPath: noModel } }
-            : { driver, enabled: false },
+          {
+            driver,
+            enabled: false,
+            ...(driver === "codex" ? { config: { binaryPath: noModel } } : {}),
+          },
         ]),
       ),
     }),
@@ -95,7 +92,6 @@ export const start = Effect.fn("startApp.start")(function* (input: {
   readonly onLine: (line: string) => Effect.Effect<void, never, FileSystem.FileSystem>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const child = yield* spawner.spawn(
     ChildProcess.make(input.command, [...input.args], {
       cwd: input.cwd,
@@ -107,7 +103,6 @@ export const start = Effect.fn("startApp.start")(function* (input: {
       forceKillAfter: "5 seconds",
     }),
   );
-
   yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
@@ -115,7 +110,6 @@ export const start = Effect.fn("startApp.start")(function* (input: {
     Effect.ignore,
     Effect.forkScoped,
   );
-
   return child;
 });
 
@@ -131,7 +125,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
   const checkout = yield* HostProcess.WorkingDirectory;
   const hostEnvironment = yield* HostProcess.Environment;
   yield* prepareHome(input.home);
-
   const env = {
     ...hostEnvironment,
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
@@ -140,7 +133,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };
-
   const devRunner = (mode: string, args: ReadonlyArray<string>) => [
     "scripts/dev-runner.ts",
     mode,
@@ -164,7 +156,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
     });
     const ports = ["--port", serverPort, "--dev-url", origin];
     const webEnv = { ...env, T3CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
-
     const server = yield* start({
       cwd: checkout,
       command: node,
@@ -176,7 +167,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
       },
       onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
     });
-
     const web = yield* start({
       cwd: checkout,
       command: node,
@@ -184,37 +174,31 @@ const startApp = Effect.fn("startApp")(function* (input: {
       env: webEnv,
       onLine: Console.log,
     });
-
     // A web server that came up on another loopback address would leave e2e waiting out its
     // whole startup timeout; say so at once instead.
     const boundElsewhere = Effect.gen(function* () {
       const elsewhere = host === "::1" ? "127.0.0.1" : "::1";
-
       if (yield* net.hasListenerOnHost(Number(webPort), host)) return yield* Effect.never;
-
       if (!(yield* net.hasListenerOnHost(Number(webPort), elsewhere))) {
         return yield* new ScenarioError({ message: "The web server is not listening yet." });
       }
-
       yield* Console.error(
         `The web server listens on ${elsewhere}:${webPort}, not on ${host}: it ignored --host.`,
       );
-
       return 1;
     }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- polls until the web server binds somewhere; raced against the server and web exit codes below
       Effect.retry({
         schedule: Schedule.spaced("1 second"),
-        while: (error) => Predicate.isTagged(error, "ScenarioError"),
+        while: (error) => error._tag === "ScenarioError",
       }),
     );
-
     return yield* Effect.raceAll([server.exitCode, web.exitCode, boundElsewhere]);
   }
 
   // The device is another machine: the server listens on every interface, and Metro serves the
   // dev client its JavaScript. Tests mint their own pairing links, so the startup one is dropped.
   const [serverPort = "", metroPort = "", host = ""] = input.ports;
-
   const server = yield* start({
     cwd: checkout,
     command: node,
@@ -222,7 +206,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
     env,
     onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
   });
-
   yield* net.hasListenerOnHost(Number(serverPort), "127.0.0.1").pipe(
     Effect.filterOrFail(
       (listening) => listening,
@@ -230,7 +213,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
     ),
     Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 600 }),
   );
-
   const metro = yield* start({
     cwd: path.join(checkout, "apps/mobile"),
     command: "npx",
@@ -245,7 +227,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
     },
     onLine: Console.log,
   });
-
   return yield* Effect.raceFirst(server.exitCode, metro.exitCode);
 });
 

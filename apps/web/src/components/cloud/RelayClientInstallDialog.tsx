@@ -20,7 +20,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-
 const installSteps: ReadonlyArray<{
   readonly stage: RelayClientInstallProgressStage;
   readonly label: string;
@@ -40,17 +39,14 @@ export function RelayClientInstallDialog() {
     readRelayClientInstallDialogState,
     readRelayClientInstallDialogState,
   );
-
   const gt = useGT();
   const m = useMessages();
   const view = state.status === "closing" ? state.view : state;
   const isConfirming = view.status === "confirming";
   const isInstalling = view.status === "installing";
-
   const activeStepIndex = isInstalling
     ? installSteps.findIndex(({ stage }) => stage === view.stage)
     : -1;
-
   const activeStep = installSteps[activeStepIndex];
 
   return (
@@ -94,7 +90,7 @@ export function RelayClientInstallDialog() {
               </div>
               <progress
                 aria-label={gt`Relay client installation progress`}
-                className="h-2 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary"
+                className="h-2 w-full appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]"
                 max={installSteps.length}
                 value={activeStepIndex + 1}
               />

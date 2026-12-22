@@ -8,7 +8,6 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
-import * as Match from "effect/Match";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -39,50 +38,34 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: route.params.runId } }),
   );
-
   const snapshot = live.data === null ? null : withWorkflowRun(live.data, detail.data);
-
   const node =
     snapshot === null
       ? undefined
       : allWorkflowRunNodes(
           groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === route.params.runId);
-
   const feed =
     node === undefined || detail.data === null ? [] : workflowRunFeedOf(node, detail.data);
-
   const beat = feed
-    .flatMap((row) =>
-      Match.value(row).pipe(
-        Match.when({ kind: "quick" }, () => []),
-        Match.when({ kind: "together" }, (together) => together.beats),
-        Match.orElse((step) => [step]),
-      ),
-    )
+    .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
     .find((candidate) => candidate.name === route.params.step);
-
   // A pill of quick steps is opened by its first one, and a step can join a pill once it ends.
   const quick = feed.find(
     (row) => row.kind === "quick" && row.steps.some((step) => step.name === route.params.step),
   );
-
   const quickSteps = quick?.kind === "quick" ? quick.steps : [];
-
   // A thread or a run replaces the leaf sheet so workspace back navigation still works.
   const threadOpener = useWorkflowThreadOpener(
     environmentId,
     (thread) => navigation.dispatch(StackActions.replace("Thread", thread)),
     { replace: true },
   );
-
   const openRun = (runId: string) =>
     navigation.dispatch(StackActions.replace("WorkflowRun", { environmentId, runId }));
-
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
@@ -105,7 +88,6 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             <Card>
               {quickSteps.map((step) => {
                 const lines = workflowResultLines(step.result);
-
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">{step.name}</Text>

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
 import { createContext, useContext, useState } from "react";
@@ -16,7 +17,6 @@ import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
-import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { VideoAttachmentTile } from "../../components/VideoAttachmentTile";
@@ -27,7 +27,6 @@ import {
   type FilePreviewSource,
   type FilePreviewItem,
 } from "../../components/ui/FilePreviewModal";
-import { Predicate } from "effect";
 
 export const PullRequestMediaVisibleContext = createContext(true);
 
@@ -42,7 +41,6 @@ export function usePullRequestMediaUrl(url: string) {
   const asset = useAssetUrlState(context?.environmentId ?? null, resource);
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
   const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
-
   return {
     uri,
     cacheKey:
@@ -72,29 +70,24 @@ export function PullRequestMedia(props: {
   const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
   const kind = props.kind === "unknown" ? knownKind : props.kind;
   const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
-  const detectedKind = Predicate.isTagged(detected, "Success") ? detected.value : null;
-
+  const detectedKind = detected._tag === "Success" ? detected.value : null;
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
-
   const name =
     props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt`Attachment`;
-
   if (kind === null) {
     return (
       <Pressable
         accessibilityRole="link"
         onPress={() => void tryOpenWebLink(props.url, "pull-request")}
       >
-        <AppText numberOfLines={1} className="text-accent">
+        <AppText numberOfLines={1} className="text-primary-text">
           {name}
         </AppText>
       </Pressable>
     );
   }
-
   if (kind === "image" && props.compact) {
     const source = { ...pullRequestImageSource(props.url, context), name };
-
     return (
       <PullRequestImageAttachment
         url={props.url}
@@ -104,7 +97,6 @@ export function PullRequestMedia(props: {
       />
     );
   }
-
   if (kind === "image")
     return (
       <>
@@ -127,17 +119,14 @@ export function PullRequestMedia(props: {
         <FilePreviewModal source={image} onRequestClose={() => setImage(null)} />
       </>
     );
-
   const videoMime =
     videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
-
   const videoActionsSource = {
     reference: mediaUrlReference(props.url),
     name,
     mimeType: videoMime,
     ...media.source,
   };
-
   const videoPreviewSource: VideoPreviewSource = {
     type: "media",
     ...media.source,
@@ -145,7 +134,6 @@ export function PullRequestMedia(props: {
     mimeType: videoMime,
     actionsSource: videoActionsSource,
   };
-
   return (
     <View style={props.compact ? { width: 176 } : undefined}>
       {props.compact ? (
@@ -183,7 +171,6 @@ export function PullRequestImageAttachment(props: {
   const media = usePullRequestMediaUrl(props.url);
   const gt = useGT();
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
-
   return (
     <>
       <Pressable

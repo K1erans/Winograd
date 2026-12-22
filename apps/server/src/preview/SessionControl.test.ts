@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
-import { Match } from "effect";
 
 describe("SessionControl", () => {
   it.each(["human", "system", "modifiers"] as const)(
@@ -12,27 +11,21 @@ describe("SessionControl", () => {
       const finish = Promise.withResolvers<void>();
       const events: string[] = [];
       const running = control.human("viewer", () => finish.promise);
-
       const before = control.humanLatest("viewer", "hover:0", undefined, async () => {
         events.push("before");
       });
-
       const recordBarrier = async () => {
         events.push("barrier");
       };
-
-      const between = Match.value(barrier).pipe(
-        Match.when("modifiers", () =>
-          control.humanLatest("viewer", "hover:2", undefined, recordBarrier),
-        ),
-        Match.when("system", () => control.system(recordBarrier)),
-        Match.orElse(() => control.human("viewer", recordBarrier)),
-      );
-
+      const between =
+        barrier === "modifiers"
+          ? control.humanLatest("viewer", "hover:2", undefined, recordBarrier)
+          : barrier === "system"
+            ? control.system(recordBarrier)
+            : control.human("viewer", recordBarrier);
       const after = control.humanLatest("viewer", "hover:0", undefined, async () => {
         events.push("after");
       });
-
       finish.resolve();
       await Promise.all([running, before, between, after]);
       expect(events).toEqual(["before", "barrier", "after"]);
@@ -43,13 +36,10 @@ describe("SessionControl", () => {
     const control = new SessionControl("agent");
     const committed = Promise.withResolvers<void>();
     const events: string[] = [];
-
     const navigation = control.agent("agent", async () => {
       control.track(committed.promise.then(() => events.push("navigation committed")));
-
       return "started";
     });
-
     const next = control.agent("agent", async () => events.push("next action"));
     await expect(navigation).resolves.toBe("started");
     expect(events).toEqual([]);
@@ -89,20 +79,16 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
-
     const running = control.agent("agent", async () => {
       events.push("agent started");
       started.resolve();
       await finish.promise;
       events.push("agent finished");
     });
-
     await started.promise;
-
     const queued = expect(
       control.agent("agent", async () => events.push("stale agent action")),
     ).rejects.toThrow(BrowserControlInterrupted);
-
     const takeover = control.take("viewer");
     const typing = control.human("viewer", async () => events.push("human typed"));
     await expect(control.agent("agent", async () => "late action")).rejects.toThrow(
@@ -137,19 +123,15 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
-
     const running = control.human("viewer", async () => {
       started.resolve();
       await finish.promise;
       events.push("human finished");
     });
-
     await started.promise;
-
     const queued = expect(
       control.human("viewer", async () => events.push("stale human action")),
     ).rejects.toThrow(BrowserControlInterrupted);
-
     const disconnected = control.disconnect("viewer");
     const resumed = control.agent("agent", async () => events.push("agent resumed"));
     expect(control.generation).toBe(2);

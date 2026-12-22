@@ -1,13 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { EnvironmentPresentation } from "../../state/environments";
-import { Predicate } from "effect";
 
 export interface SettingsScopeSearch {
   project?: string | undefined;
@@ -43,27 +42,20 @@ export type ResolvedSettingsScope = ScopeTargets &
       }
   );
 
-/** Raw route search before validation; the router may hand over any value. */
-export interface SettingsScopeUrlSearch {
-  readonly project?: unknown;
-  readonly machine?: unknown;
-  readonly checkout?: unknown;
-}
-
 /** Stale IDs remain visible to the resolver so a removed target reads as unavailable, not as "all". */
-export function validateSettingsScopeSearch(raw: SettingsScopeUrlSearch): SettingsScopeSearch {
-  const search: SettingsScopeSearch = {};
-
-  for (const key of ["project", "machine", "checkout"] as const) {
-    const value = raw[key];
-    const valid = Predicate.isString(value) && value.trim().length > 0 ? value : undefined;
-
+export function validateSettingsScopeSearch(raw: Record<string, unknown>): SettingsScopeSearch {
+  const stringValue = (value: unknown) =>
+    typeof value === "string" && value.trim().length > 0 ? value : undefined;
+  const project = stringValue(raw.project);
+  const machine = stringValue(raw.machine);
+  const checkout = stringValue(raw.checkout);
+  return {
     // Keep invalid present keys as explicit undefined so they override raw parent search values
     // without forging keys that retainSettingsScope would mistake for an explicit scope reset.
-    if (valid !== undefined || Object.hasOwn(raw, key)) search[key] = valid;
-  }
-
-  return search;
+    ...(project !== undefined || Object.hasOwn(raw, "project") ? { project } : {}),
+    ...(machine !== undefined || Object.hasOwn(raw, "machine") ? { machine } : {}),
+    ...(checkout !== undefined || Object.hasOwn(raw, "checkout") ? { checkout } : {}),
+  };
 }
 
 /** An unavailable selection never broadens a subsequent write. */
@@ -71,7 +63,7 @@ export function resolveSettingsScope(
   search: SettingsScopeSearch,
   groups: readonly SidebarProjectSnapshot[],
   environments: readonly Pick<EnvironmentPresentation, "environmentId" | "label">[],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ResolvedSettingsScope {
   const unavailable = (
     reason: Extract<ResolvedSettingsScope, { kind: "unavailable" }>["reason"],
@@ -93,7 +85,6 @@ export function resolveSettingsScope(
   }
 
   const environment = environments.find((candidate) => candidate.environmentId === search.machine);
-
   if (search.machine && !environment) {
     return unavailable(
       "environment-missing",
@@ -103,16 +94,13 @@ export function resolveSettingsScope(
 
   if (search.project) {
     const group = groups.find((candidate) => candidate.projectKey === search.project);
-
     if (!group)
       return unavailable("project-missing", resolve(msg("This project is no longer available.")));
-
     const members = group.memberProjects.filter(
       (member) =>
         (search.machine === undefined || member.environmentId === search.machine) &&
         (search.checkout === undefined || member.physicalProjectKey === search.checkout),
     );
-
     if (members.length === 0) {
       return unavailable(
         "checkout-missing",
@@ -123,27 +111,22 @@ export function resolveSettingsScope(
           : resolve(msg("This project has no checkout on this environment.")),
       );
     }
-
     if (search.checkout) {
       const checkout = members[0]!;
-
       const checkoutEnvironment = environments.find(
         (candidate) => candidate.environmentId === checkout.environmentId,
       );
-
       if (!checkoutEnvironment) {
         return unavailable(
           "environment-missing",
           resolve(msg("This checkout's environment is no longer available.")),
         );
       }
-
       const sharesEnvironment = group.memberProjects.some(
         (member) =>
           member.environmentId === checkout.environmentId &&
           member.physicalProjectKey !== checkout.physicalProjectKey,
       );
-
       return {
         kind: "checkout",
         group,
@@ -154,7 +137,6 @@ export function resolveSettingsScope(
         environmentIds: [checkout.environmentId],
       };
     }
-
     return {
       kind: "project",
       group,
@@ -164,7 +146,6 @@ export function resolveSettingsScope(
       environmentIds: [...new Set(members.map((member) => member.environmentId))],
     };
   }
-
   if (environment) {
     return {
       kind: "environment",
@@ -174,7 +155,6 @@ export function resolveSettingsScope(
       environmentIds: [environment.environmentId],
     };
   }
-
   return {
     kind: "all",
     label: resolve(msg("All environments")),

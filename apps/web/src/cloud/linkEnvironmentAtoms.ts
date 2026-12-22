@@ -15,7 +15,6 @@ import {
 } from "./linkEnvironment";
 
 const cloudLinkScheduler = createAtomCommandScheduler();
-
 const cloudLinkConcurrency = {
   mode: "serial" as const,
   key: (input: { readonly target: CloudLinkTarget }) => input.target.environmentId,

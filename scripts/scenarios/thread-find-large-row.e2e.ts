@@ -24,7 +24,6 @@ test("Find highlights a row with 200,000 matches", WEB, async ({ t3, app, screen
     return true;
   })()`);
   await find.fill("e");
-
   try {
     await expect
       .poll(() =>

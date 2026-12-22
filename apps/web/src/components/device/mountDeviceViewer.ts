@@ -3,7 +3,6 @@ import { observeResize } from "../../lib/observeResize";
 import { bindPhoneTrackpad } from "./phoneTrackpad";
 
 type PhoneInteraction = ReturnType<typeof createPhoneInteraction>;
-
 type TrackpadPinch = NonNullable<Parameters<typeof bindPhoneTrackpad>[2]>;
 
 interface MountableViewer {
@@ -56,23 +55,20 @@ export function mountDeviceViewer<V extends MountableViewer>(
   let trackpad: ReturnType<typeof bindPhoneTrackpad> | null = null;
   let stopTrackpadEnd: (() => void) | undefined;
   let mounted: DeviceViewerReady | null = null;
-
+  // The viewer's own window: a thread pop-out can be on a display with another scale.
+  const view = host.ownerDocument.defaultView ?? window;
   const resize = () => {
     const { width, height } = host.getBoundingClientRect();
-    viewerRef.current?.resize(width, height, window.devicePixelRatio);
+    viewerRef.current?.resize(width, height, view.devicePixelRatio);
   };
-
   const stopObserving = observeResize(host, resize);
-
   const blur = () => {
     interactionRef.current?.end();
     trackpad?.cancel();
-
     if (viewerRef.current) options.cancelInput?.(viewerRef.current);
   };
-
   options.onInputCancel(blur);
-  window.addEventListener("blur", blur);
+  view.addEventListener("blur", blur);
   void options
     .load()
     .then((create) => {
@@ -80,7 +76,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
       const viewer = create();
       viewerRef.current = viewer;
       options.onResetReady(viewer.resetPose);
-
       const interaction = createPhoneInteraction({
         screenPoint: (point, captured) => viewer.screenPoint(point.x, point.y, captured),
         touch: options.touch,
@@ -88,7 +83,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
         zoomBy: () => {},
         onInteractionActive: viewer.setInteractionActive,
       });
-
       interactionRef.current = interaction;
       resize();
       mounted = options.ready({ viewer, cancelTrackpad: () => trackpad?.cancel() });
@@ -100,7 +94,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
     .catch(() => {
       if (!disposed) options.onUnavailable();
     });
-
   return () => {
     disposed = true;
     stopTrackpadEnd?.();
@@ -112,7 +105,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
     options.onResetReady(null);
     options.onFrameListener(null);
     stopObserving();
-    window.removeEventListener("blur", blur);
+    view.removeEventListener("blur", blur);
     viewerRef.current?.dispose();
     viewerRef.current = null;
   };

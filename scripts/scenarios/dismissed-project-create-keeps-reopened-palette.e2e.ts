@@ -20,12 +20,9 @@ test(
             }
           }
         }
-
         return send.call(this, data);
       };
-
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: Overloaded DOM method signature cannot be implemented directly without narrowing.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -35,20 +32,12 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            if (!(event instanceof MessageEvent)) {
-              listener.call(this, event);
-
-              return;
-            }
-
-            const { data } = event;
+            const { data } = event as MessageEvent;
             const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             if (
               wire.some(
                 (message) =>
@@ -92,7 +81,6 @@ test(
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
-
       return null;
     });
     await app.screenshot("reopened-palette-after-project-creation-returns");

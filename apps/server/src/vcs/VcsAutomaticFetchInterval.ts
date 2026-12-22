@@ -16,7 +16,6 @@ export const layer = Layer.effect(
   VcsAutomaticFetchInterval,
   Effect.gen(function* () {
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-
     return serverSettings.getSettings.pipe(
       Effect.map(
         (settings) => resolveServerBackgroundActivitySettings(settings).automaticGitFetchInterval,

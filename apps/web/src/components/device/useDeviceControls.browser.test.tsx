@@ -4,67 +4,56 @@ import type { AtomCommandConcurrency } from "@t3tools/client-runtime/state/runti
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import type { Effect } from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 
-type Result = AsyncResult.Success<DeviceDetail, Error> | AsyncResult.Failure<DeviceDetail, Error>;
-
+type Result =
+  | { _tag: "Success"; value: DeviceDetail }
+  | { _tag: "Failure"; cause: Cause.Cause<Error> };
 const { read, action, subscribe } = vi.hoisted(() => ({
   read: vi.fn<() => Promise<Result>>(),
   action: vi.fn<() => Promise<Result>>(),
   subscribe:
-    vi.fn<
-      (_target: DeviceHubTarget, onChange: (app: { id: string } | null) => void) => () => void
-    >(),
+    vi.fn<(_target: unknown, onChange: (app: { id: string } | null) => void) => () => void>(),
 }));
-
 // Stubs only the transport; the device atoms' real scheduler and lanes decide ordering.
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
   const runtime = await original();
   const Effects = await import("effect/Effect");
-
-  const createEnvironmentRpcCommand = <W,>(
-    _runtime: Parameters<typeof runtime.createEnvironmentRpcCommand>[0],
+  const createEnvironmentRpcCommand = (
+    _runtime: unknown,
     options: {
       readonly label: string;
       readonly scheduler?: {
         readonly schedule: (
           registry: AtomRegistry.AtomRegistry,
-          concurrency: AtomCommandConcurrency<W>,
-          input: W,
+          concurrency: AtomCommandConcurrency<unknown>,
+          input: unknown,
           effect: Effect<DeviceDetail, Error>,
         ) => Effect<DeviceDetail, Error>;
       };
-      readonly concurrency?: AtomCommandConcurrency<W>;
+      readonly concurrency?: AtomCommandConcurrency<unknown>;
     },
   ) => {
     const send = options.label === "environment-data:device:detail" ? read : action;
-
     const sent = Effects.promise(() => send()).pipe(
       Effects.flatMap((result) =>
-        Predicate.isTagged(result, "Success")
-          ? Effects.succeed(result.value)
-          : Effects.failCause(result.cause),
+        result._tag === "Success" ? Effects.succeed(result.value) : Effects.failCause(result.cause),
       ),
     );
-
     return {
       label: options.label,
-      run: (registry: AtomRegistry.AtomRegistry, input: W) =>
+      run: (registry: AtomRegistry.AtomRegistry, input: unknown) =>
         options.scheduler && options.concurrency
           ? options.scheduler.schedule(registry, options.concurrency, input, sent)
           : sent,
     };
   };
-
-  // SAFETY: the device atoms only call `label` and `run` on the command, which this transport stub provides.
   return { ...runtime, createEnvironmentRpcCommand: createEnvironmentRpcCommand as never };
 });
-
-// SAFETY: the stub keeps subscribeDeviceForeground's parameters and returns its unsubscribe function.
 vi.mock(import("./deviceHubApi"), async (original) => ({
   ...(await original()),
   subscribeDeviceForeground: subscribe as never,
@@ -72,11 +61,8 @@ vi.mock(import("./deviceHubApi"), async (original) => ({
 
 import { deviceDetailReadAtom } from "~/state/device";
 import { useDeviceControls, type DeviceControls } from "./useDeviceControls";
-import type { DeviceHubTarget } from "./deviceHubApi";
-import { Predicate } from "effect";
 
 const offline = Cause.fail(new Error("Device offline"));
-
 const device: DeviceSummary = {
   hostId: "remote",
   id: "phone",
@@ -86,38 +72,32 @@ const device: DeviceSummary = {
   booted: true,
   physical: false,
 };
-
-const snapshot = (appearance: "light" | "dark"): Result =>
-  AsyncResult.success({
+const snapshot = (appearance: "light" | "dark"): Result => ({
+  _tag: "Success",
+  value: {
     hostId: "remote",
     deviceId: "phone",
     settings: { appearance },
     foregroundApp: null,
     readAt: "2026-09-20T00:00:00Z",
-  });
-
+  },
+});
 function deferred() {
   let resolve!: (value: Result) => void;
-
   const promise = new Promise<Result>((done) => {
     resolve = done;
   });
-
   return { promise, resolve };
 }
-
 let controls: DeviceControls;
 const environmentId = EnvironmentId.make("environment");
-
 function Probe({ visible, access = null }: { visible: boolean; access?: DeviceHubAccess | null }) {
   const next = useDeviceControls({ environmentId, device, access, visible });
   useEffect(() => {
     controls = next;
   }, [next]);
-
   return null;
 }
-
 function setup() {
   read.mockReset();
   action.mockReset();
@@ -126,20 +106,16 @@ function setup() {
   read.mockResolvedValue(snapshot("light"));
   // No idle TTL, as in the app: hiding the panel ends its read.
   const registry = AtomRegistry.make();
-
   const view = (visible: boolean) => (
     <RegistryContext.Provider value={registry}>
       <Probe visible={visible} />
     </RegistryContext.Provider>
   );
-
   const readAtom = deviceDetailReadAtom({ environmentId, hostId: "remote", deviceId: "phone" });
-
-  const hide = async (screen: { rerender: (element: React.ReactElement) => Promise<void> }) => {
+  const hide = async (screen: { rerender: (element: React.ReactElement) => Promise<unknown> }) => {
     await screen.rerender(view(false));
     await vi.waitFor(() => expect(registry.getNodes().has(readAtom)).toBe(false));
   };
-
   return { view, hide };
 }
 
@@ -162,7 +138,7 @@ it("serializes rapid actions and retains confirmed settings while pending or aft
     expect(await pending).toBe(true);
   });
   expect(controls.detail?.settings.appearance).toBe("dark");
-  action.mockResolvedValueOnce(AsyncResult.failure(offline));
+  action.mockResolvedValueOnce({ _tag: "Failure", cause: offline });
   await act(async () => {
     expect(await controls.act({ type: "setAppearance", value: "light" })).toBe(false);
   });

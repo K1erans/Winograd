@@ -28,27 +28,22 @@ const itemBase = {
   updatedAt: now,
 } as const;
 
-type DynamicToolOutput = Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>["output"];
-
 function toolItem(
-  output: DynamicToolOutput,
+  output: unknown,
   toolName = "Read",
   viewedImagePath?: string,
 ): OrchestrationV2TurnItem {
-  const item = {
+  return {
     ...itemBase,
     type: "dynamic_tool",
     toolName,
     input: { file_path: "/tmp/shot.png" },
     output,
-  } satisfies OrchestrationV2TurnItem;
-
-  if (viewedImagePath === undefined) return item;
-
-  return { ...item, viewedImagePath };
+    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
+  };
 }
 
-function outputOf(item: OrchestrationV2TurnItem): DynamicToolOutput {
+function outputOf(item: OrchestrationV2TurnItem): unknown {
   return item.type === "dynamic_tool" ? item.output : undefined;
 }
 
@@ -80,9 +75,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
       type: "image",
       source: { type: "base64", media_type: "image/png", data: PNG_BASE64 },
     };
-
     const mcpImage = { type: "image", data: PADDED_BASE64, mimeType: "image/jpeg" };
-
     const item = toolItem(
       { content: [{ type: "text", text: "captured" }, claudeImage, mcpImage] },
       "mcp__t3-code__device_screenshot",
@@ -95,6 +88,32 @@ describe("stripUnservedToolOutputImageBytes", () => {
       { mimeType: "image/png", data: PNG_BASE64 },
       { mimeType: "image/jpeg", data: PADDED_BASE64 },
     ]);
+  });
+
+  it("keeps the image an MCP app receives in its tool result", () => {
+    const panelImage = { type: "image", mimeType: "image/png", data: PNG_BASE64 };
+    const item = toolItem(
+      {
+        t3McpApp: {
+          attachmentId: "mcp-app-html",
+          server: "grafana",
+          tool: "get_panel_image",
+          resourceUri: "ui://mcp-grafana/panel-viewer.html",
+        },
+        result: {
+          content: [panelImage, { type: "text", text: "http://localhost:3000/d/abc?viewPanel=1" }],
+          structuredContent: {
+            deeplink: "http://localhost:3000/d/abc?viewPanel=1",
+            thumbnail: `data:image/png;base64,${PNG_BASE64}`,
+          },
+        },
+      },
+      "mcp__grafana__get_panel_image",
+    );
+
+    const stripped = stripUnservedToolOutputImageBytes(item);
+
+    expect(stripped).toBe(item);
   });
 
   it("strips every image body when viewedImagePath previews Claude's Read result", () => {
@@ -126,6 +145,27 @@ describe("stripUnservedToolOutputImageBytes", () => {
     });
   });
 
+  it.each([
+    ["image", { type: "image", mime: "image/png" }],
+    ["file", { type: "file", mime: "image/png", id: "prt_1" }],
+  ])(
+    "strips data-URL image bodies of an ACP Read %s attachment when viewedImagePath previews it",
+    (_, attachment) => {
+      const item = toolItem(
+        {
+          output: "Image read successfully",
+          attachments: [{ ...attachment, url: `data:image/png;base64,${PNG_BASE64}` }],
+        },
+        "Read",
+        "/repo/shot.png",
+      );
+
+      expect(JSON.stringify(outputOf(stripUnservedToolOutputImageBytes(item)))).not.toContain(
+        PNG_BASE64,
+      );
+    },
+  );
+
   it.each([["a non-image path", "/repo/notes.txt"]])(
     "keeps served images when viewedImagePath is %s",
     (_, viewedImagePath) => {
@@ -143,11 +183,11 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const item = toolItem({
       nested: {
         byId: { type: "image", data: "asset-id-42" },
+        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         svg: {
           mimeType: "image/svg+xml",
           data: `<svg xmlns='http://www.w3.org/2000/svg'>${"<circle r='4'/>".repeat(8)}</svg>`,
         },
-        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         remote: { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
         tiny: { type: "image", data: "AA==", mimeType: "image/png" },
         notImage: { mimeType: "application/pdf", data: PNG_BASE64 },

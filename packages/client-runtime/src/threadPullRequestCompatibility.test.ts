@@ -9,13 +9,11 @@ const reference = {
   number: 7,
   url: "https://github.example/team/repo/pull/7",
 };
-
 const input = {
   threadId: ThreadId.make("thread"),
   reference,
   linked: true,
 };
-
 const capabilities = { repositoryIdentity: true } satisfies ExecutionEnvironmentCapabilities;
 
 describe("thread pull request capability negotiation", () => {

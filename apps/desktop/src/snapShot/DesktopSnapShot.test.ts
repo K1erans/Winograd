@@ -8,6 +8,7 @@ import {
   type SnapShotShortcut,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -185,7 +186,7 @@ const {
 }));
 
 vi.mock("./SnapShotAccessibilityProcess.ts", () => ({
-  createSnapShotAccessibilityProcessPool: () => ({
+  makeSnapShotAccessibilityProcessPool: () => ({
     warm: accessibilityProcessWarmMock,
     cool: accessibilityProcessCoolMock,
     read: accessibilityProcessReadMock,
@@ -197,7 +198,7 @@ vi.mock("./ActiveWindow.ts", () => ({ activeWindow: activeWindowMock }));
 
 vi.mock("./RegionSnapShot.ts", async (original) => ({
   ...(await original<typeof import("./RegionSnapShot.ts")>()),
-  createRegionSnapShotPool: () => ({
+  makeRegionSnapShotPool: () => ({
     warm: vi.fn(),
     cool: vi.fn(),
     close: vi.fn(),
@@ -270,6 +271,7 @@ vi.mock("node:child_process", () => ({
     spawnedPollers.push(record);
 
     const child = {
+      stdin: { on: vi.fn(), end: vi.fn() },
       stderr: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
           stderrListeners.push(listener);
@@ -1578,6 +1580,33 @@ it.effect(
       Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
     );
   },
+);
+
+it.effect("waits for initialization before serving early shortcut state reads", () =>
+  Effect.gen(function* () {
+    const saved = enabledSettings({
+      snapShotShortcut: {
+        key: "k",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    });
+    const settingsGate = yield* Deferred.make<Option.Option<ClientSettings>>();
+    registerShortcutMock.mockReset().mockReturnValue(true);
+    const service = yield* DesktopSnapShot.make.pipe(
+      Effect.provide(layerTest("win32", {}, Option.none(), Deferred.await(settingsGate))),
+    );
+    const initFiber = yield* Effect.forkScoped(service.initialize, { startImmediately: true });
+    const stateFiber = yield* Effect.forkScoped(service.state, { startImmediately: true });
+    yield* Deferred.succeed(settingsGate, Option.some(saved));
+    yield* Fiber.join(initFiber);
+    const state = yield* Fiber.join(stateFiber);
+    assert.deepEqual(state.shortcut, saved.snapShotShortcut);
+    assert.isTrue(state.shortcutRegistered);
+  }),
 );
 
 it.effect("waits to apply settings while permissions are pending", () => {

@@ -20,19 +20,16 @@ export function createPreviewEnvironmentAtoms<R, E>(
 ) {
   const lifecycleScheduler = createAtomCommandScheduler();
   const statusScheduler = createAtomCommandScheduler();
-
   const htmlPreviewTheme = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:preview:html-theme",
     tag: WS_METHODS.subscribeHtmlPreviewTheme,
     idleTtlMs: 0,
   });
-
   const lifecycleConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
-
   return {
     htmlPreviewTheme: (ref: ScopedThreadRef | null, theme: HtmlRenderTheme) =>
       ref === null
@@ -52,7 +49,10 @@ export function createPreviewEnvironmentAtoms<R, E>(
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:preview:list",
       tag: WS_METHODS.previewList,
-      staleTimeMs: 5_000,
+      // Web's `previewSessionSyncAtom` and mobile/Nitro's `threadPreviewTabsAtom` keep this mounted
+      // while live preview events keep state current.
+      idleTtlMs: 0,
+      staleTimeMs: 5 * 60_000,
     }),
     events: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:preview:events",

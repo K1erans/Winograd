@@ -17,11 +17,9 @@ export const ProjectCloneStage = Schema.Literals([
   "resolving",
   "checkout",
 ]);
-
 export type ProjectCloneStage = typeof ProjectCloneStage.Type;
 
 export const ProjectClonePhase = Schema.Literals(["running", "done", "failed", "cancelled"]);
-
 export type ProjectClonePhase = typeof ProjectClonePhase.Type;
 
 export const ProjectCloneSnapshot = Schema.Struct({
@@ -40,15 +38,12 @@ export const ProjectCloneSnapshot = Schema.Struct({
   endedAt: Schema.NullOr(IsoDateTime),
   sequence: NonNegativeInt,
 });
-
 export type ProjectCloneSnapshot = typeof ProjectCloneSnapshot.Type;
 
 export const ProjectCloneSubscribeInput = Schema.Struct({});
-
 export type ProjectCloneSubscribeInput = typeof ProjectCloneSubscribeInput.Type;
 
 export const ProjectCloneListEvent = Schema.Array(ProjectCloneSnapshot);
-
 export type ProjectCloneListEvent = typeof ProjectCloneListEvent.Type;
 
 export const ProjectCloneStartInput = Schema.Struct({
@@ -60,8 +55,9 @@ export const ProjectCloneStartInput = Schema.Struct({
   remoteUrl: Schema.optional(TrimmedNonEmptyString),
   destinationPath: TrimmedNonEmptyString,
   protocol: Schema.optional(SourceControlCloneProtocol),
+  /** `/`-separated folder below the repository root that the project opens at once cloned. */
+  subdirectory: Schema.optional(TrimmedNonEmptyString),
 });
-
 export type ProjectCloneStartInput = typeof ProjectCloneStartInput.Type;
 
 export const ProjectCloneStartResult = Schema.Struct({
@@ -70,19 +66,16 @@ export const ProjectCloneStartResult = Schema.Struct({
   remoteUrl: TrimmedNonEmptyString,
   repository: Schema.NullOr(SourceControlRepositoryInfo),
 });
-
 export type ProjectCloneStartResult = typeof ProjectCloneStartResult.Type;
 
 export const ProjectCloneActionInput = Schema.Struct({
   projectId: ProjectId,
 });
-
 export type ProjectCloneActionInput = typeof ProjectCloneActionInput.Type;
 
 export const ProjectCloneActionResult = Schema.Struct({
   applied: Schema.Boolean,
 });
-
 export type ProjectCloneActionResult = typeof ProjectCloneActionResult.Type;
 
 export function projectCloneDisplayName(
@@ -91,10 +84,8 @@ export function projectCloneDisplayName(
   if (snapshot.repository) return snapshot.repository.nameWithOwner;
   // The server resolves this to a host path; on POSIX a backslash is a filename character.
   const separator = /^(?:[a-zA-Z]:|\\\\)/.test(snapshot.destinationPath) ? /[/\\]/ : "/";
-
   const segments = snapshot.destinationPath
     .split(separator)
     .filter((segment) => segment.length > 0);
-
   return segments[segments.length - 1] ?? snapshot.destinationPath;
 }

@@ -1,10 +1,10 @@
-// @effect-diagnostics globalDate:off -- the hold re-reads the list's sections at the wall clock, like the list.
+// oxlint-disable effecttsgo/global-date -- the hold re-reads the list's sections at the wall clock, like the list.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { deadlineStore, minuteTick } from "../clock.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { getThreadListV2OrderedSection, nextSnoozeWakeAfter } from "./threadList.ts";
+import { getThreadListOrderedSection, nextSnoozeWakeAfter } from "./threadList.ts";
 import { reconcilePendingThreadOrder, type PendingThreadOrder } from "./threadOrder.ts";
 
 export interface PendingThreadOrderHold {
@@ -28,7 +28,6 @@ export function createPendingThreadOrderHold(input: {
   readonly label: string;
 }) {
   const { registry } = input;
-
   const pendingThreadOrderAtom = Atom.make<PendingThreadOrder | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel(input.label),
@@ -41,7 +40,6 @@ export function createPendingThreadOrderHold(input: {
 
   function getPendingThreadOrder(): PendingThreadOrder | null {
     refreshPendingOrder?.();
-
     return registry.get(pendingThreadOrderAtom);
   }
 
@@ -50,19 +48,16 @@ export function createPendingThreadOrderHold(input: {
     // A timed wake can change section membership without a shell event, so the hold also
     // re-checks on each minute and at the next snooze expiry.
     let wake: { readonly atMs: number | null; readonly unsubscribe: () => void } | null = null;
-
     const armWake = (atMs: number | null) => {
       if (wake?.atMs === atMs) return;
       wake?.unsubscribe();
       wake = { atMs, unsubscribe: deadlineStore(atMs).subscribe(refresh) };
     };
-
     const teardown = () => {
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       wake?.unsubscribe();
       wake = null;
     };
-
     const cancel = () => {
       if (refreshPendingOrder !== refresh) return;
       refreshPendingOrder = undefined;
@@ -70,42 +65,28 @@ export function createPendingThreadOrderHold(input: {
       teardown();
       registry.set(pendingThreadOrderAtom, null);
     };
-
     const refresh = () => {
       if (refreshPendingOrder !== refresh) return;
       const current = registry.get(pendingThreadOrderAtom);
-
       if (current === null) return;
-      const loaded = new Set(registry.get(input.serverConfigsAtom).keys());
       const threads = registry.get(input.threadsAtom);
       const nowMs = Date.now();
-
-      const section = {
+      const ordered = getThreadListOrderedSection({
         threads,
         section: current.section,
         now: new Date(nowMs).toISOString(),
-        settlementEnvironmentIds: loaded,
-        snoozeEnvironmentIds: loaded,
-      };
-
-      const ordered = getThreadListV2OrderedSection(
-        input.queuedThreadKeysAtom
-          ? { ...section, queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
-          : section,
-      );
-
+        ...(input.queuedThreadKeysAtom
+          ? { queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
+          : {}),
+      });
       const next = reconcilePendingThreadOrder(current, ordered);
-
       if (next === null) {
         cancel();
-
         return;
       }
-
       if (next !== current) registry.set(pendingThreadOrderAtom, next);
       armWake(nextSnoozeWakeAfter(threads, nowMs));
     };
-
     teardownPendingOrder?.();
     refreshPendingOrder = refresh;
     teardownPendingOrder = teardown;
@@ -119,17 +100,14 @@ export function createPendingThreadOrderHold(input: {
       minuteTick.subscribe(refresh),
     );
     armWake(nextSnoozeWakeAfter(registry.get(input.threadsAtom), Date.now()));
-
     return {
       isPending: () => {
         refresh();
-
         return refreshPendingOrder === refresh;
       },
       complete: () => {
         if (refreshPendingOrder !== refresh) return;
         const current = registry.get(pendingThreadOrderAtom);
-
         if (current !== null) {
           registry.set(pendingThreadOrderAtom, { ...current, commandsComplete: true });
           refresh();

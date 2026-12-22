@@ -23,12 +23,9 @@ test(
             }
           }
         }
-
         return send.call(this, data);
       };
-
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: the wrapper implements the generic (string, listener, options) overload and forwards every call to the original (wrapping only function listeners for "message"); only the keyed-event overloads cannot be spelled by one function expression.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -38,15 +35,12 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            // SAFETY: this listener is registered only for the "message" type (other types return early above), and WebSocket dispatches those events as MessageEvent.
             const { data } = event as MessageEvent;
             const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             if (
               wire.some(
                 (message) =>
@@ -75,19 +69,15 @@ test(
     await t3.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.waitFor();
-
     if ((await projectPicker.textContent())?.trim() !== "demo") {
       await projectPicker.tap();
       await screen.getByRole("option", "demo", { exact: true }).tap();
     }
-
     await screen.getByRole("textbox").fill("Plan the next change");
     const draftPath = await browser.evaluate(() => location.pathname);
-
     const branchPicker = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first();
-
     await branchPicker.click();
     await screen.getByRole("option", /^feature\b/).tap();
     await browser.locator("html[data-scenario-branch-reply=ready]").waitFor();
@@ -95,15 +85,12 @@ test(
     await projectPicker.tap();
     await screen.getByRole("option", "other-project", { exact: true }).tap();
     await projectPicker.filter({ hasText: "other-project" }).waitFor();
-
     if ((await browser.evaluate(() => location.pathname)) !== draftPath) {
       throw new Error("The project picker opened a different draft.");
     }
-
     await expect(branchPicker).toBeDisabled();
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("release-branch-checkout"));
-
       return null;
     });
     await expect(branchPicker).toBeEnabled();

@@ -15,7 +15,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
       const probeStarted = yield* Deferred.make<void>();
       const probeFinalized = yield* Deferred.make<void>();
       const releaseForeground = yield* Deferred.make<void>();
-
       const probe = yield* coordinator
         .runBackgroundProbe(
           "kilo",
@@ -25,13 +24,11 @@ describe("AcpRegistryRuntimeCoordinator", () => {
           ),
         )
         .pipe(Effect.forkChild);
-
       yield* Deferred.await(probeStarted);
 
       const foreground = yield* coordinator
         .withForegroundStartup("kilo", Deferred.await(releaseForeground))
         .pipe(Effect.forkChild);
-
       expect(Option.isNone(yield* Fiber.join(probe))).toBe(true);
       yield* Deferred.await(probeFinalized);
 
@@ -53,7 +50,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
         slashCommands: [{ name: "status" }],
         skills: [{ name: "workspace-skill", path: "acp://skill/workspace-skill", enabled: true }],
       });
-
       const consumer = yield* coordinator
         .watchAvailableCommands(codex, (commands) =>
           Effect.gen(function* () {
@@ -64,7 +60,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
           }),
         )
         .pipe(Effect.forkChild);
-
       yield* Deferred.await(firstSeen);
 
       yield* coordinator.publishAvailableCommands(kilo, {
@@ -94,15 +89,12 @@ describe("AcpRegistryRuntimeCoordinator", () => {
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
-
       const action = {
         elicitationId: "login-1",
         url: "https://accounts.example.com/login",
         message: "Continue in your browser",
       };
-
       const actionSeen = yield* Deferred.make<void>();
-
       const consumer = yield* coordinator
         .watchUrlAuthAction(instanceId, (current) =>
           current === null
@@ -110,11 +102,9 @@ describe("AcpRegistryRuntimeCoordinator", () => {
             : Deferred.succeed(actionSeen, undefined).pipe(Effect.asVoid),
         )
         .pipe(Effect.forkChild);
-
       const request = yield* coordinator
         .requestUrlAuthentication(instanceId, action)
         .pipe(Effect.forkChild);
-
       yield* Deferred.await(actionSeen);
 
       expect(yield* coordinator.getUrlAuthAction(instanceId)).toEqual(

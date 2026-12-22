@@ -4,8 +4,7 @@ import {
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
-import * as Match from "effect/Match";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
@@ -24,9 +23,7 @@ const DPOP_RETRY_HINT = msg("Hint: Try again. If the problem continues, copy the
 
 function dpopFailureHint(reason: DpopFailureReason | undefined): string {
   if (reason === "time_window") return DPOP_CLOCK_HINT;
-
   if (reason === undefined) return DPOP_UNKNOWN_HINT;
-
   return DPOP_RETRY_HINT;
 }
 
@@ -39,8 +36,8 @@ export function dpopFailureText(
 
 /** The relay's refusal as marked sentences, for errors that carry `i18nMessage`. */
 export function relayProtectedErrorText(error: RelayProtectedError): MarkedText {
-  return Match.valueTags(error, {
-    RelayAuthInvalidError: (error): MarkedText => {
+  switch (error._tag) {
+    case "RelayAuthInvalidError":
       switch (error.reason) {
         case "missing_bearer":
         case "invalid_bearer":
@@ -50,14 +47,11 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
         case "not_authorized":
           return [msg("Relay rejected the authenticated request.")];
       }
-    },
-    RelayEnvironmentLinkProofExpiredError: (): MarkedText => {
+    case "RelayEnvironmentLinkProofExpiredError":
       return [msg("Relay rejected an expired environment link proof.")];
-    },
-    RelayEnvironmentLinkProofInvalidError: (error): MarkedText => {
+    case "RelayEnvironmentLinkProofInvalidError":
       return [msg`Relay rejected the environment link proof (${{ reason: error.reason }}).`];
-    },
-    RelayEnvironmentConnectNotAuthorizedError: (error): MarkedText => {
+    case "RelayEnvironmentConnectNotAuthorizedError":
       // "Not authorized" covers non-auth causes too; surface the reason so a
       // missing link does not read as a credential problem.
       if (error.reason === "environment_link_not_found") {
@@ -67,11 +61,9 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
           ),
         ];
       }
-
       if (error.reason === "managed_endpoint_allocation_not_ready") {
         return [msg("The environment's T3 Connect tunnel is still being set up.")];
       }
-
       if (error.reason === "endpoint_provider_not_managed") {
         return [
           msg(
@@ -79,28 +71,22 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
           ),
         ];
       }
-
       return error.reason
         ? [msg`Relay rejected the environment connection request (${{ reason: error.reason }}).`]
         : [msg("Relay rejected the environment connection request.")];
-    },
-    RelayEnvironmentEndpointUnavailableError: (error): MarkedText => {
+    case "RelayEnvironmentEndpointUnavailableError":
       return [msg`Relay could not reach the environment endpoint (${{ reason: error.reason }}).`];
-    },
-    RelayEnvironmentEndpointTimedOutError: (): MarkedText => {
+    case "RelayEnvironmentEndpointTimedOutError":
       return [msg("Relay timed out while contacting the environment endpoint.")];
-    },
-    RelayEnvironmentLinkFailedError: (error): MarkedText => {
+    case "RelayEnvironmentLinkFailedError":
       return [msg`Relay could not link the environment (${{ reason: error.reason }}).`];
-    },
-    RelayEnvironmentLinkUnavailableError: (error): MarkedText => {
+    case "RelayEnvironmentLinkUnavailableError":
       return error.provisioningStage
         ? [
             msg`Relay cannot provision the managed endpoint (${{ reason: error.reason }}). Failed stage: ${{ stage: error.provisioningStage }}.`,
           ]
         : [msg`Relay cannot provision the managed endpoint (${{ reason: error.reason }}).`];
-    },
-    RelayEnvironmentLinkLimitExceededError: (error): MarkedText => {
+    case "RelayEnvironmentLinkLimitExceededError":
       return error.maxTunnels < T3CHAT_PLAN_TUNNEL_LIMITS.premier
         ? [
             msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} and Premier to ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,
@@ -108,17 +94,25 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
         : [
             msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment to free one up.`,
           ];
-    },
-    RelayAgentActivityPublishProofExpiredError: (): MarkedText => {
+    case "RelayAgentActivityPublishProofExpiredError":
       return [msg("Relay rejected an expired agent activity publish proof.")];
-    },
-    RelayAgentActivityPublishProofInvalidError: (error): MarkedText => {
+    case "RelayAgentActivityPublishProofInvalidError":
       return [msg`Relay rejected the agent activity publish proof (${{ reason: error.reason }}).`];
-    },
-    RelayInternalError: (error): MarkedText => {
+    case "RelayAgentActivityPublishRateLimitedError":
+      return [msg("Relay is limiting agent activity updates from this environment.")];
+    case "RelayHostRequestInvalidError":
+      return error.reason === "key_mismatch"
+        ? [msg("This machine's key changed. Refresh and compare the code again.")]
+        : [msg`Relay rejected the machine request (${{ reason: error.reason }}).`];
+    case "RelayHostRequestNotFoundError":
+      return [msg("This machine request no longer exists.")];
+    case "RelayHostRequestConflictError":
+      return [msg("This machine request was already handled.")];
+    case "RelayHostRequestRateLimitedError":
+      return [msg("Too many machines are waiting for this address.")];
+    case "RelayInternalError":
       return [msg`Relay encountered an internal error (${{ reason: error.reason }}).`];
-    },
-  });
+  }
 }
 
 // The relay cuts off a request it cannot finish in time with a 504 that no
@@ -132,12 +126,9 @@ export function relayRequestFailureText(error: {
   readonly status?: number | undefined;
 }): MarkedText | null {
   if (error.relayError) return relayProtectedErrorText(error.relayError);
-
   if (error.status === 504) return [RELAY_GATEWAY_TIMEOUT_MESSAGE];
-
   if (error.status !== undefined)
     return [msg`Relay returned an unexpected HTTP ${{ status: error.status }}.`];
-
   return null;
 }
 
@@ -146,16 +137,15 @@ export function relayRequestFailureDetail(
     readonly relayError?: RelayProtectedError | undefined;
     readonly status?: number | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const text = relayRequestFailureText(error);
-
   return text === null ? null : resolveMarkedText(text, resolve);
 }
 
 export function relayOfflineReasonMessage(
   status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status.offlineReason) {
     case "tunnel_released":

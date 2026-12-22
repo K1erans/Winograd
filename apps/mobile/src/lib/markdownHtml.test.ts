@@ -27,7 +27,6 @@ describe("HTML in native Markdown", () => {
   ])("keeps a Codex follow-up label literal in %j", async (directive, expectedText) => {
     const source = `${directive}{prompt="Draft it"}`;
     const markdown = renderCodexInlineDirectivesAsMarkdown(source);
-
     for (const native of [
       markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
       markdownForNativeParsing(markdown),
@@ -58,7 +57,6 @@ describe("HTML in native Markdown", () => {
   it("removes bot metadata and details wrappers while keeping the content", () => {
     const markdown =
       "<!-- generated bot metadata -->\n<details>\n<summary>Walkthrough</summary>\n\n## Changes\n\nText\n\n</details>";
-
     const result = markdownWithHtml(markdown);
     expect(result).not.toContain("<!--");
     expect(result).not.toContain("<details>");
@@ -72,7 +70,6 @@ describe("HTML in native Markdown", () => {
   it("collects HTML and Markdown screenshots while leaving inline and fenced code literal", () => {
     const markdown =
       '```html\n<img src="literal.png">\n```\n\nUse `<img src="inline.png">` here.\n\n<img src="one.png">\n\n![Two](two.png)\n\n<img src="one.png">';
-
     expect(markdownImageSources(markdown)).toEqual(["one.png", "two.png"]);
     const result = markdownWithHtml(markdown);
     expect(result).toContain('```html\n<img src="literal.png">\n```');
@@ -82,14 +79,12 @@ describe("HTML in native Markdown", () => {
   it("keeps <br> line breaks in a table cell without breaking the row", () => {
     const markdown =
       "| Status | Preview URL |\n| - | - |\n| Done | <a href='https://commit.example.com'>Commit</a><br><a href='https://branch.example.com'>Branch</a> |\n| • One<br/>• Two<BR />**Three** | `<br>` |";
-
     // md4c decodes the reference to a newline in the cell's text, as remark does.
     expect(markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toContain(
       "| • One&#10;• Two&#10;**Three** | `<br>` |",
     );
     const table = parseMarkdownDocument(markdown).children[0];
     expect(table?.type).toBe("table");
-
     if (table?.type !== "table") return;
     expect(table.children).toHaveLength(3);
     expect(table.children.map((row) => row.children.length)).toEqual([2, 2, 2]);
@@ -104,6 +99,42 @@ describe("HTML in native Markdown", () => {
     ]);
   });
 
+  it("reads a </br> end tag as a line break, as an HTML parser does", () => {
+    expect(markdownWithHtml("Line one</br>line two")).toBe("Line one  \nline two");
+    expect(markdownWithHtml("| Status |\n| --- |\n| A</BR >B |")).toBe(
+      "| Status |\n| --- |\n| A&#10;B |",
+    );
+    expect(markdownWithHtml("<br-label>New</br-label> release")).toBe("New release");
+  });
+
+  it.each([
+    ["Line 1<BR/>\r\nLine 2", ["Line 1", "LineBreak", "Line 2"]],
+    ["Line 1\n<br>Line 2", ["Line 1", "LineBreak", "Line 2"]],
+    ["Line 1<br><br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["Line 1<br> <br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["Line 1<br>\n  <br>\n  Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["<br>Line 2", ["LineBreak", "Line 2"]],
+  ])("keeps an HTML link whole when %j breaks its line", async (label, expected) => {
+    const link = `<a href="https://example.com">${label}</a>`;
+    for (const [markdown, links] of [
+      [`See ${link} and ${link}`, 2],
+      [`<a href="https://example.com">\n  ${label}\n</a>`, 1],
+      [`<div align="center">\n  ${link}\n</div>`, 1],
+    ] as const) {
+      const native = markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+      const tree = await parseMarkdown(native);
+      expect(tree.children).toHaveLength(1);
+      const rendered = tree.children?.[0]?.children
+        ?.filter(({ type }) => type === "Link")
+        .map((node) =>
+          node.children
+            ?.filter(({ type }) => type !== "SoftBreak")
+            .map(({ type, content }) => (type === "Text" ? content : type)),
+        );
+      expect(rendered).toEqual(Array.from({ length: links }, () => expected));
+    }
+  });
+
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
   });
@@ -115,18 +146,13 @@ describe("file embeds in native thread and file Markdown", () => {
     threadId: ThreadId.make("thread-1"),
     workspaceRoot: "/repo",
   };
-
   const assets = (markdown: string) => {
     const result: MarkdownNode[] = [];
-
     const visit = (node: MarkdownNode) => {
       if (node.type === "link" || node.type === "image") result.push(node);
-
       if ("children" in node) node.children.forEach(visit);
     };
-
     visit(parseMarkdownDocument(markdown));
-
     return result;
   };
 
@@ -140,7 +166,6 @@ describe("file embeds in native thread and file Markdown", () => {
         `https://cdn.example.com/${name}?signature=a%2fb`,
       ]) {
         if (name === "Containerfile" && href.startsWith("https:")) continue;
-
         for (const source of [
           `download: ![sheet](<${href}>)`,
           `- ![sheet](<${href}>)`,
@@ -151,9 +176,7 @@ describe("file embeds in native thread and file Markdown", () => {
           const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
             markdownFileEmbedLabel(url, input, standalone),
           );
-
           const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
-
           if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
           else
             expect(assets(converted.markdown)).toMatchObject([
@@ -161,7 +184,6 @@ describe("file embeds in native thread and file Markdown", () => {
             ]);
           expect(converted.fileHrefs.has(href)).toBe(!image);
           const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
-
           if (
             !href.startsWith("https:") &&
             !name.endsWith(".pdf") &&
@@ -179,13 +201,10 @@ describe("file embeds in native thread and file Markdown", () => {
   it("gives each image on its own line its own native paragraph", async () => {
     const images =
       "![before](./before.png)\n![after light](./after-light.png) \\\n![after dark][dark]";
-
     const source = `Shots:\n\n${images}\n\n![a](./a.svg) ![b](./b.svg)\n![c](./c.svg)\n\nNext\n\n[dark]: ./after-dark.png`;
-
     const paragraphs = (
       await parseMarkdown(markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX))
     ).children?.map((block) => block.children?.map((child) => child.type).join(" "));
-
     expect(paragraphs).toEqual([
       "Text",
       "Image",
@@ -214,11 +233,9 @@ describe("file embeds in native thread and file Markdown", () => {
   it("retains standalone audio players and image/video embeds in threads", () => {
     const source =
       "![sound](./sound.mp3)\n\n![image](./image.png)\n\n![clip](./clip.mp4)\n\ninline ![photo](./photo.png)";
-
     const converted = markdownWithFileEmbeds(source, (href, standalone) =>
       markdownFileEmbedLabel(href, input, standalone),
     );
-
     expect(converted.markdown).toBe(source);
     expect(converted.fileHrefs.size).toBe(0);
     expect(resolveMarkdownMediaPreview("./sound.mp3", input)?.kind).toBe("audio");
@@ -233,7 +250,6 @@ describe("Windows paths in native Markdown", () => {
     const ampLeaf = String.raw`C:\work\&report.pdf`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
     const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
-
     const markdown = [
       `![shot](${image} "Shot")`,
       String.raw`![paren](C:\a\)b.png)`,
@@ -250,19 +266,11 @@ describe("Windows paths in native Markdown", () => {
     const native = await parseMarkdown(
       markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
     );
-
     const urls: string[] = [];
-
-    interface LinkNode {
-      attributes?: { url?: string };
-      children?: LinkNode[];
-    }
-
-    const collect = (node: LinkNode) => {
+    const collect = (node: { attributes?: { url?: string }; children?: unknown[] }) => {
       if (node.attributes?.url) urls.push(node.attributes.url);
-      node.children?.forEach((child) => collect(child));
+      node.children?.forEach((child) => collect(child as typeof node));
     };
-
     collect(native);
     const paren = String.raw`C:\a\)b.png`;
     const amp = String.raw`C:\R&D\.t3\a&b.png`;

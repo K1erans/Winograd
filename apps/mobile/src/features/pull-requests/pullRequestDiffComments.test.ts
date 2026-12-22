@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { PullRequestReviewThread } from "@t3tools/contracts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { annotatePullRequestDiff } from "./pullRequestDiffComments";
-
 const data: NativeReviewDiffData = {
   rows: [
     { kind: "file", id: "header", fileId: "f", filePath: "a.ts" },
@@ -15,7 +14,6 @@ const data: NativeReviewDiffData = {
   additions: 1,
   deletions: 1,
 };
-
 const thread: PullRequestReviewThread = {
   id: "t",
   path: "a.ts",
@@ -25,7 +23,6 @@ const thread: PullRequestReviewThread = {
   isOutdated: false,
   comments: [],
 };
-
 describe("PR comments in continuous native diffs", () => {
   it("anchors old/new lines separately despite identical line numbers", () => {
     const annotated = annotatePullRequestDiff(
@@ -34,7 +31,6 @@ describe("PR comments in continuous native diffs", () => {
       [],
       "abc",
     );
-
     expect(annotated.rows.map((row) => row.id)).toEqual([
       "header",
       "old",
@@ -62,7 +58,6 @@ describe("PR comments in continuous native diffs", () => {
       ],
       "new",
     );
-
     expect(annotated.rows).toEqual(data.rows);
   });
   it("supports file-level threads and current private drafts without changing code IDs", () => {
@@ -81,7 +76,6 @@ describe("PR comments in continuous native diffs", () => {
       ],
       "abc",
     );
-
     expect(annotated.rows.map((row) => row.id)).toEqual([
       "header",
       "discussion:t",
@@ -89,6 +83,9 @@ describe("PR comments in continuous native diffs", () => {
       "new",
       "draft:draft",
     ]);
+    expect(
+      annotated.rows.filter((row) => row.kind === "comment").map((row) => row.filePath),
+    ).toEqual(["a.ts", "a.ts"]);
     expect(annotated.commentTargetsByRowId).toBe(data.commentTargetsByRowId);
   });
 });

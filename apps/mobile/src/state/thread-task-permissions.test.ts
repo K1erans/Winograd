@@ -20,11 +20,11 @@ import {
   v2Now,
   v2Projection,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
-import type { DraftComposerAttachment, DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
-import { DateTime, Predicate } from "effect";
+import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -33,37 +33,29 @@ const state = vi.hoisted(() => ({
   connectionState: "connected",
   draft: {
     text: "Keep my draft",
-    // SAFETY: widens an initial value to the type later writes use, which is always sound.
     attachments: [] as DraftComposerImageAttachment[],
-    // SAFETY: widens an initial value to the type later writes use, which is always sound.
     context: undefined as OrchestrationMessageContext | undefined,
-    // SAFETY: widens an initial value to the type later writes use, which is always sound.
     modelSelection: undefined as ModelSelection | undefined,
-    // SAFETY: widens an initial value to the type later writes use, which is always sound.
     runtimeMode: undefined as RuntimeMode | undefined,
   },
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   serverConfig: null as ServerConfig | null,
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   projection: null as OrchestrationV2ThreadProjection | null,
-  // SAFETY: widens the empty request lists to the PendingThreadRequests type tests later assign.
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   queuedEdit: null as QueuedRunEdit | null,
   editQueuedRun: vi.fn(),
   freshPending: false,
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   compactModel: null as string | null,
   compactDueAt: "",
   setFreshPending: vi.fn(),
   clearDraft: vi.fn(),
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   fileHolds: [] as string[],
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
-  questionDrafts: {} as Record<string, { text: string; attachments: DraftComposerAttachment[] }>,
+  questionDrafts: {} as Record<
+    string,
+    { text: string; attachments: DraftComposerImageAttachment[] }
+  >,
   approve: vi.fn(),
   answer: vi.fn(),
   feedback: vi.fn(),
@@ -84,8 +76,7 @@ const state = vi.hoisted(() => ({
     runtimeMode: "full-access",
     interactionMode: "default",
     runtime: null,
-    // SAFETY: widens an initial value to the type later writes use, which is always sound.
-    latestRun: null as { readonly runId: string } | null,
+    latestRun: null as unknown,
   },
 }));
 
@@ -96,27 +87,22 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(initial: A | (() => A)) => [
-    // SAFETY: useState's lazy-initializer form is the only function `initial` can be here.
-    Predicate.isFunction(initial) ? (initial as () => A)() : initial,
+    typeof initial === "function" ? (initial as () => A)() : initial,
     vi.fn(),
   ],
 }));
-
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
-
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   // The testing entry renders the English source with no provider and no React.
   const sourceGT = await gt.getGT();
-
   return {
     ...gt,
     useGT: () => sourceGT,
     useLocale: () => "en",
-    useMessages: () => gt.mFallback,
+    useMessages: () => gt.mSource,
   };
 });
-
 vi.mock("@t3tools/client-runtime/state/context-window", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/context-window")>()),
   compactBeforeSendTokens: (input: { readonly selection: ModelSelection; readonly now: string }) =>
@@ -124,12 +110,9 @@ vi.mock("@t3tools/client-runtime/state/context-window", async (importOriginal) =
       ? 248_000
       : null,
 }));
-
 vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
-
 vi.mock("../lib/attachmentUpload", async () => {
   const { Effect } = await import("effect");
-
   return {
     prepareTurnAttachments: vi.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
@@ -146,19 +129,15 @@ vi.mock("../lib/attachmentUpload", async () => {
     ),
   };
 });
-
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
-
 vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
   retainComposerAttachmentFileForPreview: (attachment: { readonly fileUri: string }) => {
     state.fileHolds.push(attachment.fileUri);
-
     return () => {
       state.fileHolds.splice(state.fileHolds.indexOf(attachment.fileUri), 1);
     };
   },
 }));
-
 vi.mock("./queued-run-edit", async () => ({
   ...(await import("./queued-edit-draft-key")),
   useQueuedRunEdit: () => null,
@@ -167,28 +146,22 @@ vi.mock("./queued-run-edit", async () => ({
   startQueuedRunEditSave: () => () => true,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
 }));
-
 vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
-
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
-
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
-
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
-
-vi.mock("./entities", () => ({ useServerConfigs: () => new Map() }));
-
+vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
 }));
-
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
@@ -199,19 +172,18 @@ vi.mock("./use-thread-selection", () => ({
     },
   }),
 }));
-
 vi.mock("./use-thread-detail", () => ({
   useSelectedThreadProjection: () =>
     state.projection === null ? null : { projection: state.projection },
+  useSelectedQuietThreadStructure: () =>
+    state.projection === null ? null : { projection: state.projection },
   useSelectedThreadVisibleTurnItems: () => [],
+  useSelectedQuietVisibleTurnItems: () => [],
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
-
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
-
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     environmentThreadDetails: {
       queueWorkflowAtom: () => Atom.make(null),
@@ -227,18 +199,13 @@ vi.mock("./threads", async () => {
     },
   };
 });
-
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
 });
-
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
-
 vi.mock("./composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     composerAttachmentUploadsAtom: Atom.make({}),
     composerAttachmentUploadBlockReason: () => null,
@@ -246,10 +213,8 @@ vi.mock("./composer-attachment-uploads", async () => {
     uploadComposerAttachmentShared: vi.fn(),
   };
 });
-
 vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     composerDraftsAtom: Atom.make({}),
     composerContextImportsAtom: Atom.make({}),
@@ -273,7 +238,6 @@ vi.mock("./use-composer-drafts", async () => {
     questionAttachmentDraftsAtom: () => Atom.make(state.questionDrafts),
   };
 });
-
 vi.mock("../lib/composerImages", () => ({
   isFileBackedComposerAttachment: (attachment: { readonly fileUri?: string }) =>
     attachment.fileUri !== undefined,
@@ -281,17 +245,14 @@ vi.mock("../lib/composerImages", () => ({
   pickComposerFiles: vi.fn(),
   pickComposerMedia: vi.fn(),
 }));
-
 vi.mock("../lib/commandMetadata", () => ({
-  createQueuedMessageMetadata: () => ({
+  makeQueuedMessageMetadata: () => ({
     messageId: "message",
     commandId: "command",
     createdAt: "2026-09-05T00:00:00.000Z",
   }),
 }));
-
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
-
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";
@@ -302,14 +263,8 @@ import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import { composerDraftsAtom } from "./use-composer-drafts";
-
-// SAFETY: each fixture carries only the server config fields the composer state reads.
-const serverConfigFixture = <Fields>(fields: Fields): ServerConfig => fields as ServerConfig;
-
-// SAFETY: each fixture carries only the projection fields the composer state reads.
-const projectionFixture = <Fields>(fields: Fields): OrchestrationV2ThreadProjection =>
-  fields as OrchestrationV2ThreadProjection;
+import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
+import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -330,10 +285,10 @@ beforeEach(() => {
   state.compactDueAt = "";
   state.thread.latestRun = null;
   state.projection = null;
-  state.serverConfig = serverConfigFixture({
+  state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
     environment: { capabilities: {} },
-  });
+  } as unknown as ServerConfig;
   state.pendingRequests = {
     approvals: [
       {
@@ -357,13 +312,11 @@ describe("mobile task permissions", () => {
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     const requests = useSelectedThreadRequests();
     const approval = { ...state.pendingRequests.approvals[0]!, supportsFeedback: true };
-
     const messageId = await composer.onSendMessage(undefined, async (text) =>
       (await sendApprovalFeedback(approval, text, requests.onRespondToApproval))
         ? "responded"
         : false,
     );
-
     expect(messageId).toBeNull();
     expect(state.approve).toHaveBeenCalledWith({
       environmentId: "secondary",
@@ -389,7 +342,7 @@ describe("mobile task permissions", () => {
 
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {
     state.grantedEnvironments.add("secondary");
-    state.projection = projectionFixture({
+    state.projection = {
       thread: {
         ...state.thread,
         activeProviderThreadId: null,
@@ -412,7 +365,7 @@ describe("mobile task permissions", () => {
       contextTransfers: [],
       visibleTurnItems: [],
       updatedAt: DateTime.makeUnsafe(0),
-    });
+    } as unknown as OrchestrationV2ThreadProjection;
     state.compactModel = "gpt-5.4";
     // The notice's minute clock (the epoch here) trails a deadline the send's exact time has passed.
     state.compactDueAt = "2026-01-01T00:00:00.000Z";
@@ -466,18 +419,16 @@ describe("mobile task permissions", () => {
 
   it("starts a side chat for /side instead of sending to the thread", async () => {
     state.grantedEnvironments.add("secondary");
-    state.serverConfig = serverConfigFixture({
+    state.serverConfig = {
       ...state.serverConfig,
       environment: { capabilities: { sideChats: true } },
-    });
-
+    } as ServerConfig;
     // The thread gets the composer's mode and model only on its next send.
     const selection: ModelSelection = {
       instanceId: ProviderInstanceId.make("codex"),
       model: "gpt-5.4",
       options: [{ id: "reasoningEffort", value: "xhigh" }],
     };
-
     state.draft = {
       ...state.draft,
       text: "/side why does this fail?",
@@ -490,7 +441,12 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBeNull();
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
-      { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
+      {
+        text: "why does this fail?",
+        attachments: [],
+        draftAttachments: [],
+        titleSeed: "why does this fail?",
+      },
       { runtimeMode: "approval-required", modelSelection: selection },
     );
     expect(state.enqueue).not.toHaveBeenCalled();
@@ -498,8 +454,6 @@ describe("mobile task permissions", () => {
 
     // Attachments and context go to the side chat, bound to their uploaded ids.
     vi.clearAllMocks();
-
-    // SAFETY: the literal is a complete image context record; the cast only fixes its literal fields.
     const imageRecord = {
       version: 1,
       kind: "image",
@@ -510,12 +464,10 @@ describe("mobile task permissions", () => {
       mimeType: "image/png",
       sizeBytes: 1,
     } as OrchestrationMessageContext["records"][number];
-
     state.draft = {
       ...state.draft,
       text: "/side what is this?",
       attachments: [
-        // SAFETY: the side-chat send only reads id, type and name before uploading this image.
         { id: "shot", type: "image", name: "shot.png" } as DraftComposerImageAttachment,
       ],
       context: { version: 1, records: [imageRecord] },
@@ -526,6 +478,7 @@ describe("mobile task permissions", () => {
       expect.objectContaining({
         text: "what is this?",
         attachments: [expect.objectContaining({ id: "uploaded-shot" })],
+        draftAttachments: [expect.objectContaining({ id: "shot" })],
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.anything(),
@@ -540,10 +493,8 @@ describe("mobile task permissions", () => {
     let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
       heldDuringStart = [...state.fileHolds];
-
       return false;
     });
-    // SAFETY: the restore path only reads the attachment id and its local fileUri.
     const shot = { id: "shot", fileUri: "file:///shot.png" } as DraftComposerImageAttachment;
     const sent = { ...state.draft, attachments: [shot] };
     state.draft = sent;
@@ -564,10 +515,10 @@ describe("mobile task permissions", () => {
     expect(state.fileHolds).toEqual([]);
     // A model the send would refuse does not start a side chat either.
     vi.clearAllMocks();
-    state.serverConfig = serverConfigFixture({
+    state.serverConfig = {
       ...state.serverConfig,
       providers: [{ instanceId: "codex", driver: "codex", enabled: false }],
-    });
+    } as unknown as ServerConfig;
     state.draft = { ...state.draft, attachments: [] };
     expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
     expect(startSideChat).not.toHaveBeenCalled();
@@ -588,6 +539,44 @@ describe("mobile task permissions", () => {
         environmentId: "secondary",
         threadId: "thread",
         text: "Keep my draft",
+      }),
+    );
+  });
+
+  // `wino` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
+  it("sends an empty thread's first message to an installed agent when its stored one is missing", async () => {
+    state.grantedEnvironments.add("secondary");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    state.serverConfig = {
+      ...state.serverConfig,
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: false,
+          status: "error",
+          auth: { status: "unknown" },
+          models: [],
+          slashCommands: [],
+        },
+        {
+          instanceId: claude,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false }],
+          slashCommands: [],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelSelection: expect.objectContaining({ instanceId: claude }),
       }),
     );
   });
@@ -658,14 +647,12 @@ describe("mobile task permissions", () => {
           },
         ],
       };
-
       const key = questionAttachmentDraftKey(
         EnvironmentId.make("secondary"),
         ThreadId.make("thread"),
         requestId,
         state.question.id,
       );
-
       const image: DraftComposerImageAttachment = {
         type: "image",
         id: "shade",
@@ -677,7 +664,6 @@ describe("mobile task permissions", () => {
         uploadedAttachmentId: "uploaded-shade",
         uploadEnvironmentId: EnvironmentId.make("secondary"),
       };
-
       appAtomRegistry.set(composerDraftsAtom, { [key]: { text: "", attachments: [image] } });
       state.appendAttachments.mockReturnValueOnce(0);
       state.clearDraft.mockImplementationOnce((draftKey: string) => {
@@ -686,7 +672,6 @@ describe("mobile task permissions", () => {
       });
       // The mocked draft store serves one draft for every key.
       state.draft.attachments = [image];
-
       if (typed) {
         useSelectedThreadRequests().onChangeUserInputCustomAnswer(
           requestId,
@@ -730,14 +715,12 @@ describe("mobile task permissions", () => {
           },
         ],
       };
-
       const key = questionAttachmentDraftKey(
         EnvironmentId.make("secondary"),
         ThreadId.make("thread"),
         requestId,
         state.question.id,
       );
-
       const image: DraftComposerImageAttachment = {
         type: "image",
         id: "shade",
@@ -749,7 +732,6 @@ describe("mobile task permissions", () => {
         uploadedAttachmentId: "uploaded-shade",
         uploadEnvironmentId: EnvironmentId.make("secondary"),
       };
-
       const draft = { text: "", attachments: [image] };
       appAtomRegistry.set(composerDraftsAtom, { [key]: draft });
       state.questionDrafts = { [key]: draft };
@@ -762,12 +744,50 @@ describe("mobile task permissions", () => {
 
       expect(Alert.alert).toHaveBeenCalledWith(alert);
       expect(state.clearDraft).not.toHaveBeenCalled();
-
       if (preparing) expect(state.appendAttachments).not.toHaveBeenCalled();
       // The image is still the question's answer, with no option beside it.
       const answer = useSelectedThreadRequests().activePendingUserInputDrafts[state.question.id];
       expect(answer).toMatchObject({ attachmentCount: 1 });
       expect(answer).not.toHaveProperty("selectedOptionValues");
+    },
+  );
+
+  it.each(["cancelled", "expired"] as const)(
+    "returns a typed custom answer to the thread draft when its question is %s",
+    (status) => {
+      const requestId = RuntimeRequestId.make(`unsent-${status}`);
+      const environmentId = EnvironmentId.make("secondary");
+      const threadId = ThreadId.make("thread");
+      state.draft.text = "";
+      state.pendingRequests = {
+        approvals: [],
+        userInputs: [
+          {
+            requestId,
+            createdAt: "2026-09-05T00:00:00.000Z",
+            responseCapability: "live",
+            dismissible: false,
+            questions: [state.question],
+          },
+        ],
+      };
+      const typed = "A long answer I typed but did not send";
+      useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+        requestId,
+        state.question.id,
+        typed,
+      );
+
+      const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+      announce([{ id: requestId, status: "pending" }]);
+      announce([{ id: requestId, status }]);
+
+      const threadDraftWrites = [
+        state.draft.text,
+        ...vi.mocked(appendComposerDraftText).mock.calls,
+        ...state.mergeDraft.mock.calls,
+      ].filter((write) => JSON.stringify(write).includes(typed));
+      expect(threadDraftWrites).not.toEqual([]);
     },
   );
 
@@ -810,21 +830,18 @@ describe("mobile handoff preview and submission", () => {
     const instanceId = ProviderInstanceId.make("antigravity");
     const projectId = ProjectId.make(state.thread.projectId);
     const selection = { instanceId, model: "gemini" };
-
     const provider = {
       instanceId,
       driver: ProviderDriverKind.make("antigravity"),
       enabled: false,
       installed: true,
       auth: { status: "authenticated" as const },
-      // SAFETY: widens an initial value to the type later writes use, which is always sound.
       availability: "available" as "available" | "unavailable",
       models: [{ slug: selection.model }],
       slashCommands: [],
     };
-
     const projectOverride = { enabled: false };
-    state.serverConfig = serverConfigFixture({
+    state.serverConfig = {
       ...state.serverConfig,
       providers: [provider],
       settings: {
@@ -834,7 +851,7 @@ describe("mobile handoff preview and submission", () => {
           [projectId]: { providerInstances: { [instanceId]: projectOverride } },
         },
       },
-    });
+    } as unknown as ServerConfig;
     state.draft.modelSelection = selection;
     const source = v2Projection.thread.modelSelection;
     state.projection = {

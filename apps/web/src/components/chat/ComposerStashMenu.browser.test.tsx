@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
-import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
 
 function Composer({
   dialog = false,
@@ -16,7 +16,6 @@ function Composer({
   initialOpen?: boolean;
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
-
   const [entries, setEntries] = useState(
     ["first", "second"].map((id) => ({
       id,
@@ -26,12 +25,10 @@ function Composer({
       droppedImageNames: [],
     })),
   );
-
   const [draft, setDraft] = useState("Unsent draft");
   const [open, setOpen] = useState(initialOpen);
   const [dialogOpen, setDialogOpen] = useState(dialog);
   const [answer, setAnswer] = useState<string | null>(null);
-
   return (
     <div
       onKeyDown={(event) => {
@@ -78,7 +75,6 @@ function Composer({
           }}
           onDelete={(entry) => {
             setEntries((current) => current.filter(({ id }) => id !== entry.id));
-
             if (entries.length === 1) setOpen(false);
           }}
           onClose={() => setOpen(false)}
@@ -96,8 +92,6 @@ function Composer({
 const editor = () => page.getByRole("textbox", { name: "Message" });
 const stash = () => page.getByRole("list", { name: "Stashed prompts" });
 const press = (keys: string) => userEvent.keyboard(keys);
-
-// SAFETY: every element these tests focus is an HTML control or row.
 const focus = (element: Element) => act(async () => (element as HTMLElement).focus());
 
 it("restores the highlighted prompt on Enter from the stash badge while keeping drawer button Enter native", async () => {
@@ -139,4 +133,17 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
 
   await press("{Meta>}{Backspace}{/Meta}");
   await expect.element(stash()).not.toBeInTheDocument();
+});
+
+it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {
+  const snippet = stashEntrySnippet({
+    id: "arabic",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    prompt:
+      "تحقق:\n~~~\nconst total = items.map(x => x.price).filter(Boolean);\nconsole.log(total)\n~~~\nهل يعمل؟",
+    attachments: [],
+    droppedImageNames: [],
+  });
+  expect(snippet.text).toMatch(/^تحقق: ~~~ const total/);
+  expect(snippet.direction).toBe("rtl");
 });

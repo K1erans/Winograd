@@ -9,7 +9,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../config.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -46,22 +45,17 @@ function report(
     readonly preparedRequestId?: string;
   },
 ): DesktopUpdateStatusReport {
-  const statusReport: Types.Mutable<DesktopUpdateStatusReport> = {
+  return {
     version: 1,
     type: "desktopUpdateStatus",
     requestId,
+    ...(terminal?.outcome === undefined ? {} : { outcome: terminal.outcome }),
+    ...(terminal?.reason === undefined ? {} : { reason: terminal.reason }),
+    ...(terminal?.preparedRequestId === undefined
+      ? {}
+      : { preparedRequestId: terminal.preparedRequestId }),
     state,
   };
-
-  if (terminal?.outcome !== undefined) statusReport.outcome = terminal.outcome;
-
-  if (terminal?.reason !== undefined) statusReport.reason = terminal.reason;
-
-  if (terminal?.preparedRequestId !== undefined) {
-    statusReport.preparedRequestId = terminal.preparedRequestId;
-  }
-
-  return statusReport;
 }
 
 interface HarnessOptions {
@@ -77,11 +71,9 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
   const fs = yield* FileSystem.FileSystem;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-update-test-" });
   const requestIdDeferred = yield* Deferred.make<string>();
-
   const baseConfig = yield* ServerConfig.ServerConfig.pipe(
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
-
   const config: ServerConfig.ServerConfig["Service"] = {
     ...baseConfig,
     mode: options.mode ?? "desktop",
@@ -89,14 +81,11 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
       ? { desktopTelemetryControlFd: options.controlFd }
       : { desktopTelemetryControlFd: 5 }),
   };
-
   const reportsForRun = options.reports ?? (() => []);
-
   const changes = Stream.unwrap(
     Deferred.await(requestIdDeferred).pipe(
       Effect.map((requestId) => {
         const emitted = Stream.fromIterable(reportsForRun(requestId));
-
         return options.keepOpen ? Stream.concat(emitted, Stream.never) : emitted;
       }),
     ),
@@ -117,7 +106,6 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
       ),
     ),
   );
-
   return { service };
 });
 
@@ -135,7 +123,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
           }),
         ],
       });
-
       const stages: string[] = [];
       const result = yield* service.run((stage) => Effect.sync(() => void stages.push(stage)));
       expect(result).toEqual({
@@ -169,7 +156,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
           ),
         ],
       });
-
       const prepared = yield* service.run(() => Effect.void);
 
       expect(
@@ -183,7 +169,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
       const { service } = yield* makeHarness({
         reports: (requestId) => [report(requestId, makeState({ status: "checking" }))],
       });
-
       expect((yield* service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
         "The desktop app stopped reporting its update.",
       );
@@ -193,14 +178,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
   it.effect("allows only one desktop update at a time", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness({ reports: () => [], keepOpen: true });
-
       const first = yield* Effect.forkChild(
         service.run(() => Effect.void),
         {
           startImmediately: true,
         },
       );
-
       expect((yield* service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
         "A desktop app update is already in progress.",
       );
@@ -212,7 +195,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
           startImmediately: true,
         },
       );
-
       yield* Effect.yieldNow;
       expect((yield* service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
         "A desktop app update is already in progress.",

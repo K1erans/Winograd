@@ -19,6 +19,7 @@ import {
 } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
@@ -26,7 +27,11 @@ import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
-import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -37,53 +42,53 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
   if (!popup) return;
-  const { documentElement, body } = document;
+  const ownerDocument = popup.ownerDocument;
+  const ownerWindow = ownerDocument.defaultView ?? window;
+  const { documentElement, body } = ownerDocument;
   const previousDocumentOverscrollBehavior = documentElement.style.overscrollBehavior;
   const previousBodyOverflow = body.style.overflow;
   const previousBodyPaddingRight = body.style.paddingRight;
-  const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+  const scrollbarWidth = ownerWindow.innerWidth - documentElement.clientWidth;
 
   documentElement.style.overscrollBehavior = "contain";
   body.style.overflow = "hidden";
-
   if (scrollbarWidth > 0) {
     body.style.paddingRight = `${scrollbarWidth}px`;
   }
 
   const shouldAllowOverlayScroll = (target: EventTarget | null) => {
     return (
-      target instanceof Element &&
+      isElementOfAnyWindow(target) &&
       target.closest(
         "[data-model-picker-content], [data-model-picker-effort], [data-model-picker-option-menu]",
       )
     );
   };
-
   const preventBackgroundWheel = (event: WheelEvent) => {
     if (shouldAllowOverlayScroll(event.target)) {
       return;
     }
-
     event.preventDefault();
   };
-
   const preventBackgroundTouchMove = (event: TouchEvent) => {
     if (shouldAllowOverlayScroll(event.target)) {
       return;
     }
-
     event.preventDefault();
   };
 
-  document.addEventListener("wheel", preventBackgroundWheel, { capture: true, passive: false });
-  document.addEventListener("touchmove", preventBackgroundTouchMove, {
+  ownerDocument.addEventListener("wheel", preventBackgroundWheel, {
+    capture: true,
+    passive: false,
+  });
+  ownerDocument.addEventListener("touchmove", preventBackgroundTouchMove, {
     capture: true,
     passive: false,
   });
 
   return () => {
-    document.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
-    document.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
+    ownerDocument.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
+    ownerDocument.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
     documentElement.style.overscrollBehavior = previousDocumentOverscrollBehavior;
     body.style.overflow = previousBodyOverflow;
     body.style.paddingRight = previousBodyPaddingRight;
@@ -119,6 +124,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+  /** Shows a + under the provider rail; the picker closes before this runs. */
+  onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
@@ -138,22 +145,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const registry = useContext(RegistryContext);
-
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = props.environmentId;
-
     if (environmentId === null) return;
     // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
-
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
   useEffect(() => {
     if (isMenuOpen) refreshModelCatalog();
@@ -172,7 +174,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const activeInstanceId = props.activeInstanceId;
   const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
-
   const selectedModel =
     resolveModelPickerSelectedModel({
       driverKind: activeEntry?.driverKind,
@@ -183,26 +184,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
       ? undefined
       : selectedInstanceOptions[0]);
-
   const triggerTitle = selectedModel
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
       ? gt`Choose model`
       : props.model || gt`Choose model`;
-
   const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
     isUnavailable ? gt`${{ model }} (Unavailable)` : model;
-
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
-
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  const instanceBadgeText =
+    activeEntry !== null && showInstanceBadge
+      ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
+      : undefined;
 
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);
-
     if (props.open === undefined) {
       setUncontrolledIsMenuOpen(open);
     }
@@ -214,32 +214,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    */
   const focusEffort = (rows: "levels" | "any") => {
     const column = popupRef.current?.querySelector("[data-model-picker-effort]");
-
     const level =
       column?.querySelector<HTMLElement>(
         '[data-effort-level][aria-checked="true"]:not(:disabled)',
       ) ?? column?.querySelector<HTMLElement>("[data-effort-level]:not(:disabled)");
-
     // No aria-checked here: an On switch is checked but is not where focus belongs.
     const row =
       level ??
       (rows === "any"
         ? column?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)")
         : null);
-
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
-
     return row != null;
   };
-
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
       focusEffort("any");
-
       return;
     }
-
     popupRef.current
       ?.querySelector<HTMLButtonElement>("[data-composer-permissions-trigger]")
       ?.click();
@@ -248,13 +241,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
     if (props.disabled) return;
     props.onInstanceModelChange(instanceId, model);
-
     if (!docked) {
       setIsMenuOpen(false);
-
       return;
     }
-
     // The column renders the new model's levels on commit.
     window.requestAnimationFrame(() => focusEffort("levels"));
   };
@@ -262,18 +252,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const shortcutLabel = props.keybindings
     ? shortcutLabelForCommand(props.keybindings, "modelPicker.toggle")
     : null;
-
   const selectedEntries = props.selectedModels?.map((selection) => {
     const entry = props.instanceEntries.find(
       (candidate) => candidate.instanceId === selection.instanceId,
     );
-
     const model = resolveModelPickerSelectedModel({
       driverKind: entry?.driverKind,
       model: selection.model,
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
-
     return {
       ...selection,
       entry,
@@ -285,7 +272,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         : selection.model,
     };
   });
-
   const multipleLabel = selectedEntries
     ? selectedEntries.length === 0
       ? gt`Choose models`
@@ -309,11 +295,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           )}`
         : selectedEntries.map((selection) => selection.label).join(", ")
     : undefined;
-
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
-
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
@@ -323,7 +307,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .join(" · ");
 
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
-
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -356,6 +339,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       terminalOpen={props.terminalOpen ?? false}
       onRequestClose={() => setIsMenuOpen(false)}
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
+      {...(props.onAddProvider
+        ? {
+            onAddProvider: () => {
+              setIsMenuOpen(false);
+              props.onAddProvider?.();
+            },
+          }
+        : {})}
       getModelDisabledReason={(instanceId, model) =>
         props.disabled
           ? gt`Model picker is disabled`
@@ -366,11 +357,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         ? {
             docked,
             onFocusEffort: () => void focusEffort("any"),
+            // Inside the fixed height, so switching to or from a ChatGPT plan never resizes it.
+            ...(props.selectedModels === undefined
+              ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
+              : {}),
           }
-        : {})}
-      // Inside the fixed height, so switching to or from a ChatGPT plan never resizes it.
-      {...(docked && props.selectedModels === undefined
-        ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
         : {})}
     />
   );
@@ -381,15 +372,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       onOpenChange={(open) => {
         if (props.disabled) {
           setIsMenuOpen(false);
-
           return;
         }
-
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
-
         if (open && docked && target) openTarget(target);
       }}
     >
@@ -409,10 +397,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             onClick={(event) => {
               if (!isMenuOpen || !docked) return;
               const target = takeOpenTarget(triggerRef.current);
-
               if (!target) return;
               // A shortcut aimed at the open picker moves within it instead of closing it.
-              // SAFETY: Base UI adds preventBaseUIHandler to the events it hands its handlers.
               (
                 event as typeof event & { preventBaseUIHandler?: () => void }
               ).preventBaseUIHandler?.();
@@ -470,13 +456,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 acpRegistryAgentId={activeEntry.acpRegistryAgentId}
                 acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
                 showBadge={showInstanceBadge}
-                className="size-4"
-                iconClassName={cn("size-4", props.activeProviderIconClassName)}
+                badgeText={instanceBadgeText}
+                className="h-4"
+                size="compact"
+                // The control's -mx-0.5 on SVGs would let the tab cover more of the logo.
+                iconClassName={cn("size-4 mx-0!", props.activeProviderIconClassName)}
                 indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
-                badgeClassName={cn(
-                  "right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs",
-                  size === "xs" && "shadow-none",
-                )}
               />
             </span>
           ) : null}
@@ -500,10 +485,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       </PopoverTrigger>
       <PopoverPopup
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
+        aria-label={gt`Choose model`}
         ref={(popup) => {
           popupRef.current = popup;
           const unlock = lockBackgroundScroll(popup);
-
           return () => {
             popupRef.current = null;
             unlock?.();

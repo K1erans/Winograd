@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercise the real byte reader.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise the real byte reader.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,7 +10,6 @@ import {
   readTranscriptRecords as readWithDefaultThreshold,
   type TranscriptParsePosition,
 } from "./usageTranscriptReader.ts";
-import { Match } from "effect";
 
 const readTranscriptRecords = (
   path: string,
@@ -22,18 +21,15 @@ const readTranscriptRecords = (
   });
 
 let dir: string;
-
 beforeEach(async () => {
   dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-stream-"));
 });
-
 afterEach(async () => {
   await NodeFSP.rm(dir, { recursive: true, force: true });
 });
 
 const timestamp = "2026-08-01T10:00:00Z";
 const content = '工具 output \\" usage token_count '.repeat(40_000);
-
 const claude = (id = "m1", output = 99) => ({
   type: "assistant",
   timestamp,
@@ -47,13 +43,13 @@ const claude = (id = "m1", output = 99) => ({
     usage: {
       input_tokens: 100,
       output_tokens: output,
+      output_tokens_details: { thinking_tokens: 31 },
       cache_read_input_tokens: 20,
       cache_creation_input_tokens: 5,
       speed: "fast",
     },
   },
 });
-
 const codex = [
   { type: "session_meta", timestamp, payload: { id: "s1", model_provider: "openai" } },
   { type: "turn_context", timestamp, payload: { model: "gpt-5.6-sol", turn_id: "initial-turn" } },
@@ -74,7 +70,6 @@ const codex = [
     },
   },
 ];
-
 const grok = {
   timestamp: 1785578400,
   params: {
@@ -110,7 +105,6 @@ async function scan(
   await NodeFSP.writeFile(path, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
   const result = await readTranscriptRecords(path, provider);
   expect(result).not.toBeNull();
-
   return result!;
 }
 
@@ -131,12 +125,12 @@ describe("large usage records", () => {
           output: 99,
           cacheRead: 20,
           cacheWrite: 5,
+          cacheWrite1h: 2,
           reasoning: 10,
           cost: { total: 0.25 },
         },
       },
     };
-
     const result = await scan([{ type: "session", id: "pi-session" }, entry], "pi");
     expect(result.records).toEqual([
       {
@@ -152,6 +146,7 @@ describe("large usage records", () => {
           cacheCreationTokens: 5,
           reasoningTokens: 10,
         },
+        cacheCreation1hTokens: 2,
         reportedCostUsd: 0.25,
         speed: "standard",
         dedupeKey: JSON.stringify(["pi", entry.id, timestamp, "anthropic/actual"]),
@@ -172,7 +167,7 @@ describe("large usage records", () => {
           outputTokens: 99,
           cachedInputTokens: 20,
           cacheCreationTokens: 5,
-          reasoningTokens: 0,
+          reasoningTokens: 31,
         },
         reportedCostUsd: 0.25,
         speed: "fast",
@@ -184,19 +179,17 @@ describe("large usage records", () => {
   it.each(["codex", "grok"] as const)(
     "matches ordinary %s records with large irrelevant fields in either order",
     async (provider) => {
-      const small = Match.value(provider).pipe(
-        Match.when("codex", () => codex),
-        Match.when("grok", () => [grok]),
-        Match.orElse(() => [{ ...claude(), message: { ...claude().message, content: [] } }]),
-      );
-
+      const small =
+        provider === "codex"
+          ? codex
+          : provider === "grok"
+            ? [grok]
+            : [{ ...claude(), message: { ...claude().message, content: [] } }];
       const expected = await scan(small, provider, "small");
-
       for (const first of [true, false]) {
         const large = small.map((record) =>
           first ? { padding: content, ...record } : { ...record, padding: content },
         );
-
         const actual = await scan(large, provider);
         expect(actual.records).toEqual(expected.records);
         expect(actual.position.state).toEqual(expected.position.state);
@@ -213,7 +206,6 @@ describe("large usage records", () => {
       ],
       "claude",
     );
-
     expect(result.records).toEqual([]);
   });
 });

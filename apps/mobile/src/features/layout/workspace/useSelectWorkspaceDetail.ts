@@ -7,17 +7,15 @@ import {
   type WorkspaceDetail,
   type WorkspaceDetailSheet,
 } from "./workspace-detail-selection";
-import { Predicate } from "effect";
 
 const first = (value: string | readonly string[] | undefined) =>
-  Predicate.isString(value) ? value : value?.[0];
+  typeof value === "string" ? value : value?.[0];
 
 /** Starts loading a selected thread before navigation commits; see `startOpeningEnvironmentThread`. */
 export function startOpeningDetail(detail: WorkspaceDetail) {
   if (detail.name !== "Thread") return;
   const environmentId = first(detail.params?.environmentId);
   const threadId = first(detail.params?.threadId);
-
   if (environmentId && threadId) {
     startOpeningEnvironmentThread(EnvironmentId.make(environmentId), ThreadId.make(threadId));
   }
@@ -30,7 +28,6 @@ export function startOpeningDetail(detail: WorkspaceDetail) {
 export function useSelectWorkspaceDetail() {
   const navigation = useNavigation();
   const { selectDetail } = useAdaptiveWorkspaceLayout();
-
   return (
     selectDetail ??
     ((detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) => {

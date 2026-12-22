@@ -1,9 +1,7 @@
 import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 const MAX_LISTED_SESSIONS = 256;
@@ -31,37 +29,29 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-
     // Only membership marks a continuation: agent cursors are opaque and may look like ours.
     const stored =
       input.cursor === undefined ? undefined : (yield* Ref.get(continuations)).get(input.cursor);
-
     if (stored !== undefined && (stored.cwd !== input.cwd || stored.expiresAt <= now)) {
       return yield* new AcpRegistryOperationError({
         reason: "probe_failed",
         message: "The ACP session list expired. List sessions again.",
       });
     }
-
     const listed = stored?.listed ?? (yield* fetch(input.cursor));
-
     if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
 
     const token = `${CONTINUATION_PREFIX}${yield* random.uuidV4()}`;
-
     const continuation: Continuation = {
       cwd: input.cwd,
       listed: { ...listed, sessions: listed.sessions.slice(MAX_LISTED_SESSIONS) },
       expiresAt: now + CONTINUATION_TTL_MS,
     };
-
     yield* Ref.update(continuations, (current) => {
       const live = [...current].filter(([, entry]) => entry.expiresAt > now);
-
       return new Map([...live.slice(-(MAX_CONTINUATIONS - 1)), [token, continuation]]);
     });
     const { longNextCursor: _agentCursor, ...head } = listed;
-
     return { ...head, sessions: listed.sessions.slice(0, MAX_LISTED_SESSIONS), nextCursor: token };
   });
 
@@ -87,11 +77,3 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
 
   return { list, forgetSession };
 });
-
-export class AcpRegistrySessionPages extends Context.Service<
-  AcpRegistrySessionPages,
-  Effect.Success<typeof makeAcpRegistrySessionPages>
->()("@t3tools/provider-acp-registry/server/sessionPages/AcpRegistrySessionPages") {}
-
-/** Each build holds its own continuations; build it locally to keep them to one owner. */
-export const layer = Layer.effect(AcpRegistrySessionPages, makeAcpRegistrySessionPages);

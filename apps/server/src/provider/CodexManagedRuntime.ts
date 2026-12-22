@@ -10,18 +10,16 @@ import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as CodexInstallation from "./CodexInstallation.ts";
-import { createCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import { COMMAND_TIMEOUT_MS, TOKEN_REFRESH_INTERVAL_MS } from "./CodexManagedTokenProtocol.ts";
-import { materializeCodexShadowHome } from "./Drivers/CodexHomeLayout.ts";
+import { materializeCodexShadowHome, withCodexSqliteHome } from "./Drivers/CodexHomeLayout.ts";
 
 export interface CodexEffectiveRuntime {
   readonly config: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly revision: string;
 }
-
 const decodeSettings = Schema.decodeSync(CodexSettings);
-
 const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
   [
     'model_provider="openai_token_sharing"',
@@ -36,7 +34,7 @@ const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
     .map((value) => `-c ${JSON.stringify(value)}`)
     .join(" ");
 
-export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(function* (options: {
+export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly enabled: boolean;
   readonly environment: NodeJS.ProcessEnv;
@@ -50,23 +48,19 @@ export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(fu
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
-
-  const auth = yield* createCodexChatGptAuth({
+  const auth = yield* makeCodexChatGptAuth({
     instanceId: options.instanceId,
     defaultReturnUrl: new URL(
       "/welcome",
       config.devUrl ?? resolveLocalOrigin(config.host, config.port),
     ).toString(),
   });
-
   const homeLayout = yield* resolveManagedCodexHomeLayout(
     config.stateDir,
     options.instanceId,
     options.config,
   );
-
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-
   const resolve = Effect.gen(function* () {
     // Establish renewal availability before auth.access can consume a refresh token.
     const endpoint = yield* broker.endpoint.pipe(
@@ -81,21 +75,19 @@ export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(fu
           }),
       ),
     );
-
     const executable = yield* installation.acquire().pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "install",
             detail: "Set up managed Codex before starting a session.",
+            cause,
           }),
       ),
     );
-
     const credentials = yield* auth.access;
     const profileKey = yield* auth.profileKey(credentials);
-
     const authArgs = selfInvocationArgs(invocation, [
       "__managed-chatgpt-token",
       endpoint,
@@ -103,7 +95,6 @@ export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(fu
       environmentId,
       profileKey,
     ]);
-
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -118,26 +109,24 @@ export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(fu
     );
     yield* fs.makeDirectory(homePath, { recursive: true }).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "runtime",
             detail: "Could not prepare the managed Codex runtime.",
+            cause,
           }),
       ),
     );
-
     // Ambient CLI overrides cannot redirect a T3-owned token to a different provider.
     const environment: NodeJS.ProcessEnv = {
-      ...options.environment,
+      ...withCodexSqliteHome(homeLayout, options.environment),
       CODEX_HOME: homePath,
     };
-
     delete environment.ACCESS_TOKEN;
     delete environment.T3CODE_CODEX_LAUNCH_ARGS;
     delete environment.OPENAI_API_KEY;
     delete environment.OPENAI_BASE_URL;
-
     return {
       config: decodeSettings({
         enabled: options.enabled,
@@ -150,6 +139,5 @@ export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(fu
       revision: profileKey,
     } satisfies CodexEffectiveRuntime;
   });
-
   return { auth, resolve, installation, homePath, homeLayout };
 });

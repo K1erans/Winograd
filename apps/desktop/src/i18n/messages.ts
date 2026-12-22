@@ -12,12 +12,10 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
  */
 export { m, onLocaleChange } from "gt-i18n";
 
-type CatalogLoader = () => Promise<{ readonly default: unknown }>;
-
 const DEFAULT_LOCALE = "en";
 
 // English is the source text and loads nothing. Keep the keys in step with gt.config.json.
-const CATALOGS = {
+const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>> = {
   de: () => import("./translations/de.json", { with: { type: "json" } }),
   es: () => import("./translations/es.json", { with: { type: "json" } }),
   fr: () => import("./translations/fr.json", { with: { type: "json" } }),
@@ -28,34 +26,25 @@ const CATALOGS = {
   ru: () => import("./translations/ru.json", { with: { type: "json" } }),
   sv: () => import("./translations/sv.json", { with: { type: "json" } }),
   zh: () => import("./translations/zh.json", { with: { type: "json" } }),
-} satisfies Record<string, CatalogLoader>;
-
-const CATALOG_LOADERS = new Map<string, CatalogLoader>(Object.entries(CATALOGS));
-
+};
 const SUPPORTED_LOCALES = [DEFAULT_LOCALE, ...Object.keys(CATALOGS)];
 
 // Sets GT up before it returns its promise, which only waits for the starting locale's catalog.
 void initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: SUPPORTED_LOCALES,
-  loadTranslations: async (locale) => {
-    const loader = CATALOG_LOADERS.get(locale);
-
-    return loader ? (await loader()).default : {};
-  },
+  loadTranslations: async (locale) => (await CATALOGS[locale]!()).default,
 });
 
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
 export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {
   const electronApp = yield* ElectronApp.ElectronApp;
-
   const locale = resolveLocale(
     language,
     yield* electronApp.preferredSystemLanguages,
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
-
   // GT keeps the latest of two overlapping switches and only notifies listeners of a change.
   yield* Effect.promise(() => setLocale(locale));
 });

@@ -17,9 +17,7 @@ const desktopLocalBootstrapsAtom = Atom.make((get) => {
     () => get.setSelf(readDesktopSecondaryBootstraps()),
     DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
   );
-
   get.addFinalizer(() => clearInterval(interval));
-
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 

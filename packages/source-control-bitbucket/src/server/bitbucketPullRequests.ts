@@ -60,7 +60,7 @@ export const BitbucketPullRequestListSchema = Schema.Struct({
   next: Schema.optional(TrimmedNonEmptyString),
 });
 
-function repositoryOwner(repository: Schema.Schema.Type<typeof BitbucketRepositoryRefSchema>) {
+function repositoryOwner(repository: typeof BitbucketRepositoryRefSchema.Type) {
   return (
     trimOptionalString(repository.workspace?.slug) ??
     (repository.full_name?.includes("/") ? (repository.full_name.split("/")[0] ?? null) : null)
@@ -81,50 +81,31 @@ function normalizeBitbucketPullRequestState(state: string | null | undefined) {
 }
 
 export function normalizeBitbucketPullRequestRecord(
-  raw: Schema.Schema.Type<typeof BitbucketPullRequestSchema>,
+  raw: typeof BitbucketPullRequestSchema.Type,
 ): NormalizedBitbucketPullRequestRecord {
   const headRepositoryNameWithOwner = trimOptionalString(raw.source.repository?.full_name);
   const baseRepositoryNameWithOwner = trimOptionalString(raw.destination.repository?.full_name);
   const headSha = trimOptionalString(raw.source.commit?.hash);
-
   const headRepositoryOwnerLogin = raw.source.repository
     ? repositoryOwner(raw.source.repository)
     : null;
-
   const isCrossRepository =
     headRepositoryNameWithOwner !== null &&
     baseRepositoryNameWithOwner !== null &&
     headRepositoryNameWithOwner !== baseRepositoryNameWithOwner;
 
-  let record: NormalizedBitbucketPullRequestRecord = {
+  return {
     number: raw.id,
     title: raw.title,
     url: raw.links.html.href,
     baseRefName: raw.destination.branch.name,
     headRefName: raw.source.branch.name,
+    ...(headSha ? { headSha } : {}),
     state: normalizeBitbucketPullRequestState(raw.state),
+    ...(raw.draft === true ? { isDraft: true } : {}),
     updatedAt: raw.updated_on ?? Option.none(),
+    ...(isCrossRepository ? { isCrossRepository: true } : {}),
+    ...(headRepositoryNameWithOwner ? { headRepositoryNameWithOwner } : {}),
+    ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
   };
-
-  if (headSha) {
-    record = { ...record, headSha };
-  }
-
-  if (raw.draft === true) {
-    record = { ...record, isDraft: true };
-  }
-
-  if (isCrossRepository) {
-    record = { ...record, isCrossRepository: true };
-  }
-
-  if (headRepositoryNameWithOwner) {
-    record = { ...record, headRepositoryNameWithOwner };
-  }
-
-  if (headRepositoryOwnerLogin) {
-    record = { ...record, headRepositoryOwnerLogin };
-  }
-
-  return record;
 }

@@ -1,6 +1,6 @@
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { mFallback, msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import type { NetworkStatus } from "../connection/model.ts";
 import {
@@ -48,36 +48,54 @@ function overallConnectionState(
   if (environments.length === 0) {
     return "available";
   }
-
   if (networkStatus === "offline") {
     return "offline";
   }
-
   if (environments.some((environment) => environment.connectionState === "connected")) {
     return "connected";
   }
-
   if (environments.some((environment) => environment.connectionState === "reconnecting")) {
     return "reconnecting";
   }
-
   if (environments.some((environment) => environment.connectionState === "connecting")) {
     return "connecting";
   }
-
   if (environments.some((environment) => environment.connectionState === "unsupported")) {
     return "unsupported";
   }
-
   if (environments.some((environment) => environment.connectionState === "error")) {
     return "error";
   }
-
   if (environments.some((environment) => environment.connectionState === "offline")) {
     return "offline";
   }
-
   return "available";
+}
+
+/**
+ * The enabled machines a workspace does not wait for or report: those that are often offline
+ * and do not answer, while another machine is connected or can connect. Next to blocked
+ * machines alone, such a machine is still the user's workspace.
+ */
+export function leftOutEnvironmentIds(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+): ReadonlySet<EnvironmentId> {
+  const active = environments.filter((environment) => environment.isEnabled);
+  const hasAlternative = active.some(
+    (environment) =>
+      !environment.isExpectedOffline &&
+      !environment.awaitingApproval &&
+      (environment.connectionState === "connected" ||
+        environment.connectionState === "connecting" ||
+        environment.connectionState === "reconnecting"),
+  );
+  return new Set(
+    hasAlternative
+      ? active
+          .filter((environment) => environment.isExpectedOffline)
+          .map((environment) => environment.environmentId)
+      : [],
+  );
 }
 
 function projectWorkspaceConnectionState(input: {
@@ -86,18 +104,20 @@ function projectWorkspaceConnectionState(input: {
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
 }): WorkspaceConnectionState {
   const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
-
-  const failedEnvironment = activeEnvironments.find(
+  const leftOut = leftOutEnvironmentIds(input.environments);
+  const reportedEnvironments = activeEnvironments.filter(
+    (environment) => !leftOut.has(environment.environmentId),
+  );
+  const failedEnvironment = reportedEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
-
-  const connectingEnvironments = activeEnvironments.filter(
+  const connectingEnvironments = reportedEnvironments.filter(
     (environment) =>
       environment.connectionState === "connecting" ||
       environment.connectionState === "reconnecting",
   );
 
-  const connectionState: WorkspaceConnectionState = {
+  return {
     isLoadingConnections: !input.isReady,
     hasConnections: input.environments.length > 0,
     hasReadyEnvironment:
@@ -105,16 +125,13 @@ function projectWorkspaceConnectionState(input: {
       activeEnvironments.some((environment) => environment.connectionState === "connected"),
     hasConnectingEnvironment: connectingEnvironments.length > 0,
     connectingEnvironments,
-    connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
+    connectionState: overallConnectionState(reportedEnvironments, input.networkStatus),
     connectionError: failedEnvironment?.connectionError ?? null,
+    ...(failedEnvironment?.i18nConnectionError !== undefined
+      ? { i18nConnectionError: failedEnvironment.i18nConnectionError }
+      : {}),
     networkStatus: input.networkStatus,
   };
-
-  const i18nConnectionError = failedEnvironment?.i18nConnectionError;
-
-  return i18nConnectionError === undefined
-    ? connectionState
-    : { ...connectionState, i18nConnectionError };
 }
 
 export function projectWorkspaceState(input: {
@@ -157,7 +174,6 @@ export function createWorkspaceConnectionAtoms(input: {
 }) {
   const { environmentsAtom } = createEnvironmentSummaryAtoms(input);
   const isReadyAtom = input.catalogValueAtom.pipe(Atom.map((catalog) => catalog.isReady));
-
   const stateAtom = Atom.make((get) =>
     projectWorkspaceConnectionState({
       isReady: get(isReadyAtom),
@@ -165,20 +181,22 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("workspace-connection-state"));
-
-  return { environmentsAtom, stateAtom, isReadyAtom };
+  const leftOutEnvironmentIdsAtom = Atom.make((get) =>
+    leftOutEnvironmentIds(get(environmentsAtom)),
+  );
+  return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
 }
 
 export interface WorkspaceConnectionStatusPresentation {
   readonly label: string;
   readonly showsProgress: boolean;
+  /** Listed rows are checking in: a static accent status with a sync symbol, not a spinner. */
+  readonly syncing: boolean;
 }
 
 function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   if (state.networkStatus === "offline") return true;
-
   if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment;
-
   return (
     state.connectionError !== null ||
     state.hasConnectingEnvironment ||
@@ -189,19 +207,16 @@ function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
 
 function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): string {
   if (state.networkStatus === "offline") return resolve(msg("You are offline"));
-
   if (state.hasReadyEnvironment && state.hasSyncingConnectedEnvironment) {
     return state.hasLoadedShellSnapshot
       ? resolve(msg("Syncing threads..."))
       : resolve(msg("Loading threads..."));
   }
-
   if (state.connectingEnvironments.length === 1) {
     return resolve(
       msg`Reconnecting to ${{ environment: state.connectingEnvironments[0]!.environmentLabel }}`,
     );
   }
-
   if (state.connectingEnvironments.length > 1) {
     return resolve(
       msg`${plural(
@@ -213,38 +228,48 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
       )}`,
     );
   }
-
   const connectionError = connectionErrorText(
-    state.i18nConnectionError === undefined
-      ? { error: state.connectionError }
-      : { error: state.connectionError, i18nError: state.i18nConnectionError },
+    {
+      error: state.connectionError,
+      ...(state.i18nConnectionError === undefined ? {} : { i18nError: state.i18nConnectionError }),
+    },
     resolve,
   );
-
   if (connectionError !== null) return connectionError;
-
   if (state.hasPendingShellSnapshot) {
     return state.hasLoadedShellSnapshot
       ? resolve(msg("Syncing threads..."))
       : resolve(msg("Loading threads..."));
   }
-
   return resolve(msg("Not connected"));
 }
 
-/** What a header shows in place of its title while the workspace connects, if anything. */
+/**
+ * What a header shows in place of its title while the workspace connects, if anything.
+ * `syncingRows`: listed rows are checking in (`syncingEnvironmentIdsAtom` is not empty). That
+ * replaces the plain sync status, and offline, reconnect and error statuses keep their place.
+ */
 export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
-  resolve: M = mFallback,
+  resolve: M = mSource,
+  syncingRows = false,
 ): WorkspaceConnectionStatusPresentation | null {
-  if (!shouldShowWorkspaceConnectionStatus(state)) return null;
-
+  const shown = shouldShowWorkspaceConnectionStatus(state);
+  if (
+    syncingRows &&
+    state.networkStatus !== "offline" &&
+    (!shown || (state.hasReadyEnvironment && state.hasLoadedShellSnapshot))
+  ) {
+    return { label: resolve(msg("Syncing threads...")), showsProgress: false, syncing: true };
+  }
+  if (!shown) return null;
   return {
     label: workspaceConnectionStatusLabel(state, resolve),
     showsProgress:
       state.networkStatus !== "offline" &&
       (state.hasReadyEnvironment || state.connectionError === null) &&
       (state.connectingEnvironments.length > 0 || state.hasPendingShellSnapshot),
+    syncing: false,
   };
 }
 
@@ -259,10 +284,9 @@ export interface HomeEmptyState {
 export function deriveHomeEmptyState(
   catalogState: WorkspaceState,
   projectCount: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): HomeEmptyState {
   const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
-
   return {
     ...emptyState,
     showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,

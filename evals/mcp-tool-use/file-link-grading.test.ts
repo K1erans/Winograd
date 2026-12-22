@@ -3,7 +3,6 @@ import { assert, it } from "@effect/vitest";
 import { fileLinkPills } from "./file-link-grading.ts";
 
 const cwd = "/home/user/app";
-
 const files = [
   "packages/server/src/cloud/http.ts",
   "packages/web/src/api/http.ts",
@@ -27,11 +26,9 @@ it("grades pills the way chat resolves them against the thread cwd", () => {
     "Write links as `[example](docs/missing.md)`.",
     "[report](docs/report.pdf)",
   ].join("\n");
-
   const pills = Object.fromEntries(
     fileLinkPills(text, cwd, files).map((pill) => [pill.source, pill.works]),
   );
-
   assert.deepStrictEqual(pills, {
     "/home/user/app/packages/server/src/cloud/http.ts#L4": true,
     "/home/user/work/worker/src/worker.ts": true,

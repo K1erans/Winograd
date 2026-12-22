@@ -3,7 +3,6 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 export function useControlTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
     useAppearancePreferences();
-
   return {
     themeId,
     colorScheme: themeAppearance,

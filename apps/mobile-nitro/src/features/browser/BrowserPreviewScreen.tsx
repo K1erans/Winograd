@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
-import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -41,7 +40,6 @@ export function BrowserPreviewScreen(props?: {
   readonly inspector?: BrowserPreviewInspectorProps;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: detailScreens registers this component as the ThreadBrowserPreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadBrowserPreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -51,7 +49,7 @@ export function BrowserPreviewScreen(props?: {
   const m = useMessages();
   const theme = useTheme();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const [selectedTabId, setSelectedTabId] = useState(initialTabId ?? null);
@@ -61,17 +59,13 @@ export function BrowserPreviewScreen(props?: {
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
-
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
-
   const tabId = tab?.tabId ?? null;
-
   if (tabId !== null && tabId !== selectedTabId) {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(tabId);
   }
-
   // Closes the focused route through the navigator once the thread has no browser tabs left.
   useEffect(() => {
     if (focused && loaded && tabs.length === 0) {
@@ -79,25 +73,20 @@ export function BrowserPreviewScreen(props?: {
       else navigation.goBack();
     }
   }, [focused, loaded, tabs.length, navigation, inspector]);
-
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
-
     if (detail) alert(resolveNow(msg("Picture in picture is unavailable")), detail);
   };
-
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
+    if (inspector === undefined) navigation.setParams({ tabId: next });
   };
-
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
-
   const showPictureInPicture =
     pictureInPicture.supported && (pictureInPicture.active || pdfUri === null);
-
   const { ink, scheme } = browserInk(theme.sheet);
 
   return (
@@ -112,7 +101,6 @@ export function BrowserPreviewScreen(props?: {
         onReload: () => command({ type: "reload" }),
         onSubmit: (value) => {
           const url = normalizedOrNull(value);
-
           if (url === null)
             alert(
               resolveNow(msg("Could not open this address")),
@@ -204,12 +192,12 @@ export function BrowserPreviewScreen(props?: {
 
 export function useOpenBrowserPreview(environmentId: EnvironmentId, threadId: ThreadId) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-
   return (tabId?: string) =>
-    navigation.push(
-      "ThreadBrowserPreview",
-      tabId === undefined ? { environmentId, threadId } : { environmentId, threadId, tabId },
-    );
+    navigation.push("ThreadBrowserPreview", {
+      environmentId,
+      threadId,
+      ...(tabId === undefined ? {} : { tabId }),
+    });
 }
 
 function normalizedOrNull(value: string): string | null {

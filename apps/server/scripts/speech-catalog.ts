@@ -9,10 +9,11 @@ import {
 } from "@handy-computer/models";
 import { format } from "vite-plus/fmt";
 
-// ASR architectures registered in transcribe.cpp v0.4.1's src/transcribe-arch.cpp.
+// ASR architectures registered in transcribe.cpp v0.6.0's src/transcribe-arch.cpp.
 const ASR_FAMILIES = new Set([
   "parakeet",
   "cohere_asr",
+  "cohere_v2",
   "canary",
   "qwen3_asr",
   "moss",
@@ -27,7 +28,7 @@ const ASR_FAMILIES = new Set([
   "gigaam",
   "granite_speech",
   "granite_speech_nar",
-  "granite5_ctc",
+  "granite_speech5_ctc",
   "medasr",
 ]);
 
@@ -49,12 +50,10 @@ export function generateSpeechCatalog(
   engineVersion: string,
 ) {
   if (data.schema !== 2) throw new Error("Unsupported speech catalog schema.");
-
-  if (engineVersion !== "0.4.1")
+  if (engineVersion !== "0.6.0")
     throw new Error("Review speech catalog loader support for this engine.");
   const ids = new Set<string>();
   const filenames = new Set<string>();
-
   const models = data.models.flatMap((model) => {
     if (
       model.role !== "asr" ||
@@ -66,10 +65,8 @@ export function generateSpeechCatalog(
       return [];
 
     const file = modelFile(model);
-
     // The store and native loader accept one root-level GGUF per model.
     if (!/^[^/\\:]+\.gguf$/.test(file.filename) || file.filename.startsWith(".")) return [];
-
     if (
       !/^\w[\w.-]*\/\w[\w.-]*$/.test(model.repository) ||
       !/^[a-f0-9]{40}$/.test(model.revision) ||
@@ -79,21 +76,17 @@ export function generateSpeechCatalog(
       model.languages.length === 0
     )
       throw new Error(`Invalid speech catalog metadata: ${model.id}`);
-
     if (ids.has(model.repository) || filenames.has(file.filename)) {
       throw new Error(`Duplicate speech catalog model or filename: ${model.id}`);
     }
-
     ids.add(model.repository);
     filenames.add(file.filename);
     const languages = [...new Set(model.languages.map(canonicalLanguage))];
     const realtimeFactor = data.results[model.id]?.performance.accelerated;
     const cpuFactor = data.results[model.id]?.performance.cpu;
-
     const accuracy = Object.fromEntries(
       languages.flatMap((language) => {
         const cell = data.results[model.id]?.accuracy[languageIdentity(language)];
-
         return cell
           ? [
               [
@@ -104,7 +97,6 @@ export function generateSpeechCatalog(
           : [];
       }),
     );
-
     return [
       {
         id: model.repository,
@@ -131,7 +123,6 @@ export function generateSpeechCatalog(
       },
     ];
   });
-
   return { source: "@handy-computer/models", sourceVersion, engineVersion, models };
 }
 
@@ -144,8 +135,6 @@ export async function renderSpeechCatalog(
     "catalog.json",
     JSON.stringify(generateSpeechCatalog(data, sourceVersion, engineVersion)),
   );
-
   if (result.errors.length > 0) throw new Error("Could not format speech catalog.");
-
   return result.code;
 }

@@ -4,12 +4,9 @@ import {
   type ClientSettings,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
-import { Cause } from "effect";
-import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-// SAFETY: widens the initial timestamp format so tests can switch between the three formats.
 const state = vi.hoisted(() => ({
   update: vi.fn(),
   canUpdate: true,
@@ -21,32 +18,25 @@ vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openL
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  // SAFETY: the summary only calls the update command this hook returns.
   useAtomCommand: (() => state.update) as never,
 }));
-
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
-
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
-  // SAFETY: matches the hook's call forms, with and without a selector.
-  useClientSettings: (<Selected,>(select?: (settings: ClientSettings) => Selected) => {
+  useClientSettings: ((select?: (settings: ClientSettings) => unknown) => {
     const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: state.timestampFormat };
-
     return select ? select(settings) : settings;
   }) as never,
 }));
-
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
-
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -61,7 +51,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 function setup() {
   state.update.mockReset();
-  state.update.mockResolvedValue(AsyncResult.success(undefined));
+  state.update.mockResolvedValue({ _tag: "Success", value: undefined });
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
@@ -125,7 +115,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, revealUrl?: string) => (
+const tab = (value = detail, revealUrl?: string, activityPending = false) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     revealUrl={revealUrl}
@@ -134,7 +124,7 @@ const tab = (value = detail, revealUrl?: string) => (
     reference={value}
     detail={value}
     observedAt={value.observedAt}
-    activityPending={false}
+    activityPending={activityPending}
     activityError={null}
     onRefresh={() => {}}
   />
@@ -143,16 +133,13 @@ const tab = (value = detail, revealUrl?: string) => (
 async function render(value = detail) {
   const screen = await renderUi(tab(value));
   const { container } = screen;
-
   const heading = (title: string) => {
     const section = container.querySelector(`section[aria-label="${title}"]`);
     expect(section, `section ${title}`).not.toBeNull();
-
     return [...section!.querySelectorAll("button")].find(
       (button) => button.querySelector("span")?.textContent === title,
     )!;
   };
-
   return Object.assign(screen, {
     click: (title: string) => act(async () => heading(title).click()),
     expanded: (title: string) => heading(title).getAttribute("aria-expanded"),
@@ -162,7 +149,7 @@ async function render(value = detail) {
 
 it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
   setup();
-  state.update.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
+  state.update.mockResolvedValue({ _tag: "Failure", cause: new Error("offline") });
   await using screen = await render();
   await act(async () =>
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
@@ -183,8 +170,7 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();
-  let finishSave = (_result: AsyncResult.AsyncResult<undefined, Error>) => {};
-
+  let finishSave = (_result: unknown) => {};
   state.update.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
   const body = "Intro\n\nhttps://example.com/shot.png\n\n## Test plan\n- [ ] First\n- [ ] Second";
   const ticked = body.replace("- [ ] Second", "- [x] Second");
@@ -198,11 +184,22 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     input: expect.objectContaining({ number: 1, body: ticked }),
   });
   expect([...boxes()].map((box) => box.checked)).toEqual([false, true]);
-  await act(async () => finishSave(AsyncResult.success(undefined)));
+  await act(async () => finishSave({ _tag: "Success", value: undefined }));
 
   // The host has not been read since the save, so the editor starts from the ticked body.
   await act(async () =>
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
+  setup();
+  await using screen = await renderUi(tab(detail, undefined, true));
+  expect(screen.container.innerText).toContain("Comments (…)");
+  expect(screen.container.innerText).not.toContain("None");
+
+  await screen.rerender(tab(detail));
+  expect(screen.container.innerText).toContain("Comments (0)");
+  expect(screen.container.innerText).toContain("None");
 });

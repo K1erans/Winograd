@@ -13,7 +13,6 @@ import {
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
-import * as Predicate from "effect/Predicate";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
@@ -31,6 +30,7 @@ import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -42,20 +42,9 @@ import {
   type ZipEntry,
 } from "./zipTree.ts";
 
-export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
-  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-
-  return (
-    mime === "application/zip" ||
-    mime === "application/x-zip-compressed" ||
-    file.name.toLowerCase().endsWith(".zip")
-  );
-}
-
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   let out = "";
-
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i]!;
     const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
@@ -66,7 +55,6 @@ function bytesToBase64(bytes: Uint8Array): string {
     out += i + 1 < bytes.length ? alphabet[(triple >> 6) & 63] : "=";
     out += i + 2 < bytes.length ? alphabet[triple & 63] : "=";
   }
-
   return out;
 }
 
@@ -100,11 +88,9 @@ async function openArchive(
       maxFileBytes: Infinity,
       totalLimit: Math.max(ARCHIVE_MAX_BYTES, bytes.byteLength),
     });
-
     const entries = [...files].map(([path, file]): ZipEntry => {
       const name = path.split("/").findLast(Boolean) ?? path;
       const dot = name.lastIndexOf(".");
-
       return {
         path,
         name,
@@ -116,7 +102,6 @@ async function openArchive(
         bytes: file.bytes,
       };
     });
-
     return {
       status: "ready",
       archive: {
@@ -131,7 +116,6 @@ async function openArchive(
     ) {
       return { status: "locked", bytes, incorrect: cause.code === "password-incorrect" };
     }
-
     return {
       status: "failed",
       title: mNow(msg("Couldn't browse this ZIP")),
@@ -154,7 +138,6 @@ export function ZipArchiveView(props: {
 }) {
   const [revision, setRevision] = useState(0);
   const [loadAnyway, setLoadAnyway] = useState(false);
-
   return (
     <ZipArchiveSession
       key={`${props.url ?? ""}:${revision}:${loadAnyway}`}
@@ -180,13 +163,11 @@ function ZipArchiveSession(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const sizeBytes = props.sizeBytes ?? 0;
-
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
     receivedBytes: 0,
     timeLeft: null,
   });
-
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
@@ -194,7 +175,6 @@ function ZipArchiveSession(props: {
 
   useEffect(() => {
     const url = props.url;
-
     if (!url) return;
     const abort = new AbortController();
     controllerRef.current = abort;
@@ -208,18 +188,14 @@ function ZipArchiveSession(props: {
         canLoadAnyway: props.limit !== Infinity,
         sizeBytes,
       });
-
       if (sizeBytes > props.limit) return tooLarge(sizeBytes);
       const response = await fetch(url, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       const knownSize = headerSize ?? (sizeBytes > 0 ? sizeBytes : undefined);
-
       if (response.status === 413 || (headerSize ?? 0) > props.limit) {
         void response.body?.cancel().catch(() => undefined);
-
         return tooLarge(knownSize);
       }
-
       if (!response.ok) {
         return {
           status: "failed" as const,
@@ -228,21 +204,16 @@ function ZipArchiveSession(props: {
           retry: true,
         };
       }
-
       let buffer: ArrayBuffer;
-
-      if (response.body && Predicate.isFunction(response.body.getReader)) {
+      if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
         let received = 0;
-
         try {
           while (true) {
             const { value, done } = await reader.read();
-
             if (done) break;
             received += value.byteLength;
-
             if (received > props.limit) return tooLarge();
             chunks.push(value);
             setState({
@@ -261,30 +232,23 @@ function ZipArchiveSession(props: {
         } finally {
           void reader.cancel().catch(() => {});
         }
-
         const merged = new Uint8Array(received);
         let offset = 0;
-
         for (const chunk of chunks) {
           merged.set(chunk, offset);
           offset += chunk.byteLength;
         }
-
         buffer = merged.buffer;
       } else {
         buffer = await response.arrayBuffer();
-
         if (buffer.byteLength > props.limit) return tooLarge(buffer.byteLength);
       }
-
       abort.signal.throwIfAborted();
-
       return openArchive(buffer, abort.signal);
     })()
       .then((next) => {
         if (abort.signal.aborted) return;
         setState(next);
-
         if (next.status === "failed" && next.canLoadAnyway && next.sizeBytes === undefined) {
           void readFilePreviewSize(url, abort.signal).then((size) => {
             if (!abort.signal.aborted && size !== undefined) setState({ ...next, sizeBytes: size });
@@ -301,7 +265,6 @@ function ZipArchiveSession(props: {
           });
         }
       });
-
     return () => abort.abort();
   }, [props.url, sizeBytes, props.limit]);
 
@@ -317,7 +280,6 @@ function ZipArchiveSession(props: {
 
   if (state.status === "loading") {
     const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
-
     return (
       <View
         layout={{
@@ -428,18 +390,15 @@ function ZipArchiveSession(props: {
 
   const { archive } = state;
   const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query);
-
   const toggleFolder = (path: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
-
       if (!next.delete(path)) next.add(path);
-
       return next;
     });
 
   return (
-    <ScrollPage paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={28}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -494,7 +453,6 @@ function ZipArchiveSession(props: {
           const entry = node.entry;
           const isCollapsed = collapsed.has(node.path);
           const folder = entry ? null : zipFolderLabel(node.label);
-
           return (
             <Pressable
               key={`${entry ? "f" : "d"}:${node.path}`}
@@ -524,7 +482,13 @@ function ZipArchiveSession(props: {
                 size={16}
                 color={theme.iconMuted}
               />
-              <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text
+                fontSize={14}
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
                 {folder ? `${folder.prefix}${folder.name}` : node.label}
               </Text>
               <Text fontSize={12} color={theme.muted}>
@@ -564,14 +528,19 @@ function ZipEntryPreview(props: {
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
   const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
   const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
-  const decoded = !tooBig && isText ? decodeFilePreviewText(entry.bytes) : null;
+  const decoded = (() => {
+    if (tooBig || !isText) return null;
+    try {
+      return decodeFilePreviewText(entry.bytes);
+    } catch {
+      return null;
+    }
+  })();
   const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
-
   const table =
     decoded && delimiter
       ? parseDelimitedPreview(decoded.text, delimiter, { inputComplete: !decoded.truncated })
       : null;
-
   const hasRenderedMode = kind === "markdown" || table !== null || isSvg;
 
   return (
@@ -590,10 +559,16 @@ function ZipEntryPreview(props: {
       >
         <Button label={m(msg("Back"))} tone="text" compact onPress={props.onBack} />
         <View layout={{ flex: 1 }}>
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {entry.name}
           </Text>
-          <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
           </Text>
         </View>
@@ -657,7 +632,7 @@ function ZipEntryPreview(props: {
           <ListMessage
             icon="doc"
             title={m(msg("Preview not available here"))}
-            detail={m(msg("Open it in Safari or share it to another app."))}
+            detail={openElsewhereHint(m)}
           />
           <View layout={{ flexDirection: "row", gap: 10 }}>
             <Button

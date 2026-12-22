@@ -1,5 +1,4 @@
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "./network.ts";
-import { Predicate } from "effect";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -21,12 +20,11 @@ const TRANSPORT_ERROR_PATTERNS = [
 ] as const;
 
 export function isTransportConnectionErrorMessage(message: string | null | undefined): boolean {
-  if (!Predicate.isString(message)) {
+  if (typeof message !== "string") {
     return false;
   }
 
   const normalizedMessage = message.trim();
-
   if (normalizedMessage.length === 0) {
     return false;
   }

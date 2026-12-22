@@ -52,9 +52,7 @@ function ThreadPreviewNavigator({
     screenLayout,
     UNSTABLE_router,
   });
-
   const route = state.routes[state.index];
-
   return <NavigationContent>{route ? descriptors[route.key]?.render() : null}</NavigationContent>;
 }
 
@@ -88,7 +86,6 @@ export function ThreadPreviewRoute(
   const host = useNavigation();
   const theme = useMobileNavigationTheme();
   const { environmentId, threadId } = props;
-
   return (
     <NavigationIndependentTree>
       <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>

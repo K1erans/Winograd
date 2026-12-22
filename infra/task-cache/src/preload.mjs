@@ -9,7 +9,7 @@ if (
 
 // Older Node processes in unrelated projects must remain unaffected by machine setup.
 if (
-  Object.prototype.toString.call(NodeModule.registerHooks) === "[object Function]" &&
+  typeof NodeModule.registerHooks === "function" &&
   Number(process.versions.node.split(".")[0]) >= 24
 ) {
   try {
@@ -18,15 +18,12 @@ if (
     NodeModule.registerHooks({
       load(url, context, nextLoad) {
         const loaded = nextLoad(url, context);
-
         if (!url.endsWith("/vite-plus/dist/bin.js")) return loaded;
-
         try {
           const source =
-            Object.prototype.toString.call(loaded.source) === "[object String]"
+            typeof loaded.source === "string"
               ? loaded.source
               : Buffer.from(loaded.source).toString();
-
           return {
             ...loaded,
             source: patchNativeCli(source).replace(

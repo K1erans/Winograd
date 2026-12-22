@@ -103,7 +103,6 @@ export function getMobileTerminalTheme(
   const palette = getMobileThemeColors(paletteId, scheme);
   const colors = getMobileThemeVariables(paletteId, scheme);
   const background = themeColorToNativeColor(palette.terminalBackground);
-
   return {
     ...base,
     background,

@@ -17,7 +17,6 @@ import {
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
   const highlights = createWasmHighlightsModule();
-
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
 
@@ -56,7 +55,6 @@ function setup() {
     notice: null,
     files: [file("selected", "renderer.ts", "old-renderer.ts"), file("unseen", "unseen.ts", null)],
   } satisfies ReviewParsedDiff;
-
   const files: NativeReviewDiffFile[] = parsed.files.map((file) => ({
     id: file.id,
     path: file.path,
@@ -64,29 +62,23 @@ function setup() {
     additions: 1,
     deletions: 1,
   }));
-
   return { parsed, files };
 }
 
 it("loads only the selected PR file using its remote target, commit, and rename paths", async () => {
   const { parsed, files } = setup();
-
   const contents = {
     oldContents: "/* Previous renderer\nconst removed = 1;\n*/",
     newContents: "const heading = `Current renderer\nWelcome to the workspace.\n`;",
   };
-
   const fetch = vi.fn(async () => AsyncResult.success(contents));
-
   const loaded = createPullRequestDiffHighlightFiles(
     { target, commit: "abc123" },
     parsed,
     files,
     fetch,
   );
-
   expect(fetch).not.toHaveBeenCalled();
-
   const rows = [
     {
       kind: "line" as const,
@@ -116,7 +108,6 @@ it("loads only the selected PR file using its remote target, commit, and rename 
       content: "export const unseen = true;",
     },
   ];
-
   const result = await highlightNativeReviewDiffVisibleRows({
     rows,
     files: loaded,
@@ -125,7 +116,6 @@ it("loads only the selected PR file using its remote target, commit, and rename 
     lastRowIndex: 1,
     overscanRows: 0,
   });
-
   expect(fetch.mock.calls).toEqual([
     [
       {
@@ -161,7 +151,6 @@ it.each([["characters", 2, 4_500_000]])(
     const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
     expect(await first[0]!.loadContents!()).toBe(contents);
     let next = first;
-
     for (let i = 1; i < count; i++) {
       const appended = file(`page-${i}`, `page-${i}.ts`, null);
       parsed.files.push(appended);
@@ -175,7 +164,6 @@ it.each([["characters", 2, 4_500_000]])(
       );
       expect(await next.at(-1)!.loadContents!()).toBe(contents);
     }
-
     expect(fetch).toHaveBeenCalledTimes(count);
     expect(await next[0]!.loadContents!()).toBe(contents);
     expect(fetch).toHaveBeenCalledTimes(count + 1);
@@ -193,9 +181,7 @@ function loadPatch(patch: string, truncated = false) {
     "complete-source",
     sourceControlClients.get("github").changeRequest,
   );
-
   if (parsed.kind !== "files") throw new Error("Expected parsed files");
-
   const files = parsed.files.map((file) => ({
     id: file.id,
     path: file.path,
@@ -203,11 +189,9 @@ function loadPatch(patch: string, truncated = false) {
     additions: file.additions,
     deletions: file.deletions,
   }));
-
   const authoritative = { oldContents: "provider old", newContents: "provider new" };
   const fetch = vi.fn(async () => AsyncResult.success(authoritative));
   const loaded = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch);
-
   return { loaded, fetch, authoritative };
 }
 
@@ -216,14 +200,11 @@ it.each([["LF", "+first\n+last\n", "first\nlast\n"]])(
   async (_name, body, source) => {
     for (const emptyStart of [0, 1]) {
       const added = addedPatch(body, `@@ -${emptyStart},0 +1,2 @@`);
-
       const deleted = added
         .replace("new file mode", "deleted file mode")
         .replace("--- /dev/null\n+++ b/file.c", "--- a/file.c\n+++ /dev/null")
         .replace(`@@ -${emptyStart},0 +1,2 @@`, `@@ -1,2 +${emptyStart},0 @@`);
-
       const deletionPatch = deleted.replace(body, body.replace(/\+/g, "-"));
-
       for (const [patch, expected] of [
         [added, { oldContents: "", newContents: source }],
         [deletionPatch, { oldContents: source, newContents: "" }],
@@ -244,3 +225,24 @@ it.each([
   expect(await loaded[0]!.loadContents!()).toBe(authoritative);
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+it.each([
+  [
+    "added",
+    "--- /dev/null\n+++ b/new project/part1.ts\t\n@@ -0,0 +1,2 @@\n+first\n+last\n",
+    { oldContents: "", newContents: "first\nlast\n" },
+  ],
+  [
+    "deleted",
+    "--- a/new project/part1.ts\t\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-first\n-last\n",
+    { oldContents: "first\nlast\n", newContents: "" },
+  ],
+])(
+  "highlights a complete %s file from the patch when git tabs a header path with a space",
+  async (kind, body, expected) => {
+    const patch = `diff --git a/new project/part1.ts b/new project/part1.ts\n${kind === "added" ? "new" : "deleted"} file mode 100644\nindex 0000000..8bad369\n${body}`;
+    const { loaded, fetch } = loadPatch(patch);
+    expect(await loaded[0]!.loadContents!()).toEqual(expected);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

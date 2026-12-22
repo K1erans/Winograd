@@ -8,7 +8,6 @@ import { useGT, useMessages } from "gt-react";
 import { cn } from "../../lib/utils";
 
 const SLOTS = 8;
-
 // Past this long without a change, a run that says it is working is worth a second look.
 const QUIET_MS = 15 * 60_000;
 
@@ -19,7 +18,6 @@ const DOT_TONE: Record<WorkflowRunTone, string> = {
   quiet: "bg-muted-foreground border-muted-foreground",
   done: "bg-success border-success",
 };
-
 export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
   failed: "text-destructive-foreground",
@@ -40,7 +38,6 @@ export function WorkflowRunTrack({
   const { tone } = workflowRunState(node, m);
   const ended = node.run.endedAt !== null;
   const filled = Math.min(node.run.progress?.done ?? 0, ended ? SLOTS : SLOTS - 1);
-
   return (
     <span
       aria-hidden
@@ -64,17 +61,18 @@ export function WorkflowRunTrack({
   );
 }
 
-interface WorkflowRunPhase {
-  readonly text: string;
-  readonly tone: WorkflowRunTone;
-  readonly since: string;
-}
-
 /**
  * What a run is doing, in a few words, and since when: the step it is on while it works, else its
  * state. The time is when that began, so a row says each age once.
  */
-export function useWorkflowRunPhase(node: WorkflowRunNode, nowMs: number): WorkflowRunPhase {
+export function useWorkflowRunPhase(
+  node: WorkflowRunNode,
+  nowMs: number,
+): {
+  readonly text: string;
+  readonly tone: WorkflowRunTone;
+  readonly since: string;
+} {
   const gt = useGT();
   const m = useMessages();
   const { run } = node;
@@ -83,16 +81,13 @@ export function useWorkflowRunPhase(node: WorkflowRunNode, nowMs: number): Workf
   const step = run.progress?.step ?? null;
   // Only while it works: a queued or sleeping run says so, not the step it last ran.
   const onStep = !ended && step !== null && state.tone === "working";
-
   // Quiet since the run last changed or its current step began, whichever is later.
   const changedMs = Math.max(
     Date.parse(run.updatedAt),
     step === null ? 0 : Date.parse(step.startedAt),
   );
-
   const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
-
   return {
     text: stalled ? `${text} · ${gt`may be stalled`}` : text,
     tone: stalled ? "input" : state.tone,

@@ -13,18 +13,10 @@ export const linkedThreadRouteParams = (
   thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   linked: { readonly viaEnvironmentId: EnvironmentId; readonly label: string },
   title: string | null,
-): LinkedThreadRouteParams =>
-  title === null
-    ? {
-        viaEnvironmentId: linked.viaEnvironmentId,
-        environmentId: thread.environmentId,
-        threadId: thread.threadId,
-        label: linked.label,
-      }
-    : {
-        viaEnvironmentId: linked.viaEnvironmentId,
-        environmentId: thread.environmentId,
-        threadId: thread.threadId,
-        label: linked.label,
-        title,
-      };
+): LinkedThreadRouteParams => ({
+  viaEnvironmentId: linked.viaEnvironmentId,
+  environmentId: thread.environmentId,
+  threadId: thread.threadId,
+  label: linked.label,
+  ...(title === null ? {} : { title }),
+});

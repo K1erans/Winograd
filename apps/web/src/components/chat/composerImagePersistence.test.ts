@@ -8,7 +8,6 @@ vi.mock("../../lib/imageCompression", () => ({ readFileAsDataUrl: vi.fn() }));
 
 function image(id: string): ComposerImageAttachment {
   const file = new File([id], `${id}.png`, { type: "image/png" });
-
   return {
     type: "image",
     id,

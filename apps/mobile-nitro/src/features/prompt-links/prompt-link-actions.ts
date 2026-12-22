@@ -3,13 +3,24 @@ import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import { clearDraftAttachments, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  clearComposerDraft,
+  readComposerDraft,
+  waitForComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
 
 export function showPromptLinkNotice(notice: string): void {
   alert(m(msg("Prompt from a link")), notice);
+}
+
+function replaceDraftWithPrompt(ref: ScopedThreadRef, draftKey: string, text: string): void {
+  clearDraftAttachments(draftKey, ref.environmentId);
+  clearComposerDraft(draftKey);
+  queueComposerDraft(ref, text);
 }
 
 export async function applyLinkedPromptToThreadDraft(
@@ -24,24 +35,22 @@ export async function applyLinkedPromptToThreadDraft(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
-
     return;
   }
-
   const draftKey = `${ref.environmentId}:${ref.threadId}`;
-  const action = linkedThreadDraftAction(readComposerDraft(draftKey).text, prompt.text);
-
+  const action = linkedThreadDraftAction(
+    readComposerDraft(draftKey).text,
+    prompt.text,
+    readDraftAttachments(draftKey).length > 0,
+  );
   if (action !== "ask") {
-    if (action === "fill") queueComposerDraft(ref, prompt.text);
+    if (action === "fill") replaceDraftWithPrompt(ref, draftKey, prompt.text);
     showPromptLinkNotice(notice);
-
     return;
   }
-
   const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), notice, [
     { title: m(msg("Keep mine")), style: "cancel" },
     { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
   ]);
-
-  if (index === 1) queueComposerDraft(ref, prompt.text);
+  if (index === 1) replaceDraftWithPrompt(ref, draftKey, prompt.text);
 }

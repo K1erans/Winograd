@@ -17,9 +17,9 @@ import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { msg, select, part, plural } from "gt-react-native";
+import { mSource, msg, select, part, plural } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadPr = NonNullable<VcsStatusResult["pr"]>;
 
@@ -51,11 +51,10 @@ function prStateKey(state: ThreadPr["state"] | "draft" | null) {
 export function presentThreadPr(
   pr: ThreadPr,
   provider: VcsStatusResult["sourceControlProvider"] | null | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadPrPresentation {
   const { changeRequest } = sourceControlClients.get(provider?.kind);
   const isDraft = pr.state === "open" && pr.isDraft === true;
-
   return {
     kind: "pull-request",
     others: 0,
@@ -109,37 +108,30 @@ export function presentThreadPr(
 
 export function presentThreadLinkedPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadPrPresentation | null {
   const link = resolveThreadCurrentPullRequestLink(links);
   const badge = resolveThreadPullRequestBadge(links);
-
   if (link === null || badge === null) return null;
-
   const { changeRequest } =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined);
-
   const snapshot = link.snapshot;
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
   const isMultiple = badge.kind === "stack" || linkedCount !== null;
-
   const state = isMultiple
     ? badge.state === "draft"
       ? "open"
       : badge.state
     : (snapshot?.state ?? null);
-
   const isDraft = isMultiple
     ? badge.state === "draft"
     : snapshot?.isDraft === true && state === "open";
-
   const label =
     badge.kind === "stack"
       ? String(badge.layers)
       : linkedCount !== null
         ? `+${linkedCount}`
         : String(link.number);
-
   return {
     kind: badge.kind,
     others: badge.kind === "pull-request" ? badge.others : 0,
@@ -362,23 +354,24 @@ export function resolveThreadPrSource(
   thread: Pick<EnvironmentThreadShell, "pullRequests" | "linkedPullRequest" | "branchPullRequest">,
   /** False until the server config loads; the stored references serve until then. */
   supportsSnapshots: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const linkedPresentation = supportsSnapshots
     ? presentThreadLinkedPullRequests(thread.pullRequests, resolve)
     : null;
-
   const pullRequestRef =
     linkedPresentation !== null
       ? null
       : ((supportsSnapshots
           ? thread.branchPullRequest
           : (thread.linkedPullRequest ?? thread.branchPullRequest)) ?? null);
-
   return { linkedPresentation, pullRequestRef };
 }
 
-export function resolveThreadPrBadgeAction(pr: ThreadPrPresentation, resolve: MessageResolver = m) {
+export function resolveThreadPrBadgeAction(
+  pr: ThreadPrPresentation,
+  resolve: MessageResolver = mSource,
+) {
   return pr.kind === "stack" || pr.others > 0
     ? {
         kind: "list" as const,
@@ -400,12 +393,10 @@ export function rememberBounded<V>(
   const next = new Map(current);
   next.delete(key);
   next.set(key, value);
-
   for (const oldest of next.keys()) {
     if (next.size <= limit) break;
     next.delete(oldest);
   }
-
   return next;
 }
 
@@ -416,15 +407,12 @@ export function knownPullRequestSummary(
   summaries: Iterable<PullRequestSummary>,
 ): PullRequestSummary | undefined {
   const key = threadPullRequestKeyOf(pullRequest);
-
   let newest:
     | { readonly summary: PullRequestSummary; readonly updatedAt: number; readonly readAt: number }
     | undefined;
-
   // Checks and reviews change without moving `updatedAt`, so equal versions prefer the later read.
   const consider = (summary: PullRequestSummary, readAt = Number.NEGATIVE_INFINITY) => {
     const updatedAt = Date.parse(summary.updatedAt);
-
     if (
       newest === undefined ||
       updatedAt > newest.updatedAt ||
@@ -433,17 +421,15 @@ export function knownPullRequestSummary(
       newest = { summary, updatedAt, readAt };
     }
   };
-
   for (const summary of summaries) {
     if (threadPullRequestKeyOf(legacyThreadPullRequestKey(summary)) === key) {
       consider(summary, summary.observedAt);
     }
   }
-
   for (const thread of threads) {
     for (const link of thread.pullRequests) {
+      if (link.source === "stack-dismissed") continue;
       const snapshot = link.snapshot;
-
       if (snapshot?.updatedAt == null || threadPullRequestKeyOf(link) !== key) continue;
       consider(
         {
@@ -462,6 +448,5 @@ export function knownPullRequestSummary(
       );
     }
   }
-
   return newest?.summary;
 }

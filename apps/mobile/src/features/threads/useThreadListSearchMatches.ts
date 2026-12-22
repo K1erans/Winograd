@@ -6,7 +6,6 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
-  type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import type {
   EnvironmentProject,
@@ -24,12 +23,12 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 /**
  * Shared thread-list search state: scopes multi-environment server search,
  * matches non-scratch project titles and environment labels, and returns a
- * stable map of settled message matches for list rows and `useThreadListV2`.
+ * stable map of settled message matches for list rows and `useThreadList`.
  */
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly savedConnectionsById: Readonly<Record<string, { readonly environmentLabel: string }>>;
+  readonly environmentLabelsById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -39,19 +38,8 @@ export function useThreadListSearchMatches(input: {
 }) {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-
-  const environmentLabelById = useMemo(() => {
-    if (Object.keys(input.savedConnectionsById).length <= 1) return undefined;
-
-    // SAFETY: the saved connections map is built from catalog EnvironmentIds (`savedConnectionsByIdAtom`), so its string keys are EnvironmentIds.
-    return new Map(
-      Object.entries(input.savedConnectionsById).map(
-        ([environmentId, connection]) =>
-          [environmentId as EnvironmentId, connection.environmentLabel] as const,
-      ),
-    );
-  }, [input.savedConnectionsById]);
-
+  const environmentLabelById =
+    input.environmentLabelsById.size <= 1 ? undefined : input.environmentLabelsById;
   const projectTitleByKey = useMemo(
     () =>
       new Map(
@@ -64,36 +52,23 @@ export function useThreadListSearchMatches(input: {
       ),
     [input.projects],
   );
-
   const environmentLabels =
     environmentLabelById === undefined
       ? undefined
       : Object.fromEntries(
           input.environmentIds.flatMap((environmentId) => {
             const label = environmentLabelById.get(environmentId);
-
             return label === undefined ? [] : [[environmentId, label]];
           }),
         );
-
-  let searchScope: ThreadSearchScope = {};
-
-  if (input.projectRefs !== null) {
-    searchScope = {
-      ...searchScope,
-      projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs),
-    };
-  }
-
-  if (environmentLabels !== undefined) {
-    searchScope = { ...searchScope, environmentLabels };
-  }
-
-  const search = useThreadSearch(input.environmentIds, input.query, searchScope);
-
+  const search = useThreadSearch(input.environmentIds, input.query, {
+    ...(input.projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
-
     const subjectByKey = new Map(
       filterSearchableThreads(input.threads).map((thread) => [
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -104,7 +79,6 @@ export function useThreadListSearchMatches(input: {
         ),
       ]),
     );
-
     return rankMessageMatches(
       search.matches,
       (match) => subjectByKey.get(threadSearchMatchKey(match)),
@@ -113,27 +87,21 @@ export function useThreadListSearchMatches(input: {
       { picks: false },
     ).map(threadSearchMatchKey);
   }, [environmentLabelById, input.threads, now, projectTitleByKey, search.matches, search.query]);
-
   // A list shows every match, so nothing is cut; late ones go below once settled.
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
   });
-
   if (order !== shownOrder) setShownOrder(order);
-
   const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
     const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
-
     return new Map(
       order.keys.flatMap((key) => {
         const match = matchByKey.get(key);
-
         return match ? [[key, match] as const] : [];
       }),
     );
   }, [order, search.matches]);
-
   return {
     search,
     searchMatches,

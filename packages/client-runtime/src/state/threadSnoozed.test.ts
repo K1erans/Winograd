@@ -1,10 +1,10 @@
-// @effect-diagnostics globalDate:off -- Tests exercise local calendar snooze boundaries.
+// oxlint-disable effecttsgo/global-date -- Tests exercise local calendar snooze boundaries.
 import * as DateTime from "effect/DateTime";
 import { RunId, RuntimeRequestId } from "@t3tools/contracts";
 import { ThreadId } from "@t3tools/contracts";
 import { TurnId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   canSnooze,
@@ -15,6 +15,7 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
+import { isExpiredSnoozeRestoreFailure, planThreadUndo } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -35,7 +36,6 @@ function makeShell(input: {
   readonly turnCompletedAt?: string | null;
 }): ThreadSnoozeShell {
   const threadId = ThreadId.make("thread-1");
-
   return {
     snoozedUntil: input.snoozedUntil ?? null,
     snoozedAt: input.snoozedAt ?? (input.snoozedUntil != null ? SNOOZED_AT : null),
@@ -75,7 +75,6 @@ describe("effectiveSnoozed", () => {
       pending: "user-input",
       pendingUserInputAt: SNOOZED_AT,
     });
-
     expect(effectiveSnoozed(shell, { now: NOW })).toBe(true);
     expect(threadWokeAt(shell, { now: NOW })).toBeNull();
     expect(effectiveSnoozed(shell, { now: FUTURE_WAKE })).toBe(false);
@@ -101,10 +100,8 @@ describe("effectiveSnoozed", () => {
           },
         },
       };
-
       expect(canSnooze(shell, { now: NOW })).toBe(true);
       expect(effectiveSnoozed(shell, { now: NOW })).toBe(true);
-
       const newQuestion = {
         ...shell,
         source: {
@@ -114,10 +111,8 @@ describe("effectiveSnoozed", () => {
           },
         },
       };
-
       expect(effectiveSnoozed(newQuestion, { now: NOW })).toBe(false);
       expect(threadWokeAt(newQuestion, { now: NOW })).toBe("2026-04-10T10:00:00.000Z");
-
       const approval = {
         ...shell,
         source: {
@@ -127,7 +122,6 @@ describe("effectiveSnoozed", () => {
           },
         },
       };
-
       expect(canSnooze(approval, { now: NOW })).toBe(false);
       expect(effectiveSnoozed(approval, { now: NOW })).toBe(false);
     },
@@ -156,7 +150,6 @@ describe("effectiveSnoozed", () => {
         runtime: { status: "failed", updatedAt: "2026-04-10T11:00:00.000Z" },
         latestRun: { status: "failed", requestedAt: "2026-04-10T07:00:00.000Z", completedAt },
       };
-
       expect(effectiveSnoozed(shell, { now: NOW })).toBe(wokeAt === null);
       expect(threadWokeAt(shell, { now: NOW })).toBe(wokeAt);
     },
@@ -188,7 +181,6 @@ describe("hasUnseenRunFailure", () => {
       completedAt: "2026-04-10T09:05:00.000Z",
       assistantMessageId: null,
     };
-
     const visitedAt = "2026-04-10T09:06:00.000Z";
 
     expect(hasUnseenRunFailure({ latestRun: run, lastVisitedAt: null })).toBe(true);
@@ -227,12 +219,10 @@ describe("canSnooze", () => {
 describe("threadWokeAt", () => {
   it("reports the timer wake even after an already-requested run completes", () => {
     expect(threadWokeAt(makeShell({ snoozedUntil: PAST_WAKE }), { now: NOW })).toBe(PAST_WAKE);
-
     const shell = makeShell({
       snoozedUntil: PAST_WAKE,
       turnCompletedAt: "2026-04-10T09:30:00.000Z",
     });
-
     expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
     expect(threadWokeAt(shell, { now: NOW })).toBe(PAST_WAKE);
   });
@@ -247,7 +237,6 @@ describe("threadWokeAt", () => {
       snoozedUntil: FUTURE_WAKE,
       turnCompletedAt: "2026-04-10T10:30:00.000Z",
     });
-
     expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
     expect(threadWokeAt(shell, { now: NOW })).toBe("2026-04-10T11:00:00.000Z");
   });
@@ -256,9 +245,8 @@ describe("threadWokeAt", () => {
 describe("resolveSnoozePresets", () => {
   const formatTime = (date: Date) =>
     `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-
   const menu = (now: Date, presets?: ReadonlyArray<SnoozePresetSetting>) =>
-    resolveSnoozePresets(now, presets ? { formatTime, presets } : { formatTime })
+    resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) })
       .filter((preset) => preset.id !== "indefinite")
       .map((preset) => `${preset.label} ${preset.whenLabel}`);
 
@@ -277,30 +265,116 @@ describe("resolveSnoozePresets", () => {
   it("drops a today preset once its time passes and moves a weekday on that day to next week", () => {
     // Monday 18:30.
     const now = localDate(2026, 4, 13, 18, 30);
-
     const presets = resolveSnoozePresets(now, {
       presets: [
         { kind: "at", day: "today", time: "18:00" },
         { kind: "at", day: "monday", time: "09:00" },
       ],
     });
-
     expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
+  });
+
+  it("keeps Tomorrow on the next calendar day across Nuuk's spring DST gap", () => {
+    vi.stubEnv("TZ", "America/Nuuk");
+    try {
+      const presets = resolveSnoozePresets(localDate(2026, 3, 27, 23, 30), { formatTime });
+      expect(presets.find((preset) => preset.id === "at:tomorrow:09:00")?.snoozedUntil).toBe(
+        localDate(2026, 3, 28, 9).toISOString(),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
 it("dismisses a wake at its timestamp without hiding a later wake", () => {
   const firstWake = "2026-04-10T10:00:00.000Z";
-
   const state = {
     wokeAt: firstWake,
     settled: false,
     lastVisitedAt: null,
     latestRunCompletedAt: null,
   };
-
   expect(isThreadWokeUnseen(state)).toBe(true);
   expect(isThreadWokeUnseen({ ...state, lastVisitedAt: firstWake })).toBe(false);
   expect(isThreadWokeUnseen({ ...state, lastVisitedAt: firstWake, wokeAt: NOW })).toBe(true);
+});
+
+describe("planThreadUndo snooze restoration", () => {
+  it("unsnoozes instead of restoring snooze when a snoozed thread woke early on a question or failure", () => {
+    const newQuestion = makeShell({
+      snoozedUntil: FUTURE_WAKE,
+      snoozedAt: SNOOZED_AT,
+      pending: "user-input",
+      pendingUserInputAt: "2026-04-10T10:00:00.000Z",
+    });
+    expect(planThreadUndo("snooze", newQuestion, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+    expect(planThreadUndo("unpin", newQuestion, { now: NOW })).toEqual([
+      { action: "pin", orderKey: null },
+    ]);
+
+    const sourceQuestion: ThreadSnoozeShell = {
+      ...makeShell({ snoozedUntil: FUTURE_WAKE, snoozedAt: SNOOZED_AT }),
+      source: {
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("question"),
+          kind: "user_input",
+          blocking: false,
+          createdAt: DateTime.makeUnsafe("2026-04-10T10:00:00.000Z"),
+        },
+      },
+    };
+    expect(planThreadUndo("snooze", sourceQuestion, { now: NOW })).toEqual([
+      { action: "unsnooze" },
+    ]);
+
+    const failedRun = makeShell({
+      snoozedUntil: FUTURE_WAKE,
+      snoozedAt: SNOOZED_AT,
+      sessionStatus: "error",
+    });
+    expect(planThreadUndo("snooze", failedRun, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+
+    const snoozedExistingQuestion = makeShell({
+      snoozedUntil: FUTURE_WAKE,
+      snoozedAt: SNOOZED_AT,
+      pending: "user-input",
+      pendingUserInputAt: SNOOZED_AT,
+    });
+    expect(planThreadUndo("snooze", snoozedExistingQuestion, { now: NOW })).toEqual([
+      { action: "snooze", snoozedUntil: FUTURE_WAKE },
+    ]);
+
+    const expired = makeShell({ snoozedUntil: PAST_WAKE, snoozedAt: SNOOZED_AT });
+    expect(planThreadUndo("snooze", expired, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+  });
+
+  it("restores a pinned thread's active order before its pin when undoing settle", () => {
+    const pinned = {
+      pinnedAt: SNOOZED_AT,
+      pinOrderKey: "p1",
+      activeOrderKey: "a1",
+      unsettledAt: null,
+    };
+    // The server rejects active reorders on pinned threads, so the order must precede the pin.
+    expect(planThreadUndo("settle", pinned, { now: NOW })).toEqual([
+      { action: "unsettle", restoreUnsettledAt: null },
+      { action: "reorderActive", orderKey: "a1" },
+      { action: "pin", orderKey: "p1" },
+    ]);
+  });
+
+  it("detects expired snooze restore rejections from server errors or elapsed deadlines", () => {
+    expect(
+      isExpiredSnoozeRestoreFailure(
+        new Error("Thread t-1 snooze wake time 2099-01-01T00:00:00.000Z is not in the future."),
+        "2099-01-01T00:00:00.000Z",
+      ),
+    ).toBe(true);
+    expect(
+      isExpiredSnoozeRestoreFailure(new Error("Network error"), "2099-01-01T00:00:00.000Z"),
+    ).toBe(false);
+    expect(isExpiredSnoozeRestoreFailure(new Error("Network error"), PAST_WAKE)).toBe(true);
+  });
 });

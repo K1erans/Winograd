@@ -70,6 +70,5 @@ export function EnvironmentMachineIcon({
   ...props
 }: LucideProps & { readonly kind: EnvironmentMachineKind }) {
   const Icon = ICON_BY_KIND[kind];
-
   return <Icon {...props} />;
 }

@@ -32,6 +32,7 @@ import {
   MenuRadioItemIndicator,
 } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { preloadThreadPreviewMiniPlayer } from "../preview/ThreadPreviewMiniPlayerHost";
 import type { DeviceStreamHandle, DeviceViewControls } from "./DeviceStreamView";
 import type { DeviceControls } from "./useDeviceControls";
 
@@ -57,7 +58,6 @@ export function DeviceControlsRail(props: {
   const nextAppearance = settings?.appearance === "dark" ? "light" : "dark";
   const gt = useGT();
   const m = useMessages();
-
   return (
     <aside
       aria-label={gt`Device controls`}
@@ -226,7 +226,11 @@ export function DeviceControlsRail(props: {
             <MoreHorizontal />
           </MenuTrigger>
           <MenuPopup side={popupSide} align="end">
-            <MenuItem onClick={props.onFloat}>
+            <MenuItem
+              onPointerEnter={preloadThreadPreviewMiniPlayer}
+              onFocus={preloadThreadPreviewMiniPlayer}
+              onClick={props.onFloat}
+            >
               <PictureInPicture2 />
               <T>Float device over chat</T>
             </MenuItem>
@@ -307,7 +311,6 @@ function RailButton(props: {
       {props.children}
     </Button>
   );
-
   return (
     <Tooltip>
       {props.disabled && props.description ? (

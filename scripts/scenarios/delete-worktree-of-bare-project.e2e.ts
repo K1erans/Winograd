@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -17,13 +17,11 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
     const title = "Worktree thread";
-
     const git = async (...args: string[]) =>
       (await runPromise(run("git", args, { cwd: project }))).stdout.trim();
-
     const start = (model: string) =>
       runPromise(
-        createState(T3_HOME).cli([
+        makeState(T3_HOME).cli([
           "thread",
           "start",
           project,
@@ -40,20 +38,16 @@ test(
           "--json",
         ]),
       );
-
-    const started = await start("default").catch((error) => {
+    const started = await start("default").catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-
       return start("showcase");
     });
-
     const worktree = (await git("worktree", "list", "--porcelain"))
       .split("\n")
       .filter((line) => line.startsWith("worktree "))[1]
       ?.slice("worktree ".length);
-
     if (!worktree) throw new Error("The thread has no linked worktree");
 
     // Convert the project checkout to a bare repository in place and repair the existing link.
@@ -61,11 +55,9 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const metadata = `${project}/.git`;
-
         for (const entry of yield* fs.readDirectory(metadata)) {
           yield* fs.rename(`${metadata}/${entry}`, `${project}/${entry}`);
         }
-
         yield* fs.remove(metadata, { recursive: true });
       }),
     );
@@ -83,18 +75,15 @@ test(
 
     const worktreeExists = () =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(worktree)));
-
     const failure = screen.getByText("Failed to delete worktree", { exact: true });
     await expect
       .poll(async () => (await failure.isVisible()) || !(await worktreeExists()))
       .toBe(true);
     await app.screenshot("after-deleting-the-bare-project-worktree");
     expect(await worktreeExists()).toBe(false);
-
     const registered = (await git("--git-dir=.", "worktree", "list", "--porcelain"))
       .split("\n")
       .includes(`worktree ${worktree}`);
-
     expect(registered).toBe(false);
   },
 );

@@ -12,7 +12,6 @@ const state = vi.hoisted(() => ({
   >(),
   pages: new Map<string | null, Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult>>>(),
 }));
-
 vi.mock("~/state/pullRequests", () => ({
   pullRequestEnvironment: {
     diff: ({ input }: { input: { cursor?: string; cacheHeadSha?: string } }) =>
@@ -29,7 +28,6 @@ function Probe({ wantedPaths }: { wantedPaths: string[] }) {
     headSha: "new-head",
     wantedPaths,
   });
-
   return (
     <output>
       {JSON.stringify({
@@ -59,23 +57,19 @@ it.each([{ name: "contains the requested file", path: "wanted.ts", cursor: null 
     setup();
     await using stack = new AsyncDisposableStack();
     const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
-
     const first = Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
       AsyncResult.success(page(path, "STALE", cursor), { waiting: true }),
     );
-
     state.pages.set(null, first);
     state.pages.set(
       "old-next",
       Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.initial(true)),
     );
-
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <Probe wantedPaths={["wanted.ts"]} />
       </RegistryContext.Provider>,
     );
-
     const result = () => JSON.parse(screen.container.querySelector("output")!.textContent!);
     expect(result()).toEqual({ loading: true, files: [] });
 
@@ -93,13 +87,11 @@ it("reads the guide head's pages instead of the previous push's cached ones", as
     "new-head",
     new Map([[null, Atom.make(AsyncResult.success(page("wanted.ts", "NEW_HEAD", null)))]]),
   );
-
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe wantedPaths={["wanted.ts"]} />
     </RegistryContext.Provider>,
   );
-
   expect(JSON.parse(screen.container.querySelector("output")!.textContent!).files).toEqual([
     ["wanted.ts", "NEW_HEAD\n"],
   ]);

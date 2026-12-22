@@ -37,15 +37,12 @@ export function SettingsNavigationRouteScreen() {
   const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
   const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
-
   const hidden = resolveHiddenNavigationTabs(
     AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
   );
-
   const customizable = navigationCustomizationAvailable();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
-
   return (
     <SettingsScreen title={gt`Navigation tabs`}>
       <ScreenScrollView

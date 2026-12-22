@@ -35,7 +35,6 @@ const VoiceTranscriptionErrorCode = Schema.Literals([
   "transcription-failed",
   "cancelled",
 ]);
-
 export type VoiceTranscriptionErrorCode = typeof VoiceTranscriptionErrorCode.Type;
 
 export class VoiceTranscriptionError extends Schema.TaggedError<VoiceTranscriptionError>()(

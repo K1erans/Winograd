@@ -10,7 +10,6 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as Match from "effect/Match";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -32,8 +31,8 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { formatRelativeTimeSentence, updatedAgo } from "@t3tools/client-runtime/relative-time";
+import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
   PR_ACTION_ICONS,
@@ -44,9 +43,11 @@ import {
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
 import {
-  allowedMergeMethods,
-  allowedUpdateMethods,
+  allowedPullRequestMergeMethods,
+  allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
+import {
   CHECK_PRIORITY,
   checkStatus,
   MERGE_METHOD_LABELS,
@@ -71,7 +72,7 @@ import {
   SkeletonBar,
 } from "./PullRequestUI.tsx";
 
-export type Section = "overview" | "guide" | "activity";
+export type Section = "overview" | "artifacts" | "guide" | "activity";
 
 /** What every overview row shares, so the native list's rows stay plain data. */
 export type OverviewContextValue = {
@@ -84,6 +85,7 @@ export type OverviewContextValue = {
   readonly selectSection: (section: Section) => void;
   /** The server writes review guides, so the Guide tab shows. */
   readonly guidesEnabled: boolean;
+  readonly artifactsEnabled: boolean;
   readonly stack: PullRequestStackState;
   readonly expanded: ReadonlySet<string>;
   readonly toggleExpanded: (key: string) => void;
@@ -93,9 +95,7 @@ export const OverviewContext = createContext<OverviewContextValue | null>(null);
 
 export function useOverview(): OverviewContextValue {
   const value = useContext(OverviewContext);
-
   if (value === null) throw new Error("PullRequestScreen provides the overview context.");
-
   return value;
 }
 
@@ -116,7 +116,6 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
   const term = changeRequestTermKind(action.term);
   const actions = STATUS_ACTIONS.filter(action.available);
   const color = toneColor(theme, status.tone);
-
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
       <Icon name={status.icon} size={14} color={color} />
@@ -138,9 +137,7 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
             }))}
             onSelect={(id) => {
               const selected = actions.find((entry) => entry === id);
-
               if (selected === undefined) return;
-
               if (selected === "close") action.confirmClose();
               else if (selected === "revert")
                 action.confirm(
@@ -161,7 +158,6 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
 
 function BranchName(props: { readonly name: string }) {
   const theme = useTheme();
-
   return (
     <Pressable onPress={() => copyText(props.name)} layout={{ flexShrink: 1 }}>
       <Text fontSize={11} color={theme.secondary} numberOfLines={0}>
@@ -179,14 +175,11 @@ export type PullRequestHeaderIdentity =
 function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
   const theme = useTheme();
   const m = useMessages();
-
   const status = pullRequestStatus({
     state: props.pr.state,
     isDraft: props.pr.isDraft === true,
   });
-
   const color = toneColor(theme, status.tone);
-
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
       <Icon name={status.icon} size={14} color={color} />
@@ -204,17 +197,15 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { section, selectSection, guidesEnabled } = useOverview();
+  const { section, selectSection, guidesEnabled, artifactsEnabled } = useOverview();
   const { pr } = props;
   const isDetail = "capabilities" in pr;
-
   const hasStats =
     pr.additions !== undefined &&
     pr.deletions !== undefined &&
     (isDetail || pr.additions + pr.deletions > 0);
-
   const changedFiles = "changedFiles" in pr ? pr.changedFiles : undefined;
-
+  const updated = formatRelativeTimeSentence(pr.updatedAt, updatedAgo, m, props.nowMs);
   return (
     <View layout={{ gap: 20, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 20 }}>
       <View layout={{ gap: 12 }}>
@@ -249,13 +240,16 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
-            {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
-          </Text>
+          {updated ? (
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+              {updated}
+            </Text>
+          ) : null}
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
           <BranchName name={pr.baseBranch} />
@@ -269,6 +263,9 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
         compact
         options={[
           { value: "overview" as const, label: m(msg("Overview")) },
+          ...(artifactsEnabled
+            ? [{ value: "artifacts" as const, label: m(msg("Artifacts")) }]
+            : []),
           ...(guidesEnabled
             ? [
                 {
@@ -295,7 +292,6 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const checks = pullRequestChecksSummary(pr.checks, m);
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
-
   return (
     <View>
       <CardRow
@@ -332,7 +328,6 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
             .map((check) => {
               const status = checkStatus(check, m);
               const url = check.url;
-
               return (
                 <CardRow
                   key={`${check.name}:${url}`}
@@ -377,7 +372,6 @@ function ReviewersRow(props: {
   const { expanded, toggleExpanded, permissions, params } = useOverview();
   const open = expanded.has("reviewers");
   const summary = pullRequestReviewSummary(props.pr, props.activity, m);
-
   return (
     <View>
       <CardRow
@@ -405,15 +399,17 @@ function ReviewersRow(props: {
               }}
             >
               <Icon
-                name={Match.value(review.reviewState).pipe(
-                  Match.when("APPROVED", () => "checkmark"),
-                  Match.when("CHANGES_REQUESTED", () => "plusminus"),
-                  Match.orElse(() => "bubble.left"),
-                )}
+                name={
+                  review.reviewState === "APPROVED"
+                    ? "checkmark"
+                    : review.reviewState === "CHANGES_REQUESTED"
+                      ? "plusminus"
+                      : "bubble.left"
+                }
                 size={18}
                 color={
                   review.reviewState === "APPROVED" && !review.outdated
-                    ? theme.done
+                    ? theme.online
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? theme.danger
                       : theme.iconMuted
@@ -425,6 +421,7 @@ function ReviewersRow(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 layout={{ flex: 1 }}
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
@@ -462,6 +459,7 @@ function ReviewersRow(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                   layout={{ flex: 1 }}
                 >
                   {reviewer.login}
@@ -494,11 +492,10 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { action } = useOverview();
   const { pr } = props;
-  const methods = action.available("update-branch") ? allowedUpdateMethods(pr) : [];
+  const methods = action.available("update-branch") ? allowedPullRequestUpdateMethods(pr) : [];
   const summary = action.busy ? m(msg("Updating…")) : pullRequestBranchSummary(pr, m);
   const clean = pr.mergeability === "mergeable";
   const conflicting = pr.mergeability === "conflicting";
-
   return (
     <View>
       <CardRow
@@ -512,7 +509,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
         icon={
           conflicting ? "exclamationmark.triangle" : clean ? "checkmark.circle" : "arrow.branch"
         }
-        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.done } : {})}
+        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.online } : {})}
         {...(conflicting || (clean && pr.baseComparison !== "behind" && !action.busy)
           ? {}
           : { value: summary })}
@@ -531,7 +528,6 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
           }))}
           onSelect={(id) => {
             const method = methods.find((entry) => entry === id);
-
             if (method) void action.perform("update-branch", method);
           }}
         />
@@ -548,39 +544,31 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const term = stateAction.term;
   const termKind = changeRequestTermKind(term);
   const preferences = useAtomValue(preferencesAtom);
-
   const serverSettings = useAtomValue(
     serverEnvironment.configValueAtom(params.environmentId),
   )?.settings;
-
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const methods = allowedMergeMethods(pr);
-
+  const methods = allowedPullRequestMergeMethods(pr);
   const projectDefault = serverSettings
     ? resolveProjectSettings(serverSettings, params.projectId).settings.pullRequestMergeMethod
     : null;
-
   const method = resolveMergeMethod(
     pr,
     selectedMethod,
     projectDefault,
     preferences.pullRequestMergeMethod,
   );
-
   // A merge through a stacked layer lands every open layer below it, as in apps/mobile.
   const scope = stack.stack ? pullRequestStackMerge(stack.stack, pr.number, pr.provider, m) : null;
-
   const canMergeSingle = singlePullRequestMergeAllowed({
     supportsStackActions: stack.supportsStackActions,
     hasStack: stack.stack !== null,
     isFresh: stack.isFresh,
   });
-
   const checkingStack =
     permissions.connected && stack.supportsStackActions && !stack.isFresh && stack.error === null;
-
   const reason =
     (!permissions.connected
       ? m(msg("Reconnect to merge."))
@@ -596,9 +584,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? m(msg("Couldn't check stack membership. Refresh before merging."))
           : m(msg("Checking stack membership…"))
         : null);
-
-  const canMerge = !busy && method !== undefined && reason === null;
-
+  const canMerge = !pr.mergeQueue && !busy && method !== undefined && reason === null;
   const label = method
     ? scope && scope.layers.length > 1
       ? m(
@@ -606,10 +592,8 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
         )
       : m(MERGE_METHOD_LABELS[method])
     : m(msg("Merge unavailable"));
-
   const nextAction =
     pr.state === "closed" ? "reopen" : pr.state === "open" && pr.isDraft ? "ready" : null;
-
   // States the button names itself, instead of a reason line under it.
   const status: {
     readonly label: string;
@@ -641,30 +625,35 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                 label: m(msg({ context: "pull request state" })`Draft`),
                 icon: "git.pull-request.draft",
               }
-            : pr.mergeability === "conflicting"
-              ? { label: m(msg("Resolve conflicts to merge")), icon: "exclamationmark.triangle" }
-              : pr.autoMergeEnabled
-                ? {
-                    label: pr.autoMergeMethod
-                      ? m(
-                          msg`Auto-merge pending (${select({ kind: mergeMethodKind(pr.autoMergeMethod) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: pr.autoMergeMethod }}` })})`,
-                        )
-                      : m(msg("Auto-merge pending")),
-                    icon: "clock",
-                  }
-                : checkingStack && !busy
-                  ? { label: m(msg("Checking stack…")), icon: "arrow.triangle.merge" }
-                  : null;
-
+            : pr.mergeQueue
+              ? {
+                  label: m(
+                    msg`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                  ),
+                  icon: "clock",
+                }
+              : pr.mergeability === "conflicting"
+                ? { label: m(msg("Resolve conflicts to merge")), icon: "exclamationmark.triangle" }
+                : pr.autoMergeEnabled
+                  ? {
+                      label: pr.autoMergeMethod
+                        ? m(
+                            msg`Auto-merge pending (${select({ kind: mergeMethodKind(pr.autoMergeMethod) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: pr.autoMergeMethod }}` })})`,
+                          )
+                        : m(msg("Auto-merge pending")),
+                      icon: "clock",
+                    }
+                  : checkingStack && !busy
+                    ? { label: m(msg("Checking stack…")), icon: "arrow.triangle.merge" }
+                    : null;
+  const cancelLabel = pr.mergeQueue ? m(msg("Remove from queue")) : m(msg("Disable auto-merge"));
   const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
-
   // A stack auto-merge request on this layer also covers the open layers below it.
   const stackAutoMerge =
     stack.stack !== null &&
     stack.supportsStackActions &&
     stack.isFresh &&
     pr.capabilities.stackAutoMerge === true;
-
   const canAutoMerge =
     !busy &&
     (autoAction === "disable-auto-merge" ||
@@ -685,31 +674,27 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     pending.current = true;
     setBusy(true);
     const target = pullRequestTarget(params);
-    const actionInput = { ...target.input, action };
-
-    // A merge lands the head on screen and refuses one that moved.
-    const headedInput =
-      action !== "disable-auto-merge" && shownHeadSha
-        ? { ...actionInput, expectedHeadSha: shownHeadSha }
-        : actionInput;
-
-    // A cancel needs no pinned heads, so it keeps the stack scope while the stack refreshes.
-    const stackedInput =
-      stack.stack &&
-      ((action === "enable-auto-merge" && stackAutoMerge) ||
-        (action === "disable-auto-merge" &&
-          stack.supportsStackActions &&
-          pr.capabilities.stackAutoMerge === true))
-        ? { ...headedInput, stackNumber: stack.stack.number }
-        : headedInput;
-
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.runAction,
       {
         ...target,
         input: {
-          ...stackedInput,
+          ...target.input,
+          action,
+          // A merge lands the head on screen and refuses one that moved.
+          ...(action !== "disable-auto-merge" && shownHeadSha
+            ? { expectedHeadSha: shownHeadSha }
+            : {}),
+          // A cancel needs no pinned heads, so it keeps the stack scope while the stack refreshes.
+          ...(stack.stack &&
+          ((action === "enable-auto-merge" && stackAutoMerge) ||
+            (action === "disable-auto-merge" &&
+              !pr.mergeQueue &&
+              stack.supportsStackActions &&
+              pr.capabilities.stackAutoMerge === true))
+            ? { stackNumber: stack.stack.number }
+            : {}),
           ...(action === "enable-auto-merge" && method && stackAutoMerge && scope
             ? { expectedStackHeads: scope.heads, mergeMethod: method }
             : action === "merge" && method && stack.stack && scope
@@ -724,14 +709,13 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                     resolveMergeMethod: (fresh: PullRequestDetail) => {
                       if (
                         !canPerformPullRequestAction(fresh, "merge") ||
-                        !allowedMergeMethods(fresh).includes(method)
+                        !allowedPullRequestMergeMethods(fresh).includes(method)
                       )
                         throw new Error(
                           mNow(
                             msg`The ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })} changed. Refresh before merging.`,
                           ),
                         );
-
                       return method;
                     },
                   }
@@ -742,37 +726,33 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       },
       { reportFailure: false },
     );
-
     pending.current = false;
     setBusy(false);
     refreshPullRequest(params);
     // A stack can partly merge before the provider reports a failure.
     stack.refresh();
     const failure = commandError(result);
-
     if (failure !== null) showAlert(mNow(msg("Couldn't complete the merge action")), failure);
   };
-
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     // The alert merges the head it was opened on.
     const shownHeadSha = pr.headSha;
     const layers = scope?.layers.map((layer) => `#${layer.number}`).join(" → ") ?? "";
     const kind = mergeMethodKind(method);
-
-    const title = Match.value(action).pipe(
-      Match.when("merge", () =>
-        scope && scope.layers.length > 1
+    const title =
+      action === "merge"
+        ? scope && scope.layers.length > 1
           ? m(
               msg`${plural({ count: scope.layers.length }, { one: part`Merge ${{ count: scope.layers.length }} stack layers?`, other: part`Merge ${{ count: scope.layers.length }} stack layers?` })}`,
             )
           : m(
               msg`Merge ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
-            ),
-      ),
-      Match.when("enable-auto-merge", () => m(msg("Enable auto-merge?"))),
-      Match.orElse(() => m(msg("Disable auto-merge?"))),
-    );
-
+            )
+        : action === "enable-auto-merge"
+          ? m(msg("Enable auto-merge?"))
+          : pr.mergeQueue
+            ? m(msg("Remove from queue?"))
+            : m(msg("Disable auto-merge?"));
     const message =
       action === "merge" && scope
         ? m(
@@ -793,28 +773,26 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
               : m(
                   msg`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}.`,
                 );
-
     void confirmAction({
       title,
       message,
-      actionTitle: Match.value(action).pipe(
-        Match.when("merge", () => label),
-        Match.when("enable-auto-merge", () => m(msg("Enable auto-merge"))),
-        Match.orElse(() => m(msg("Disable auto-merge"))),
-      ),
+      actionTitle:
+        action === "merge"
+          ? label
+          : action === "enable-auto-merge"
+            ? m(msg("Enable auto-merge"))
+            : cancelLabel,
     }).then((confirmed) => {
       if (confirmed) void perform(action, shownHeadSha);
     });
   };
-
   const working = busy || stateAction.busy;
   const loading = working || (!status?.action && checkingStack);
   const enabled = status?.action ? !stateAction.busy : canMerge && status === null;
-
   const menu = status?.final
     ? []
     : [
-        ...methods.map((id) => ({
+        ...(pr.mergeQueue ? [] : methods).map((id) => ({
           id,
           title: m(MERGE_METHOD_LABELS[id]),
           group: "",
@@ -825,9 +803,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? [
               {
                 id: autoAction,
-                title: pr.autoMergeEnabled
-                  ? m(msg("Disable auto-merge"))
-                  : m(msg("Enable auto-merge")),
+                title: pr.autoMergeEnabled ? cancelLabel : m(msg("Enable auto-merge")),
                 group: "",
                 on: false,
                 systemImage: "clock",
@@ -836,11 +812,9 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
             ]
           : []),
       ];
-
   const menuEnabled = menu.some((item) => item.disabled !== true);
   const textColor = enabled ? theme.prominentActionForeground : theme.muted;
   const iconColor = enabled ? theme.prominentActionForeground : theme.iconMuted;
-
   return (
     <View layout={{ gap: 8, padding: 12 }}>
       <View
@@ -854,7 +828,6 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
         <Pressable
           onPress={() => {
             if (!enabled) return;
-
             if (status?.action) void stateAction.perform(status.action);
             else confirm("merge");
           }}
@@ -912,7 +885,6 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                 items={menu}
                 onSelect={(id) => {
                   const selected = methods.find((entry) => entry === id);
-
                   if (selected) {
                     setSelectedMethod(selected);
                     void savePreferences({ pullRequestMergeMethod: selected });
@@ -942,11 +914,9 @@ export function PullRequestStackCard(props: { readonly number: number }) {
   const m = useMessages();
   const { params, stack: state, expanded, toggleExpanded } = useOverview();
   const stack = state.stack;
-
   if (stack === null) return null;
   const open = expanded.has("stack");
   const position = stack.layers.findIndex((layer) => layer.number === props.number) + 1;
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <CardGroup>
@@ -965,12 +935,10 @@ export function PullRequestStackCard(props: { readonly number: number }) {
         {open
           ? stack.layers.map((layer, index) => {
               const selected = layer.number === props.number;
-
               const status = pullRequestStatus({
                 state: layer.state,
                 isDraft: layer.isDraft === true,
               });
-
               return (
                 <CardRow
                   key={`layer:${layer.number}`}
@@ -986,25 +954,15 @@ export function PullRequestStackCard(props: { readonly number: number }) {
                   {...(selected
                     ? {}
                     : {
-                        onPress: () => {
-                          const origin = {
+                        onPress: () =>
+                          navigation.push("PullRequest", {
                             environmentId: params.environmentId,
                             projectId: params.projectId,
-                          };
-
-                          const layerTarget = {
+                            ...(params.host ? { host: params.host } : {}),
                             repository: params.repository,
                             number: layer.number,
                             title: layer.title ?? `#${layer.number}`,
-                          };
-
-                          navigation.push(
-                            "PullRequest",
-                            params.host
-                              ? { ...origin, host: params.host, ...layerTarget }
-                              : { ...origin, ...layerTarget },
-                          );
-                        },
+                          }),
                       })}
                 />
               );
@@ -1051,9 +1009,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { params, permissions } = useOverview();
   const editable = permissions.canEditLabels;
-
   if (props.pr.labels.length === 0 && !editable) return null;
-
   return (
     <View
       layout={{
@@ -1067,7 +1023,6 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
     >
       {props.pr.labels.map((label) => {
         const color = labelColor(label.color);
-
         return (
           <View
             key={label.name}
@@ -1088,7 +1043,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {label.name}
             </Text>
           </View>
@@ -1120,18 +1075,13 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   );
 }
 
-const COLLAPSED_HEIGHT = 240;
-
 function hasMoreLines(text: string, limit: number): boolean {
   let count = 0;
   let idx = -1;
-
   while ((idx = text.indexOf("\n", idx + 1)) !== -1) {
     count += 1;
-
     if (count > limit) return true;
   }
-
   return false;
 }
 
@@ -1145,65 +1095,26 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
-  const long = body.length > 600 || hasMoreLines(body, 12);
-
+  const hasBody = body.trim() !== "";
+  const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
+  const collapsed = long && !open;
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
-      {body.trim() === "" ? (
+      {!hasBody ? (
         <Text fontSize={14} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
       ) : (
-        <View layout={{ gap: 4 }}>
-          <View
-            layout={
-              long && !open
-                ? { maxHeight: COLLAPSED_HEIGHT, overflow: "hidden" }
-                : { maxHeight: undefined, overflow: "visible" }
-            }
-          >
-            <ForgeMarkdown text={body} />
-            {long && !open ? (
-              <View
-                isUserInteractionEnabled={false}
-                layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 64 }}
-                style={{
-                  background: {
-                    type: "linear-gradient",
-                    colors: [theme.screenClear, theme.screen],
-                    locations: [0, 0.85],
-                    start: { x: 0.5, y: 0 },
-                    end: { x: 0.5, y: 1 },
-                  },
-                }}
-              />
-            ) : null}
-          </View>
-          {long ? (
-            <Pressable
-              onPress={() => toggleExpanded("description")}
-              layout={{
-                flexDirection: "row",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: 4,
-                minHeight: 44,
-              }}
-            >
-              <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                {open ? m(msg("Show less")) : m(msg("Show more"))}
-              </Text>
-              <Icon
-                name={open ? "chevron.up" : "chevron.down"}
-                size={10}
-                color={theme.foreground}
-              />
-            </Pressable>
-          ) : null}
-        </View>
+        <PullRequestBody
+          text={body}
+          collapsed={collapsed}
+          fadeColor={theme.screen}
+          onToggle={() => toggleExpanded("description")}
+        />
       )}
-      {activity === null ||
+      {collapsed ||
+      activity === null ||
       ((activity.reactions ?? []).length === 0 && !permissions.canReact) ? null : (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           <PullRequestReactionPills
@@ -1213,6 +1124,9 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
           />
         </View>
       )}
+      {long && open ? (
+        <PullRequestBodyToggle expanded onToggle={() => toggleExpanded("description")} />
+      ) : null}
     </View>
   );
 });
@@ -1224,17 +1138,14 @@ export function PullRequestOverviewLoading(props: {
   const theme = useTheme();
   const m = useMessages();
   const { summary } = props;
-
   if (summary != null) {
     const review = pullRequestListReview({
       reviewDecision: summary.reviewDecision ?? undefined,
       viewerReviewRequested: "viewerReviewRequested" in summary && summary.viewerReviewRequested,
     });
-
     const conflicting = summary.mergeability === "conflicting";
     const clean = summary.mergeability === "mergeable";
     const labels = "labels" in summary ? summary.labels : [];
-
     return (
       <View layout={{ gap: 20, paddingBottom: 20 }}>
         <PullRequestStackCard number={summary.number} />
@@ -1242,22 +1153,29 @@ export function PullRequestOverviewLoading(props: {
           <CardGroup>
             <CardRow
               key="checks"
-              title={Match.value(summary.checksState).pipe(
-                Match.when("passing", () => m(msg("Checks completed"))),
-                Match.when("failing", () => m(msg("Checks failing"))),
-                Match.when("pending", () => m(msg("Checks running"))),
-                Match.orElse(() => m(msg({ context: "CI checks row" })`Checks`)),
-              )}
-              icon={Match.value(summary.checksState).pipe(
-                Match.when("passing", () => "checkmark.circle"),
-                Match.when("failing", () => "exclamationmark.circle"),
-                Match.orElse(() => "clock"),
-              )}
-              tint={Match.value(summary.checksState).pipe(
-                Match.when("passing", () => theme.done),
-                Match.when("failing", () => theme.danger),
-                Match.orElse(() => theme.iconMuted),
-              )}
+              title={
+                summary.checksState === "passing"
+                  ? m(msg("Checks completed"))
+                  : summary.checksState === "failing"
+                    ? m(msg("Checks failing"))
+                    : summary.checksState === "pending"
+                      ? m(msg("Checks running"))
+                      : m(msg({ context: "CI checks row" })`Checks`)
+              }
+              icon={
+                summary.checksState === "passing"
+                  ? "checkmark.circle"
+                  : summary.checksState === "failing"
+                    ? "exclamationmark.circle"
+                    : "clock"
+              }
+              tint={
+                summary.checksState === "passing"
+                  ? theme.online
+                  : summary.checksState === "failing"
+                    ? theme.danger
+                    : theme.iconMuted
+              }
             >
               <SkeletonBar width={64} height={12} />
             </CardRow>
@@ -1285,7 +1203,7 @@ export function PullRequestOverviewLoading(props: {
                     ? "checkmark.circle"
                     : "arrow.branch"
               }
-              tint={conflicting ? theme.danger : clean ? theme.done : theme.iconMuted}
+              tint={conflicting ? theme.danger : clean ? theme.online : theme.iconMuted}
             />
             <View key="merge" layout={{ padding: 12 }}>
               <View
@@ -1336,7 +1254,6 @@ export function PullRequestOverviewLoading(props: {
       </View>
     );
   }
-
   return (
     <View layout={{ gap: 20, paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
       <View layout={{ gap: 12 }}>

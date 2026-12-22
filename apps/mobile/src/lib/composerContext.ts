@@ -3,10 +3,10 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react-native";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -35,7 +35,6 @@ import {
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { Predicate } from "effect";
 
 export { reidentifyComposerContext } from "@t3tools/shared/composerContextReferences";
 
@@ -51,31 +50,26 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
+  m: M = mSource,
 ): string | null {
   if (!context) return null;
-
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return m(
       msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
     );
   }
-
-  return !isMessageContext(context) || Predicate.isTagged(decodeMessageContext(context), "None")
+  return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"
     ? m(msg("This draft has too much context to send. Remove some context items and try again."))
     : null;
 }
 
 export function composerMentionPath(source: string, context?: OrchestrationMessageContext) {
   const reference = collectComposerContextReferences(source)[0];
-
   if (reference) {
     const record = context?.records.find((entry) => entry.contextId === reference.contextId);
-
     return record?.kind === "mention" && "path" in record ? record.path : null;
   }
-
   const token = collectComposerInlineTokens(`${source} `, { findMath: markdownMathRanges })[0];
-
   return token?.type === "mention" && token.source === source ? token.value : null;
 }
 
@@ -91,11 +85,9 @@ export function composerDocumentAttachment(
   context?: OrchestrationMessageContext,
 ): ComposerDocumentAttachment | null {
   const reference = collectComposerContextReferences(source)[0];
-
   const record = reference
     ? context?.records.find((entry) => entry.contextId === reference.contextId)
     : undefined;
-
   return composerDocumentAttachmentRecord(record);
 }
 
@@ -103,34 +95,26 @@ export function composerDocumentAttachmentRecord(
   record: ComposerContextRecord | undefined,
 ): ComposerDocumentAttachment | null {
   if (!record || "payload" in record || record.kind !== "file") return null;
-
   if (videoMimeType(record) !== null) return null;
   const kind = filePreviewKind(record, { richDocuments: false });
-
   if (kind === "image" || kind === "pdf" || kind === "video") return null;
-
   return record;
 }
 
 export function createComposerContextHistory() {
   const records = new Map<string, ComposerContextRecord>();
-
   return (text: string, current?: OrchestrationMessageContext) => {
     for (const record of current?.records ?? []) {
       records.delete(record.contextId);
       records.set(record.contextId, record);
     }
-
     // Recovery drafts can exceed the send cap. Evict undo-only entries, never live payloads.
     const limit = Math.max(COMPOSER_CONTEXT_MAX_RECORDS, current?.records.length ?? 0);
-
     while (records.size > limit) {
       const oldest = records.keys().next().value;
-
       if (oldest === undefined) break;
       records.delete(oldest);
     }
-
     return referencedComposerContext(text, { version: 1, records: [...records.values()] });
   };
 }
@@ -155,11 +139,9 @@ export function composerSkillLabels(
   >,
 ) {
   return new Map(
-    skills.flatMap((skill) =>
-      isProviderSkillUserInvocable(skill)
-        ? [[skill.name, skill.displayName?.trim() || skill.name] as const]
-        : [],
-    ),
+    skills
+      .filter(isProviderSkillUserInvocable)
+      .map((skill) => [skill.name, skill.displayName?.trim() || skill.name]),
   );
 }
 
@@ -190,26 +172,25 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
-
+  const secrets = pastedSecretReferenceFiles(text);
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
+      !secrets.some((ref) => token.start < ref.end && token.end > ref.start),
   );
-
   const taken = [
     ...inlineTokens,
     ...references,
     ...citations,
+    ...secrets,
     ...composerMathRanges(text, markdownMathRanges),
   ];
-
   const models = modelTokens.filter(
     (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
   );
-
   return [
     ...inlineTokens,
     ...references.map((ref) => ({
@@ -227,13 +208,19 @@ export function composerContextEditorTokens(
       value: assistantCitationLabel(ref.citation),
       ...ref,
     })),
+    ...secrets.map((ref) => ({
+      type: "secret" as const,
+      value: ref.name,
+      source: text.slice(ref.start, ref.end),
+      start: ref.start,
+      end: ref.end,
+    })),
   ].sort((a, b) => a.start - b.start);
 }
 
 export function referencedComposerContext(text: string, context?: OrchestrationMessageContext) {
   if (!context) return undefined;
   const ids = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-
   for (const record of context.records) {
     if (
       ids.has(record.contextId) &&
@@ -244,11 +231,8 @@ export function referencedComposerContext(text: string, context?: OrchestrationM
       ids.add(record.screenshotContextId);
     }
   }
-
   const records = context.records.filter((record) => ids.has(record.contextId));
-
   if (records.length === 0) return undefined;
-
   return records.length === context.records.length ? context : { version: 1 as const, records };
 }
 
@@ -260,7 +244,6 @@ export function uploadedComposerContext(
 ): OrchestrationMessageContext | undefined {
   if (!context) return undefined;
   const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
-
   return {
     version: 1,
     records: context.records.map((record) =>
@@ -278,6 +261,5 @@ export function serializeComposerMessageForServer(
   const text = isImageReferencesOnly(composerText)
     ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
     : composerText;
-
-  return context ? { text, context } : { text };
+  return { text, ...(context ? { context } : {}) };
 }

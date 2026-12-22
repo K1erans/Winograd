@@ -1,15 +1,44 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  VcsUnsupportedOperationError,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 
+import * as ServerConfig from "../config.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
 
@@ -77,87 +106,271 @@ describe("assertCheckoutIdle", () => {
     readonly projects?: ReadonlyArray<{
       readonly id: ProjectId;
       readonly workspaceRoot: string;
-      readonly trackedFolders?: ReadonlyArray<{
-        readonly path: string;
-        readonly name: string;
-      }>;
+      readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
     }>;
-    readonly failWorktreeLookup?: boolean;
     readonly taskFolder?: { readonly root: string; readonly projectPath: string };
-  }) =>
-    Layer.mergeAll(
-      NodeServices.layer,
-      Layer.mock(GitWorkflowService.GitWorkflowService)({
-        repositoryRoot: (cwd) =>
-          Effect.succeed(
-            Predicate.isFunction(input.repositoryRoot)
-              ? input.repositoryRoot(cwd)
-              : cwd === "/repo/missing"
-                ? null
-                : cwd.startsWith("/repo/child")
-                  ? "/repo/child"
-                  : input.repositoryRoot,
-          ),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        // SAFETY: the guard reads only each project's id and workspace root.
-        snapshot: Effect.succeed({
-          projects: input.projects ?? [
-            { id: projectId, workspaceRoot: "/repo" },
-            { id: nestedProjectId, workspaceRoot: "/repo/packages/app" },
-            { id: childRepositoryProjectId, workspaceRoot: "/repo/child" },
-            {
-              id: trackedProjectId,
-              workspaceRoot: "/workspace",
-              trackedFolders: [{ path: "/repo", name: "repo" }],
+  }) => {
+    const databaseLayer = Layer.fresh(SqlitePersistence.layerMemory);
+    const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-shared-guard-",
+    }).pipe(Layer.provide(layerPlatform));
+    const layerServerSettings = ServerSettings.layerTest();
+    const layerVcsDriver = GitVcsDriver.layer.pipe(
+      Layer.provideMerge(VcsProcess.layer),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(layerPlatform),
+    );
+    const resolveRoot = (cwd: string) =>
+      typeof input.repositoryRoot === "function"
+        ? input.repositoryRoot(cwd)
+        : cwd === "/repo/missing"
+          ? null
+          : cwd.startsWith("/repo/child")
+            ? "/repo/child"
+            : input.repositoryRoot;
+    const layerVcsRegistry = Layer.effect(
+      VcsDriverRegistry.VcsDriverRegistry,
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.makeVcsDriver;
+        const detect: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"] = ({ cwd }) => {
+          const rootPath = resolveRoot(cwd);
+          if (rootPath === null) return Effect.succeed(null);
+          return Effect.succeed({
+            kind: "git",
+            repository: {
+              kind: "git",
+              rootPath,
+              metadataPath: null,
+              freshness: {
+                source: "live-local",
+                observedAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
+                expiresAt: Option.none(),
+              },
             },
-            {
-              id: trackedNestedProjectId,
-              workspaceRoot: "/workspace-nested",
-              trackedFolders: [{ path: "/repo/packages/lib", name: "lib" }],
-            },
-            {
-              id: missingTrackedProjectId,
-              workspaceRoot: "/workspace-missing",
-              trackedFolders: [{ path: "/repo/missing", name: "missing" }],
-            },
-            { id: otherProjectId, workspaceRoot: "/other" },
-          ],
-        } as never),
-      }),
-      Layer.mock(TaskFolders.TaskFolders)({
-        // SAFETY: the guard reads only projectPath from a found task folder, and input.taskFolder carries it.
-        find: (target) =>
-          Effect.succeed(
-            (input.taskFolder && target.startsWith(input.taskFolder.root)
-              ? input.taskFolder
-              : null) as never,
-          ),
-      }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        // SAFETY: the guard treats any lookup failure alike and reads only these thread fields.
-        getShellSnapshot: (options) =>
-          options?.worktreePath !== undefined && input.failWorktreeLookup
-            ? Effect.fail("worktree lookup failed" as never)
-            : Effect.succeed(
-                (() => {
-                  const matching = input.threads.filter(
-                    (candidate) =>
-                      (options?.projectId === undefined ||
-                        candidate.projectId === options.projectId) &&
-                      (options?.worktreePath === undefined ||
-                        candidate.worktreePath === options.worktreePath),
-                  );
-
-                  // SAFETY: the guard reads only the fields these fixtures carry.
-                  return {
-                    threads: matching.filter((candidate) => !candidate.archived),
-                    archivedThreads: matching.filter((candidate) => candidate.archived),
-                  } as never;
-                })(),
+            driver,
+          });
+        };
+        return VcsDriverRegistry.VcsDriverRegistry.of({
+          get: (kind) =>
+            kind === "git"
+              ? Effect.succeed(driver)
+              : Effect.fail(
+                  new VcsUnsupportedOperationError({
+                    operation: "VcsDriverRegistry.get",
+                    kind,
+                    detail: `No ${kind} VCS driver is registered.`,
+                  }),
+                ),
+          detect,
+          resolve: (resolveInput) =>
+            detect(resolveInput).pipe(
+              Effect.filterOrFail(
+                (handle): handle is VcsDriverRegistry.VcsDriverHandle => handle !== null,
+                () =>
+                  new VcsUnsupportedOperationError({
+                    operation: "VcsDriverRegistry.resolve",
+                    kind: "unknown",
+                    detail: `No supported VCS repository was detected at ${resolveInput.cwd}.`,
+                  }),
               ),
+            ),
+        });
+      }),
+    ).pipe(Layer.provide(layerVcsDriver));
+    const layerGitWorkflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide(layerVcsRegistry),
+      Layer.provideMerge(layerVcsDriver),
+    );
+    const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
+      normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
+      resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
+        Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
+    });
+    const layerProjects = RuntimeLayer.layerProjectService.pipe(
+      Layer.provideMerge(ProjectEnrichmentService.layer),
+      Layer.provideMerge(layerWorkspacePaths),
+      Layer.provideMerge(repositoryIdentityResolverTestLayer()),
+      Layer.provideMerge(
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: () => Effect.succeed(null),
+        }),
+      ),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(layerPlatform),
+    );
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+      { name: "shared-checkout-guard" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false },
+    );
+    const layerThreadManagement = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerOrchestrator),
+      Layer.provideMerge(CommandReceiptStore.layer),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerPlatform),
+    );
+    const layerTaskFolders = TaskFolders.layer.pipe(
+      Layer.provideMerge(TaskFolderStore.layer),
+      Layer.provideMerge(LayoutCommandApprovals.layer),
+      Layer.provideMerge(ProjectStore.layer),
+      Layer.provideMerge(ProjectionStore.layer),
+      Layer.provideMerge(ManagedPolicy.layerTest()),
+      Layer.provideMerge(layerGitWorkflow),
+      Layer.provideMerge(layerServerSettings),
+      Layer.provideMerge(layerServerConfig),
+      Layer.provideMerge(databaseLayer),
+      Layer.provideMerge(layerPlatform),
+    );
+
+    const projectsToSeed = input.projects ?? [
+      { id: projectId, workspaceRoot: "/repo" },
+      { id: nestedProjectId, workspaceRoot: "/repo/packages/app" },
+      { id: childRepositoryProjectId, workspaceRoot: "/repo/child" },
+      {
+        id: trackedProjectId,
+        workspaceRoot: "/workspace",
+        trackedFolders: [{ path: "/repo", name: "repo" }],
+      },
+      {
+        id: trackedNestedProjectId,
+        workspaceRoot: "/workspace-nested",
+        trackedFolders: [{ path: "/repo/packages/lib", name: "lib" }],
+      },
+      {
+        id: missingTrackedProjectId,
+        workspaceRoot: "/workspace-missing",
+        trackedFolders: [{ path: "/repo/missing", name: "missing" }],
+      },
+      { id: otherProjectId, workspaceRoot: "/other" },
+    ];
+
+    const seed = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const projectStore = yield* ProjectStore.ProjectStoreV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
+        const nowIso = "2026-08-01T00:00:00.000Z";
+        const now = DateTime.makeUnsafe(nowIso);
+        const instanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId, model: "gpt-5" };
+
+        for (const [index, project] of projectsToSeed.entries()) {
+          yield* projectStore.apply({
+            sequence: index + 1,
+            eventId: EventId.make(`event:project:${project.id}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            occurredAt: nowIso,
+            payload: {
+              projectId: project.id,
+              title: project.id,
+              workspaceRoot: project.workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              trackedFolders: project.trackedFolders ?? [],
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+          });
+        }
+
+        for (const candidate of input.threads) {
+          yield* projectionStore.apply({
+            id: EventId.make(`event:thread:${candidate.id}`),
+            type: "thread.created",
+            threadId: candidate.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: candidate.id,
+              projectId: candidate.projectId,
+              title: candidate.title,
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: candidate.worktreePath,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: candidate.id,
+              },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: candidate.archived ? now : null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+          if (candidate.activityRunStatus !== null) {
+            const runId = RunId.make(`run:${candidate.id}`);
+            yield* projectionStore.apply({
+              id: EventId.make(`event:run:${candidate.id}`),
+              type: "run.created",
+              threadId: candidate.id,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId: candidate.id,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`message:${candidate.id}`),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: candidate.activityRunStatus,
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            });
+          }
+        }
+
+        if (input.taskFolder !== undefined) {
+          yield* taskFolderStore.put({
+            root: input.taskFolder.root,
+            projectId,
+            projectRoot: "/shop",
+            anchor: "/",
+            projectPath: input.taskFolder.projectPath,
+            projectIsWorktree: false,
+            repositories: [],
+          });
+        }
       }),
     );
+
+    const services = Layer.mergeAll(
+      layerPlatform,
+      layerGitWorkflow,
+      layerProjects,
+      layerThreadManagement,
+      layerTaskFolders,
+    );
+    return seed.pipe(Layer.provideMerge(services));
+  };
 
   it.effect("refuses a switch from a subdirectory of a busy checkout", () =>
     Effect.gen(function* () {
@@ -165,7 +378,6 @@ describe("assertCheckoutIdle", () => {
         Effect.flip,
         Effect.provide(guardLayer({ repositoryRoot: "/repo", threads: [thread("local running")] })),
       );
-
       expect(error.detail).toContain("'local running'");
     }),
   );
@@ -191,7 +403,6 @@ describe("assertCheckoutIdle", () => {
             }),
           ),
         );
-
         expect(error.detail).toContain("'working on api'");
       }),
   );
@@ -212,7 +423,6 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
-
       // Exactly these two: a third busy thread would read "and 1 more".
       expect(error.detail).toMatch(
         /^'(nested|archived) running' and '(nested|archived) running' are still working/,
@@ -239,7 +449,6 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
-
       // Exactly these two: a third busy thread would read "and 1 more".
       expect(error.detail).toMatch(
         /^('tracked running' and 'tracked nested running'|'tracked nested running' and 'tracked running') are still working/,
@@ -280,7 +489,6 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
-
       expect(error.detail).toMatch(
         /^('win tracked running' and 'win nested running'|'win nested running' and 'win tracked running') are still working/,
       );
@@ -291,17 +499,14 @@ describe("assertCheckoutIdle", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-
       const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-shared-guard-test-",
       });
-
       const workspace = path.join(tempRoot, "workspace");
       const otherWorkspace = path.join(tempRoot, "other-workspace");
       const newRepo = path.join(workspace, "new-repo");
       const newRepoSrc = path.join(newRepo, "src");
       const ignoredRepo = path.join(workspace, "ignored-repo");
-
       for (const dir of [
         otherWorkspace,
         newRepoSrc,
@@ -310,7 +515,6 @@ describe("assertCheckoutIdle", () => {
       ]) {
         yield* fileSystem.makeDirectory(dir, { recursive: true });
       }
-
       yield* fileSystem.writeFileString(
         path.join(workspace, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["ignored-repo"] }),
@@ -320,7 +524,6 @@ describe("assertCheckoutIdle", () => {
         { id: trackedProjectId, workspaceRoot: workspace, trackedFolders: [] },
         { id: otherProjectId, workspaceRoot: otherWorkspace, trackedFolders: [] },
       ];
-
       const threads = [
         thread("workspace local running", { projectId: trackedProjectId }),
         thread("sibling local running", { projectId: otherProjectId }),
@@ -336,7 +539,6 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
-
       expect(error.detail).toMatch(/^'workspace local running' is still working/);
 
       yield* assertCheckoutIdle("test", ignoredRepo).pipe(
@@ -348,6 +550,75 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["direct", "symlink"])(
+    "refuses a switch when a running project tracks the checkout via %s path",
+    (spelling) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const repo = path.join(root, "api");
+        const alias = path.join(root, "link");
+        const workspaceRoot = path.join(root, "app");
+        yield* fs.makeDirectory(workspaceRoot);
+        yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+        yield* fs.symlink(repo, alias);
+        const trackedFolders = [{ path: spelling === "direct" ? repo : alias, name: "api" }];
+        const refusal = yield* assertCheckoutIdle("GitWorkflowService.switchRef", repo).pipe(
+          Effect.match({ onFailure: (error) => error.detail, onSuccess: () => "allowed" }),
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: repo,
+              projects: [
+                { id: projectId, workspaceRoot, trackedFolders },
+                { id: otherProjectId, workspaceRoot: repo },
+              ],
+              threads: [thread("editing api")],
+            }),
+          ),
+        );
+        expect(refusal).toContain("'editing api' is still working");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a switch while a thread works in a subfolder or symlink of the checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-guard-sub-" });
+      const repo = path.join(root, "repo");
+      const repoSub = path.join(repo, "apps", "web");
+      const nestedRepo = path.join(repo, "child");
+      const otherRepo = path.join(root, "other");
+      const aliasSub = path.join(root, "alias-sub");
+      for (const dir of [repoSub, path.join(nestedRepo, ".git"), path.join(otherRepo, ".git")]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      yield* fs.symlink(repoSub, aliasSub);
+
+      const check = (worktreePath: string) =>
+        assertCheckoutIdle("GitWorkflowService.switchRef", repo).pipe(
+          Effect.match({ onFailure: (error) => error.detail, onSuccess: () => "allowed" }),
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: (cwd) =>
+                cwd === nestedRepo || cwd === otherRepo
+                  ? cwd
+                  : cwd === repo || cwd === repoSub
+                    ? repo
+                    : null,
+              threads: [thread("running", { worktreePath })],
+            }),
+          ),
+        );
+
+      expect(yield* check(repoSub)).toContain("'running' is still working");
+      expect(yield* check(aliasSub)).toContain("'running' is still working");
+      expect(yield* check(nestedRepo)).toBe("allowed");
+      expect(yield* check(otherRepo)).toBe("allowed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

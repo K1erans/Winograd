@@ -13,47 +13,33 @@ import {
 } from "./baseSchemas.ts";
 
 const at = "2026-10-05T00:00:00.000Z";
-
-const Figure = Schema.Union([
+const Shape = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("circle"), radius: Schema.Number, at: Schema.DateTimeUtc }),
   Schema.Struct({ kind: Schema.Literal("square"), side: Schema.Number }),
 ]);
-
-const members = Figure.members;
-
-const fromWire = <
-  S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never },
->(
-  schema: S,
-) => Schema.decodeUnknownSync(Schema.toCodecJson(schema));
-
-const encodeWireExit = Schema.encodeSync(
-  Schema.toCodecJson(Schema.Exit(Schema.Unknown, Schema.Never, Schema.Never)),
-);
+const members = Shape.members;
+const fromWire = <S extends Schema.Top>(schema: S) =>
+  Schema.decodeUnknownSync(Schema.toCodecJson(schema) as never) as (value: unknown) => S["Type"];
 
 describe("ForwardCompatibleArray", () => {
   it("decodes elements through their own codec and drops ones it cannot read", () => {
-    const figures = ForwardCompatibleArray(Figure);
-    const exit = Schema.toCodecJson(Schema.Exit(figures, Schema.Never, Schema.Never));
-
+    const shapes = ForwardCompatibleArray(Shape);
+    const exit = Schema.toCodecJson(Schema.Exit(shapes, Schema.Never, Schema.Never));
     const wire = [
       { kind: "circle", radius: 1, at },
       { kind: "triangle" },
       { kind: "square", side: "wide" },
     ];
-
-    const decoded = fromWire(figures)(wire);
+    const decoded = fromWire(shapes)(wire);
     expect(decoded).toHaveLength(1);
-    const first = decoded[0];
-
-    if (first?.kind !== "circle") throw new Error("expected a circle");
-    expect(DateTime.isDateTime(first.at)).toBe(true);
-    expect(Schema.decodeSync(exit)(encodeWireExit(Exit.succeed(wire)))).toEqual(
+    expect(DateTime.isDateTime((decoded[0] as { at: unknown }).at)).toBe(true);
+    expect(Schema.decodeSync(exit)({ _tag: "Success", value: wire })).toEqual(
       Exit.succeed(decoded),
     );
-    expect(Schema.encodeSync(exit)(Exit.succeed(decoded))).toEqual(
-      encodeWireExit(Exit.succeed([wire[0]])),
-    );
+    expect(Schema.encodeSync(exit)(Exit.succeed(decoded))).toEqual({
+      _tag: "Success",
+      value: [wire[0]],
+    });
   });
 });
 
@@ -89,7 +75,6 @@ describe("ForwardCompatibleUnionArray", () => {
       { kind: "circle", radius: 1, at },
       { kind: "square", side: 2 },
     ]);
-
-    expect(decoded.map((figure) => figure.kind)).toEqual(["circle", "square"]);
+    expect(decoded.map((shape) => shape.kind)).toEqual(["circle", "square"]);
   });
 });

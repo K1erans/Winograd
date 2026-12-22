@@ -14,7 +14,6 @@ import {
   type PullRequestFilterOptionsInput,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import type { Types } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -52,10 +51,8 @@ const optionsFamily = Atom.family((key: string) => {
     readonly environmentId: EnvironmentId;
     readonly input: PullRequestFilterOptionsInput;
   }[] = JSON.parse(key);
-
   return Atom.make((get) => {
     const results = targets.map((target) => get(composerPullRequests.filterOptions(target)));
-
     return {
       values: results.flatMap((result) => Option.toArray(AsyncResult.value(result))),
       waiting: results.some((result) => result.waiting),
@@ -82,24 +79,20 @@ export function PullRequestFilterSearchScreen({
   const sent = useDebouncedValue(typed, 250);
   // Until the search catches up with the typing, the host's answers are for older text.
   const settled = sent === typed;
-
   const key = JSON.stringify(
-    environmentIds.map((id) => {
-      const input: Types.Mutable<PullRequestFilterOptionsInput> = { kind };
-
-      if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
-
-      if (sent) input.query = sent;
-
-      return { environmentId: EnvironmentId.make(id), input };
-    }),
+    environmentIds.map((id) => ({
+      environmentId: EnvironmentId.make(id),
+      input: {
+        kind,
+        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+        ...(sent ? { query: sent } : {}),
+      },
+    })),
   );
-
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
-
   const rows = pullRequestFilterChoices({
     selected,
     suggestions,
@@ -110,36 +103,27 @@ export function PullRequestFilterSearchScreen({
     ),
     query,
   });
-
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
-
   if (Object.entries(hostedColors).some(([name, color]) => seenColors[name] !== color)) {
     setSeenColors((previous) => ({ ...previous, ...hostedColors }));
   }
-
   const colors = { ...seenColors, ...labelColors };
-
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
-
   const choose = (value: string) => {
     if (kind === "authors") {
       const update = applyPullRequestFilterChange(typedQuery, controls.filters, {
         ...menuFilters,
         author: isSelected(value) ? undefined : value,
       });
-
       listControls.setControls(environmentId, { ...controls, filters: update.filters });
-
       if (update.query !== typedQuery)
         workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       navigation.goBack();
-
       return;
     }
-
     const labels = toggledPullRequestLabels(selectedLabels, value);
     listControls.setControls(environmentId, {
       ...controls,
@@ -149,9 +133,7 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-
   const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
-
   return (
     <PullRequestSearchSheet
       title={kind === "labels" ? gt`Filter by label` : gt`Filter by author`}

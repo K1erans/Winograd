@@ -12,11 +12,7 @@ import { vi } from "vite-plus/test";
 
 import * as CursorSdk from "./CursorSdk.ts";
 
-interface SdkDefaults {
-  useHttp1ForAgent: boolean | undefined;
-}
-
-const sdkDefaults = vi.hoisted((): SdkDefaults => ({ useHttp1ForAgent: undefined }));
+const sdkDefaults = vi.hoisted(() => ({ useHttp1ForAgent: undefined as boolean | undefined }));
 
 // Holds the SDK's process-wide default the way it does: only keys present change, null clears.
 vi.mock("./sdk.ts", () => ({
@@ -42,30 +38,26 @@ const withHost = (environment: NodeJS.ProcessEnv, home: string) =>
   );
 
 // Shaped like the SDK's minified class: the constructor is not named after the error.
-// @effect-diagnostics-next-line extendsNativeError:off - mimics the Cursor SDK's own native Error class.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- mimics the Cursor SDK's own native Error class.
 class o extends Error {
   override name = "WriteIterableClosedError";
 }
 
 // Calls the guard directly, with Vitest's own listener detached so the guard does not defer to it.
-const rejectThroughGuard = (reason: Error) =>
+const rejectThroughGuard = (reason: unknown) =>
   Effect.gen(function* () {
     const others = process.listeners("unhandledRejection");
     yield* Layer.build(CursorSdk.layer);
     const guard = process.listeners("unhandledRejection").find((l) => !others.includes(l));
     assert.isDefined(guard);
-    // SAFETY: Mocked process.exit intentionally returns without terminating the test runner.
     using exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
     using _log = vi.spyOn(console, "error").mockImplementation(() => {});
-
     for (const listener of others) process.off("unhandledRejection", listener);
-
     try {
       guard(reason, Promise.resolve());
     } finally {
       for (const listener of others) process.on("unhandledRejection", listener);
     }
-
     return exit.mock.calls;
   }).pipe(Effect.scoped, withHost({}, "/nonexistent-home"));
 
@@ -131,22 +123,17 @@ describe("CursorSdk agent transport", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cursor-cli-config-" });
-
       if (file !== undefined) {
         yield* fileSystem.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
         yield* fileSystem.writeFileString(path.join(root, file), text);
       }
-
       const environment = Object.fromEntries(
         Object.entries(env).map(([key, directory]) => [key, path.join(root, directory)]),
       );
-
       const warnings: Array<unknown> = [];
-
       const captureWarnings = Logger.make(({ logLevel, message }) => {
         if (logLevel === "Warn") warnings.push(message);
       });
-
       yield* Effect.gen(function* () {
         const sdk = Context.get(yield* Layer.build(CursorSdk.layer), CursorSdk.CursorSdk);
         assert.isUndefined(sdkDefaults.useHttp1ForAgent);

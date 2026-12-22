@@ -68,7 +68,6 @@ export function getBackgroundActivityBaseProfile(
   if (backgroundActivity.profile === "custom") {
     return backgroundActivity.baseProfile ?? DEFAULT_BACKGROUND_ACTIVITY_PROFILE;
   }
-
   return backgroundActivity.profile;
 }
 
@@ -78,7 +77,6 @@ export function resolveBackgroundActivitySettings(
   const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
   const preset = PRESET_SETTINGS[baseProfile];
   const overrides = backgroundActivity.profile === "custom" ? backgroundActivity.overrides : {};
-
   return {
     profile: baseProfile,
     automaticGitFetchInterval:
@@ -127,71 +125,49 @@ export function normalizeBackgroundActivitySettings(
     };
   }
 
-  const resolved = resolveBackgroundActivitySettings(backgroundActivity);
-
-  const profiles: ReadonlyArray<BackgroundActivityProfile> = [
-    getBackgroundActivityBaseProfile(backgroundActivity),
-    "balanced",
-    "performance",
-    "battery-saver",
-  ];
-
-  for (const profile of profiles) {
-    if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[profile])) {
-      return {
-        schemaVersion: 1,
-        profile,
-        overrides: {},
-      };
-    }
-  }
-
   const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
+  const resolved = resolveBackgroundActivitySettings(backgroundActivity);
+  if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[baseProfile])) {
+    return {
+      schemaVersion: 1,
+      profile: baseProfile,
+      overrides: {},
+    };
+  }
+
   const preset = PRESET_SETTINGS[baseProfile];
-
-  type MutableBackgroundActivityOverrides = {
-    -readonly [
-      K in keyof BackgroundActivitySettings["overrides"]
-    ]: BackgroundActivitySettings["overrides"][K];
+  const overrides: BackgroundActivitySettings["overrides"] = {
+    ...(!durationsEqual(resolved.automaticGitFetchInterval, preset.automaticGitFetchInterval)
+      ? { automaticGitFetchInterval: resolved.automaticGitFetchInterval }
+      : {}),
+    ...(!durationsEqual(
+      resolved.providerHealthRefreshInterval,
+      preset.providerHealthRefreshInterval,
+    )
+      ? { providerHealthRefreshInterval: resolved.providerHealthRefreshInterval }
+      : {}),
+    ...(!durationsEqual(
+      resolved.hostPowerMonitorActiveInterval,
+      preset.hostPowerMonitorActiveInterval,
+    )
+      ? { hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval }
+      : {}),
+    ...(!durationsEqual(resolved.hostPowerMonitorIdleInterval, preset.hostPowerMonitorIdleInterval)
+      ? { hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval }
+      : {}),
+    ...(resolved.pauseWhenHostLocked !== preset.pauseWhenHostLocked
+      ? { pauseWhenHostLocked: resolved.pauseWhenHostLocked }
+      : {}),
+    ...(resolved.pauseWhenHostLowPower !== preset.pauseWhenHostLowPower
+      ? { pauseWhenHostLowPower: resolved.pauseWhenHostLowPower }
+      : {}),
+    ...(resolved.pauseWhenClientLowPower !== preset.pauseWhenClientLowPower
+      ? { pauseWhenClientLowPower: resolved.pauseWhenClientLowPower }
+      : {}),
+    ...(resolved.pauseWhenOnBattery !== preset.pauseWhenOnBattery
+      ? { pauseWhenOnBattery: resolved.pauseWhenOnBattery }
+      : {}),
   };
-
-  const overrides: MutableBackgroundActivityOverrides = {};
-
-  if (!durationsEqual(resolved.automaticGitFetchInterval, preset.automaticGitFetchInterval)) {
-    overrides.automaticGitFetchInterval = resolved.automaticGitFetchInterval;
-  }
-
-  if (
-    !durationsEqual(resolved.providerHealthRefreshInterval, preset.providerHealthRefreshInterval)
-  ) {
-    overrides.providerHealthRefreshInterval = resolved.providerHealthRefreshInterval;
-  }
-
-  if (
-    !durationsEqual(resolved.hostPowerMonitorActiveInterval, preset.hostPowerMonitorActiveInterval)
-  ) {
-    overrides.hostPowerMonitorActiveInterval = resolved.hostPowerMonitorActiveInterval;
-  }
-
-  if (!durationsEqual(resolved.hostPowerMonitorIdleInterval, preset.hostPowerMonitorIdleInterval)) {
-    overrides.hostPowerMonitorIdleInterval = resolved.hostPowerMonitorIdleInterval;
-  }
-
-  if (resolved.pauseWhenHostLocked !== preset.pauseWhenHostLocked) {
-    overrides.pauseWhenHostLocked = resolved.pauseWhenHostLocked;
-  }
-
-  if (resolved.pauseWhenHostLowPower !== preset.pauseWhenHostLowPower) {
-    overrides.pauseWhenHostLowPower = resolved.pauseWhenHostLowPower;
-  }
-
-  if (resolved.pauseWhenClientLowPower !== preset.pauseWhenClientLowPower) {
-    overrides.pauseWhenClientLowPower = resolved.pauseWhenClientLowPower;
-  }
-
-  if (resolved.pauseWhenOnBattery !== preset.pauseWhenOnBattery) {
-    overrides.pauseWhenOnBattery = resolved.pauseWhenOnBattery;
-  }
 
   return {
     schemaVersion: 1,
@@ -209,58 +185,48 @@ export function resolveServerBackgroundActivitySettings(
     profile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
     overrides: {},
   };
-
   const backgroundActivityIsDefault =
     settings.backgroundActivity.profile === defaultBackgroundActivity.profile &&
     settings.backgroundActivity.baseProfile === undefined &&
     Object.keys(settings.backgroundActivity.overrides).length === 0;
-
   const legacyProfile = settings.backgroundActivityProfile;
-
   const hasLegacyOverrides =
     legacyProfile !== DEFAULT_BACKGROUND_ACTIVITY_PROFILE ||
     Duration.toMillis(settings.automaticGitFetchInterval) !==
       Duration.toMillis(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL) ||
     Duration.toMillis(settings.providerHealthRefreshInterval) !==
       Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
-
   if (backgroundActivityIsDefault && hasLegacyOverrides) {
-    const legacyPreset = getBackgroundActivityPresetSettings(legacyProfile);
-
-    type MutableLegacyOverrides = {
-      -readonly [
-        K in keyof BackgroundActivitySettings["overrides"]
-      ]: BackgroundActivitySettings["overrides"][K];
-    };
-
-    const overrides: MutableLegacyOverrides = {};
-
-    if (
-      Duration.toMillis(settings.automaticGitFetchInterval) !==
-      Duration.toMillis(legacyPreset.automaticGitFetchInterval)
-    ) {
-      overrides.automaticGitFetchInterval = settings.automaticGitFetchInterval;
-    }
-
-    if (
-      Duration.toMillis(settings.providerHealthRefreshInterval) !==
-      Duration.toMillis(legacyPreset.providerHealthRefreshInterval)
-    ) {
-      overrides.providerHealthRefreshInterval = settings.providerHealthRefreshInterval;
-    }
-
     return resolveBackgroundActivitySettings({
       schemaVersion: 1,
       profile:
-        overrides.automaticGitFetchInterval === undefined &&
-        overrides.providerHealthRefreshInterval === undefined
+        Duration.toMillis(settings.automaticGitFetchInterval) ===
+          Duration.toMillis(
+            getBackgroundActivityPresetSettings(legacyProfile).automaticGitFetchInterval,
+          ) &&
+        Duration.toMillis(settings.providerHealthRefreshInterval) ===
+          Duration.toMillis(
+            getBackgroundActivityPresetSettings(legacyProfile).providerHealthRefreshInterval,
+          )
           ? legacyProfile
           : "custom",
       baseProfile: legacyProfile,
-      overrides,
+      overrides: {
+        ...(Duration.toMillis(settings.automaticGitFetchInterval) !==
+        Duration.toMillis(
+          getBackgroundActivityPresetSettings(legacyProfile).automaticGitFetchInterval,
+        )
+          ? { automaticGitFetchInterval: settings.automaticGitFetchInterval }
+          : {}),
+        ...(Duration.toMillis(settings.providerHealthRefreshInterval) !==
+        Duration.toMillis(
+          getBackgroundActivityPresetSettings(legacyProfile).providerHealthRefreshInterval,
+        )
+          ? { providerHealthRefreshInterval: settings.providerHealthRefreshInterval }
+          : {}),
+      },
     });
   }
-
   return resolveBackgroundActivitySettings(settings.backgroundActivity);
 }
 
@@ -268,7 +234,6 @@ export function normalizeServerBackgroundActivitySettings(
   settings: ServerSettings,
 ): BackgroundActivitySettings {
   const resolved = resolveServerBackgroundActivitySettings(settings);
-
   return normalizeBackgroundActivitySettings({
     schemaVersion: 1,
     profile: "custom",

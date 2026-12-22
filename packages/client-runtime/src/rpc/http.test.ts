@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { createEnvironmentHttpApiGroupClient, createEnvironmentHttpApiUrlBuilder } from "./http.ts";
+import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "./http.ts";
 
 const recordingClient = (requested: Array<string>) =>
   HttpClient.make((request, url) => {
@@ -12,7 +12,7 @@ const recordingClient = (requested: Array<string>) =>
   });
 
 const metadataClient = (httpClient: HttpClient.HttpClient, httpBaseUrl: string) =>
-  createEnvironmentHttpApiGroupClient(httpBaseUrl, "metadata").pipe(
+  makeEnvironmentHttpApiGroupClient(httpBaseUrl, "metadata").pipe(
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
 
@@ -32,10 +32,10 @@ describe("environment HTTP API clients", () => {
       expect(toFirst).toEqual(["https://b.test/.well-known/t3/environment"]);
       expect(toSecond).toEqual(["https://a.test/.well-known/t3/environment"]);
 
-      expect(createEnvironmentHttpApiUrlBuilder("https://a.test/x")).toBe(
-        createEnvironmentHttpApiUrlBuilder("https://a.test/"),
+      expect(makeEnvironmentHttpApiUrlBuilder("https://a.test/x")).toBe(
+        makeEnvironmentHttpApiUrlBuilder("https://a.test/"),
       );
-      expect(createEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
+      expect(makeEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
         "https://b.test/.well-known/t3/environment",
       );
     }),

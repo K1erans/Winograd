@@ -1,5 +1,6 @@
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { isLoopbackHostname } from "../environments/primary/target";
 import { environmentPresentations } from "./presentation";
@@ -12,11 +13,8 @@ export function isClientHostEnvironment(
   isDesktopRenderer: boolean,
 ): boolean {
   if (isDesktopRenderer && environmentId === hostEnvironmentId) return true;
-
   if (target?._tag !== "PrimaryConnectionTarget") return false;
-
   if (isDesktopRenderer) return true;
-
   try {
     return isLoopbackHostname(new URL(target.httpBaseUrl).hostname);
   } catch {
@@ -27,7 +25,6 @@ export function isClientHostEnvironment(
 export const clientHostEnvironmentAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
     if (environmentId === null) return false;
-
     return isClientHostEnvironment(
       environmentId,
       get(hostEnvironmentIdAtom),
@@ -36,3 +33,8 @@ export const clientHostEnvironmentAtom = Atom.family((environmentId: Environment
     );
   }),
 );
+
+/** Whether the environment runs on the machine this client is on. */
+export function useIsClientHostEnvironment(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(clientHostEnvironmentAtom(environmentId));
+}

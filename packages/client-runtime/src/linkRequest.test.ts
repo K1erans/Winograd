@@ -1,6 +1,5 @@
 import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
-import type { DeepPartial } from "@t3tools/shared/Struct";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,14 +10,15 @@ import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
+  linkedEnvironmentName,
+  linkedEnvironmentNames,
+  linkPairing,
   linkRequestAnswerInput,
   linkRequestFailureMessage,
   linkRequestTarget,
   linkRequestTargetName,
+  staleLinkChoices,
 } from "./linkRequest.ts";
-
-// SAFETY: fixtures fill only the fields machine listing reads.
-const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 const item = {
   id: TurnItemId.make("turn-item:link-request:1"),
@@ -66,10 +66,8 @@ const presentation = (
   } = {},
 ): EnvironmentPresentation & { readonly environmentId: EnvironmentId } => {
   const environmentId = EnvironmentId.make(id);
-
   const [first, ...rest] = (options.saved ?? []).map((httpBaseUrl, index) => {
     const connectionId = `${id}-${index}`;
-
     return {
       target: new BearerConnectionTarget({ environmentId, label, connectionId }),
       profile: Option.some(
@@ -83,26 +81,16 @@ const presentation = (
       ),
     };
   });
-
   return {
     environmentId,
-    entry:
-      rest.length === 0
-        ? {
-            ...(first ?? {
-              target: new RelayConnectionTarget({ environmentId, label }),
-              profile: Option.none(),
-            }),
-            enabled: true,
-          }
-        : {
-            ...(first ?? {
-              target: new RelayConnectionTarget({ environmentId, label }),
-              profile: Option.none(),
-            }),
-            alternateRoutes: rest,
-            enabled: true,
-          },
+    entry: {
+      ...(first ?? {
+        target: new RelayConnectionTarget({ environmentId, label }),
+        profile: Option.none(),
+      }),
+      ...(rest.length === 0 ? {} : { alternateRoutes: rest }),
+      enabled: true,
+    },
     connection: {
       phase: options.connected === false ? "offline" : "connected",
       error: null,
@@ -111,13 +99,13 @@ const presentation = (
     serverConfig:
       options.reported === undefined
         ? null
-        : fixture<ServerConfig>({
+        : ({
             environment: { platform: { machine: "laptop" } },
             directEndpoints: options.reported.map((httpBaseUrl) => ({
               kind: "tailnet",
               httpBaseUrl,
             })),
-          }),
+          } as unknown as ServerConfig),
     refusedRouteIds: [],
   };
 };
@@ -141,38 +129,59 @@ const discovered = (
   status:
     machine === undefined
       ? Option.none()
-      : Option.some(
-          fixture<RelayEnvironmentStatusResponse>({
+      : Option.some({
+          environmentId: EnvironmentId.make(id),
+          endpoint: {
+            httpBaseUrl: `https://${id}.t3.example`,
+            wsBaseUrl: `wss://${id}.t3.example`,
+            providerKind: "cloudflare_tunnel",
+          },
+          status: "online",
+          checkedAt: "2026-10-01T00:00:00.000Z",
+          descriptor: {
             environmentId: EnvironmentId.make(id),
-            endpoint: {
-              httpBaseUrl: `https://${id}.t3.example`,
-              wsBaseUrl: `wss://${id}.t3.example`,
-              providerKind: "cloudflare_tunnel",
-            },
-            status: "online",
-            checkedAt: "2026-10-01T00:00:00.000Z",
-            descriptor: {
-              environmentId: EnvironmentId.make(id),
-              label,
-              platform: { os: "darwin", arch: "arm64", machine },
-              serverVersion: "1.0.0",
-              capabilities: {},
-            },
-          }),
-        ),
+            label,
+            platform: { os: "darwin", arch: "arm64", machine },
+            serverVersion: "1.0.0",
+            capabilities: {},
+          },
+        } as unknown as RelayEnvironmentStatusResponse),
   error: Option.none(),
+});
+
+describe("linkedEnvironmentName", () => {
+  const vm = EnvironmentId.make("environment-vm");
+  const links = [
+    { environmentId: vm, label: "old name" },
+    { environmentId: EnvironmentId.make("environment-other"), label: "other" },
+    { environmentId: vm, label: "fs-17" },
+  ];
+
+  it("names one machine as the full map does", () => {
+    for (const localLabel of [null, "My VM"]) {
+      const environments = localLabel === null ? [] : [{ environmentId: vm, label: localLabel }];
+      expect(linkedEnvironmentName({ links, environmentId: vm, localLabel })).toBe(
+        linkedEnvironmentNames({ links, environments }).get(vm),
+      );
+    }
+    expect(
+      linkedEnvironmentName({
+        links,
+        environmentId: EnvironmentId.make("environment-unlinked"),
+        localLabel: "Saved",
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("linkableMachines", () => {
   it("lists the other machines with reported addresses before saved ones, once each", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
-
     // A loopback address would name the linking server itself, so it is no address of the VPS.
     const vps = presentation("environment-vps", "VPS", {
       saved: ["https://vps.example.com", "https://vps.ts.net", "http://127.0.0.1:3773"],
       reported: ["https://vps.ts.net", "http://localhost:3773"],
     });
-
     const mini = presentation("environment-mini", "Mini", { connected: false });
     expect(
       linkableMachines({
@@ -189,6 +198,7 @@ describe("linkableMachines", () => {
         connected: true,
         connectOnly: false,
         linked: false,
+        saved: { enabled: vps.entry.enabled, connection: vps.connection },
         urls: ["https://vps.ts.net", "https://vps.example.com"],
       },
       {
@@ -198,6 +208,7 @@ describe("linkableMachines", () => {
         connected: false,
         connectOnly: false,
         linked: true,
+        saved: { enabled: mini.entry.enabled, connection: mini.connection },
         urls: [],
       },
     ]);
@@ -206,14 +217,12 @@ describe("linkableMachines", () => {
   it("reaches a machine saved only over T3 Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");
-
     const [listed] = linkableMachines({
       environments: [here, box],
       threadEnvironmentId: here.environmentId,
       links: [],
       connect: new Map([[box.environmentId, discovered(box.environmentId, "Box")]]),
     });
-
     expect(listed?.urls).toEqual(["https://environment-box.t3.example"]);
     // Until discovery has found it, there is no address to offer.
     expect(
@@ -229,7 +238,6 @@ describe("linkableMachines", () => {
   it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
-
     const listed = linkableMachines({
       environments: [here, vps],
       threadEnvironmentId: here.environmentId,
@@ -242,7 +250,6 @@ describe("linkableMachines", () => {
         ["environment-old", discovered("environment-old", "Old box")],
       ]),
     });
-
     expect(listed.map((machine) => [machine.label, machine.connectOnly])).toEqual([
       ["VPS", false],
       ["Mac mini", true],
@@ -255,13 +262,13 @@ describe("linkableMachines", () => {
       connected: false,
       connectOnly: true,
       linked: false,
+      saved: null,
       urls: ["https://environment-mini.t3.example"],
     });
     expect(listed[2]).toMatchObject({ machine: "server", linked: true });
 
     // A Connect record that publishes only a loopback address gives the machine none.
     const local = discovered("environment-local", "Local");
-
     const published = {
       ...local,
       environment: {
@@ -269,7 +276,6 @@ describe("linkableMachines", () => {
         endpoint: { ...local.environment.endpoint, httpBaseUrl: "http://127.0.0.1:3773/" },
       },
     };
-
     expect(
       linkableMachines({
         environments: [],
@@ -281,6 +287,87 @@ describe("linkableMachines", () => {
   });
 });
 
+describe("linkPairing", () => {
+  const saved = (
+    connection: Partial<EnvironmentPresentation["connection"]> = {},
+    enabled = true,
+  ) => ({
+    saved: {
+      enabled,
+      connection: { phase: "connected" as const, error: null, traceId: null, ...connection },
+    },
+  });
+  const ready = {
+    machine: saved(),
+    needsAddress: false,
+    prepared: true,
+    access: "granted" as const,
+    mintFailed: false,
+    pasted: false,
+    pasteChosen: false,
+  };
+
+  it("creates codes only on a saved machine at its own addresses, once it is ready", () => {
+    expect(linkPairing(ready)).toEqual({ kind: "mint" });
+    // Anything can answer at a typed address, or as a machine this app has no session with.
+    expect(linkPairing({ ...ready, needsAddress: true })).toEqual({
+      kind: "manual",
+      denied: false,
+    });
+    expect(linkPairing({ ...ready, machine: { saved: null } })).toEqual({
+      kind: "manual",
+      denied: false,
+    });
+    expect(linkPairing({ ...ready, machine: undefined }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, mintFailed: true }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, access: "denied" })).toEqual({ kind: "manual", denied: true });
+    // Still asking the machine is not a reason to ask the user for a code.
+    expect(linkPairing({ ...ready, access: "pending" })).toEqual({ kind: "checking" });
+    expect(linkPairing({ ...ready, prepared: false })).toEqual({ kind: "checking" });
+  });
+
+  it("says why a saved machine cannot create a code yet", () => {
+    const reason = (machine: ReturnType<typeof saved>) =>
+      linkPairing({ ...ready, machine, access: "pending", prepared: false });
+    expect(reason(saved({ phase: "reconnecting", error: "refused" }))).toEqual({
+      kind: "unavailable",
+      reason: "offline",
+    });
+    expect(reason(saved({}, false))).toEqual({ kind: "unavailable", reason: "disabled" });
+    expect(reason(saved({ phase: "reconnecting", awaitingApproval: true }))).toMatchObject({
+      reason: "approval",
+    });
+    expect(reason(saved({ phase: "error" }))).toMatchObject({ reason: "failed" });
+    expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
+    // A failed attempt is not a reason to ask for a code while the machine is away.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),
+    ).toMatchObject({ kind: "unavailable" });
+    // A saved machine with no address yet still says it is away, so Reconnect can find one.
+    expect(
+      linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), needsAddress: true }),
+    ).toMatchObject({ kind: "unavailable", reason: "offline" });
+  });
+
+  it("uses a typed code across connection changes, and asking to paste only while it must", () => {
+    const offline = { ...ready, machine: saved({ phase: "reconnecting" }) };
+    expect(linkPairing({ ...offline, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, pasted: true })).toEqual({ kind: "manual", denied: false });
+    expect(linkPairing({ ...ready, access: "denied", pasted: true })).toEqual({
+      kind: "manual",
+      denied: true,
+    });
+    expect(linkPairing({ ...offline, pasteChosen: true }).kind).toBe("manual");
+    expect(linkPairing({ ...ready, pasteChosen: true })).toEqual({ kind: "mint" });
+    // Once codes can be created again the choice is dropped, so a later outage offers Reconnect.
+    expect(staleLinkChoices({ ...ready, pasteChosen: true }).pasteChosen).toBe(true);
+    expect(staleLinkChoices({ ...offline, pasteChosen: true }).pasteChosen).toBe(false);
+    // A failed code is dropped while the machine is away, even with a code typed meanwhile.
+    expect(staleLinkChoices({ ...offline, mintFailed: true, pasted: true }).mintFailed).toBe(true);
+    expect(staleLinkChoices({ ...ready, mintFailed: true }).mintFailed).toBe(false);
+  });
+});
+
 describe("linkRequestTarget", () => {
   const box = {
     environmentId: EnvironmentId.make("environment-box"),
@@ -289,6 +376,7 @@ describe("linkRequestTarget", () => {
     connected: true,
     connectOnly: false,
     linked: false,
+    saved: null,
     urls: ["http://10.0.0.2:3773", "https://box.t3connect.example/"],
   } as const;
 
@@ -299,7 +387,6 @@ describe("linkRequestTarget", () => {
       environmentId: box.environmentId,
       label: "Box",
     };
-
     expect(linkRequestTarget(unfamiliar, [box], null)).toEqual({ kind: "address" });
     expect(linkRequestTarget(unfamiliar, [box], box.environmentId)).toEqual({ kind: "address" });
     expect(linkRequestTargetName(unfamiliar)).toBe("https://other.example");

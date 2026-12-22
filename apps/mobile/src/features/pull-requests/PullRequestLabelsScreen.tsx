@@ -8,13 +8,14 @@ import {
   emptySelection,
   isSelected,
   changeBatches,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useMessages, T, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -30,26 +31,23 @@ import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { m } from "../../i18n/messages";
 
 export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequestParams>) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const navigation = useNavigation();
   const gt = useGT();
   const target = pullRequestTarget(route.params);
   const pr = useEnvironmentQuery(composerPullRequests.detail(target)).data;
-
   const canWrite = useAtomValue(
     composerPullRequests.setLabels.permissionAtom(target.environmentId),
   );
-
   const connected = usePullRequestConnected(route.params.environmentId);
-
   const allowed =
     connected &&
     canWrite &&
     pr?.capabilities.labels === true &&
     pr.viewerPermissions.labels !== false;
-
   // Name the first thing in the way, so the notice says what would actually fix it.
   const readOnlyReason =
     !pr || allowed
@@ -61,18 +59,13 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           : pr.capabilities.labels !== true
             ? gt`This provider doesn't support changing labels.`
             : gt`Changing labels needs triage access on this repository.`;
-
   const result = useEnvironmentQuery(composerPullRequests.labelCandidates(target));
   const setLabels = useAtomCommand(composerPullRequests.setLabels, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
-  const needle = query.trim().toLowerCase();
-
+  const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.candidates ?? []).filter((candidate) =>
-    `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
-  );
-
+  const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -83,18 +76,15 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           (name, label) =>
             latest?.find((entry) => entry.name === name)?.isApplied ?? label.isApplied,
         );
-
         const sendBatch = async (
           labels: ReadonlyArray<PullRequestLabelCandidate>,
           applied: boolean,
         ) => {
           const names = labels.map((label) => label.name);
-
           const response = await setLabels({
             ...target,
             input: { ...target.input, labels: names, applied },
           });
-
           if (!AsyncResult.isFailure(response)) return;
           const cause = squashAtomCommandFailure(response);
           Dialog.alert(
@@ -102,21 +92,18 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
               ? gt`Couldn't add ${{ labels: names.join(", ") }}`
               : gt`Couldn't remove ${{ labels: names.join(", ") }}`,
             cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              ? (errorDisplayMessage(cause, readMessages()) ?? cause.message)
               : gt`The provider refused the change.`,
           );
         };
-
         const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
           for (const batch of changeBatches(labels)) await sendBatch(batch, applied);
         };
-
         // Adding first keeps the Labels row from showing empty between the two writes.
         void send(add, true).then(() => send(remove, false));
       }),
     [navigation, draft, latest, setLabels, target, gt],
   );
-
   return (
     <PullRequestSearchSheet
       title={gt({ context: "pull request labels sheet title" })`Labels`}
@@ -173,13 +160,13 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
                   title={
                     result.error
                       ? gt`Couldn't load labels`
-                      : needle
+                      : searching
                         ? gt`No matching labels`
                         : gt`This repository has no labels`
                   }
                   detail={
                     result.error ??
-                    (needle
+                    (searching
                       ? gt`Try another name.`
                       : gt`Create labels on the provider to use them here.`)
                   }

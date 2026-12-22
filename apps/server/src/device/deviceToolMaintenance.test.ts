@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests the same standalone script used by local and SSH hosts.
+// oxlint-disable effecttsgo/node-builtin-import -- tests the same standalone script used by local and SSH hosts.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -13,14 +13,11 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
   it("keeps current, previous, active and incomplete installs, pruning unused completed versions", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-cleanup-"));
     const name = "expo-device-hub";
-
     const directory = (version: string) =>
       flat ? NodePath.join(root, `${name}@${version}`) : NodePath.join(root, name, version);
-
     try {
       for (const version of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"]) {
         await NodeFSP.mkdir(directory(version), { recursive: true });
-
         if (version === "0.5.0") continue;
         const sentinel = NodePath.join(directory(version), ".install-complete");
         await NodeFSP.writeFile(sentinel, version);
@@ -30,7 +27,6 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
           Number(version.split(".")[1]),
         );
       }
-
       const script =
         deviceToolMaintenanceScript +
         `
@@ -38,7 +34,6 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
   const root = ${JSON.stringify(root)};
   await pruneTools(root, [['${name}', '0.6.0']], ${flat});
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
-
       await exec(process.execPath, [
         "-e",
         script,
@@ -46,7 +41,6 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
       ]);
       await expect(NodeFSP.stat(directory("0.1.0"))).rejects.toThrow();
       await expect(NodeFSP.stat(directory("0.3.0"))).rejects.toThrow();
-
       for (const version of ["0.2.0", "0.4.0", "0.5.0", "0.6.0"])
         expect((await NodeFSP.stat(directory(version))).isDirectory()).toBe(true);
     } finally {

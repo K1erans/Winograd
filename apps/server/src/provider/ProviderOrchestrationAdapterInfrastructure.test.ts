@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
@@ -20,9 +21,7 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
       driver: ProviderDriverKind.make("claudeAgent"),
       nativeThreadId: "parent:task-1",
     };
-
     const legacyId = IdAllocator.deriveThreadFromProviderThread(stored);
-
     const layerStored = Layer.effectDiscard(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -37,9 +36,12 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
         `;
       }),
     ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-
     const ids = yield* IdAllocator.IdAllocatorV2.pipe(
-      Effect.provide(layerIdAllocator.pipe(Layer.provide(layerStored))),
+      Effect.provide(
+        layerIdAllocator.pipe(
+          Layer.provide(Layer.merge(layerStored, NodeCrypto.layerSecureRandom)),
+        ),
+      ),
     );
 
     assert.strictEqual(ids.derive.subagentThread(stored), legacyId);
@@ -57,7 +59,6 @@ it.live("spawns the __cursor-sdk-worker CLI fast path and shuts down cleanly on 
       const path = yield* Path.Path;
       const executable = yield* HostProcess.ExecutablePath;
       const entry = yield* path.fromFileUrl(new URL("../bin.ts", import.meta.url));
-
       const handle = yield* spawner.spawn(
         ChildProcess.make(executable, [entry, "__cursor-sdk-worker"], {
           stdin: { stream: "pipe", endOnDone: false },
@@ -65,7 +66,6 @@ it.live("spawns the __cursor-sdk-worker CLI fast path and shuts down cleanly on 
           stderr: "pipe",
         }),
       );
-
       yield* Stream.run(
         Stream.encodeText(Stream.make(`${JSON.stringify({ id: 1, type: "close" })}\n`)),
         handle.stdin,

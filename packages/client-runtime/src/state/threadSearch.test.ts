@@ -14,16 +14,41 @@ import { searchThreadList } from "./threadList.ts";
 
 import {
   createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
+  threadTitleMatchesQuery,
 } from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
+
+it("matches thread titles regardless of accents and case, like the server search", () => {
+  expect(threadTitleMatchesQuery("Résumé draft", "resume")).toBe(true);
+  expect(threadTitleMatchesQuery("Resume draft", " RÉSUMÉ ")).toBe(true);
+  expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
+  expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
+  expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"mobile  sidebar"')).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"fix scroll"')).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Julius\u2019s PR", "julius's")).toBe(true);
+
+  const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
+  String.prototype.toLocaleLowerCase = function () {
+    return toLocaleLowerCase.call(this, "tr");
+  };
+  try {
+    expect(threadTitleMatchesQuery("İstanbul trip", "istanbul")).toBe(true);
+  } finally {
+    String.prototype.toLocaleLowerCase = toLocaleLowerCase;
+  }
+});
 
 it("merges successful environments, and reports a failure only when none answered", () => {
   const result: OrchestrationSearchThreadsResult = {
@@ -37,7 +62,6 @@ it("merges successful environments, and reports a failure only when none answere
       },
     ],
   };
-
   const searchAtom = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId) =>
       environmentId === envA
@@ -49,7 +73,6 @@ it("merges successful environments, and reports a failure only when none answere
           ),
     labelPrefix: "test:thread-search",
   }).results;
-
   const registry = AtomRegistry.make();
 
   const state = registry.get(searchAtom(makeThreadSearchKey([envB, envA], "needle")));
@@ -73,24 +96,19 @@ it("merges successful environments, and reports a failure only when none answere
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
-  // SAFETY: the search atom only passes rows through; the test compares identity.
   const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
-
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-
       return Atom.make(AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row] }));
     },
     olderSettledBefore: (environmentId) =>
       Atom.make(environmentId === envA ? "2026-10-01T00:00:00.000Z" : null),
     labelPrefix: "test:thread-search",
   });
-
   const registry = AtomRegistry.make();
   const projectA = ProjectId.make("project-a");
   const projectB = ProjectId.make("project-b");
-
   const scope = {
     projectIdsByEnvironment: { [envA]: [projectA], [envB]: [projectB] },
     environmentLabels: { [envA]: "Laptop" },
@@ -136,16 +154,13 @@ describe("searchThreadList", () => {
     latestUserMessageAt,
     opens: null,
   });
-
   const threads = [
     searchThread("thread-1", "Fix workspace search", "2026-10-20T00:00:00.000Z"),
     searchThread("thread-2", "Review providers", "2026-10-22T00:00:00.000Z"),
     searchThread("thread-3", "WORKTREE cleanup", "2026-09-01T00:00:00.000Z"),
     searchThread("thread-4", "Homework notes", "2026-10-22T00:00:00.000Z"),
   ];
-
   const now = Date.parse("2026-10-23T00:00:00.000Z");
-
   const contentKeys = (...ids: ReadonlyArray<string>) =>
     new Set(
       ids.map((id) => threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) })),
@@ -166,12 +181,10 @@ describe("searchThreadList", () => {
         environmentId: envB,
       },
     ];
-
     const result = searchThreadList(multiEnvThreads, "beebox auth", new Set(), now, {
       projectTitleOf: () => "t3code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
-
     expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-remote"]);
   });
 
@@ -179,7 +192,6 @@ describe("searchThreadList", () => {
     const result = searchThreadList(threads, "work", contentKeys("thread-4", "thread-2"), now, {
       titleLimit: 1,
     });
-
     expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
   });
@@ -191,7 +203,6 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
     parentThreadId: null,
     relationshipToParent: null,
   } as const;
-
   const threads = [
     { id: "ok", archivedAt: null, lineage: listedLineage },
     { id: "archived", archivedAt: "2026-10-01T00:00:00.000Z", lineage: listedLineage },
@@ -242,7 +253,6 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
       },
     },
   ];
-
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok"]);
 });
 
@@ -251,16 +261,13 @@ it("skips environments outside projectIdsByEnvironment", () => {
   const projA = ProjectId.make("proj-a");
   const projB = ProjectId.make("proj-b");
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
-
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-
       return Atom.make(AsyncResult.success({ matches: [] }));
     },
     labelPrefix: "test:thread-search-scoped",
   });
-
   const registry = AtomRegistry.make();
 
   try {
@@ -268,7 +275,6 @@ it("skips environments outside projectIdsByEnvironment", () => {
       { environmentId: envA, projectId: projA },
       { environmentId: envA, projectId: projB },
     ]);
-
     registry.get(
       search.results(
         makeThreadSearchKey([envA, envB, envC], "compaction", {
@@ -318,21 +324,47 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
     settledOverride: "settled" as const,
     pinnedAt: "2026-10-02T00:00:00.000Z",
   };
-
-  const subject = threadSearchSubject(base, "App", "Laptop");
+  const subject = makeThreadOpenLedger().subject(base, "App", "Laptop");
   expect(subject.untouchedAutomated).toBe(true);
   expect(subject.settled).toBe(true);
   expect(subject.pinned).toBe(true);
 
   // An empty brand-new thread or a human-authored thread is not marked untouched automated.
   expect(
-    threadSearchSubject({ ...base, latestUserMessageAt: null }, "App", "Laptop").untouchedAutomated,
+    makeThreadOpenLedger().subject({ ...base, latestUserMessageAt: null }, "App", "Laptop")
+      .untouchedAutomated,
   ).toBeUndefined();
   expect(
-    threadSearchSubject(
+    makeThreadOpenLedger().subject(
       { ...base, latestUserAuthoredMessageAt: "2026-10-01T00:05:00.000Z" },
       "App",
       "Laptop",
     ).untouchedAutomated,
   ).toBeUndefined();
+});
+
+it("rebuilds only the opened thread's subject after a local open", () => {
+  const ledger = makeThreadOpenLedger();
+  const shell = (id: string) => ({
+    environmentId: envA,
+    id: ThreadId.make(id),
+    title: id,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+    projectId: ProjectId.make("proj-active"),
+  });
+  const a = shell("thread-a");
+  const b = shell("thread-b");
+  const subjectA = ledger.subject(a, "App");
+  const subjectB = ledger.subject(b, "App");
+
+  ledger.claim(envA, b.id, 1_000);
+
+  expect(ledger.subject(a, "App")).toBe(subjectA);
+  expect(ledger.subject(b, "App")).not.toBe(subjectB);
+  expect(ledger.recency(b)).not.toEqual(ledger.recency(a));
 });

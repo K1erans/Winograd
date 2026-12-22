@@ -28,5 +28,4 @@ export const MuseSettings = makeProviderSettingsSchema(
   },
   { order: ["binaryPath"] },
 );
-
 export type MuseSettings = typeof MuseSettings.Type;

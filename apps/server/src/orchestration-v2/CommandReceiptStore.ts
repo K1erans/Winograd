@@ -35,11 +35,9 @@ export const CommandReceiptStoreV2Error = Schema.Union([
   CommandReceiptStoreWriteError,
   CommandReceiptStoreReadError,
 ]);
-
 export type CommandReceiptStoreV2Error = typeof CommandReceiptStoreV2Error.Type;
 
 export const CommandReceiptV2Status = Schema.Literals(["accepted", "rejected"]);
-
 export type CommandReceiptV2Status = typeof CommandReceiptV2Status.Type;
 
 export const CommandReceiptV2 = Schema.Struct({
@@ -51,7 +49,6 @@ export const CommandReceiptV2 = Schema.Struct({
   status: CommandReceiptV2Status,
   error: Schema.NullOr(Schema.String),
 });
-
 export type CommandReceiptV2 = typeof CommandReceiptV2.Type;
 
 export const ProjectCommandReceiptV2 = Schema.Struct({
@@ -63,29 +60,30 @@ export const ProjectCommandReceiptV2 = Schema.Struct({
   status: CommandReceiptV2Status,
   error: Schema.NullOr(Schema.String),
 });
-
 export type ProjectCommandReceiptV2 = typeof ProjectCommandReceiptV2.Type;
 
 type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
 
+export interface CommandReceiptStoreV2Shape {
+  readonly insertIfAbsent: (
+    receipt: AnyCommandReceiptV2,
+  ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
+  readonly upsert: (
+    receipt: AnyCommandReceiptV2,
+  ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
+  /** None for project command ids. */
+  readonly getByCommandId: (
+    commandId: CommandId,
+  ) => Effect.Effect<Option.Option<CommandReceiptV2>, CommandReceiptStoreV2Error>;
+  /** None for thread command ids. */
+  readonly getProjectByCommandId: (
+    commandId: CommandId,
+  ) => Effect.Effect<Option.Option<ProjectCommandReceiptV2>, CommandReceiptStoreV2Error>;
+}
+
 export class CommandReceiptStoreV2 extends Context.Service<
   CommandReceiptStoreV2,
-  {
-    readonly insertIfAbsent: (
-      receipt: AnyCommandReceiptV2,
-    ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
-    readonly upsert: (
-      receipt: AnyCommandReceiptV2,
-    ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
-    /** None for project command ids. */
-    readonly getByCommandId: (
-      commandId: CommandId,
-    ) => Effect.Effect<Option.Option<CommandReceiptV2>, CommandReceiptStoreV2Error>;
-    /** None for thread command ids. */
-    readonly getProjectByCommandId: (
-      commandId: CommandId,
-    ) => Effect.Effect<Option.Option<ProjectCommandReceiptV2>, CommandReceiptStoreV2Error>;
-  }
+  CommandReceiptStoreV2Shape
 >()("wino/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
 
 const decodeReceipt = Schema.decodeUnknownEffect(
@@ -94,7 +92,6 @@ const decodeReceipt = Schema.decodeUnknownEffect(
     acceptedAt: Schema.DateTimeUtcFromString,
   })),
 );
-
 const decodeProjectReceipt = Schema.decodeUnknownEffect(
   ProjectCommandReceiptV2.mapFields((fields) => ({
     ...fields,
@@ -196,7 +193,7 @@ const layerBase: Layer.Layer<
           ),
           Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
         ),
-    } satisfies CommandReceiptStoreV2["Service"]);
+    } satisfies CommandReceiptStoreV2Shape);
   }),
 );
 

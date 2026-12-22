@@ -12,11 +12,9 @@ import { makeDrainableWorker } from "./DrainableWorker.ts";
 
 const captureErrorLogs = () => {
   const loggedErrors: Array<unknown> = [];
-
   const logger = Logger.make(({ logLevel, cause }) => {
     if (logLevel === "Error") loggedErrors.push(Cause.squash(cause));
   });
-
   return { loggedErrors, loggerLayer: Logger.layer([logger], { mergeWithExisting: false }) };
 };
 
@@ -28,15 +26,11 @@ describe("makeDrainableWorker", () => {
       Effect.gen(function* () {
         const processed: string[] = [];
         const workerFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-
         const worker = yield* makeDrainableWorker((item: string) =>
           Effect.gen(function* () {
             yield* Deferred.succeed(workerFiber, yield* Effect.fiber);
-
             if (item === "fail") return yield* Effect.fail("typed failure");
-
             if (item === "die") return yield* Effect.die("defect");
-
             if (item === "interrupt") return yield* Effect.interrupt;
             processed.push(item);
           }),
@@ -62,12 +56,10 @@ describe("makeDrainableWorker", () => {
       const scope = yield* Scope.make();
       const processed: string[] = [];
       const workerFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-
       const worker = yield* makeDrainableWorker((item: string) =>
         Effect.gen(function* () {
           processed.push(item);
           yield* Deferred.succeed(workerFiber, yield* Effect.fiber);
-
           return yield* Effect.never;
         }),
       ).pipe(Scope.provide(scope));

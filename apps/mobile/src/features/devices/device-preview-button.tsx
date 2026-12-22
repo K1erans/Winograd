@@ -11,7 +11,6 @@ export function DevicePreviewButton(props: {
 }) {
   const compact = props.compact ?? true;
   const gt = useGT();
-
   return (
     <Pressable
       accessibilityRole="button"

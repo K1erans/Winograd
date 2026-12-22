@@ -7,7 +7,6 @@ import { act, render } from "../../../test/render";
 
 vi.mock(import("../../hooks/useTheme"), async (original) => ({
   ...(await original()),
-  // SAFETY: the component only reads the rendered appearance, which is always "dark" in this test.
   useRenderedAppearance: (() => "dark") as never,
 }));
 
@@ -19,17 +18,14 @@ import { StyledDiffCodeView } from "./StyledDiffCodeView";
 function captureWorkerPools() {
   const pools = new Map<WorkerPoolManager, Promise<void>>();
   const initialize = WorkerPoolManager.prototype.initialize;
-
   const spy = vi.spyOn(WorkerPoolManager.prototype, "initialize").mockImplementation(function (
     this: WorkerPoolManager,
     ...args
   ) {
     const pending = initialize.apply(this, args);
     pools.set(this, pending);
-
     return pending;
   });
-
   return { pools, [Symbol.dispose]: () => spy.mockRestore() };
 }
 
@@ -44,22 +40,17 @@ function RepeatedDiffs({
   onOpen: (path: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-
   const toggle = (key: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
-
       if (next.has(key)) next.delete(key);
       else next.add(key);
-
       return next;
     });
-
   return (
     <div
       onClickCapture={(event) => {
         const action = getDiffHeaderClickAction(event.nativeEvent);
-
         if (action?.type === "open") onOpen(action.filePath);
         else if (action?.type === "toggle") toggle(action.fileKey);
       }}
@@ -102,14 +93,12 @@ describe("repeated diff blocks", () => {
         )
         .join(""),
     );
-
     if (parsed?.kind !== "files") throw new Error("Expected file diffs");
     using captured = captureWorkerPools();
     const { pools } = captured;
     const entries = buildFileDiffEntries(parsed.files);
     const onOpen = vi.fn();
     let viewer: CodeViewHandle<undefined, undefined> | null = null;
-
     await using _screen = await render(
       <RepeatedDiffs
         entries={entries}
@@ -121,7 +110,6 @@ describe("repeated diff blocks", () => {
       // This viewer fixture does not navigate or read router state.
       { router: false },
     );
-
     const pool = [...pools.keys()][0]!;
     await act(async () => {
       await pools.get(pool);
@@ -131,21 +119,18 @@ describe("repeated diff blocks", () => {
     await flush();
     const blocks = () => [...document.querySelectorAll("diffs-container")];
     const body = (index: number) => blocks()[index]!.shadowRoot!.querySelector("[data-diff]");
-
     const click = async (element: Element) => {
       await act(async () =>
         element.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true })),
       );
       await flush();
     };
-
     const expectExpanded = async (expanded: boolean[]) => {
       await vi.waitFor(() => {
         expect(blocks()).toHaveLength(3);
         expect(blocks().map((_, index) => body(index) !== null)).toEqual(expanded);
       });
     };
-
     await expectExpanded([true, true, true]);
     await vi.waitFor(() => {
       expect(body(0)?.textContent).toContain("first");

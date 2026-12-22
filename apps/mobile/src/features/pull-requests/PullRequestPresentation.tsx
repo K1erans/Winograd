@@ -16,9 +16,9 @@ export function PullRequestReadStatus(props: {
   readonly pending: boolean;
   readonly error: string | null;
   readonly terminology: ChangeRequestTerminology;
+  readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
-
   return props.pending ? (
     <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : props.error ? (
@@ -32,6 +32,9 @@ export function PullRequestReadStatus(props: {
         },
       )}`}
       detail={props.error}
+      {...(props.onOpenSettings === undefined
+        ? {}
+        : { actionLabel: gt`Open settings`, onAction: props.onOpenSettings })}
       variant="plain"
     />
   ) : null;
@@ -40,7 +43,6 @@ export function PullRequestReadStatus(props: {
 export function PullRequestConflictBadge(props: { readonly surfaceClassName: string }) {
   const { color } = useResolveClassNames("text-danger-foreground");
   const { color: surface } = useResolveClassNames(props.surfaceClassName);
-
   return (
     <View pointerEvents="none" className="absolute -right-1 -bottom-1">
       <IconAlertTriangle size={15} strokeWidth={2.5} color={surface} fill={surface} />
@@ -56,7 +58,6 @@ export function PullRequestAvatar(props: {
   readonly size?: number;
 }) {
   const size = props.size ?? 24;
-
   return props.actor?.avatarUrl ? (
     <Image
       source={{ uri: props.actor.avatarUrl }}
@@ -83,7 +84,6 @@ export function PullRequestDiffStats(props: {
   readonly compact?: boolean;
 }) {
   const textSize = props.compact ? "text-2xs" : "text-xs";
-
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (

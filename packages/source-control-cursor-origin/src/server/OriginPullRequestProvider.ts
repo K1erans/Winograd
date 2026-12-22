@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Hash from "effect/Hash";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -84,7 +83,6 @@ const VIEWER_PERMISSIONS: PullRequestViewerPermissions = {
 
 const PAGE_SIZE = 100;
 const EXPIRED_LIST_POSITION = "listChangeRequests.resume";
-
 /** Bounds each paged read, so one very long pull request cannot stall its detail. */
 const MAX_PAGES = 10;
 
@@ -126,7 +124,6 @@ function toProviderChangeRequest(pullRequest: OriginPullRequest, avatars?: Origi
 }
 
 const isThreadComment = (comment: OriginComment) => Boolean(comment.thread?.path);
-
 const editedAt = (comment: OriginComment) =>
   comment.updatedAt && comment.updatedAt !== comment.createdAt ? comment.updatedAt : null;
 
@@ -136,13 +133,10 @@ function toThreads(
   headSha: string | null,
 ): PullRequestReviewThread[] {
   const threads = new Map<string, PullRequestReviewThread>();
-
   for (const comment of comments) {
     const thread = comment.thread;
-
     if (!thread?.path) continue;
     const line = thread.endLine ?? thread.startLine ?? null;
-
     const existing = threads.get(thread.id) ?? {
       id: thread.id,
       path: thread.path,
@@ -153,7 +147,6 @@ function toThreads(
       isOutdated: Boolean(headSha && thread.version?.headSha && thread.version.headSha !== headSha),
       comments: [],
     };
-
     threads.set(thread.id, {
       ...existing,
       comments: [
@@ -169,7 +162,6 @@ function toThreads(
       ],
     });
   }
-
   return [...threads.values()];
 }
 
@@ -178,30 +170,19 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
 
   const fail = (operation: string) => (error: OriginCli.OriginCliError) =>
-    new PullRequestProviderError(
-      error.retryAt === undefined
-        ? {
-            provider: SourceControlProviderKind.make("cursor-origin"),
-            operation,
-            reason: error.reason === "invalid-response" ? "failed" : error.reason,
-            detail: error.detail,
-            cause: error,
-          }
-        : {
-            provider: SourceControlProviderKind.make("cursor-origin"),
-            operation,
-            reason: error.reason === "invalid-response" ? "failed" : error.reason,
-            retryAt: error.retryAt,
-            detail: error.detail,
-            cause: error,
-          },
-    );
+    new PullRequestProviderError({
+      provider: SourceControlProviderKind.make("cursor-origin"),
+      operation,
+      reason: error.reason === "invalid-response" ? "failed" : error.reason,
+      ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+      detail: error.detail,
+      cause: error,
+    });
 
   // A repository's merge settings change rarely, and every detail read asks for them.
   const repositorySettings = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = ""] = key.split("\n");
-
       return recover(
         cli.api(
           { cwd, operation: "getRepository", path: OriginCli.originRepositoryPath(repository) },
@@ -215,7 +196,6 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value !== null ? "5 minutes" : 0),
     },
   );
-
   const getRepositorySettings = (cwd: string, repository: string) =>
     Cache.get(repositorySettings, `${cwd}\n${repository}`);
 
@@ -226,14 +206,11 @@ export const make = Effect.gen(function* () {
   // that hang off its head and base start from it alongside the fresh read of the pull request,
   // and are redone only when it has moved since.
   const lastSeen = new Map<string, OriginPullRequest>();
-
   const remember = (key: string, pullRequest: OriginPullRequest) => {
     lastSeen.delete(key);
     lastSeen.set(key, pullRequest);
-
     if (lastSeen.size > 1024) lastSeen.delete(lastSeen.keys().next().value ?? "");
   };
-
   const sameBasis = (seen: OriginPullRequest, current: OriginPullRequest) =>
     seen.head.sha === current.head.sha &&
     seen.base.ref === current.base.ref &&
@@ -250,11 +227,9 @@ export const make = Effect.gen(function* () {
   // request itself. Reads within a second share one request; this package's own writes drop it.
   const pullKey = (input: ProviderRepositoryRef & { readonly number: number }) =>
     `${input.cwd}\n${input.repository}\n${input.number}`;
-
   const pulls = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = "", number = ""] = key.split("\n");
-
       return cli
         .api(
           { cwd, operation: "getPullRequest", path: pullPath(repository, Number(number)) },
@@ -264,10 +239,8 @@ export const make = Effect.gen(function* () {
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
   );
-
   const getPull = (input: ProviderRepositoryRef & { readonly number: number }) =>
     Cache.get(pulls, pullKey(input));
-
   const forgetPull = (input: ProviderRepositoryRef & { readonly number: number }) =>
     Cache.invalidate(pulls, pullKey(input)).pipe(
       Effect.andThen(Effect.sync(() => lastSeen.delete(pullKey(input)))),
@@ -279,7 +252,6 @@ export const make = Effect.gen(function* () {
     dependents: (pullRequest: OriginPullRequest) => Effect.Effect<A, OriginCli.OriginCliError>,
   ) {
     const seen = lastSeen.get(pullKey(input));
-
     const [pullRequest, early] = yield* Effect.all(
       [
         getPull(input),
@@ -287,22 +259,18 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-
     if (seen !== undefined && Option.isSome(early)) {
       const guess = early.value;
-
       // A refused or rate-limited account fails the fresh read too; asking again spends quota.
       if (
         Result.isFailure(guess) &&
         (guess.failure.reason === "rate-limited" || guess.failure.reason === "unauthenticated")
       )
         return yield* guess.failure;
-
       // A guess that fails, say for a head since force-pushed away, is only a missed head start.
       if (sameBasis(seen, pullRequest))
         return [pullRequest, yield* Effect.fromResult(guess)] as const;
     }
-
     return [pullRequest, yield* dependents(pullRequest)] as const;
   });
 
@@ -323,23 +291,19 @@ export const make = Effect.gen(function* () {
     const all: A[] = [];
     const tokens = new Set<string>();
     let token: string | null | undefined;
-
     for (let page = 0; page < MAX_PAGES; page++) {
-      const query = new URLSearchParams(
-        token ? { pageSize: String(PAGE_SIZE), pageToken: token } : { pageSize: String(PAGE_SIZE) },
-      );
-
+      const query = new URLSearchParams({
+        pageSize: String(PAGE_SIZE),
+        ...(token ? { pageToken: token } : {}),
+      });
       const result = yield* cli.api({ ...input, path: `${input.path}?${query}` }, schema);
       all.push(...(items(result) ?? []));
       token = result.nextPageToken;
-
       if (!token) return { items: all, truncated: false };
-
       // A page token seen before would only read the same pages again.
       if (tokens.has(token)) return { items: all, truncated: true };
       tokens.add(token);
     }
-
     return { items: all, truncated: true };
   });
 
@@ -347,7 +311,6 @@ export const make = Effect.gen(function* () {
   const checkRuns = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = "", sha = ""] = key.split("\n");
-
       return readPages(
         {
           cwd,
@@ -362,7 +325,6 @@ export const make = Effect.gen(function* () {
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
   );
-
   const listChecks = (input: ProviderRepositoryRef & { readonly sha: string | null | undefined }) =>
     input.sha
       ? Cache.get(checkRuns, `${input.cwd}\n${input.repository}\n${input.sha}`)
@@ -377,30 +339,25 @@ export const make = Effect.gen(function* () {
         nextCursor: null,
       })),
     );
-
   const versionKey = (pullRequest: OriginPullRequest) => {
     const head = pullRequest.version?.headSha ?? pullRequest.head.sha;
     const base = pullRequest.version?.baseSha ?? pullRequest.base.sha;
-
     return head && base ? `${base}...${head}` : null;
   };
-
   // Keyed by `cwd, repository, number, base...head` for a pull request's patch, or by
   // `cwd, repository, , commit` for one commit's.
   const patches = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = "", number = "", commits = ""] = key.split("\n");
-
       if (number === "")
         return readPatch(
           cwd,
           `${OriginCli.originRepositoryPath(repository)}/commits/${encodeURIComponent(commits)}/files`,
         ).pipe(Effect.map((patch) => ({ ...patch, pinned: true })));
-
       // `/files` always answers for the newest version, so a push during the read must not be
       // kept under the version the key names.
       return readPatch(cwd, pullPath(repository, Number(number), "/files")).pipe(
-        Effect.flatMap((patch) =>
+        Effect.zipWith(
           recover(
             cli
               .api(
@@ -409,7 +366,8 @@ export const make = Effect.gen(function* () {
               )
               .pipe(Effect.map(versionKey)),
             null,
-          ).pipe(Effect.map((version) => ({ ...patch, pinned: version === commits }))),
+          ),
+          (patch, version) => ({ ...patch, pinned: version === commits }),
         ),
       );
     },
@@ -423,7 +381,6 @@ export const make = Effect.gen(function* () {
   const baseTips = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = "", branch = ""] = key.split("\n");
-
       return cli
         .api(
           {
@@ -443,7 +400,6 @@ export const make = Effect.gen(function* () {
   const mergeabilities = yield* Cache.makeWith(
     (key: string) => {
       const [cwd = "", repository = "", number = "", head = ""] = key.split("\n");
-
       return cli
         .api(
           {
@@ -487,7 +443,6 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<PullRequestMergeability, OriginCli.OriginCliError> => {
     if (originState(pullRequest) !== "open" || !pullRequest.head.sha)
       return Effect.succeed("unknown");
-
     return recover(
       Cache.get(baseTips, `${input.cwd}\n${input.repository}\n${pullRequest.base.ref}`),
       null,
@@ -514,7 +469,6 @@ export const make = Effect.gen(function* () {
   // server. An actor the CLI reports without one is cached as "" so it is not asked about again.
   const avatarCache = new Map<string, string>();
   let avatarRead: Fiber.Fiber<OriginAvatars> | null = null;
-
   const avatarsFor = Effect.fn("OriginPullRequestProvider.avatarsFor")(function* (
     cwd: string,
     actors: ReadonlyArray<Parameters<typeof originActorId>[0]>,
@@ -523,44 +477,33 @@ export const make = Effect.gen(function* () {
     if (
       actors.every((actor) => {
         const id = originActorId(actor);
-
         return id === null || avatarCache.has(id);
       })
     )
       return avatarCache;
-
     if (avatarRead !== null) yield* Fiber.join(avatarRead);
-
-    const missing = actors.flatMap((actor) => {
-      const id = originActorId(actor);
-
-      return id !== null && !avatarCache.has(id) ? [id] : [];
-    });
-
+    const missing = actors
+      .map(originActorId)
+      .filter((id): id is string => id !== null && !avatarCache.has(id));
     return missing.length > 0 ? yield* readAvatars(cwd, args, missing) : avatarCache;
   });
-
   const readAvatars = (
     cwd: string,
     args: ReadonlyArray<string>,
     ids: ReadonlyArray<string> = [],
   ): Effect.Effect<OriginAvatars> =>
     cli.execute({ cwd, operation: "readAvatars", args }).pipe(
-      Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Json))),
+      Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
       Effect.map((json) => {
         for (const [id, url] of originAvatars(json)) avatarCache.set(id, url);
-
         for (const id of ids) if (!avatarCache.has(id)) avatarCache.set(id, "");
-
         return avatarCache;
       }),
       // A picture is decoration: a failed read leaves initials rather than failing the page.
       Effect.orElseSucceed(() => avatarCache),
     );
-
   const initialAvatars = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
     if (avatarCache.size > 0) return avatarCache;
-
     if (avatarRead === null)
       avatarRead = yield* Effect.forkIn(
         readAvatars(cwd, args).pipe(
@@ -572,7 +515,6 @@ export const make = Effect.gen(function* () {
         ),
         scope,
       );
-
     return yield* Fiber.join(avatarRead);
   });
 
@@ -582,32 +524,6 @@ export const make = Effect.gen(function* () {
     fields: string,
   ) => ["pr", "view", String(input.number), "-R", input.repository, "--json", fields];
 
-  type OriginUpdatePullRequestBody = {
-    title?: string;
-    body?: string;
-  };
-
-  type OriginWriteBody =
-    | { readonly mergeMethod: "merge" | "squash" }
-    | { readonly state: "open" | "closed" }
-    | { readonly draft: boolean }
-    | OriginUpdatePullRequestBody
-    | { readonly body: string; readonly threadId?: string }
-    | {
-        readonly verdict: "comment" | "approve" | "request_changes";
-        readonly body: string;
-        readonly comments: ReadonlyArray<{
-          readonly body: string;
-          readonly inline: {
-            readonly path: string;
-            readonly side: "left" | "right";
-            readonly startLine: number;
-            readonly endLine: number;
-          };
-        }>;
-      }
-    | { readonly resolved: boolean };
-
   // Nothing reads a write's answer, so it is not decoded: a body this version cannot read must not
   // turn a write that landed into a failure the user retries.
   const write = (
@@ -615,7 +531,7 @@ export const make = Effect.gen(function* () {
     operation: string,
     method: "POST" | "PATCH",
     path: string,
-    body: OriginWriteBody,
+    body: unknown,
   ) =>
     cli
       .api({ cwd: input.cwd, operation, method, path, body }, Schema.Unknown)
@@ -639,14 +555,11 @@ export const make = Effect.gen(function* () {
   // Origin pages by a token longer than the service's cursor can carry, so the cursor names it by
   // hash. A cursor from before a restart, or one evicted since, fails and asks for a refresh.
   const pageTokens = new Map<string, string>();
-
   const pageTokenKey = (token: string) => {
     const key = `${(Hash.string(token) >>> 0).toString(36)}-${token.length}`;
     pageTokens.delete(key);
     pageTokens.set(key, token);
-
     if (pageTokens.size > 256) pageTokens.delete(pageTokens.keys().next().value ?? "");
-
     return key;
   };
 
@@ -657,13 +570,9 @@ export const make = Effect.gen(function* () {
   ) {
     const read = (number: number) =>
       getPull({ ...input, number }).pipe(Effect.mapError(fail("runAction")));
-
     const parent = (yield* read(input.number)).stack?.parentPullRequest?.number;
-
     if (parent == null) return;
-
     if (originState(yield* read(Number(parent))) !== "open") return;
-
     return yield* unsupported(
       "runAction",
       `This pull request is stacked on #${parent}. Merge #${parent} first, or merge the stack on Cursor Origin.`,
@@ -699,7 +608,6 @@ export const make = Effect.gen(function* () {
             scope,
           );
         }
-
         return yield* cli.viewer(input.cwd);
       },
       Effect.mapError(fail("getViewer")),
@@ -710,7 +618,6 @@ export const make = Effect.gen(function* () {
         const limit = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
         const resume = input.cursor?.resumeAfter;
         const pageToken = resume === undefined ? undefined : pageTokens.get(resume);
-
         if (resume !== undefined && pageToken === undefined)
           return yield* new OriginCli.OriginCliError({
             operation: EXPIRED_LIST_POSITION,
@@ -718,17 +625,13 @@ export const make = Effect.gen(function* () {
             reason: "failed",
             detail: "This list position has expired. Refresh the list to load more pull requests.",
           });
-
         const query = new URLSearchParams({
           state: input.state,
           pageSize: String(limit),
           sortBy: "updated",
+          ...(input.involvement === "authored" ? { author: input.viewer } : {}),
+          ...(pageToken === undefined ? {} : { pageToken }),
         });
-
-        if (input.involvement === "authored") query.set("author", input.viewer);
-
-        if (pageToken !== undefined) query.set("pageToken", pageToken);
-
         const avatarArgs = [
           "pr",
           "list",
@@ -741,7 +644,6 @@ export const make = Effect.gen(function* () {
           "--json",
           "author",
         ];
-
         // Share a sign-in's read, or start the pictures alongside the first list.
         const [page] = yield* Effect.all(
           [
@@ -757,12 +659,9 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: "unbounded" },
         );
-
         const pullRequests = page.pullRequests ?? [];
-
         for (const pullRequest of pullRequests)
           remember(pullKey({ ...input, number: pullRequest.number }), pullRequest);
-
         // `origin pr list` only reads the first page, so later pages use the pictures already read.
         const avatars =
           input.cursor === undefined
@@ -772,25 +671,13 @@ export const make = Effect.gen(function* () {
                 avatarArgs,
               )
             : avatarCache;
-
         const next = page.nextPageToken || null;
-
-        return next === null
-          ? {
-              items: pullRequests.map((pullRequest) =>
-                toProviderChangeRequest(pullRequest, avatars),
-              ),
-              truncated: next !== null,
-              continues: next !== null,
-            }
-          : {
-              items: pullRequests.map((pullRequest) =>
-                toProviderChangeRequest(pullRequest, avatars),
-              ),
-              truncated: next !== null,
-              continues: next !== null,
-              resumeAfter: pageTokenKey(next),
-            };
+        return {
+          items: pullRequests.map((pullRequest) => toProviderChangeRequest(pullRequest, avatars)),
+          truncated: next !== null,
+          continues: next !== null,
+          ...(next === null ? {} : { resumeAfter: pageTokenKey(next) }),
+        };
       },
       Effect.mapError((error) =>
         // The list shows only a failure's access hint, and this one needs its refresh advice.
@@ -812,7 +699,6 @@ export const make = Effect.gen(function* () {
       getPull(input).pipe(
         Effect.map((pullRequest) => {
           const summary = toProviderChangeRequest(pullRequest, avatarCache);
-
           return {
             number: summary.number,
             title: summary.title,
@@ -860,10 +746,8 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: "unbounded" },
         );
-
         const { checks, truncated } = checkRead;
         const rollup = checksState(checks);
-
         const detail: ProviderChangeRequestDetail = {
           ...toProviderChangeRequest(pullRequest, avatars),
           mergeability,
@@ -881,7 +765,6 @@ export const make = Effect.gen(function* () {
           },
           viewerPermissions: VIEWER_PERMISSIONS,
         };
-
         return detail;
       },
       Effect.mapError(fail("getChangeRequest")),
@@ -894,9 +777,7 @@ export const make = Effect.gen(function* () {
         operation,
         path: pullPath(input.repository, input.number, suffix),
       });
-
       const unread = { items: [], truncated: true };
-
       return Effect.all(
         [
           recover(
@@ -949,24 +830,19 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(
           ([comments, reviews, commits, avatars, headSha]): ProviderChangeRequestActivity => {
-            const discussion: PullRequestComment[] = comments.items.flatMap((comment) =>
-              !isThreadComment(comment)
-                ? [
-                    {
-                      id: comment.id,
-                      kind: "issue-comment",
-                      author: originActor(comment.author, avatars),
-                      body: comment.body ?? "",
-                      createdAt: comment.createdAt,
-                      editedAt: editedAt(comment),
-                      url: null,
-                      path: null,
-                      reviewState: null,
-                    },
-                  ]
-                : [],
-            );
-
+            const discussion: PullRequestComment[] = comments.items
+              .filter((comment) => !isThreadComment(comment))
+              .map((comment) => ({
+                id: comment.id,
+                kind: "issue-comment",
+                author: originActor(comment.author, avatars),
+                body: comment.body ?? "",
+                createdAt: comment.createdAt,
+                editedAt: editedAt(comment),
+                url: null,
+                path: null,
+                reviewState: null,
+              }));
             const reviewComments: PullRequestComment[] = reviews.items.map((review) => ({
               id: review.id,
               kind: "review",
@@ -983,35 +859,23 @@ export const make = Effect.gen(function* () {
                     ? "CHANGES_REQUESTED"
                     : "COMMENTED",
             }));
-
             const all = [...discussion, ...reviewComments].toSorted((left, right) =>
               left.createdAt.localeCompare(right.createdAt),
             );
-
             return {
               comments: all,
               commentCount: all.length,
               commentsTruncated: comments.truncated || reviews.truncated,
               reviewThreadsTruncated: comments.truncated,
               reviewThreads: toThreads(comments.items, avatars, headSha),
-              commits: commits.items.map((commit) => {
-                let entry: ProviderChangeRequestActivity["commits"][number] = {
-                  oid: commit.sha,
-                  messageHeadline: commit.commit.message.split("\n")[0] ?? "",
-                  committedDate:
-                    commit.commit.committer?.date ?? commit.commit.author?.date ?? UNKNOWN_TIME,
-                };
-
-                if (commit.stats?.additions != null) {
-                  entry = { ...entry, additions: commit.stats.additions };
-                }
-
-                if (commit.stats?.deletions != null) {
-                  entry = { ...entry, deletions: commit.stats.deletions };
-                }
-
-                return entry;
-              }),
+              commits: commits.items.map((commit) => ({
+                oid: commit.sha,
+                messageHeadline: commit.commit.message.split("\n")[0] ?? "",
+                committedDate:
+                  commit.commit.committer?.date ?? commit.commit.author?.date ?? UNKNOWN_TIME,
+                ...(commit.stats?.additions == null ? {} : { additions: commit.stats.additions }),
+                ...(commit.stats?.deletions == null ? {} : { deletions: commit.stats.deletions }),
+              })),
             };
           },
         ),
@@ -1028,7 +892,6 @@ export const make = Effect.gen(function* () {
         ? getPull(input).pipe(
             Effect.flatMap((pullRequest) => {
               const version = versionKey(pullRequest);
-
               return version
                 ? Cache.get(
                     patches,
@@ -1055,7 +918,6 @@ export const make = Effect.gen(function* () {
 
     runAction: (input) => {
       const path = pullPath(input.repository, input.number);
-
       const action = (() => {
         switch (input.action) {
           case "merge":
@@ -1078,7 +940,6 @@ export const make = Effect.gen(function* () {
             return null;
         }
       })();
-
       return action === null
         ? unsupported("runAction", `Cursor Origin does not support ${input.action}.`)
         : action.pipe(
@@ -1088,21 +949,11 @@ export const make = Effect.gen(function* () {
           );
     },
 
-    updateChangeRequest: (input) => {
-      const body: OriginUpdatePullRequestBody = {};
-
-      if (input.title !== undefined) body.title = input.title;
-
-      if (input.body !== undefined) body.body = input.body;
-
-      return write(
-        input,
-        "updateChangeRequest",
-        "PATCH",
-        pullPath(input.repository, input.number),
-        body,
-      ).pipe(Effect.ensuring(forgetPull(input)));
-    },
+    updateChangeRequest: (input) =>
+      write(input, "updateChangeRequest", "PATCH", pullPath(input.repository, input.number), {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.body === undefined ? {} : { body: input.body }),
+      }).pipe(Effect.ensuring(forgetPull(input))),
 
     comment: (input) =>
       write(input, "comment", "POST", pullPath(input.repository, input.number, "/comments"), {
@@ -1123,12 +974,12 @@ export const make = Effect.gen(function* () {
         verdict: input.verdict === "request-changes" ? "request_changes" : input.verdict,
         body: input.body,
         comments: input.comments.map((comment) => {
-          const side = Match.value(comment.position).pipe(
-            Match.when({ kind: "deleted" }, () => "left" as const),
-            Match.when({ kind: "added" }, () => "right" as const),
-            Match.orElse((position) => position.side),
-          );
-
+          const side =
+            comment.position.kind === "deleted"
+              ? "left"
+              : comment.position.kind === "added"
+                ? "right"
+                : comment.position.side;
           const line =
             comment.position.kind === "deleted"
               ? comment.position.oldLine
@@ -1137,7 +988,6 @@ export const make = Effect.gen(function* () {
                 : side === "left"
                   ? comment.position.oldLine
                   : comment.position.newLine;
-
           return {
             body: comment.body,
             inline: { path: comment.path, side, startLine: line, endLine: line },

@@ -3,14 +3,13 @@ import * as Schema from "effect/Schema";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 const PrimaryEnvironmentTargetSource = Schema.Literals([
   "configured",
   "window-origin",
   "desktop-managed",
 ]);
-
 type PrimaryEnvironmentTargetSource = typeof PrimaryEnvironmentTargetSource.Type;
 
 const PrimaryEnvironmentUrlKind = Schema.Literals([
@@ -19,7 +18,6 @@ const PrimaryEnvironmentUrlKind = Schema.Literals([
   "development-server-url",
   "window-location-url",
 ]);
-
 type PrimaryEnvironmentUrlKind = typeof PrimaryEnvironmentUrlKind.Type;
 
 export class PrimaryEnvironmentUrlInvalidError extends Schema.TaggedError<PrimaryEnvironmentUrlInvalidError>()(
@@ -59,7 +57,6 @@ export class DesktopEnvironmentBootstrapIncompleteError extends Schema.TaggedErr
       ...(this.hasHttpBaseUrl ? [] : ["httpBaseUrl"]),
       ...(this.hasWsBaseUrl ? [] : ["wsBaseUrl"]),
     ];
-
     return `Desktop bootstrap is missing ${missing.join(" and ")} for the local environment.`;
   }
 }
@@ -69,7 +66,11 @@ export class PrimaryEnvironmentDisabledError extends Schema.TaggedError<PrimaryE
   {},
 ) {
   override get message(): string {
-    return m(msg("The local environment is disabled."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("The local environment is disabled.")];
   }
 }
 
@@ -85,7 +86,6 @@ const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 
 function getDesktopLocalEnvironmentBootstrap(): DesktopEnvironmentBootstrap | null {
   const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
-
   return bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID) ?? null;
 }
 
@@ -132,9 +132,7 @@ function swapBaseUrlProtocol(
     source: "configured",
     urlKind,
   });
-
   url.protocol = nextProtocol;
-
   return url.toString();
 }
 
@@ -152,7 +150,6 @@ export function isLoopbackHostname(hostname: string): boolean {
 function resolveHttpRequestBaseUrl(primaryTarget: PrimaryEnvironmentTarget): string {
   const httpBaseUrl = primaryTarget.target.httpBaseUrl;
   const configuredDevServerUrl = import.meta.env.VITE_DEV_SERVER_URL?.trim();
-
   if (!configuredDevServerUrl) {
     return httpBaseUrl;
   }
@@ -162,13 +159,11 @@ function resolveHttpRequestBaseUrl(primaryTarget: PrimaryEnvironmentTarget): str
     source: "window-origin",
     urlKind: "window-location-url",
   });
-
   const targetUrl = parseTargetUrl({
     rawValue: httpBaseUrl,
     source: primaryTarget.source,
     urlKind: "http-base-url",
   });
-
   const devServerUrl = parseTargetUrl({
     rawValue: configuredDevServerUrl,
     baseUrl: currentUrl.origin,
@@ -206,7 +201,6 @@ function resolveConfiguredPrimaryTarget(): PrimaryEnvironmentTarget | null {
     (configuredWsBaseUrl?.toLowerCase().startsWith("wss:")
       ? swapBaseUrlProtocol(configuredWsBaseUrl, "https:", "websocket-base-url")
       : swapBaseUrlProtocol(configuredWsBaseUrl!, "http:", "websocket-base-url"));
-
   const resolvedWsBaseUrl =
     configuredWsBaseUrl ??
     (configuredHttpBaseUrl?.toLowerCase().startsWith("https:")
@@ -228,9 +222,7 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
     source: "window-origin",
     urlKind: "http-base-url",
   });
-
   const httpBaseUrl = url.toString();
-
   if (url.protocol === "http:") {
     url.protocol = "ws:";
   } else if (url.protocol === "https:") {
@@ -241,7 +233,6 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
       protocol: url.protocol,
     });
   }
-
   return {
     source: "window-origin",
     target: {
@@ -251,17 +242,15 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
   };
 }
 
-function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
-  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap();
-
+function resolveDesktopPrimaryTarget(
+  desktopBootstrap: DesktopEnvironmentBootstrap | null = getDesktopLocalEnvironmentBootstrap(),
+): PrimaryEnvironmentTarget | null {
   if (!desktopBootstrap) {
     return null;
   }
-
   if (!desktopBootstrap.httpBaseUrl && !desktopBootstrap.wsBaseUrl) {
     return null;
   }
-
   if (!desktopBootstrap.httpBaseUrl || !desktopBootstrap.wsBaseUrl) {
     throw new DesktopEnvironmentBootstrapIncompleteError({
       hasHttpBaseUrl: Boolean(desktopBootstrap.httpBaseUrl),
@@ -291,7 +280,6 @@ export function resolvePrimaryEnvironmentHttpUrl(
   searchParams?: Record<string, string>,
 ): string {
   const primaryTarget = readPrimaryEnvironmentTarget();
-
   if (!primaryTarget) {
     throw new PrimaryEnvironmentDisabledError();
   }
@@ -301,24 +289,22 @@ export function resolvePrimaryEnvironmentHttpUrl(
     source: primaryTarget.source,
     urlKind: "http-base-url",
   });
-
   url.pathname = pathname;
-
   if (searchParams) {
     url.search = new URLSearchParams(searchParams).toString();
   }
-
   return url.toString();
 }
 
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+export function readPrimaryEnvironmentTarget(
+  desktopBootstrap?: DesktopEnvironmentBootstrap | null,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
-
   return (
-    resolveDesktopPrimaryTarget() ??
+    resolveDesktopPrimaryTarget(desktopBootstrap) ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
   );

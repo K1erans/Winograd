@@ -4,15 +4,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, type IssueRef } from "@t3tools/contracts";
 
-interface NativePullRequestDestination {
-  environmentId: string;
-  projectId: string;
-  repository: string;
-  number: number;
-  navigationUrl?: string;
-  host?: string;
-}
-
 /** The PullRequest route for a change request link from a project, or null for the browser. */
 export function nativePullRequestDestination(
   url: string,
@@ -21,7 +12,6 @@ export function nativePullRequestDestination(
   configLoaded: (environmentId: EnvironmentId) => boolean,
 ) {
   if (!context) return null;
-
   const target = resolveChangeRequestLinkTarget({
     url,
     projects,
@@ -30,21 +20,15 @@ export function nativePullRequestDestination(
     projectId: ProjectId.make(context.projectId),
     lendHostProject: true,
   });
-
   if (target === null) return null;
-
-  const destination: NativePullRequestDestination = {
+  return {
     environmentId: context.environmentId,
     projectId: String(target.project.id),
     repository: target.repository,
     number: target.number,
+    ...(parsePullRequestAnchor(url) ? { navigationUrl: url } : {}),
+    ...(target.host === undefined ? {} : { host: target.host }),
   };
-
-  if (parsePullRequestAnchor(url)) destination.navigationUrl = url;
-
-  if (target.host !== undefined) destination.host = target.host;
-
-  return destination;
 }
 
 /**
@@ -57,14 +41,14 @@ export function pullRequestCandidateForIssueLink(
 ) {
   const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url);
   const number = Number(ref.key);
-
   if (candidateUrl === null || !Number.isInteger(number) || number <= 0) return null;
-
   return {
-    target:
-      ref.host === undefined
-        ? { projectId: ref.projectId, repository: ref.scope, number }
-        : { projectId: ref.projectId, host: ref.host, repository: ref.scope, number },
+    target: {
+      projectId: ref.projectId,
+      ...(ref.host === undefined ? {} : { host: ref.host }),
+      repository: ref.scope,
+      number,
+    },
     navigationUrl: parsePullRequestAnchor(candidateUrl) ? candidateUrl : undefined,
   };
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- real processes stand in for servers and CLIs.
+// oxlint-disable effecttsgo/node-builtin-import -- real processes stand in for servers and CLIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -24,7 +24,6 @@ import * as ProviderProcesses from "./providerProcesses.ts";
 const ownedProcess = Effect.gen(function* () {
   const ready = yield* Deferred.make<void>();
   const exited = yield* Deferred.make<void>();
-
   const child = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const child = NodeChildProcess.spawn(
@@ -32,17 +31,14 @@ const ownedProcess = Effect.gen(function* () {
         ["-e", 'process.stdin.resume(); process.send("ready");'],
         { stdio: ["pipe", "ignore", "ignore", "ipc"] },
       );
-
       child.once("message", () => Deferred.doneUnsafe(ready, Effect.void));
       child.once("error", (error) => Deferred.doneUnsafe(ready, Effect.die(error)));
       child.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
-
       return child;
     }),
     (child) =>
       Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
   );
-
   yield* Deferred.await(ready);
   const pid = child.pid;
   assert(pid !== undefined);
@@ -50,14 +46,12 @@ const ownedProcess = Effect.gen(function* () {
   const identity = controller.identity(pid);
   assert(identity !== undefined);
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-
   return {
     pid,
     startTime: `${boot}:${identity.startTime}`,
     pgid: 0,
     running: () => {
       const observed = controller.identity(pid);
-
       return observed !== undefined && !AcpSessionRuntime.posixProcessIsZombie(observed);
     },
     stop: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
@@ -70,9 +64,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       const config = yield* ServerConfig.ServerConfig;
       const directory = NodePath.join(config.stateDir, "provider-processes");
       NodeFS.mkdirSync(directory, { recursive: true });
-
       type Identity = { readonly pid: number; readonly startTime: string };
-
       const record = (owner: Identity, processes: ReadonlyArray<Identity>) => {
         const instanceId = NodeCrypto.randomUUID();
         NodeFS.writeFileSync(
@@ -87,12 +79,10 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
           }),
         );
       };
-
       const reused = (identity: Identity) => ({
         ...identity,
         startTime: identity.startTime.replace(/:\d+$/, ":1"),
       });
-
       const deadOwner = yield* ownedProcess;
       const liveOwner = yield* ownedProcess;
       const reusedOwner = yield* ownedProcess;
@@ -143,13 +133,11 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       const config = yield* ServerConfig.ServerConfig;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const directory = NodePath.join(config.stateDir, "provider-processes");
-
       const recordedPids = () =>
         NodeFS.readdirSync(directory)
           .filter((file) => file.endsWith(".json"))
           .flatMap(
             (file) =>
-              // SAFETY: the ProcessLauncher writes each record with this `processes` list.
               (
                 JSON.parse(NodeFS.readFileSync(NodePath.join(directory, file), "utf8")) as {
                   readonly processes: ReadonlyArray<{ readonly pid: number }>;
@@ -167,7 +155,6 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
           stdin: { stream: "pipe", endOnDone: false },
         }),
       );
-
       const launcherPid = yield* (yield* ProcessLauncher.ProcessLauncher).currentPid;
       expect(
         AcpSessionRuntime.makePosixProcessTreeController("linux").identity(hosted.pid)?.ppid,

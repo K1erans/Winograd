@@ -1,9 +1,8 @@
 import {
   EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
+  ProviderDriverKind,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import type { Types } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,6 +10,9 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
+  finishMachineProviders,
+  machineProviderFailure,
+  resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
@@ -24,17 +26,6 @@ function machine(
   selfUpdate: ServerSelfUpdateCapability | undefined,
   overrides: Partial<UpdateEverythingMachine> = {},
 ): UpdateEverythingMachine {
-  const capabilities: Types.Mutable<ExecutionEnvironmentCapabilities> = {
-    repositoryIdentity: true,
-  };
-
-  if (selfUpdate) capabilities.serverSelfUpdate = selfUpdate;
-
-  if (selfUpdate === "desktop-managed") {
-    capabilities.desktopAppUpdate = true;
-    capabilities.desktopAppChannelSwitch = true;
-  }
-
   return {
     environmentId: EnvironmentId.make(id),
     label: id,
@@ -44,7 +35,13 @@ function machine(
         label: id,
         platform: { os: "linux", arch: "x64" },
         serverVersion,
-        capabilities,
+        capabilities: {
+          repositoryIdentity: true,
+          ...(selfUpdate ? { serverSelfUpdate: selfUpdate } : {}),
+          ...(selfUpdate === "desktop-managed"
+            ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
+            : {}),
+        },
       },
       settings: { continueThreadsAfterServerUpdate: false },
     },
@@ -129,7 +126,6 @@ describe("collectChannelSwitchTargets", () => {
   const NIGHTLY = "0.1.4-nightly.20261027.3796";
   const OLD_NIGHTLY = "0.1.3-nightly.20261001.3500";
   const NEWER_NIGHTLY = "0.1.4-nightly.20261020.3700";
-
   // What each server reports as its database's highest migration.
   const host = (
     base: UpdateEverythingMachine,
@@ -139,16 +135,16 @@ describe("collectChannelSwitchTargets", () => {
     ...base,
     serverConfig: {
       ...base.serverConfig!,
-      environment:
-        databaseMigration === undefined
-          ? { ...base.serverConfig!.environment, platform: { os, arch: "x64" } }
-          : { ...base.serverConfig!.environment, platform: { os, arch: "x64" }, databaseMigration },
+      environment: {
+        ...base.serverConfig!.environment,
+        platform: { os, arch: "x64" },
+        ...(databaseMigration === undefined ? {} : { databaseMigration }),
+      },
     },
   });
 
   it("moves nightly hosts to stable only when stable knows their database", () => {
     const stable = { channel: "latest" as const, version: "0.1.3", databaseMigration: 69 };
-
     const { targets, skipped } = collectChannelSwitchTargets(
       [
         host(machine("this-app", NIGHTLY, "desktop-managed", { hostedByThisApp: true }), 72),
@@ -208,7 +204,6 @@ describe("collectChannelSwitchTargets", () => {
 
   it("moves stable hosts to nightly only when nightly knows their database", () => {
     const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
-
     const { targets, skipped } = collectChannelSwitchTargets(
       [
         host(machine("service", "0.1.2", "boot-service"), 70),
@@ -285,21 +280,129 @@ describe("localSwitchBlockReason", () => {
 });
 
 describe("runUpdateEverything", () => {
+  const machineA = EnvironmentId.make("machine-a");
+  const machineB = EnvironmentId.make("machine-b");
+  const machineC = EnvironmentId.make("machine-c");
+
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
-
     const result = await runUpdateEverything({
-      downloadLocal: async () => false,
+      prepareLocal: async () => null,
+      providerMachineIds: [machineA],
+      // Never reports the machine: finishing updateProviders must still release its server.
       updateProviders: async () => {
         calls.push("providers");
       },
-      updateServers: async () => {
+      servers: [{ environmentId: machineA }],
+      updateServer: async () => {
         calls.push("servers");
+        return "updated";
       },
     });
 
     expect(calls).toEqual(["providers", "servers"]);
-    expect(result.localReady).toBe(false);
+    expect(result.localVersion).toBeNull();
+    expect(await Promise.all(result.servers)).toEqual(["updated"]);
+  });
+
+  it("starts each server once its own machine's providers and staged download finish", async () => {
+    const providersA = Promise.withResolvers<void>();
+    const providersB = Promise.withResolvers<void>();
+    const providersBReported = Promise.withResolvers<void>();
+    const stageB = Promise.withResolvers<void>();
+    const serverStarted = new Map(
+      [machineA, machineB, machineC].map((id) => [id, Promise.withResolvers<void>()] as const),
+    );
+    const started: EnvironmentId[] = [];
+    let settled = false;
+
+    const run = runUpdateEverything({
+      prepareLocal: async () => "0.2.0",
+      providerMachineIds: [machineA, machineB],
+      updateProviders: async (onMachineFinished) => {
+        await Promise.all([
+          providersA.promise.then(() => onMachineFinished(machineA)),
+          providersB.promise.then(() => {
+            onMachineFinished(machineB);
+            providersBReported.resolve();
+          }),
+        ]);
+        return "providers";
+      },
+      stageServers: () => new Map([[machineB, stageB.promise]]),
+      servers: [
+        { environmentId: machineA },
+        { environmentId: machineB },
+        { environmentId: machineC },
+      ],
+      updateServer: async ({ environmentId }) => {
+        started.push(environmentId);
+        serverStarted.get(environmentId)!.resolve();
+        return environmentId;
+      },
+    }).then((outcome) => {
+      settled = true;
+      return outcome;
+    });
+
+    await serverStarted.get(machineC)!.promise;
+    providersB.resolve();
+    await providersBReported.promise;
+    expect(started).toEqual([machineC]);
+
+    stageB.reject(new Error("stage failed"));
+    await serverStarted.get(machineB)!.promise;
+    expect(started).toEqual([machineC, machineB]);
+    expect(settled).toBe(false);
+
+    providersA.resolve();
+    const outcome = await run;
+    expect(started).toEqual([machineC, machineB, machineA]);
+    expect(outcome.localVersion).toBe("0.2.0");
+    expect(await Promise.all(outcome.servers)).toEqual([machineA, machineB, machineC]);
+  });
+
+  it("skips gated servers and waits for started ones when provider updates fail", async () => {
+    const startedB = Promise.withResolvers<void>();
+    const finishB = Promise.withResolvers<void>();
+    const failProviders = Promise.withResolvers<void>();
+    const started: EnvironmentId[] = [];
+    let bDone = false;
+
+    const run = runUpdateEverything({
+      prepareLocal: async () => null,
+      providerMachineIds: [machineA],
+      updateProviders: async () => {
+        await failProviders.promise;
+        throw new Error("providers failed");
+      },
+      servers: [{ environmentId: machineA }, { environmentId: machineB }],
+      updateServer: async ({ environmentId }) => {
+        started.push(environmentId);
+        startedB.resolve();
+        await finishB.promise;
+        bDone = true;
+        return environmentId;
+      },
+    }).then(
+      () => null,
+      (error: unknown) => ({ error, bDone }),
+    );
+
+    await startedB.promise;
+    failProviders.resolve();
+    // A macrotask turn lets a fail-fast rejection settle before B finishes.
+    await new Promise<void>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+    });
+    finishB.resolve();
+    expect(await run).toMatchObject({ error: new Error("providers failed"), bDone: true });
+    expect(started).toEqual([machineB]);
   });
 });
 
@@ -322,7 +425,6 @@ describe("resolveRestoredRetry", () => {
       machine("other", "0.1.10", "boot-service"),
       machine("remote", "0.1.10", "boot-service"),
     ]);
-
     expect(retry).toEqual({
       environmentId: "remote",
       serverLabel: "remote",
@@ -331,11 +433,55 @@ describe("resolveRestoredRetry", () => {
       desktopAppUpdate: false,
       targetVersion: "0.1.12",
     });
-    const run = { localVersion: null, phase: "servers" as const, restartAt: null, machines: [] };
+    const run = { localVersion: null, phase: "updating" as const, restartAt: null, machines: [] };
     const view = { machine: restored("remote"), status: "failed" as const, restoredRetry: retry };
     expect(describeUpdateCapsule(run, [view], null, 0).action).toBe("retry");
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
+  });
+});
+
+it("settles provider-only rows independently and keeps pending server work visible", () => {
+  const row: UpdateRunMachine = {
+    environmentId: EnvironmentId.make("fast"),
+    label: "Fast",
+    updatesProviders: true,
+    server: null,
+    handedOffVersion: null,
+    startedAt: 0,
+    result: null,
+    failure: null,
+    providerFailure: null,
+  };
+  expect(resolveUpdateRunMachineStatus(row, { status: "idle" })).toBe("providers");
+  expect(finishMachineProviders(row, null)).toMatchObject({
+    result: "done",
+    updatesProviders: false,
+  });
+  const failure = machineProviderFailure([
+    { status: "failed", line: "offline" },
+    { status: "updated", driver: ProviderDriverKind.make("codex"), message: null },
+    { status: "interrupted" },
+  ]);
+  expect(machineProviderFailure([{ status: "interrupted" }])).toBe("Provider update interrupted");
+  expect(finishMachineProviders(row, failure)).toMatchObject({
+    result: "failed",
+    failure: "offline",
+  });
+  const server = {
+    environmentId: row.environmentId,
+    serverLabel: row.label,
+    selfUpdate: "boot-service" as const,
+    desktopAppUpdate: false,
+    targetVersion: "0.1.12",
+  };
+  const pending = finishMachineProviders({ ...row, server }, failure);
+  expect(resolveUpdateRunMachineStatus(pending, { status: "idle" })).toBe("waiting");
+  expect(pending).toMatchObject({
+    result: null,
+    updatesProviders: false,
+    providerFailure: "offline",
+    server,
   });
 });

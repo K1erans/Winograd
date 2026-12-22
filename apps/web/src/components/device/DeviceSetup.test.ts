@@ -65,7 +65,6 @@ describe("device setup guidance", () => {
         },
       ],
     });
-
     expect(deviceHubReadiness(state).ready).toBe(true);
     expect(platformSetupStatus(state, "ios")).toEqual({
       ready: true,

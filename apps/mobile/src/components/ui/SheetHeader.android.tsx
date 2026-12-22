@@ -9,7 +9,6 @@ import type { SheetCloseButtonProps, SheetHeaderProps } from "./SheetHeader.type
 
 export function SheetCloseButton(props: SheetCloseButtonProps) {
   const gt = useGT();
-
   return (
     <IconButton
       icon="xmark"
@@ -23,7 +22,6 @@ export function SheetCloseButton(props: SheetCloseButtonProps) {
 
 export function SheetHeader(props: SheetHeaderProps) {
   const confirmation = props.confirm;
-
   const trailing =
     props.trailing || confirmation ? (
       <View className="flex-row items-center gap-2">

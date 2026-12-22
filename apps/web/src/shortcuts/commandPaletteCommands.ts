@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg, select } from "gt-react";
+import { msg, mSource, select, type M } from "gt-react";
 
 import {
   dispatchCommandPalette,
@@ -11,7 +11,6 @@ import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/Comman
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
-import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -48,13 +47,10 @@ const toggleOverlay =
  */
 export function installCommandPaletteCommands(
   router: AnyRouter,
-  options: Pick<CommandScopeOptions, "keybindings"> = {},
+  options: Pick<CommandScopeOptions, "keybindings"> & { messages?: M } = {},
 ): () => void {
-  const readRouteThreadRef = () => {
-    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-
-    return target?.kind === "server" ? target.threadRef : null;
-  };
+  const m = options.messages ?? mSource;
+  const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
 
   // A child search (files, contents) goes back to the palette on Escape before
   // its own widgets or the dialog can treat the key as a close.
@@ -87,8 +83,7 @@ export function installCommandPaletteCommands(
         const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
 
         if (!setAppearanceMode(nextMode)) {
-          notifyThemeSaveFailure();
-
+          notifyThemeSaveFailure(m);
           return;
         }
 
@@ -135,8 +130,8 @@ export function installCommandPaletteCommands(
       ...options,
       when: isCommandPaletteShortcutEvent,
       context: () => {
-        const threadRef = readRouteThreadRef();
-
+        const target = readRouteTarget();
+        const threadRef = target?.kind === "server" ? target.threadRef : null;
         return {
           terminalOpen: threadRef
             ? selectThreadTerminalUiState(
@@ -150,6 +145,7 @@ export function installCommandPaletteCommands(
               "preview"
             : false,
           usagePageOpen: router.state.location.pathname === "/usage",
+          draftThreadRoute: target?.kind === "draft",
         };
       },
     },

@@ -6,7 +6,6 @@ export const DpopPublicJwk = Schema.Struct({
   x: Schema.String.check(Schema.isNonEmpty()),
   y: Schema.String.check(Schema.isNonEmpty()),
 });
-
 export type DpopPublicJwk = typeof DpopPublicJwk.Type;
 
 export function normalizeDpopHtu(url: string): string | null {
@@ -14,7 +13,6 @@ export function normalizeDpopHtu(url: string): string | null {
     const parsed = new URL(url);
     parsed.hash = "";
     parsed.search = "";
-
     return parsed.toString();
   } catch {
     return null;

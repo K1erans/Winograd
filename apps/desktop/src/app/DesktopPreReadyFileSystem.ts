@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect's Node FileSystem is async, and pre-ready startup must not yield before the Clerk bridge registers its privileged scheme.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's Node FileSystem is async, and pre-ready startup must not yield before the Clerk bridge registers its privileged scheme.
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 
 const systemErrorTag = (cause: unknown): PlatformError.SystemErrorTag => {
-  // SAFETY: Node fs rejects with ErrnoException; any other cause has no code and falls through.
   switch ((cause as NodeJS.ErrnoException | undefined)?.code) {
     case "EEXIST":
       return "AlreadyExists";
@@ -38,9 +37,13 @@ export const make = FileSystem.makeNoop({
   exists: (path) =>
     syncFs("exists", path, () => {
       NodeFS.accessSync(path);
-
       return true;
-    }).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false))),
+    }).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    ),
   readFileString: (path) => syncFs("readFileString", path, () => NodeFS.readFileSync(path, "utf8")),
   makeDirectory: (path, options) =>
     syncFs("makeDirectory", path, () => {

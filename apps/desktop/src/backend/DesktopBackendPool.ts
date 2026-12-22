@@ -2,8 +2,8 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts";
+import * as NetService from "@t3tools/shared/Net";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -45,14 +45,11 @@ const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
 
 const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
   const supported =
     environment.platform === "linux" ||
     (environment.platform === "darwin" && environment.isPackaged);
-
   if (!supported) return undefined;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
-
   return DesktopBackendRecoveryProcess.make({
     appDataDirectory: environment.appDataDirectory,
     stateDir: environment.stateDir,
@@ -74,12 +71,9 @@ const decodeServerRuntime = Schema.decodeUnknownEffect(
 );
 
 export type BackendInstanceId = DesktopBackendManager.BackendInstanceId;
-
 export const BackendInstanceId = DesktopBackendManager.BackendInstanceId;
 export const PRIMARY_INSTANCE_ID = DesktopBackendManager.PRIMARY_INSTANCE_ID;
-
 export type DesktopBackendInstance = DesktopBackendManager.DesktopBackendInstance;
-
 export type BackendInstanceSpec = DesktopBackendManager.BackendInstanceSpec;
 
 export class DesktopBackendPoolInstanceAlreadyRegisteredError extends Schema.TaggedError<DesktopBackendPoolInstanceAlreadyRegisteredError>()(
@@ -121,37 +115,33 @@ export type BackendInstanceFactoryRequirements =
   | FileSystem.FileSystem
   | ChildProcessSpawner.ChildProcessSpawner
   | HttpClient.HttpClient
+  | NetService.NetService
   | DesktopObservability.DesktopBackendOutputLogFactory
   | DesktopTelemetryPublisher.DesktopTelemetryPublisher
   | DesktopBrowserHost.DesktopBrowserHost
   | DesktopWslEnvironment.DesktopWslEnvironment;
 
-type RegisteredInstance = Data.TaggedEnum<{
-  Active: {
-    readonly instance: DesktopBackendInstance;
-    readonly scope: Option.Option<Scope.Closeable>;
-  };
-  Closing: { readonly done: Deferred.Deferred<void> };
-}>;
+interface ActiveRegisteredInstance {
+  readonly _tag: "Active";
+  readonly instance: DesktopBackendInstance;
+  readonly scope: Option.Option<Scope.Closeable>;
+}
 
-const RegisteredInstance = Data.taggedEnum<RegisteredInstance>();
+interface ClosingRegisteredInstance {
+  readonly _tag: "Closing";
+  readonly done: Deferred.Deferred<void>;
+}
 
-type ActiveRegisteredInstance = Data.TaggedEnum.Value<RegisteredInstance, "Active">;
+type RegisteredInstance = ActiveRegisteredInstance | ClosingRegisteredInstance;
 
-type RegisterAction = Data.TaggedEnum<{
-  Registered: { readonly instance: DesktopBackendInstance };
-  Wait: { readonly done: Deferred.Deferred<void> };
-}>;
+type RegisterAction =
+  | { readonly _tag: "Registered"; readonly instance: DesktopBackendInstance }
+  | { readonly _tag: "Wait"; readonly done: Deferred.Deferred<void> };
 
-const RegisterAction = Data.taggedEnum<RegisterAction>();
-
-type UnregisterAction = Data.TaggedEnum<{
-  Absent: {};
-  Wait: { readonly done: Deferred.Deferred<void> };
-  Close: { readonly entry: ActiveRegisteredInstance };
-}>;
-
-const UnregisterAction = Data.taggedEnum<UnregisterAction>();
+type UnregisterAction =
+  | { readonly _tag: "Absent" }
+  | { readonly _tag: "Wait"; readonly done: Deferred.Deferred<void> }
+  | { readonly _tag: "Close"; readonly entry: ActiveRegisteredInstance };
 
 export const layer = Layer.effect(
   DesktopBackendPool,
@@ -168,7 +158,6 @@ export const layer = Layer.effect(
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
     const factoryContext = yield* Effect.context<BackendInstanceFactoryRequirements>();
-
     const homeOwnerContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
     >();
@@ -178,9 +167,7 @@ export const layer = Layer.effect(
       "runtime",
       DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     );
-
     const serverRuntimePath = environment.path.join(environment.stateDir, "server-runtime.json");
-
     // The server publishes its runtime after HTTP readiness. Until then an SSH launcher
     // finds nothing to adopt, so dropping the marker earlier lets it start a competing server.
     const releaseUpdateMarker = Effect.fn("desktop.backendPool.releaseUpdateMarker")(function* (
@@ -188,11 +175,9 @@ export const layer = Layer.effect(
       pid: number,
     ) {
       const marker = yield* fileSystem.readFileString(updateMarkerPath).pipe(Effect.option);
-
       if (Option.isNone(marker)) {
         return;
       }
-
       yield* fileSystem.readFileString(serverRuntimePath).pipe(
         Effect.flatMap(decodeServerRuntime),
         Effect.map((runtime) => runtime.pid === pid && runtime.port === Number(httpBaseUrl.port)),
@@ -205,12 +190,10 @@ export const layer = Layer.effect(
       );
       // A later update may have replaced the marker; that handoff is not ours to end.
       const current = yield* fileSystem.readFileString(updateMarkerPath).pipe(Effect.option);
-
       if (Option.isSome(current) && current.value === marker.value) {
         yield* fileSystem.remove(updateMarkerPath, { force: true }).pipe(Effect.ignore);
       }
     });
-
     // One wait at a time: each run's shutdown or readiness ends the previous run's wait.
     const updateMarkerWait = yield* FiberHandle.make<void>();
 
@@ -218,13 +201,10 @@ export const layer = Layer.effect(
     // before the first readiness replaces the WSL endpoint it read.
     let primaryWasReady = false;
     let reloadMainOnReady = false;
-
     const reloadStaleMain = Effect.suspend(() => {
       primaryWasReady = true;
-
       if (!reloadMainOnReady) return Effect.void;
       reloadMainOnReady = false;
-
       return desktopWindow.runMainContentsCommand("reload");
     });
 
@@ -232,9 +212,7 @@ export const layer = Layer.effect(
     const handlePrimaryPreflightFailure = Effect.fn("desktop.backendPool.primaryPreflightFailed")(
       function* (failure: DesktopBackendManager.PreflightFailure) {
         const { reason, fatal } = failure;
-
         if (!primaryWasReady) reloadMainOnReady = true;
-
         if (!fatal) {
           yield* logBackendPoolWarning(
             "primary WSL preflight retry window exhausted; using Windows for this launch",
@@ -245,7 +223,6 @@ export const layer = Layer.effect(
             `${reason}\n\n${m(msg("Winograd will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
           yield* appSettings.applyWslWindowsFallbackInMemory;
-
           return true;
         }
 
@@ -268,7 +245,6 @@ export const layer = Layer.effect(
             ).pipe(Effect.andThen(appSettings.applyWslWindowsFallbackInMemory)),
           ),
         );
-
         return true;
       },
     );
@@ -278,24 +254,23 @@ export const layer = Layer.effect(
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
       configResolve: configuration.resolvePrimary,
-      trackProcess:
-        recovery === undefined
-          ? undefined
-          : (pid) =>
+      ...(recovery === undefined
+        ? {}
+        : {
+            trackProcess: (pid) =>
               Effect.promise(() => recovery.track(pid)).pipe(
                 Effect.map((forget) =>
                   forget === undefined ? Effect.void : Effect.promise(forget),
                 ),
               ),
+          }),
       // Absorb window errors so readiness can reset restartAttempt.
       onReady: (httpBaseUrl, pid) =>
         FiberHandle.run(updateMarkerWait, releaseUpdateMarker(httpBaseUrl, pid)).pipe(
           Effect.andThen(reloadStaleMain),
           Effect.andThen(desktopWindow.handleBackendReady(httpBaseUrl)),
           // Only once the main window exists, so the recovery window never closes into nothing.
-          Effect.andThen(
-            SubscriptionRef.set(primaryBackendStartup, DesktopState.PrimaryBackendStartup.Ready()),
-          ),
+          Effect.andThen(SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" })),
           Effect.catch((error) =>
             logBackendPoolWarning("failed to open main window after backend readiness", {
               error: error.message,
@@ -303,25 +278,25 @@ export const layer = Layer.effect(
           ),
         ),
       onStartupFailure: (failure) =>
-        SubscriptionRef.set(
-          primaryBackendStartup,
-          DesktopState.PrimaryBackendStartup.Failing(failure),
-        ),
+        SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
       onMigrationProgress: (progress) => Ref.set(databaseMigrationProgress, progress),
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
-            ),
+      onStateDirOwned: (run) =>
+        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+        (run.runningDistro === undefined
+          ? DesktopHomeOwner.readLiveHomeOwner().pipe(
+              Effect.map((owner) => DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)),
+              Effect.provideContext(homeOwnerContext),
+            )
+          : Effect.succeed(DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null))
+        ).pipe(
+          Effect.flatMap((message) =>
+            electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message),
           ),
-          Effect.provideContext(homeOwnerContext),
           Effect.andThen(electronApp.quit),
         ),
     });
@@ -332,7 +307,7 @@ export const layer = Layer.effect(
       new Map([
         [
           DesktopBackendManager.PRIMARY_INSTANCE_ID,
-          RegisteredInstance.Active({ instance: primary, scope: Option.none() }),
+          { _tag: "Active", instance: primary, scope: Option.none() },
         ],
       ]),
     );
@@ -348,45 +323,41 @@ export const layer = Layer.effect(
             DesktopBackendPoolInstanceAlreadyRegisteredError
           > => {
             const existing = current.get(spec.id);
-
-            if (existing !== undefined && RegisteredInstance.$is("Active")(existing)) {
+            if (existing?._tag === "Active") {
               return Effect.fail(
                 new DesktopBackendPoolInstanceAlreadyRegisteredError({ id: spec.id }),
               );
             }
-
-            if (existing !== undefined && RegisteredInstance.$is("Closing")(existing)) {
+            if (existing?._tag === "Closing") {
               return Effect.succeed([
-                RegisterAction.Wait({ done: existing.done }),
+                { _tag: "Wait", done: existing.done } as const,
                 current,
               ] as const);
             }
-
             return Effect.gen(function* () {
               // Provide the child Scope last so the captured pool Scope cannot shadow it and orphan stop/restart finalizers.
               const instanceScope = yield* Scope.fork(layerScope, "sequential");
-
               const instance = yield* DesktopBackendManager.makeBackendInstance(spec).pipe(
                 Scope.provide(instanceScope),
                 Effect.provide(factoryContext),
               );
-
               const next = new Map(current);
-              next.set(
-                spec.id,
-                RegisteredInstance.Active({ instance, scope: Option.some(instanceScope) }),
-              );
-              const nextInstances: ReadonlyMap<BackendInstanceId, RegisteredInstance> = next;
-
-              return [RegisterAction.Registered({ instance }), nextInstances] as const;
+              next.set(spec.id, {
+                _tag: "Active",
+                instance,
+                scope: Option.some(instanceScope),
+              });
+              return [
+                { _tag: "Registered", instance } as const,
+                next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+              ] as const;
             });
           },
         ).pipe(
-          Effect.flatMap(
-            RegisterAction.$match({
-              Registered: (result) => Effect.succeed(result.instance),
-              Wait: (result) => Deferred.await(result.done).pipe(Effect.andThen(register(spec))),
-            }),
+          Effect.flatMap((result) =>
+            result._tag === "Registered"
+              ? Effect.succeed(result.instance)
+              : Deferred.await(result.done).pipe(Effect.andThen(register(spec))),
           ),
         ),
       );
@@ -397,9 +368,7 @@ export const layer = Layer.effect(
       if (id === DesktopBackendManager.PRIMARY_INSTANCE_ID) {
         return yield* new DesktopBackendPoolCannotUnregisterPrimaryError();
       }
-
       const done = yield* Deferred.make<void>();
-
       const action = yield* SynchronizedRef.modifyEffect(
         instancesRef,
         (
@@ -408,50 +377,39 @@ export const layer = Layer.effect(
           readonly [UnregisterAction, ReadonlyMap<BackendInstanceId, RegisteredInstance>]
         > => {
           const entry = current.get(id);
-
           if (entry === undefined) {
-            return Effect.succeed([UnregisterAction.Absent(), current] as const);
+            return Effect.succeed([{ _tag: "Absent" } as const, current] as const);
           }
-
-          if (RegisteredInstance.$is("Closing")(entry)) {
-            return Effect.succeed([UnregisterAction.Wait({ done: entry.done }), current] as const);
+          if (entry._tag === "Closing") {
+            return Effect.succeed([{ _tag: "Wait", done: entry.done } as const, current] as const);
           }
-
           const next = new Map(current);
-          next.set(id, RegisteredInstance.Closing({ done }));
-          const nextInstances: ReadonlyMap<BackendInstanceId, RegisteredInstance> = next;
-
-          return Effect.succeed([UnregisterAction.Close({ entry }), nextInstances] as const);
+          next.set(id, { _tag: "Closing", done });
+          return Effect.succeed([
+            { _tag: "Close", entry } as const,
+            next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+          ] as const);
         },
       );
 
-      if (UnregisterAction.$is("Absent")(action)) return;
-
-      if (UnregisterAction.$is("Wait")(action)) {
+      if (action._tag === "Absent") return;
+      if (action._tag === "Wait") {
         yield* Deferred.await(action.done);
-
         return;
       }
 
       const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
         const closing = current.get(id);
-
-        if (
-          closing === undefined ||
-          !RegisteredInstance.$is("Closing")(closing) ||
-          closing.done !== done
-        ) {
+        if (closing?._tag !== "Closing" || closing.done !== done) {
           return Effect.succeed([undefined, current] as const);
         }
-
         const next = new Map(current);
         next.delete(id);
-
-        const nextInstances: ReadonlyMap<BackendInstanceId, RegisteredInstance> = next;
-
-        return Effect.succeed([undefined, nextInstances] as const);
+        return Effect.succeed([
+          undefined,
+          next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+        ] as const);
       }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
-
       yield* Option.match(action.entry.scope, {
         onNone: () => Effect.void,
         onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
@@ -463,17 +421,14 @@ export const layer = Layer.effect(
         return SynchronizedRef.get(instancesRef).pipe(
           Effect.map((instances) => {
             const entry = instances.get(id);
-
-            return entry !== undefined && RegisteredInstance.$is("Active")(entry)
-              ? Option.some(entry.instance)
-              : Option.none();
+            return entry?._tag === "Active" ? Option.some(entry.instance) : Option.none();
           }),
         );
       }),
       list: SynchronizedRef.get(instancesRef).pipe(
         Effect.map((instances) =>
           Array.from(instances.values()).flatMap((entry) =>
-            RegisteredInstance.$is("Active")(entry) ? [entry.instance] : [],
+            entry._tag === "Active" ? [entry.instance] : [],
           ),
         ),
       ),
@@ -493,13 +448,10 @@ export const layerTest = (
       if (instances.length === 0) {
         return yield* Effect.die("DesktopBackendPool.layerTest requires at least one instance");
       }
-
       const byId = new Map<BackendInstanceId, DesktopBackendInstance>(
         instances.map((instance) => [instance.id, instance] as const),
       );
-
       const primary = instances[0]!;
-
       return DesktopBackendPool.of({
         get: Effect.fn("DesktopBackendPool.get")(function (id) {
           return Effect.succeed(Option.fromNullishOr(byId.get(id)));

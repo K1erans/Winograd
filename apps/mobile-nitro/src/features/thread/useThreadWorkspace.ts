@@ -10,7 +10,6 @@ import { serverEnvironment } from "../../state/server.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 
 const NO_PROJECT = Atom.make(null).pipe(Atom.withLabel("nitro:workspace-recovery:no-project"));
-
 const NO_RECOVERY = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:workspace-recovery:none"),
 );
@@ -19,12 +18,10 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null): 
   const permitted = useAtomValue(
     projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId),
   );
-
   const capable = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.threadWorkspaceMoves === true,
   );
-
   return permitted && environmentId !== null && capable;
 }
 
@@ -41,15 +38,12 @@ export function useMissingWorkspace(
   const project = useAtomValue(
     thread ? projectAtomOrNone(thread.environmentId, thread.projectId) : NO_PROJECT,
   );
-
   const cwd = thread?.worktreePath ?? project?.workspaceRoot;
-
   const matchesMissing =
     thread != null &&
     cwd != null &&
     cwd !== "" &&
     missingWorkspacePath(thread.runtime?.lastError) === cwd;
-
   const recoveryAtom = matchesMissing
     ? filesystemEnvironment.workspaceRecovery({
         environmentId: thread.environmentId,
@@ -59,17 +53,12 @@ export function useMissingWorkspace(
         },
       })
     : null;
-
   const recovery = useAtomValue(recoveryAtom ?? NO_RECOVERY);
-
   if (!matchesMissing || recoveryAtom === null) return null;
-
   // A failed check, such as on a connection without filesystem read, must not block sending.
-  if (AsyncResult.isFailure(recovery)) return null;
+  if (recovery._tag === "Failure") return null;
   const data = AsyncResult.getOrElse(recovery, () => null);
-
   if (data?.entries[0]?.kind === "directory") return null;
-
   return {
     path: cwd,
     changeProject: thread.worktreePath === null && project?.isScratch !== true,

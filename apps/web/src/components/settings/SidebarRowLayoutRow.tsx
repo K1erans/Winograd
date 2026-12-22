@@ -7,7 +7,6 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { Match } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
@@ -60,6 +59,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
+import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -109,12 +109,14 @@ import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
+  updateClientSettings({
+    sidebarRowLayout: storedSidebarRowLayout(layout),
+    sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
+  });
 }
 
 function useItemLabel() {
   const m = useMessages();
-
   return (id: SidebarRowItemId) =>
     m(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
 }
@@ -122,15 +124,12 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-
   const isDefault = isDefaultSidebarRowLayout(
     resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
   );
-
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
-
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -200,11 +199,9 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
-
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
   );
-
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -214,20 +211,18 @@ function SidebarRowLayoutEditor({
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
-
   const targetAt = (key: string, point: { x: number; y: number }) => {
     const geometry = geometryRef.current;
-
     return geometry
       ? dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, point)
       : null;
   };
-
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
   const sensors = useSensors(
     useSensor(SidebarPointerSensor, {
       distance: 4,
+      touchNone: true,
       onAttach: (sensor) => {
         sensorRef.current = sensor;
       },
@@ -238,31 +233,25 @@ function SidebarRowLayoutEditor({
       // before the last move arrives. The drop aims at the release point itself.
       onDrop: (point) => {
         releaseRef.current = point;
-
         return false;
       },
     }),
   );
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
   useLayoutEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
       const sensor = sensorRef.current;
-
       if (event.key !== "Escape" || dragRef.current === null || sensor === null) return;
       event.preventDefault();
       event.stopPropagation();
       sensor.cancel();
     };
-
     window.addEventListener("keydown", cancelOnEscape, true);
-
     return () => {
       window.removeEventListener("keydown", cancelOnEscape, true);
       sensorRef.current?.cancel();
     };
   }, [sensorRef]);
-
   const updateDrag = (next: Drag | null) => {
     // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
@@ -273,20 +262,15 @@ function SidebarRowLayoutEditor({
     geometryRef.current = rootRef.current ? measureGeometry(rootRef.current, activatorEvent) : null;
     updateDrag({ key: String(active.id), target: null });
   };
-
   const handleDragMove = ({ active, delta }: DragMoveEvent) => {
     const geometry = geometryRef.current;
-
     if (!geometry) return;
     const key = String(active.id);
-
     const target = targetAt(key, {
       x: geometry.origin.x + delta.x,
       y: geometry.origin.y + delta.y,
     });
-
     const current = dragRef.current;
-
     if (
       current?.key === key &&
       current.target?.line === target?.line &&
@@ -295,44 +279,34 @@ function SidebarRowLayoutEditor({
       return;
     updateDrag({ key, target });
   };
-
   const endDrag = () => {
     geometryRef.current = null;
     releaseRef.current = null;
     updateDrag(null);
   };
-
   const handleDragEnd = () => {
     const current = dragRef.current;
     const release = releaseRef.current;
     const target = current && release ? targetAt(current.key, release) : current?.target;
-
     if (current && target)
       saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
-
     if (key === null) return;
-
     const element = rootRef.current?.querySelector<HTMLElement>(
       `[data-layout-key="${CSS.escape(key)}"]`,
     );
-
     if (!element) return;
     focusKeyRef.current = null;
     element.focus({ preventScroll: true });
   });
-
   const moveWithKey = (key: string, event: ReactKeyboardEvent) => {
     const found = findSidebarRowToken(layout, key);
-
     if (!found) return;
     const lineIndex = LINES.indexOf(found.line);
-
     const target: DropTarget | null =
       event.key === "ArrowLeft"
         ? found.index > 0
@@ -345,20 +319,15 @@ function SidebarRowLayoutEditor({
           : event.key === "ArrowUp" || event.key === "ArrowDown"
             ? (() => {
                 const line = LINES[lineIndex + (event.key === "ArrowUp" ? -1 : 1)];
-
                 if (!line || (line === "hidden" && found.token.id === "title")) return null;
-
                 return { line, index: Math.min(found.index, layout[line].length) };
               })()
             : null;
-
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
-
     if (target === null) return;
     const next = moveSidebarRowToken(layout, key, target.line, target.index);
     const item = label(found.token.id);
-
     if (findSidebarRowToken(next, key) === null) {
       // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
       const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
@@ -373,12 +342,9 @@ function SidebarRowLayoutEditor({
         gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
-
     saveLayout(next);
   };
-
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
-
   const lineLabels: Record<SidebarRowLine, string> = {
     top: gt({ context: "sidebar row line" })`Top`,
     middle: gt({ context: "sidebar row line" })`Middle`,
@@ -493,10 +459,8 @@ function Lane(props: {
   const nodes: ReactNode[] = [];
   let position = 0;
   const marker = <span key="insert" aria-hidden className={INSERTION_MARK_CLASS_NAME} />;
-
   for (const token of props.tokens) {
     if (props.insertAt === position && token.key !== props.draggingKey) nodes.push(marker);
-
     if (token.key !== props.draggingKey) position++;
     nodes.push(
       <DraggableChip
@@ -509,9 +473,7 @@ function Lane(props: {
       />,
     );
   }
-
   if (props.insertAt !== null && props.insertAt >= position) nodes.push(marker);
-
   return (
     <div
       data-layout-line={props.line}
@@ -548,7 +510,6 @@ function DraggableChip(props: {
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
   const name = label(props.token.id);
-
   const chip = (
     <span
       ref={setNodeRef}
@@ -567,18 +528,14 @@ function DraggableChip(props: {
       <ItemChip token={props.token} joined={props.token.form !== null} />
     </span>
   );
-
   if (props.token.id === "spacer") return chip;
-
   const tooltip = (
     <Tooltip>
       <TooltipTrigger render={chip} />
       <TooltipPopup side="top">{name}</TooltipPopup>
     </Tooltip>
   );
-
   if (props.token.form === null) return tooltip;
-
   return (
     <span
       className={cn(
@@ -595,22 +552,20 @@ function DraggableChip(props: {
 /** What each form is called, for the chip and its menu. */
 function useFormLabel() {
   const gt = useGT();
-
   return (form: SidebarRowItemForm) =>
-    Match.value(form).pipe(
-      Match.when("compact", () => gt`Icon only`),
-      Match.when("wide", () => gt`Icon and name`),
-      Match.when("truncate", () => gt({ context: "thread title stays on one line" })`One line`),
-      Match.when("wrap", () => gt({ context: "thread title may wrap" })`Wrap to two lines`),
-      Match.exhaustive,
-    );
+    form === "compact"
+      ? gt`Icon only`
+      : form === "wide"
+        ? gt`Icon and name`
+        : form === "truncate"
+          ? gt({ context: "thread title stays on one line" })`One line`
+          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
 function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
   const gt = useGT();
   const formLabel = useFormLabel();
-
   return (
     <Menu>
       <MenuTrigger
@@ -660,7 +615,6 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
       </span>
     );
   }
-
   return (
     <span
       className={cn(
@@ -702,14 +656,12 @@ function PreviewWidthHandle(props: {
 }) {
   const gt = useGT();
   const dragRef = useRef<{ x: number; width: number } | null>(null);
-
   // The column cannot outgrow the preview box, so neither can the width it is given.
   const fit = (handle: HTMLElement, width: number) => {
     const box = handle.parentElement?.parentElement;
     const room = box ? box.clientWidth - 32 : Number.POSITIVE_INFINITY;
     props.onWidthChange(Math.min(width, room));
   };
-
   return (
     <div
       role="separator"
@@ -724,7 +676,6 @@ function PreviewWidthHandle(props: {
       }}
       onPointerMove={(event) => {
         const drag = dragRef.current;
-
         if (drag) fit(event.currentTarget, drag.width + (event.clientX - drag.x) * 2);
       }}
       onPointerUp={() => {
@@ -760,10 +711,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   // Starts at the sidebar's own width, so the preview wraps and truncates where the sidebar does.
   const [width, setWidth] = useState(readSidebarWidth);
   const [now] = useState(() => Date.now());
-
   if (environmentId === null) return null;
   const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
-
   const threads = previewThreads({
     environmentId,
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
@@ -771,14 +720,11 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     now,
     random: seed === null ? null : seededPreviewRandom(seed),
   });
-
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
   const { layout } = props;
-
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
-
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -823,7 +769,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
             onClickCapture={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              // SAFETY: a click inside this list targets an element of the list, never a text node or window.
               const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
               const id = row?.dataset.threadItem?.split(":").at(-1) ?? null;
               setSelectedId((current) => (current === id ? null : id));
@@ -853,7 +798,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 dropVerb={null}
                 dragOverPinned={false}
                 sweepAction={null}
-                snoozeWakeLabelText={null}
+                snoozedUntil={null}
                 wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
@@ -920,10 +865,8 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> =
 function ItemFace(props: { token: SidebarRowToken }) {
   const label = useItemLabel();
   const formLabel = useFormLabel();
-
   if (props.token.id === "spacer") return null;
   const Icon = ITEM_ICONS[props.token.id];
-
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -939,12 +882,10 @@ function ItemFace(props: { token: SidebarRowToken }) {
 function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
-
   const setFixed = (kept: boolean) =>
     saveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
     );
-
   return (
     <section className="flex flex-col gap-2">
       <span id="sidebar-row-height-label" className="text-xs text-muted-foreground">
@@ -980,7 +921,6 @@ const SKETCH_ROWS = [
   { key: "title-only", lines: [false, true, false] },
   { key: "no-last-line", lines: [true, true, false] },
 ] as const;
-
 const SKETCH_LINES = ["project", "title", "details"] as const;
 const SKETCH_LINE_WIDTHS = ["w-3/5", "w-full", "w-4/5"] as const;
 
@@ -1019,7 +959,6 @@ const INSERTION_MARK_CLASS_NAME =
   "-mx-[4px] h-5 w-0.5 shrink-0 rounded-full bg-primary";
 
 type DropTarget = { line: SidebarRowLine; index: number };
-
 type Drag = { key: string; target: DropTarget | null };
 
 interface DragGeometry {
@@ -1029,19 +968,15 @@ interface DragGeometry {
 }
 
 function measureGeometry(root: HTMLElement, activatorEvent: Event): DragGeometry {
-  // SAFETY: the editor registers only SidebarPointerSensor, so every drag starts from a pointer event.
   const pointer = activatorEvent as PointerEvent;
-
   return {
     origin: { x: pointer.clientX ?? 0, y: pointer.clientY ?? 0 },
     lines: [...root.querySelectorAll<HTMLElement>("[data-layout-line]")].map((element) => ({
-      // SAFETY: Lane is the only element with data-layout-line, and it sets it from its SidebarRowLine prop.
       line: element.dataset.layoutLine as SidebarRowLine,
       rect: element.getBoundingClientRect(),
     })),
     items: [...root.querySelectorAll<HTMLElement>("[data-layout-key]")].map((element) => ({
       key: element.dataset.layoutKey ?? "",
-      // SAFETY: DraggableChip is the only element with data-layout-key, and it sets data-layout-item-line from its SidebarRowLine prop.
       line: element.dataset.layoutItemLine as SidebarRowLine,
       rect: element.getBoundingClientRect(),
     })),
@@ -1058,11 +993,8 @@ function dropTargetAt(
   const lane = geometry.lines.find(
     ({ rect }) => point.y >= rect.top - 4 && point.y <= rect.bottom + 4,
   );
-
   if (!lane) return null;
-
   if (lane.line === "hidden" && tokenId === "title") return null;
-
   const index = geometry.items.filter(
     (item) =>
       item.line === lane.line &&
@@ -1070,6 +1002,5 @@ function dropTargetAt(
       (item.rect.bottom < point.y ||
         (item.rect.top <= point.y && item.rect.left + item.rect.width / 2 < point.x)),
   ).length;
-
   return { line: lane.line, index };
 }

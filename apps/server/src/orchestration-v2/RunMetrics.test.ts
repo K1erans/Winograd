@@ -25,7 +25,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { createRunOutcomeRecorder } from "./RunMetrics.ts";
+import { makeRunOutcomeRecorder } from "./RunMetrics.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const threadId = ThreadId.make("thread:metrics");
@@ -44,7 +44,6 @@ const runUpdated = (
     id: EventId.make(`event:${provider}:${sequence}`),
     threadId,
     occurredAt: at("2026-10-19T12:00:00.000Z"),
-    // SAFETY: the recorder reads only the run fields set here plus the caller's id, status and timestamps.
     payload: {
       threadId,
       ordinal: 1,
@@ -58,7 +57,7 @@ const runUpdated = (
 
 // Prepare inside the transaction, record after its commit, as the EventSink does.
 const commitWith =
-  (recorder: ReturnType<typeof createRunOutcomeRecorder<unknown>>) =>
+  (recorder: ReturnType<typeof makeRunOutcomeRecorder<unknown>>) =>
   (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
     recorder.prepare(events).pipe(Effect.flatMap(recorder.record));
 
@@ -72,13 +71,30 @@ const runSnapshots = (provider: string) =>
     ),
   );
 
-describe("createRunOutcomeRecorder", () => {
+describe("makeRunOutcomeRecorder", () => {
+  it.effect("counts completed runs without recording negative latency", () =>
+    Effect.gen(function* () {
+      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      yield* record([
+        runUpdated(1, "clock-skew", {
+          id: RunId.make("run:metrics:skew"),
+          status: "completed",
+          startedAt: at("2026-10-19T11:59:55.000Z"),
+          completedAt: at("2026-10-19T11:59:50.000Z"),
+        }),
+      ]);
+      const snapshots = yield* runSnapshots("clock-skew");
+      const counter = snapshots.find((snapshot) => snapshot.id === "t3_runs_total");
+      assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
+      assert.isFalse(snapshots.some((snapshot) => snapshot.type === "Histogram"));
+    }),
+  );
+
   it.effect("records a finished run once, labelled, with its queue wait and duration", () =>
     Effect.gen(function* () {
       // A subagent thread's first run carries no delegatedTaskId; only its lineage says delegated.
-      const recorder = createRunOutcomeRecorder(() => Effect.succeed(true));
+      const recorder = makeRunOutcomeRecorder(() => Effect.succeed(true));
       const record = commitWith(recorder);
-
       const finished = {
         id: RunId.make("run:metrics:once"),
         status: "completed" as const,
@@ -103,13 +119,10 @@ describe("createRunOutcomeRecorder", () => {
         outcome: "completed",
         delegated: "true",
       });
-
       const histogramSum = (id: string) => {
         const snapshot = byId(id);
-
         return snapshot?.type === "Histogram" ? snapshot.state.sum : undefined;
       };
-
       assert.strictEqual(histogramSum("t3_run_queue_wait"), 30_000);
       assert.strictEqual(histogramSum("t3_run_duration"), 600_000);
     }),
@@ -121,7 +134,6 @@ describe("EventSink run outcomes", () => {
   const childId = ThreadId.make("thread:metrics:sink:child");
   const provider = ProviderInstanceId.make("p-sink");
   const now = at("2026-10-19T12:00:00.000Z");
-
   const thread = (id: ThreadId, lineage: OrchestrationV2AppThread["lineage"]) =>
     ({
       type: "thread.created",
@@ -152,9 +164,7 @@ describe("EventSink run outcomes", () => {
         deletedAt: null,
       },
     }) satisfies OrchestrationV2DomainEvent;
-
   const runId = RunId.make("run:metrics:sink:child");
-
   const run = (status: OrchestrationV2Run["status"]): OrchestrationV2Run => ({
     id: runId,
     threadId: childId,
@@ -173,7 +183,6 @@ describe("EventSink run outcomes", () => {
     checkpointId: null,
     contextHandoffId: null,
   });
-
   const runEvent = (type: "run.created" | "run.updated", status: OrchestrationV2Run["status"]) =>
     ({
       type,
@@ -189,37 +198,30 @@ describe("EventSink run outcomes", () => {
       const lookupEntered = yield* Deferred.make<boolean>();
       const releaseLookup = yield* Deferred.make<void>();
       const writerStarted = yield* Deferred.make<void>();
-
       const pausedLookup = Layer.effect(
         ProjectionStore.ProjectionStoreV2,
         Effect.gen(function* () {
           const store = yield* ProjectionStore.ProjectionStoreV2;
           const sql = yield* SqlClient.SqlClient;
           let paused = false;
-
           return {
             ...store,
             getThread: (id) =>
               Effect.gen(function* () {
                 if (id === childId && !paused) {
                   paused = true;
-
                   const inTransaction = Option.isSome(
                     yield* Effect.serviceOption(sql.transactionService),
                   );
-
                   yield* Deferred.succeed(lookupEntered, inTransaction);
-
                   // Outside the transaction this read would wait on the writer it is racing.
                   if (inTransaction) yield* Deferred.await(releaseLookup);
                 }
-
                 return yield* store.getThread(id);
               }),
           };
         }),
       );
-
       const layer = EventSink.layer.pipe(
         Layer.provideMerge(pausedLookup),
         Layer.provideMerge(
@@ -247,13 +249,10 @@ describe("EventSink run outcomes", () => {
             runEvent("run.created", "running"),
           ],
         });
-
         const terminal = yield* sink
           .write({ events: [runEvent("run.updated", "completed")] })
           .pipe(Effect.forkScoped);
-
         assert.isTrue(yield* Deferred.await(lookupEntered), "lineage read outside the transaction");
-
         const unrelated = yield* Deferred.succeed(writerStarted, undefined).pipe(
           Effect.andThen(
             sink.write({
@@ -268,7 +267,6 @@ describe("EventSink run outcomes", () => {
           ),
           Effect.forkScoped,
         );
-
         yield* Deferred.await(writerStarted);
         yield* Deferred.succeed(releaseLookup, undefined);
 
@@ -276,14 +274,11 @@ describe("EventSink run outcomes", () => {
           yield* Fiber.join(terminal),
           yield* Fiber.join(unrelated),
         ];
-
         assert.strictEqual(terminalEvents.length, 1);
         assert.strictEqual(unrelatedEvents.length, 1);
-
         const counter = (yield* runSnapshots("p-sink")).find(
           (snapshot) => snapshot.id === "t3_runs_total",
         );
-
         assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
         assert.strictEqual(counter?.attributes?.["delegated"], "true");
       }).pipe(Effect.provide(layer));

@@ -29,6 +29,5 @@ const digitAdvances = new Map([
 export function columnDigitWidth(family = "", points = 11) {
   const advance = digitAdvances.get(family.trim().toLowerCase()) ?? 1038 / 2048;
   const size = Number.isFinite(points) && points > 0 ? points : 11;
-
   return Math.max(1, Math.round(advance * size * (4 / 3)));
 }

@@ -9,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
@@ -24,20 +23,11 @@ import {
   OtlpHeadersFromString,
 } from "./observability.ts";
 
-class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpRequestError", {}) {}
-
-class UnstructuredTagError extends Schema.TaggedError<UnstructuredTagError>()(
-  "secret token value",
-  {},
-) {}
-
-const TraceExitSuccess = Schema.TaggedStruct("Success", {});
-
 describe("errorTag", () => {
   it("reports structural tags without retaining arbitrary values", () => {
-    assert.equal(errorTag(new AcpRequestError()), "AcpRequestError");
+    assert.equal(errorTag({ _tag: "AcpRequestError" }), "AcpRequestError");
     assert.equal(errorTag(new TypeError("secret-token-value")), "TypeError");
-    assert.equal(errorTag(new UnstructuredTagError()), "TaggedError");
+    assert.equal(errorTag({ _tag: "secret token value" }), "TaggedError");
   });
 });
 
@@ -76,12 +66,13 @@ const makeRecord = (name: string, suffix = ""): TraceRecord => ({
   },
   events: [],
   links: [],
-  exit: TraceExitSuccess.make({}),
+  exit: {
+    _tag: "Success",
+  },
 });
 
 const readTraceRecords = Effect.fn("readTraceRecords")(function* (tracePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-
   return (yield* fileSystem.readFileString(tracePath))
     .trim()
     .split("\n")
@@ -111,7 +102,6 @@ describe("observability", () => {
     Effect.gen(function* () {
       const names: Array<string> = [];
       const delegates: Array<Tracer.Span> = [];
-
       const tracer = yield* makeLocalFileTracer({
         filePath: "unused",
         maxBytes: 1024,
@@ -130,27 +120,22 @@ describe("observability", () => {
             const span = new Tracer.NativeSpan(options);
             span._spanId = "1".repeat(14) + (options.name === "sample" ? "00" : "01");
             delegates.push(span);
-
             return span;
           },
         }),
       });
-
       for (const name of ["fast", "routine", "sample", "slow", "failed", "logged", "other"]) {
         const span = yield* Effect.makeSpan(name).pipe(
           Effect.provideService(Tracer.Tracer, tracer),
         );
-
         if (name === "routine") span.attribute("t3.trace.routine", true);
         else if (name !== "other") span.attribute("db.system.name", "sqlite");
-
         if (name === "logged") span.event("diagnostic", span.status.startTime);
         span.end(
           span.status.startTime + (name === "slow" ? 10_000_000n : 9_999_999n),
           name === "failed" ? Exit.fail("busy") : Exit.void,
         );
       }
-
       assert.deepEqual(names, ["sample", "slow", "failed", "logged", "other"]);
       assert.deepEqual(
         delegates.map((span) => span.status._tag),
@@ -190,16 +175,13 @@ describe("observability", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-
           const directory = yield* fs.makeTempDirectoryScoped({
             prefix: "t3-trace-backpressure-",
           });
-
           const tracePath = path.join(directory, "trace.ndjson");
           const started = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
           const closed = yield* Ref.make(false);
-
           const sink = yield* makeTraceSink({
             filePath: tracePath,
             maxBytes: 5_000_000,
@@ -216,20 +198,15 @@ describe("observability", () => {
                 }),
             }),
           );
-
           sink.push(makeRecord("first"));
           const flushing = yield* Effect.forkChild(sink.flush);
           yield* Deferred.await(started);
-
           for (let index = 0; index < 2_000; index++) sink.push(makeRecord("small", String(index)));
-
           for (let index = 0; index < 3; index++)
             sink.push({ ...makeRecord("large"), attributes: { payload: "x".repeat(2_000_000) } });
-
           const closing = yield* Effect.forkChild(
             sink.close().pipe(Effect.tap(() => Ref.set(closed, true))),
           );
-
           yield* Effect.yieldNow;
           assert.isFalse(yield* Ref.get(closed));
           yield* Deferred.succeed(release, undefined);
@@ -250,7 +227,6 @@ describe("observability", () => {
         const path = yield* Path.Path;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-trace-sink-" });
         const tracePath = path.join(tempDir, "exit.trace.ndjson");
-
         const sink = yield* makeTraceSink({
           filePath: tracePath,
           maxBytes: 1_000_000,
@@ -288,15 +264,12 @@ describe("observability", () => {
         for (let index = 0; index < 256; index += 1) {
           sink.push(makeRecord("threshold", `${index}-${"x".repeat(48)}`));
         }
-
         yield* sink.close();
 
         const matchingFiles = (yield* fileSystem.readDirectory(tempDir)).filter(
           (entry) => entry === "shared.trace.ndjson" || entry.startsWith("shared.trace.ndjson."),
         );
-
         assert.include(matchingFiles, "shared.trace.ndjson.1");
-
         for (const entry of matchingFiles) {
           const stat = yield* fileSystem.stat(path.join(tempDir, entry));
           assert.isAtMost(Number(stat.size), maxBytes, entry);
@@ -310,16 +283,13 @@ describe("observability", () => {
         const path = yield* Path.Path;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-trace-sink-" });
         const tracePath = path.join(tempDir, "shared.trace.ndjson");
-
         const sink = yield* makeTraceSink({
           filePath: tracePath,
           maxBytes: 1024 * 1024,
           maxFiles: 2,
           batchWindowMs: 10_000,
         });
-
         const delegates: Array<Tracer.NativeSpan> = [];
-
         const tracer = yield* makeLocalFileTracer({
           filePath: tracePath,
           maxBytes: 1024 * 1024,
@@ -330,12 +300,10 @@ describe("observability", () => {
             span: (options) => {
               const span = new Tracer.NativeSpan(options);
               delegates.push(span);
-
               return span;
             },
           }),
         });
-
         const url = "/ws?wsTicket=ticket-secret&dpop=proof-secret&clientSurface=web";
 
         yield* Effect.annotateCurrentSpan({
@@ -355,23 +323,20 @@ describe("observability", () => {
         yield* sink.close();
 
         const written = yield* fileSystem.readFileString(tracePath);
-
         const exported = delegates.map((span) =>
           JSON.stringify({
             attributes: Object.fromEntries(span.attributes),
             events: span.events.map(([, , attributes]) => attributes),
             exit:
-              Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
+              span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
                 ? Cause.pretty(span.status.exit.cause)
                 : "",
           }),
         );
-
         for (const text of [written, ...exported]) {
           assert.notInclude(text, "ticket-secret");
           assert.notInclude(text, "proof-secret");
         }
-
         assert.include(written, "wsTicket=<redacted>&dpop=<redacted>&clientSurface=web");
         assert.include(exported.join("\n"), "effect.cause");
       }),
@@ -411,7 +376,6 @@ describe("observability", () => {
 
         assert.notEqual(parent, undefined);
         assert.notEqual(child, undefined);
-
         if (!parent || !child) {
           return;
         }

@@ -41,7 +41,6 @@ describe("report math", () => {
       [100, 102, 98],
       [101, 99, 100],
     ]);
-
     const worse = compareClientMetrics(
       before,
       file("b", [
@@ -49,13 +48,11 @@ describe("report math", () => {
         [151, 148, 150],
       ]),
     );
-
     expect(worse.regressed).toEqual([
       "switch.diff.revisit.contentMs",
       "switch.diff.revisit.loafMs",
       "switch.diff.revisit.paintMs",
     ]);
-
     const same = compareClientMetrics(
       before,
       file("b", [
@@ -63,7 +60,6 @@ describe("report math", () => {
         [100, 102, 105],
       ]),
     );
-
     expect(same.regressed).toEqual([]);
     expect(same.improved).toEqual([]);
   });
@@ -73,7 +69,6 @@ describe("report math", () => {
       file("a", [[24, 24, 24, 24]]),
       file("b", [[48, 48, 48, 48]]),
     );
-
     expect(result.regressed).toEqual([]);
     expect(result.noisy).toContain("switch.diff.revisit.paintMs");
     expect(result.table).toContain("one run, not gated");
@@ -102,14 +97,12 @@ describe("soak", () => {
 describe("analyzeTrace", () => {
   const main = { pid: 1, tid: 2 };
   const stack = [{ url: "http://x/assets/app.js", lineNumber: 1, columnNumber: 10 }];
-
   const frame = (url: string, line: number) => ({
     functionName: "f",
     url,
     lineNumber: line,
     columnNumber: 0,
   });
-
   const events: ReadonlyArray<TraceEvent> = [
     { ...main, ph: "M", name: "thread_name", args: { name: "CrRendererMain" } },
     { ...main, ph: "R", name: `${MARK_PREFIX}switch:diff`, ts: 500 },
@@ -172,25 +165,22 @@ describe("analyzeTrace", () => {
               { id: 4, parent: 3, callFrame: frame("http://x/assets/app.js", 5) },
               { id: 5, parent: 4, callFrame: frame("http://x/assets/lib.js", 0) },
             ],
-            // 1 ms apart: 10 ms in the app, 10 in the library under it, an idle sample, then
-            // 10 ms in the long task.
-            samples: [...Array(10).fill(4), ...Array(10).fill(5), 1, ...Array(10).fill(3), 1],
+            // An app sample that began before the task (1 of its 1.5 ms inside), then 1 ms apart:
+            // 10 ms in the app, 9.5 of the next 10 ms inside the task, an idle sample, and 10 ms in
+            // the long task.
+            samples: [4, ...Array(10).fill(4), ...Array(10).fill(5), 1, ...Array(10).fill(3), 1],
           },
-          timeDeltas: [2_000, ...Array(20).fill(1_000), 178_000, ...Array(10).fill(1_000)],
+          timeDeltas: [500, 1_500, ...Array(20).fill(1_000), 178_000, ...Array(10).fill(1_000)],
         },
       },
     },
   ];
-
   const mapper = (url: string, line: number) => {
     if (url.endsWith("react.js")) return { source: "node_modules/react-dom/index.js", line: 0 };
-
     if (url.endsWith("lib.js")) {
       return { source: "node_modules/.pnpm/x@1/node_modules/@base-ui/react/a.js", line: 0 };
     }
-
     if (url.endsWith("app.js")) return { source: "apps/web/src/Panel.tsx", line: line + 11 };
-
     return undefined;
   };
 
@@ -204,25 +194,41 @@ describe("analyzeTrace", () => {
       inputTaskMs: 20.5,
       forcedStyleMs: 4,
       forcedLayoutMs: 6,
-      sampledMs: 20,
+      sampledMs: 20.5,
     });
     expect(diff.selfByPackage).toEqual([
-      { name: "apps/web", ms: 10 },
-      { name: "nm:@base-ui/react", ms: 10 },
+      { name: "apps/web", ms: 11 },
+      { name: "nm:@base-ui/react", ms: 9.5 },
     ]);
     expect(diff.bySource).toEqual([
-      { name: "apps/web/src/Panel.tsx", ms: 20 },
-      { name: "nm:@base-ui/react/a.js", ms: 10 },
+      { name: "apps/web/src/Panel.tsx", ms: 20.5 },
+      { name: "nm:@base-ui/react/a.js", ms: 9.5 },
     ]);
     expect(diff.byPackage).toEqual([
-      { name: "apps/web", ms: 20 },
-      { name: "nm:@base-ui/react", ms: 10 },
+      { name: "apps/web", ms: 20.5 },
+      { name: "nm:@base-ui/react", ms: 9.5 },
     ]);
     expect(diff.longTasks).toEqual([
       { atMs: 200, ms: 60, top: [{ name: "apps/web/src/Panel.tsx", ms: 10 }] },
     ]);
     const key = result.steps.find((entry) => entry.label === "palette:key")!;
     expect(key).toMatchObject({ inputTaskMs: 5, sampledMs: 0, longTasks: [] });
+    expect(result.steps.map((entry) => entry.label)).toEqual(["switch:diff", "palette:key"]);
+  });
+
+  it("reads the renderer carrying the marks over a busier one", () => {
+    const other = { pid: 3, tid: 4 };
+    const busier: ReadonlyArray<TraceEvent> = [
+      { ...other, ph: "M", name: "thread_name", args: { name: "CrRendererMain" } },
+      ...Array.from({ length: events.length }, (_, index) => ({
+        ...other,
+        ph: "X",
+        name: "RunTask",
+        ts: index * 10,
+        dur: 1,
+      })),
+    ];
+    const result = analyzeTrace([...busier, ...events], mapper)!;
     expect(result.steps.map((entry) => entry.label)).toEqual(["switch:diff", "palette:key"]);
   });
 });

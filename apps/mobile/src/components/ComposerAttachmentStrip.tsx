@@ -1,9 +1,12 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -66,11 +69,23 @@ type ComposerAttachmentThumbnailProps = {
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
+  const m = useMessages();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
-
+  const { attachment } = props;
+  const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
+  const name = duration === null ? attachment.name : gt`Audio`;
   return (
-    <View style={{ width: props.size, height: props.size }}>
-      <ComposerAttachmentContent {...props} />
+    <View style={duration === null ? { width: props.size, height: props.size } : undefined}>
+      {duration !== null && attachment.type === "file" ? (
+        <ThreadInlineFilePreview
+          draft
+          source={{ kind: "document", attachment }}
+          voiceDuration={duration}
+          onOpen={props.onPressDocument ? () => props.onPressDocument?.(attachment) : undefined}
+        />
+      ) : (
+        <ComposerAttachmentContent {...props} />
+      )}
       {upload?.status === "failed" ? (
         <View
           pointerEvents="none"
@@ -83,16 +98,23 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           accessibilityRole={upload.status === "failed" ? "button" : "text"}
           accessibilityLabel={
             upload.status === "failed"
-              ? gt`Retry uploading ${{ name: props.attachment.name }}`
-              : gt`Uploading ${{ name: props.attachment.name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
+              ? gt`Retry uploading ${{ name }}`
+              : gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
           }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
+          accessibilityHint={
+            upload.status === "failed"
+              ? upload.i18nMessage
+                ? resolveMarkedText(upload.i18nMessage, m)
+                : upload.reason
+              : undefined
+          }
           disabled={upload.status !== "failed"}
           onPress={() =>
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
           <SymbolView
             name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
@@ -121,31 +143,24 @@ const noMaterializedPreview = Atom.make(AsyncResult.initial<string | null>()).pi
 function useComposerImagePreviewUri(attachment: DraftComposerImageAttachment): string | null {
   const { fileUri, previewUri } = attachment;
   const inlinePreview = fileUri === undefined && previewUri.startsWith("data:");
-
   const materialized = useAtomValue(
     inlinePreview
       ? materializedPreviewAtom(new MaterializedPreviewKey(attachment))
       : noMaterializedPreview,
   );
-
   if (fileUri !== undefined) {
     // Reinstalls move the app container, so a stored file URI may point at the old one.
     const owned = resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri);
-
     if (owned !== null) return owned;
-
     return previewUri.startsWith("data:") ? fileUri : previewUri;
   }
-
   if (inlinePreview) {
     if (!AsyncResult.isSuccess(materialized)) return null;
-
     return (
       materialized.value ??
       (previewUri.length <= INLINE_PREVIEW_FALLBACK_MAX_CHARS ? previewUri : null)
     );
   }
-
   return previewUri;
 }
 
@@ -158,7 +173,6 @@ function ComposerImageAttachment(
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
   const previewUri = useComposerImagePreviewUri(attachment);
   const sourceIdentifier = `draft-image:${attachment.id}`;
-
   return (
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
@@ -200,11 +214,9 @@ function ComposerImageAttachment(
 
 function ComposerAttachmentContent(props: ComposerAttachmentThumbnailProps) {
   const { attachment } = props;
-
   // The document picker types every pick as a plain file, so a picture arrives here as one.
   if (attachment.type === "image" || imageMimeType(attachment) !== null) {
     const { source: _droppedSource, ...rest } = attachment;
-
     return (
       <ComposerImageAttachment
         {...props}
@@ -216,15 +228,12 @@ function ComposerAttachmentContent(props: ComposerAttachmentThumbnailProps) {
       />
     );
   }
-
   const onPressVideo = props.onPressVideo;
-
   if (onPressVideo && videoMimeType(attachment) !== null) {
     return (
       <ComposerVideoAttachment {...props} attachment={attachment} onPressVideo={onPressVideo} />
     );
   }
-
   return <ComposerFileAttachment {...props} attachment={attachment} />;
 }
 
@@ -239,7 +248,6 @@ function ComposerFileAttachment(
   const onPressDocument = props.onPressDocument;
   const upload = useComposerAttachmentUploadState(props.environmentId, attachment.id);
   const showsUploadBadge = upload !== undefined && upload.status !== "ready";
-
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
@@ -289,7 +297,6 @@ function ComposerVideoAttachment(props: {
   const { attachment } = props;
   const sourceIdentifier = `draft:${attachment.id}`;
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
-
   const actionsSource: MediaActionsSource = {
     name: attachment.name,
     mimeType: videoMimeType(attachment) ?? attachment.mimeType,
@@ -312,6 +319,7 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
@@ -319,7 +327,6 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
 
   const pendingImageCount = props.pendingImageCount ?? 0;
-
   if (props.attachments.length === 0 && pendingImageCount === 0) {
     return null;
   }
@@ -339,7 +346,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               className="relative"
               style={{
                 paddingTop: removeButtonGutter,
-                paddingRight: removeButtonGutter,
+                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
               }}
             >
               <ComposerAttachmentThumbnail
@@ -353,7 +360,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`Remove ${{ name: attachment.name }}`}
+                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                 style={{
                   top: removeButtonPlacement === "gutter" ? 0 : 4,

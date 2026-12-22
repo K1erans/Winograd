@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 
-function validPayload<Overrides extends object>(overrides?: Overrides) {
+function validPayload(overrides?: Record<string, unknown>): Record<string, unknown> {
   return {
     pageUrl: "https://example.com/",
     pageTitle: "Example",
@@ -30,7 +30,7 @@ function validPayload<Overrides extends object>(overrides?: Overrides) {
   };
 }
 
-function validAnnotation<Overrides extends object>(overrides?: Overrides) {
+function validAnnotation(overrides?: Record<string, unknown>): Record<string, unknown> {
   return {
     id: "annotation_1",
     pageUrl: "https://example.com/",

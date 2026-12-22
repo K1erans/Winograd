@@ -9,7 +9,7 @@ import {
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
   indentedNewlineInCodeBlock,
-} from "./composer-code-block";
+} from "@t3tools/client-runtime/composer-editor/code-block";
 import StarterKit from "@tiptap/starter-kit";
 
 import {
@@ -17,7 +17,7 @@ import {
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   serializeEditorDoc,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const extensions = [
   StarterKit.configure({ codeBlock: false, trailingNode: false }),
@@ -40,14 +40,12 @@ function codeEditor(code: string, at?: { from: number; to?: number }) {
       content: [{ type: "codeBlock", content: [{ type: "text", text: code }] }],
     },
   });
-
   const start = 1;
   const from = start + (at?.from ?? code.length);
   const to = start + (at?.to ?? at?.from ?? code.length);
   editor.view.dispatch(
     editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
   );
-
   return editor;
 }
 
@@ -64,7 +62,6 @@ describe("indentedNewlineInCodeBlock", () => {
 
 function pressEnter(editor: Editor) {
   const dispatch = (tr: Parameters<typeof editor.view.dispatch>[0]) => editor.view.dispatch(tr);
-
   return (
     exitCodeBlockOnTrailingBlankLines(editor.view) ||
     indentedNewlineInCodeBlock(editor.state, dispatch) ||
@@ -120,7 +117,6 @@ describe("indentCodeBlock", () => {
       extensions,
       content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
     });
-
     const code = editor.state.doc.firstChild!.textContent;
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 1 + code.length)),
@@ -156,11 +152,9 @@ describe("convertCodeFenceOnEnter", () => {
       extensions,
       content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] },
     });
-
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + text.length)),
     );
-
     return editor;
   }
 

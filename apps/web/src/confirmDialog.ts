@@ -1,5 +1,7 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
+import { useThreadPopoutStore } from "./threadPopoutStore";
+
 type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
@@ -8,41 +10,15 @@ type Confirmation = {
   readonly container: HTMLElement | undefined;
 };
 
-export type ConfirmDialogState =
+type ConfirmDialogState =
   | { readonly status: "idle" }
-  | ({ readonly status: "confirming" | "closing" } & Confirmation);
+  | (Confirmation & { readonly status: "confirming" | "closing" });
 
-type PendingConfirmation = Confirmation & { readonly resolve: (confirmed: boolean) => void };
+type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
+  readonly container?: HTMLElement | undefined;
+};
 
 const idleState: ConfirmDialogState = { status: "idle" };
-
-function shown({ message, variant, initialFocus, container }: Confirmation): Confirmation {
-  return { message, variant, initialFocus, container };
-}
-
-let state: ConfirmDialogState = idleState;
-let activeConfirmation: PendingConfirmation | null = null;
-let queuedConfirmations: PendingConfirmation[] = [];
-const listeners = new Set<() => void>();
-
-function publish(next: ConfirmDialogState): void {
-  state = next;
-
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function resolvePendingConfirmations(confirmed: boolean): void {
-  activeConfirmation?.resolve(confirmed);
-
-  for (const confirmation of queuedConfirmations) {
-    confirmation.resolve(confirmed);
-  }
-
-  activeConfirmation = null;
-  queuedConfirmations = [];
-}
 
 function windowDocument(container: HTMLElement | undefined): Document | undefined {
   return container?.ownerDocument ?? globalThis.document;
@@ -51,107 +27,121 @@ function windowDocument(container: HTMLElement | undefined): Document | undefine
 /** A confirmation queued behind one in another window would otherwise wait unseen. */
 function focusOtherWindow(shownIn: HTMLElement | undefined, requestedIn: HTMLElement | undefined) {
   const shownDocument = windowDocument(shownIn);
-
   if (shownDocument !== windowDocument(requestedIn)) shownDocument?.defaultView?.focus();
 }
 
-export function readConfirmDialogState(): ConfirmDialogState {
-  return state;
-}
+function createConfirmDialogQueue() {
+  let state: ConfirmDialogState = idleState;
+  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
+  const listeners = new Set<() => void>();
 
-/**
- * Only themed hosts subscribe, so a subscriber is a mounted host. When the last
- * one leaves, pending confirmations resolve as cancelled.
- */
-export function subscribeConfirmDialogHost(listener: () => void): () => void {
-  listeners.add(listener);
+  function publish(next: ConfirmDialogState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
 
-  return () => {
-    if (!listeners.delete(listener) || listeners.size > 0) return;
-    resolvePendingConfirmations(false);
-    publish(idleState);
+  function showNext() {
+    const next = pending[0];
+    if (!next) return publish(idleState);
+    const { message, variant, initialFocus, container } = next;
+    publish({ status: "confirming", message, variant, initialFocus, container });
+  }
+
+  function reset() {
+    listeners.clear();
+    for (const confirmation of pending.splice(0)) confirmation.resolve(false);
+    state = idleState;
+  }
+
+  return {
+    read: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        if (listeners.delete(listener) && listeners.size === 0) reset();
+      };
+    },
+    request(message: string, options?: ConfirmDialogRequestOptions) {
+      if (listeners.size === 0) return undefined;
+      return new Promise<boolean>((resolve) => {
+        pending.push({
+          message,
+          variant: options?.variant ?? "default",
+          initialFocus: options?.initialFocus,
+          container: options?.container,
+          resolve,
+        });
+        if (state.status === "idle") showNext();
+        else if (state.status === "confirming") {
+          focusOtherWindow(state.container, options?.container);
+        }
+      });
+    },
+    // A late click or animation callback must never answer the next question.
+    respond(shown: ConfirmDialogState, confirmed: boolean) {
+      if (state !== shown || state.status !== "confirming") return;
+      pending.shift()?.resolve(confirmed);
+      publish({ ...state, status: "closing" });
+    },
+    completeClose(shown: ConfirmDialogState) {
+      if (state === shown && state.status === "closing") showNext();
+    },
+    /**
+     * Shows confirmations aimed at a closing window in this window instead. A
+     * dialog already closing there is finished: its exit animation never ends in
+     * a dead document.
+     */
+    release(container: HTMLElement) {
+      for (const [index, item] of pending.entries()) {
+        if (item.container === container) pending[index] = { ...item, container: undefined };
+      }
+      if (state.status === "idle" || state.container !== container) return;
+      if (state.status === "closing") showNext();
+      else publish({ ...state, container: undefined });
+    },
+    reset,
   };
 }
 
-/** Undefined means no themed host is available. */
-export function requestConfirmDialog(
-  message: string,
-  options?: ConfirmDialogOptions & { readonly container?: HTMLElement | undefined },
-): Promise<boolean> | undefined {
-  if (listeners.size === 0) return undefined;
+const mainQueue = createConfirmDialogQueue();
+const popoutQueues = new WeakMap<Window, typeof mainQueue>();
 
-  const confirmation = new Promise<boolean>((resolve) => {
-    const pending = {
-      message,
-      variant: options?.variant ?? "default",
-      initialFocus: options?.initialFocus,
-      container: options?.container,
-      resolve,
-    } satisfies PendingConfirmation;
-
-    if (activeConfirmation || state.status === "closing") {
-      queuedConfirmations.push(pending);
-
-      if (state.status === "confirming") focusOtherWindow(state.container, pending.container);
-
-      return;
-    }
-
-    activeConfirmation = pending;
-    publish({ ...shown(pending), status: "confirming" });
-  });
-
-  return confirmation;
-}
-
-export function isConfirmDialogActive(): boolean {
-  return state.status !== "idle" || activeConfirmation !== null || queuedConfirmations.length > 0;
-}
-
-export function respondToConfirmDialog(confirmed: boolean): void {
-  if (state.status !== "confirming" || !activeConfirmation) return;
-
-  const confirmation = activeConfirmation;
-  activeConfirmation = null;
-  confirmation.resolve(confirmed);
-  publish({ ...state, status: "closing" });
-}
-
-export function completeConfirmDialogClose(): void {
-  if (state.status !== "closing") return;
-
-  const next = queuedConfirmations.shift();
-
-  if (!next) {
-    publish(idleState);
-
-    return;
+/** Each window mounts its own host. Unmounting cancels its active and queued questions. */
+export function confirmDialogsFor(view: Window) {
+  if (view === globalThis.window) return mainQueue;
+  let queue = popoutQueues.get(view);
+  if (!queue) {
+    queue = createConfirmDialogQueue();
+    popoutQueues.set(view, queue);
   }
+  return queue;
+}
 
-  activeConfirmation = next;
-  publish({ ...shown(next), status: "confirming" });
+function workingWindow() {
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  return popouts.find((popout) => popout.key === workingKey)?.window ?? globalThis.window;
 }
 
 /**
- * Shows confirmations aimed at a closing window in the main window instead. A
- * dialog already closing there is finished: its exit animation never ends in a
- * dead document.
+ * Undefined means no themed host is available. A `container` request is shown by the main
+ * window's host, portaled into that container's window.
  */
+export function requestConfirmDialog(
+  message: string,
+  options?: ConfirmDialogRequestOptions,
+  view = options?.container ? globalThis.window : workingWindow(),
+): Promise<boolean> | undefined {
+  if (view?.closed) return undefined;
+  return confirmDialogsFor(view).request(message, options);
+}
+
+export function isConfirmDialogActive(): boolean {
+  return confirmDialogsFor(workingWindow()).read().status !== "idle";
+}
+
+/** Moves confirmations shown in a closing pop-out back to the main window. */
 export function releaseConfirmDialogContainer(container: HTMLElement): void {
-  const release = <C extends Confirmation>(item: C): C =>
-    item.container === container ? { ...item, container: undefined } : item;
-
-  activeConfirmation = activeConfirmation && release(activeConfirmation);
-  queuedConfirmations = queuedConfirmations.map(release);
-
-  if (state.status === "idle" || state.container !== container) return;
-
-  if (state.status === "closing") completeConfirmDialogClose();
-  else publish(release(state));
+  mainQueue.release(container);
 }
 
-export function resetConfirmDialogForTests(): void {
-  listeners.clear();
-  resolvePendingConfirmations(false);
-  publish(idleState);
-}
+export const resetConfirmDialogForTests = mainQueue.reset;

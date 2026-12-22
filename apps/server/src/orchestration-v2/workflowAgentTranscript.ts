@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- joins the transcript path for workflowFileRead, which takes native paths
 /** Workflow members appear only in transcripts, not provider events. */
 import * as NodePath from "node:path";
 
@@ -44,16 +44,14 @@ function parseWorkflowAgentTranscriptLines(contents: string): ReadonlyArray<unkn
     if (line.trim().length === 0) return [];
     const entry = Option.getOrUndefined(decodeJsonLine(line));
     const type = text(field(entry, "type"));
-
     if (type !== "assistant" && type !== "user") return [];
-
     if (field(entry, "isMeta") === true || text(field(entry, "uuid")) === undefined) return [];
-
     return [entry];
   });
 }
 
-/** Reads the complete lines written since `cursor`, and the cursor after them. */
+/** Reads the complete lines written since `cursor`, and the cursor after them.
+ * `startOffset` is below the cursor's when a replaced or shortened file was read again from zero. */
 export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflowAgentTranscript")(
   function* (input: {
     readonly transcriptDir: string;
@@ -67,24 +65,13 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
         path: input.agentId,
       });
     }
-
-    const file = yield* readContainedWorkflowFile(
-      input.configDir === undefined
-        ? {
-            path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
-            extension: ".jsonl",
-            byteCap: TRANSCRIPT_READ_BYTE_CAP,
-            fromOffset: input.cursor,
-          }
-        : {
-            path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
-            extension: ".jsonl",
-            byteCap: TRANSCRIPT_READ_BYTE_CAP,
-            fromOffset: input.cursor,
-            configDir: input.configDir,
-          },
-    );
-
+    const file = yield* readContainedWorkflowFile({
+      path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
+      extension: ".jsonl",
+      byteCap: TRANSCRIPT_READ_BYTE_CAP,
+      fromOffset: input.cursor,
+      ...(input.configDir === undefined ? {} : { configDir: input.configDir }),
+    });
     const lines = parseWorkflowAgentTranscriptLines(file.contents);
     yield* (yield* WorkflowAgentTranscriptReadObserver)({
       agentId: input.agentId,
@@ -92,9 +79,9 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
       endOffset: file.endOffset,
       lineCount: lines.length,
     });
-
     return {
       lines,
+      startOffset: file.startOffset,
       cursor: { offset: file.endOffset, identity: file.identity },
       truncated: file.truncated,
     };

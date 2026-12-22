@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Seed a local recording for the dev Replay agent.
+// oxlint-disable effecttsgo/node-builtin-import -- Seed a local recording for the dev Replay agent.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -7,7 +7,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const recording = [
   { type: "expect_outbound", frame: { kind: "request", method: "session/prompt" } },
@@ -22,7 +22,7 @@ const recording = [
           sessionUpdate: "agent_thought_chunk",
           content: {
             type: "text",
-            text: "Compare **/*.ts, **/foo/**, and dist/**, then verify **bold**/path and (a+b)**2 = 4.",
+            text: "Compare **/*.ts, **/foo/**, and dist/**, then verify **bold**/path, `<Button>`, `Promise<void>` and (a+b)**2 = 4.",
           },
         },
       },
@@ -57,26 +57,17 @@ const recording = [
   .join("\n");
 
 test(
-  "A live thought keeps the double asterisks of globs and exponents",
+  "A live thought keeps the double asterisks of globs and exponents, and code in angle brackets",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await browser.addInitScript(() => {
-      localStorage.setItem(
-        "t3code:client-settings:v1",
-        JSON.stringify({ toolCallVisibility: "zen" }),
-      );
-    });
-
+  async ({ t3, app, screen }) => {
     const replayAgent = await NodeFSP.readFile(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
     );
-
     const project = await t3.project("stars", {
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": recording,
     });
-
     const instanceId = ProviderInstanceId.make("scenario-stars-agent");
     await runPromise(
       Effect.gen(function* () {
@@ -100,8 +91,7 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    const { cli } = createState(T3_HOME);
-
+    const { cli } = makeState(T3_HOME);
     const started = await runPromise(
       cli(
         [
@@ -121,21 +111,16 @@ test(
         [2],
       ),
     );
-
-    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts), and exit code 2 (needs input) still prints it first.
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
     await t3.open({ threadId });
 
     await screen.getByText("Which glob should I use?").waitFor();
     await app.screenshot("live-thought");
-    // The working shimmer draws the line a second time over itself.
     await expect(
-      screen
-        .getByText(
-          "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path and (a+b)**2 = 4.",
-          { exact: true },
-        )
-        .first(),
+      screen.getByText(
+        "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path, <Button>, Promise<void> and (a+b)**2 = 4.",
+        { exact: true },
+      ),
     ).toBeVisible();
   },
 );

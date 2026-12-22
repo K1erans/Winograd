@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // The guest adapter uses private Node file descriptors and staged copies on the same filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

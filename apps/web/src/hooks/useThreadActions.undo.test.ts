@@ -1,6 +1,5 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { AsyncResult } from "effect/reactivity";
 
 import { useThreadActions } from "./useThreadActions";
 import { threadEnvironment } from "../state/threads";
@@ -20,98 +19,76 @@ const commands = vi.hoisted(() => ({
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
 }));
-
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
-
   return {
     navigate: vi.fn(async () => {}),
-    // SAFETY: route params start empty; cases add only string params.
     state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
     history: {
       listeners,
       subscribe: (listener: (event: { action: { type: string } }) => void) => {
         listeners.add(listener);
-
         return () => listeners.delete(listener);
       },
     },
   };
 });
-
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
-
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   readEnvironmentScope: () => true,
 }));
-
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useCallback: <T>(callback: T) => callback,
-  useMemo: <T>(create: () => T) => create(),
-  useRef: <T>(value: T) => ({ current: value }),
+  useCallback: (callback: unknown) => callback,
+  useMemo: (create: () => unknown) => create(),
+  useRef: (value: unknown) => ({ current: value }),
 }));
-
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
-
 vi.mock("./useSettings", () => ({ useClientSettings: () => false }));
-
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => {
     router.state.location.href = "/draft/project";
   },
 }));
-
 vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
-
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
-
 vi.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => vi.fn() }));
-
 vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
-
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
-
-vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
-
-interface ThreadShellFixture {
-  title: string;
-  pinOrderKey: string | null;
-  pinnedAt: string | null;
-  activeOrderKey: string | null;
-  unsettledAt: string | null;
-  snoozedUntil: string | null;
-  projectId: string;
-  environmentId: string;
-  session: null;
-}
-
-const threadShell = vi.hoisted((): ThreadShellFixture => ({
+vi.mock("../lib/archivedThreadsState", () => ({
+  refreshArchivedThreadsForEnvironment: vi.fn(),
+  readArchivedThreadShell: () => null,
+  readArchivedThreadShells: () => [],
+  readArchivedProject: () => null,
+  readArchivedProjects: () => [],
+}));
+const threadShell = vi.hoisted(() => ({
   title: "Thread",
-  pinOrderKey: "a0",
-  pinnedAt: null,
-  activeOrderKey: null,
-  unsettledAt: null,
-  snoozedUntil: null,
+  pinOrderKey: "a0" as string | null,
+  pinnedAt: null as string | null,
+  activeOrderKey: null as string | null,
+  unsettledAt: null as string | null,
+  snoozedUntil: null as string | null,
   projectId: "project",
   environmentId: "undo-env",
   session: null,
 }));
-
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
-const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: ScopedThreadRef) => true));
-
+const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
 }));
-
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: (command: (typeof threadEnvironment)[keyof typeof threadEnvironment]) => {
+  useAtomCommand: (command: unknown) => {
     switch (command) {
       case threadEnvironment.pin:
         return commands.pin;
@@ -143,21 +120,17 @@ const target = {
   environmentId: EnvironmentId.make("undo-env"),
   threadId: ThreadId.make("thread"),
 };
-
 function currentUndo() {
   const notice = useThreadUndoNotice.getState().notice;
   expect(notice).not.toBeNull();
-
   return notice!.undo;
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
-
   for (const command of Object.values(commands)) {
-    command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+    command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
-
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
@@ -168,7 +141,6 @@ beforeEach(() => {
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
 });
-
 afterEach(() => {
   vi.runAllTimers();
   vi.useRealTimers();
@@ -224,11 +196,9 @@ describe("archive Undo", () => {
         input: { threadId: target.threadId },
       });
       expect(router.navigate).not.toHaveBeenCalled();
-
       if (leaves) router.state.location.href = "/settings";
       listThread();
       await undone;
-
       if (leaves) {
         expect(router.navigate).not.toHaveBeenCalled();
       } else {
@@ -255,12 +225,11 @@ describe("archive navigation", () => {
       let finishArchive!: () => void;
       commands.archive.mockReturnValue(
         new Promise((resolve) => {
-          finishArchive = () => resolve(AsyncResult.success(undefined));
+          finishArchive = () => resolve({ _tag: "Success", value: undefined });
         }),
       );
       const archived = useThreadActions().archiveThread(target);
       router.state.location.href = route.destination;
-
       for (const listener of router.history.listeners) listener({ action: { type: route.type } });
       finishArchive();
       expect((await archived)._tag).toBe("Success");
@@ -280,8 +249,7 @@ describe("delete navigation", () => {
       };
       commands.delete.mockImplementation(async () => {
         for (const listener of router.history.listeners) listener({ action: { type } });
-
-        return AsyncResult.success(undefined);
+        return { _tag: "Success", value: undefined };
       });
       expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
       expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);

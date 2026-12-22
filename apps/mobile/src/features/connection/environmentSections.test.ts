@@ -16,6 +16,7 @@ function connectedEnvironment(
     displayUrl: input.displayUrl ?? `https://${input.environmentId}.example.test/`,
     isRelayManaged: input.isRelayManaged,
     isEnabled: input.isEnabled ?? true,
+    isPinned: input.isPinned ?? false,
     connectionState: input.connectionState ?? "connected",
     connectionError: input.connectionError ?? null,
     connectionErrorTraceId: input.connectionErrorTraceId ?? null,
@@ -41,7 +42,6 @@ describe("mobile environment settings sections", () => {
       environmentId: "environment-local",
       isRelayManaged: false,
     });
-
     const cloud = connectedEnvironment({
       environmentId: "environment-cloud",
       isRelayManaged: true,

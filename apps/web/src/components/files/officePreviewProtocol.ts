@@ -15,7 +15,6 @@ export interface OfficeFileSource {
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
 }
-
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
 
@@ -41,14 +40,12 @@ export type NotebookCell = {
 };
 
 export type EpubLocation = { readonly index: number; readonly anchor?: string };
-
 export type EpubNarrationCue = {
   readonly src: string;
   readonly begin: number;
   readonly end?: number;
   readonly anchor?: string;
 };
-
 export type EpubPage = {
   readonly html: string;
   readonly title?: string | undefined;

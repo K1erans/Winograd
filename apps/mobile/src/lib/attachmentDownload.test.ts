@@ -17,7 +17,7 @@ vi.mock("expo-file-system", () => {
     readonly uri: string;
 
     constructor(...parts: Array<string | Directory>) {
-      this.uri = parts.map((part) => (Predicate.isString(part) ? part : part.uri)).join("/");
+      this.uri = parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
     }
 
     get name(): string {
@@ -34,12 +34,9 @@ vi.mock("expo-file-system", () => {
 
     list(): Directory[] {
       const prefix = `${this.uri}/`;
-
-      return [...mocks.directories].flatMap((uri) =>
-        uri.startsWith(prefix) && !uri.slice(prefix.length).includes("/")
-          ? [new Directory(uri)]
-          : [],
-      );
+      return [...mocks.directories]
+        .filter((uri) => uri.startsWith(prefix) && !uri.slice(prefix.length).includes("/"))
+        .map((uri) => new Directory(uri));
     }
 
     delete(): void {
@@ -53,7 +50,7 @@ vi.mock("expo-file-system", () => {
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
-      this.uri = Predicate.isString(source) ? source : `${source.uri}/${encodeURIComponent(name!)}`;
+      this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
     async copy(destination: File): Promise<void> {
@@ -72,7 +69,6 @@ vi.mock("expo-sharing", () => ({
 }));
 
 vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
-
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
@@ -81,10 +77,8 @@ import {
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
-import { Predicate } from "effect";
 
 const NOW = 1_787_990_400_000;
-
 const input = {
   url: "https://chosen-environment.example/api/assets/signed-token/report.pdf",
   attachment: { name: "report.pdf", mimeType: "application/pdf" },
@@ -147,7 +141,6 @@ describe("downloadAndShareAttachment", () => {
       attachment: { name, mimeType },
       signal: new AbortController().signal,
     });
-    // SAFETY: the download's second argument is the destination expo File, which exposes `uri`.
     const file = mocks.download.mock.calls[0]![1] as { uri: string };
     expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
   });
@@ -156,12 +149,10 @@ describe("downloadAndShareAttachment", () => {
 describe("attachment preview files", () => {
   it("downloads for playback without requiring a share sheet and removes the file on close", async () => {
     mocks.available.mockResolvedValue(false);
-
     const file = await downloadAttachmentForPreview({
       ...input,
       signal: new AbortController().signal,
     });
-
     expect(file?.uri.endsWith("/report.pdf")).toBe(true);
     expect(mocks.available).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();

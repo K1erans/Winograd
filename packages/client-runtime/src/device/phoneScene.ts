@@ -11,20 +11,20 @@ import {
   MeshStandardMaterial,
   Plane,
   Raycaster,
+  Shape,
+  ShapeGeometry,
   Vector2,
   Vector3,
   type Camera,
   type BufferGeometry,
   type Texture,
 } from "three";
-import * as Three from "three";
 import type { DeviceScreenSize } from "./stream.ts";
-import { IOS_PHONE_PROFILE, type DeviceBodyProfile } from "./shapeProfile.ts";
-import { Match } from "effect";
+import { IOS_PHONE_SHAPE, type DeviceShapeProfile } from "./shapeProfile.ts";
 
 const SCREEN_HEIGHT = 2.2;
 
-function roundedPath(width: number, height: number, radius: number, path = new Three.Shape()) {
+function roundedPath(width: number, height: number, radius: number, path = new Shape()) {
   const x = -width / 2;
   const y = -height / 2;
   path.moveTo(x + radius, y);
@@ -36,7 +36,6 @@ function roundedPath(width: number, height: number, radius: number, path = new T
   path.quadraticCurveTo(x, y + height, x, y + height - radius);
   path.lineTo(x, y + radius);
   path.quadraticCurveTo(x, y, x + radius, y);
-
   return path;
 }
 
@@ -47,17 +46,16 @@ export function phoneDisplayLayout(
 ) {
   const width = rawWidth || screen?.width || 900;
   const height = rawHeight || screen?.height || 1950;
-
   const landscape =
     screen?.orientation === "landscape_left" || screen?.orientation === "landscape_right";
-
-  const rotation = Match.value(screen?.orientation).pipe(
-    Match.when("landscape_left", () => -Math.PI / 2),
-    Match.when("landscape_right", () => Math.PI / 2),
-    Match.when("portrait_upside_down", () => Math.PI),
-    Match.orElse(() => 0),
-  );
-
+  const rotation =
+    screen?.orientation === "landscape_left"
+      ? -Math.PI / 2
+      : screen?.orientation === "landscape_right"
+        ? Math.PI / 2
+        : screen?.orientation === "portrait_upside_down"
+          ? Math.PI
+          : 0;
   return {
     aspect: Math.min(width, height) / Math.max(width, height),
     rotation,
@@ -69,7 +67,7 @@ export function phoneDisplayLayout(
 export function createPhoneScene(
   texture: Texture,
   layout: ReturnType<typeof phoneDisplayLayout>,
-  profile: DeviceBodyProfile = IOS_PHONE_PROFILE,
+  profile: DeviceShapeProfile = IOS_PHONE_SHAPE,
 ) {
   const { aspect } = layout;
   const root = new Group();
@@ -80,27 +78,23 @@ export function createPhoneScene(
   const height = SCREEN_HEIGHT + profile.bezel * 2;
   const backZ = 0.01 - profile.depth;
   const metal = new MeshStandardMaterial({ color: 0xb5bcc7, metalness: 0.88, roughness: 0.27 });
-
   const glass = new MeshPhysicalMaterial({
     color: 0x141820,
     metalness: 0.15,
     roughness: 0.2,
     clearcoat: 1,
   });
-
   const backMaterial = new MeshStandardMaterial({
     color: profile.backColor,
     metalness: 0.45,
     roughness: 0.32,
   });
-
   const lensMaterial = new MeshPhysicalMaterial({
     color: 0x071326,
     metalness: 0.6,
     roughness: 0.12,
     clearcoat: 1,
   });
-
   const materials = [metal, glass, backMaterial, lensMaterial];
 
   const body = new Mesh(
@@ -115,39 +109,27 @@ export function createPhoneScene(
     }),
     metal,
   );
-
   body.position.z = 0.025 - profile.depth;
   orientation.add(body);
-
   const face = new Mesh(
-    new Three.ShapeGeometry(
-      roundedPath(width - 0.014, height - 0.014, profile.bodyRadius - 0.01),
-      16,
-    ),
+    new ShapeGeometry(roundedPath(width - 0.014, height - 0.014, profile.bodyRadius - 0.01), 16),
     glass,
   );
-
   face.position.z = 0.04;
   orientation.add(face);
-
   const back = new Mesh(
-    new Three.ShapeGeometry(
-      roundedPath(width - 0.012, height - 0.012, profile.bodyRadius - 0.01),
-      16,
-    ),
+    new ShapeGeometry(roundedPath(width - 0.012, height - 0.012, profile.bodyRadius - 0.01), 16),
     backMaterial,
   );
-
   back.name = "device-back";
   back.rotation.y = Math.PI;
   back.position.z = backZ;
   orientation.add(back);
 
-  const screenGeometry = new Three.ShapeGeometry(
+  const screenGeometry = new ShapeGeometry(
     roundedPath(screenWidth, SCREEN_HEIGHT, profile.screenRadius),
     20,
   );
-
   updateDisplayUv(screenGeometry, screenWidth, SCREEN_HEIGHT, layout);
   const screenMaterial = new MeshBasicMaterial({ map: texture, toneMapped: false });
   const display = new Mesh(screenGeometry, screenMaterial);
@@ -163,7 +145,6 @@ export function createPhoneScene(
       ),
       metal,
     );
-
     button.position.set(
       edge === "top" ? offset : (edge === "left" ? -1 : 1) * (width / 2 + 0.015),
       edge === "top" ? height / 2 + 0.015 : offset,
@@ -171,7 +152,6 @@ export function createPhoneScene(
     );
     orientation.add(button);
   }
-
   const rearCamera = new Group();
   rearCamera.name = "rear-camera";
   rearCamera.position.set(
@@ -183,7 +163,6 @@ export function createPhoneScene(
   orientation.add(rearCamera);
   const plateFront = 0.025 + 0.007;
   const ringDepth = 0.025;
-
   const cameraPlate = new Mesh(
     new ExtrudeGeometry(
       roundedPath(
@@ -201,10 +180,8 @@ export function createPhoneScene(
     ),
     backMaterial,
   );
-
   cameraPlate.name = "camera-plate";
   rearCamera.add(cameraPlate);
-
   for (const [x, y] of profile.camera.lenses) {
     const radius = profile.camera.lensRadius;
     const ring = new Mesh(new CylinderGeometry(radius + 0.014, radius + 0.014, 0.025, 32), metal);
@@ -217,9 +194,7 @@ export function createPhoneScene(
     lens.position.set(x, y, ring.position.z + ringDepth / 2 + 0.0005);
     rearCamera.add(lens);
   }
-
   const flashMaterial = new MeshBasicMaterial({ color: 0xf2ead6 });
-
   if (profile.camera.flash) {
     const flash = new Mesh(new CircleGeometry(0.022, 20), flashMaterial);
     flash.position.set(profile.camera.flash[0], profile.camera.flash[1], plateFront + 0.0005);
@@ -227,7 +202,6 @@ export function createPhoneScene(
   }
 
   let activeLayout = layout;
-
   const screenPoint = createDisplayProjection(
     display,
     orientation,
@@ -235,7 +209,6 @@ export function createPhoneScene(
     SCREEN_HEIGHT,
     () => activeLayout,
   );
-
   return {
     root,
     orientation,
@@ -251,7 +224,6 @@ export function createPhoneScene(
       root.traverse((object) => {
         if (object instanceof Mesh) object.geometry.dispose();
       });
-
       for (const material of materials) material.dispose();
       screenMaterial.dispose();
       flashMaterial.dispose();
@@ -268,16 +240,13 @@ export function updateDisplayUv(
   layout: PhoneDisplayLayout,
 ) {
   const position = geometry.getAttribute("position");
-
   if (!geometry.hasAttribute("uv")) {
     geometry.setAttribute(
       "uv",
       new Float32BufferAttribute(new Float32Array(position.count * 2), 2),
     );
   }
-
   const uv = geometry.getAttribute("uv");
-
   for (let i = 0; i < position.count; i++) {
     const u = (position.getX(i) + width / 2) / width;
     const v = (position.getY(i) + height / 2) / height;
@@ -287,7 +256,6 @@ export function updateDisplayUv(
       layout.rawLandscape ? (layout.rotation > 0 ? u : 1 - u) : v,
     );
   }
-
   uv.needsUpdate = true;
 }
 
@@ -304,35 +272,26 @@ export function createDisplayProjection(
   display.geometry.computeBoundingBox();
   const z = display.position.z + (display.geometry.boundingBox?.max.z ?? 0);
   const plane = new Plane(new Vector3(0, 0, 1), -z);
-
   return (x: number, y: number, camera: Camera, captured = false) => {
     orientation.updateWorldMatrix(true, true);
     camera.updateMatrixWorld(true);
     pointer.set(x * 2 - 1, 1 - y * 2);
     raycaster.setFromCamera(pointer, camera);
-
     if (!captured) {
       const hit = raycaster.intersectObject(display, false)[0];
-
       if (!hit) return null;
       local.copy(hit.point);
       orientation.worldToLocal(local);
     } else {
       const ray = raycaster.ray.clone().applyMatrix4(orientation.matrixWorld.clone().invert());
-
       if (!ray.intersectPlane(plane, local)) return null;
     }
-
     const u = Math.min(1, Math.max(0, (local.x + width / 2) / width));
     const v = Math.min(1, Math.max(0, (local.y + height / 2) / height));
     const { rotation } = getLayout();
-
     if (rotation === -Math.PI / 2) return { x: v, y: u };
-
     if (rotation === Math.PI / 2) return { x: 1 - v, y: 1 - u };
-
     if (rotation === Math.PI) return { x: 1 - u, y: v };
-
     return { x: u, y: 1 - v };
   };
 }

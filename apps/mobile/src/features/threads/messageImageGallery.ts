@@ -14,17 +14,13 @@ export function messageImageGallery(
   },
 ): FilePreviewItem[] {
   const images: FilePreviewItem[] = [];
-
   for (const attachment of message.attachments ?? []) {
     if (attachment.type !== "image" && imageMimeType(attachment) === null) continue;
     images.push(remoteAttachmentImageSource(context.environmentId, attachment.id, attachment));
   }
-
   for (const href of markdownImageSources(message.text)) {
     const preview = resolveMarkdownMediaPreview(href, { ...context, imageEmbed: true });
-
     if (preview?.kind === "image") images.push(preview.source);
   }
-
   return images;
 }

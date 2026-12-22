@@ -1,5 +1,4 @@
 import {
-  type DesktopElectronProcessMetric,
   DesktopHostTelemetryMessage,
   type DesktopHostTelemetrySnapshot,
   type DesktopTelemetryControlMessage,
@@ -21,10 +20,10 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type * as Types from "effect/Types";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 
@@ -59,29 +58,6 @@ interface PowerState {
 interface HostPowerIntervals {
   readonly active: Duration.Duration;
   readonly idle: Duration.Duration;
-}
-
-// The snapshot schema uses optional keys, which reject an explicit undefined.
-function toElectronProcessMetric(metric: Electron.ProcessMetric): DesktopElectronProcessMetric {
-  const processMetric: Types.Mutable<DesktopElectronProcessMetric> = {
-    pid: metric.pid,
-    creationTimeMs: Math.max(0, Math.round(metric.creationTime)),
-    type: metric.type,
-    cpuPercent: metric.cpu.percentCPUUsage,
-    idleWakeupsPerSecond: metric.cpu.idleWakeupsPerSecond,
-    workingSetBytes: Math.max(0, Math.round(metric.memory.workingSetSize * 1024)),
-    peakWorkingSetBytes: Math.max(0, Math.round(metric.memory.peakWorkingSetSize * 1024)),
-  };
-
-  if (metric.name !== undefined) processMetric.name = metric.name;
-
-  if (metric.serviceName !== undefined) processMetric.serviceName = metric.serviceName;
-
-  if (metric.cpu.cumulativeCPUUsage !== undefined) {
-    processMetric.cumulativeCpuSeconds = metric.cpu.cumulativeCPUUsage;
-  }
-
-  return processMetric;
 }
 
 export class DesktopTelemetryPublisher extends Context.Service<
@@ -155,7 +131,6 @@ function sampleInterval(
       ? hostPowerIntervals.idle
       : hostPowerIntervals.active;
   }
-
   if (
     power.suspended ||
     power.locked === "true" ||
@@ -164,9 +139,7 @@ function sampleInterval(
   ) {
     return CONSTRAINED_SAMPLE_INTERVAL;
   }
-
   if (power.onBattery === "true") return BATTERY_SAMPLE_INTERVAL;
-
   return LIVE_SAMPLE_INTERVAL;
 }
 
@@ -174,6 +147,7 @@ function sampleInterval(
 export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const shell = yield* ElectronShell.ElectronShell;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   yield* electronApp.whenReady;
@@ -189,14 +163,11 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     thermalState: yield* powerMonitor.getCurrentThermalState,
     speedLimitPercent: Option.none(),
   };
-
   const powerState = yield* Ref.make(initialPowerState);
-
   const hostPowerIntervals = yield* Ref.make<HostPowerIntervals>({
     active: DEFAULT_HOST_POWER_ACTIVE_INTERVAL,
     idle: DEFAULT_HOST_POWER_IDLE_INTERVAL,
   });
-
   const powerEvents = yield* Queue.unbounded<PowerEvent>();
   const sampleTriggers = yield* Queue.sliding<void>(1);
   const diagnosticsDemandSources = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -212,7 +183,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const offer = (event: PowerEvent): void => {
     Queue.offerUnsafe(powerEvents, event);
   };
-
   yield* Effect.all(
     [
       powerMonitor.onSimpleEvent("lock-screen", () => offer({ type: "locked", value: true })),
@@ -240,7 +210,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         const sampledAt = yield* DateTime.now;
         const sampledAtUnixMs = DateTime.toEpochMillis(sampledAt);
         const demand = (yield* Ref.get(diagnosticsDemandSources)).size > 0;
-
         const [currentPower, idleSeconds, systemIdleState, onBattery, metrics] = yield* Effect.all(
           [
             Ref.get(powerState),
@@ -251,33 +220,26 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
           ],
           { concurrency: "unbounded" },
         );
-
         // One Electron sampler preserves the shared CPU measurement interval.
         yield* rendererHistory.recordMetrics(metrics);
-
         const polledLocked =
           systemIdleState === "unknown"
             ? currentPower.locked
             : booleanState(systemIdleState === "locked");
-
         const polledOnBattery = booleanState(onBattery);
-
         const observedPower = yield* Ref.modify(powerState, (latestPower) => {
           const preserveEventLocked =
             latestPower.lockedEventPending ||
             latestPower.locked !== currentPower.locked ||
             latestPower.lockedEventPending !== currentPower.lockedEventPending;
-
           const preserveEventOnBattery =
             latestPower.onBatteryEventPending ||
             latestPower.onBattery !== currentPower.onBattery ||
             latestPower.onBatteryEventPending !== currentPower.onBatteryEventPending;
-
           const preserveEventSuspended =
             latestPower.suspendedEventPending ||
             latestPower.suspended !== currentPower.suspended ||
             latestPower.suspendedEventPending !== currentPower.suspendedEventPending;
-
           const next: PowerState = {
             ...latestPower,
             idle: idleState(systemIdleState),
@@ -292,12 +254,9 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
             onBatteryEventPending:
               latestPower.onBatteryEventPending && polledOnBattery !== latestPower.onBattery,
           };
-
           return [next, next] as const;
         });
-
         const nextSequence = yield* Ref.modify(sequence, (current) => [current + 1, current + 1]);
-
         const snapshot: DesktopHostTelemetrySnapshot = {
           version: 1,
           type: "desktopTelemetry",
@@ -317,7 +276,20 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
             updatedAt: sampledAt,
           },
           speedLimitPercent: observedPower.speedLimitPercent,
-          electronProcesses: (demand ? metrics : []).map(toElectronProcessMetric),
+          electronProcesses: (demand ? metrics : []).map((metric) => ({
+            pid: metric.pid,
+            creationTimeMs: Math.max(0, Math.round(metric.creationTime)),
+            type: metric.type,
+            ...(metric.name === undefined ? {} : { name: metric.name }),
+            ...(metric.serviceName === undefined ? {} : { serviceName: metric.serviceName }),
+            cpuPercent: metric.cpu.percentCPUUsage,
+            ...(metric.cpu.cumulativeCPUUsage === undefined
+              ? {}
+              : { cumulativeCpuSeconds: metric.cpu.cumulativeCPUUsage }),
+            idleWakeupsPerSecond: metric.cpu.idleWakeupsPerSecond,
+            workingSetBytes: Math.max(0, Math.round(metric.memory.workingSetSize * 1024)),
+            peakWorkingSetBytes: Math.max(0, Math.round(metric.memory.peakWorkingSetSize * 1024)),
+          })),
         };
 
         yield* Ref.set(latest, Option.some(snapshot));
@@ -334,20 +306,17 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
 
   yield* Effect.gen(function* () {
     yield* sampleOnce(false);
-
     while (true) {
       const [currentPower, demand, intervals] = yield* Effect.all([
         Ref.get(powerState),
         Ref.get(diagnosticsDemandSources).pipe(Effect.map((sources) => sources.size > 0)),
         Ref.get(hostPowerIntervals),
       ]);
-
-      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races a trigger queue against the interval; both arms are real outcomes, not a timeout
+      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races a trigger queue against the interval; both arms are real outcomes, not a timeout
       const allowSuspendRecovery = yield* Effect.raceFirst(
         Queue.take(sampleTriggers).pipe(Effect.as(false)),
         Effect.sleep(sampleInterval(currentPower, demand, intervals)).pipe(Effect.as(true)),
       );
-
       yield* sampleOnce(allowSuspendRecovery);
     }
   }).pipe(Effect.forkScoped);
@@ -361,13 +330,11 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         return Ref.modify(diagnosticsDemandSources, (sources) => {
           const previous = sources.size > 0;
           const next = new Set(sources);
-
           if (message.enabled) {
             next.add(sourceId);
           } else {
             next.delete(sourceId);
           }
-
           return [[previous, next.size > 0] as const, next] as const;
         }).pipe(
           Effect.flatMap(([previous, enabled]) =>
@@ -387,11 +354,12 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         return Queue.offer(updateCommitQueue, message).pipe(Effect.asVoid);
       case "cancelDesktopUpdate":
         return Queue.offer(updateCancellationQueue, message).pipe(Effect.asVoid);
+      case "revealItemInFolder":
+        return shell.showItemInFolder(message.path);
       case "serverReady":
         return Effect.void;
     }
   };
-
   const removeControlSource: DesktopTelemetryPublisher["Service"]["removeControlSource"] = (
     sourceId,
   ) =>
@@ -399,7 +367,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       const previous = sources.size > 0;
       const next = new Set(sources);
       next.delete(sourceId);
-
       return [[previous, next.size > 0] as const, next] as const;
     }).pipe(
       Effect.flatMap(([previous, enabled]) =>
@@ -413,7 +380,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(changes);
       const initial = yield* Ref.get(latest);
-
       return Stream.concat(
         Option.match(initial, {
           onNone: () => Stream.empty,
@@ -423,12 +389,10 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       );
     }),
   );
-
   const updateReports = Stream.unwrap(
     Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(updateReportChanges);
       const initial = yield* Ref.get(latestUpdateReport);
-
       return Stream.concat(
         Option.match(initial, {
           onNone: () => Stream.empty,
@@ -438,7 +402,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       );
     }),
   );
-
   const encoded = Stream.concat(
     Stream.make({
       version: 1,

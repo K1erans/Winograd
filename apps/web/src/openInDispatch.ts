@@ -13,11 +13,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { type MarkedText, withI18nMessage } from "@t3tools/client-runtime/errors";
+import { getMessages, type M, mSource, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
 import { useClientSettings } from "./hooks/useSettings";
-import { m } from "./i18n/messages";
 import { randomUUID } from "./lib/utils";
 import * as RO from "./remoteOpen";
 import {
@@ -59,10 +59,14 @@ export class OpenInEnvironmentRequiredError extends Schema.TaggedError<OpenInEnv
   "OpenInEnvironmentRequiredError",
   { targetPath: Schema.String },
 ) {
-  override get message() {
-    return m(
+  get i18nMessage(): MarkedText {
+    return [
       msg`Cannot open ${{ targetPath: this.targetPath }} because no environment is selected.`,
-    );
+    ];
+  }
+
+  override get message() {
+    return mSource(this.i18nMessage[0]!);
   }
 }
 
@@ -78,7 +82,7 @@ export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDis
     ]),
   },
 ) {
-  override get message() {
+  get i18nMessage(): MarkedText {
     const targetPath = this.targetPath;
 
     const msgs = {
@@ -90,7 +94,11 @@ export class OpenInDispatchUnavailableError extends Schema.TaggedError<OpenInDis
       "no-route": msg`Cannot open ${{ targetPath }} because no open route is available.`,
     } as const;
 
-    return m(msgs[this.reason]);
+    return [msgs[this.reason]];
+  }
+
+  override get message() {
+    return mSource(this.i18nMessage[0]!);
   }
 }
 
@@ -102,15 +110,18 @@ export class OpenInDispatchFailedError extends Schema.TaggedError<OpenInDispatch
     detail: Schema.optional(Schema.String),
   },
 ) {
-  override get message() {
+  get i18nMessage(): MarkedText | undefined {
     const { targetPath, editor, detail } = this;
-
-    const fb =
+    if (detail !== undefined) return undefined;
+    return [
       editor === undefined
         ? msg`Failed to open ${{ targetPath }}.`
-        : msg`Failed to open ${{ targetPath }} in ${{ editor }}.`;
+        : msg`Failed to open ${{ targetPath }} in ${{ editor }}.`,
+    ];
+  }
 
-    return detail ?? m(fb);
+  override get message() {
+    return this.detail ?? mSource(this.i18nMessage![0]!);
   }
 }
 
@@ -125,6 +136,8 @@ type ReqBase = {
   readonly isFile?: boolean | undefined;
   readonly projectRoot?: string | undefined;
   readonly workspaceRoot?: string | undefined;
+  /** The path is a file name as written; a trailing `:number` is not a position. */
+  readonly exactPath?: boolean | undefined;
 };
 
 export type OpenInDispatchRequest =
@@ -168,7 +181,10 @@ export interface OpenInDispatchExecutor<ServerError = unknown> {
   }) => Promise<LocalMirrorSafetyValveDecision>;
 }
 
-export const formatLaunchGateProgressDescription = (p: C.DesktopLocalMirrorOpenProgress) => {
+export const formatLaunchGateProgressDescription = (
+  p: C.DesktopLocalMirrorOpenProgress,
+  m: M = mSource,
+) => {
   const seconds = p.etaMs !== null && p.etaMs > 0 ? Math.max(1, Math.round(p.etaMs / 1000)) : null;
 
   return m(
@@ -193,6 +209,10 @@ export function attachLocalMirrorLaunchProgress(input: {
   const api = input.toastApi ?? toastManager;
   let toastId: ReturnType<typeof toastManager.add> | null = null;
   const sid = { openSessionId: input.openSessionId };
+  let m: M = mSource;
+  void getMessages().then((resolved) => {
+    m = resolved;
+  });
 
   const close = () => {
     if (toastId !== null) api.close(toastId);
@@ -212,7 +232,7 @@ export function attachLocalMirrorLaunchProgress(input: {
     const opts: Parameters<typeof toastManager.add>[0] = {
       type: "loading",
       title: m(msg("Opening workspace locally…")),
-      description: formatLaunchGateProgressDescription(p),
+      description: formatLaunchGateProgressDescription(p, m),
       timeout: 0,
       data: {
         actionLayout: "stacked-end",
@@ -340,7 +360,7 @@ async function materializeRemoteTarget<ServerError>(
       return failDispatch(
         req.targetPath,
         editor,
-        m(msg`Cannot determine workspace-relative path for ${{ path: parsedPath }}.`),
+        mSource(msg`Cannot determine workspace-relative path for ${{ path: parsedPath }}.`),
       );
 
     const res = await mirror.materializeFile({
@@ -417,7 +437,7 @@ export async function executeOpenInDispatch<ServerError>(
     OpenInDispatchError | ServerError
   >
 > {
-  const parsed = parseTarget(req.targetPath);
+  const parsed = parseTarget(req.targetPath, req.exactPath !== true);
 
   const canMirror =
     ex.remoteOpen.isResolved &&
@@ -452,17 +472,19 @@ export async function executeOpenInDispatch<ServerError>(
       return fail(new OpenInEnvironmentRequiredError({ targetPath: req.targetPath }));
 
     if (mode.reason === "unauthorized") {
-      const message = m(
+      const text =
         req.action === "open-editor" && req.reveal
           ? msg("This connection cannot reveal files on this environment.")
-          : msg("This connection cannot open an editor on this environment."),
-      );
+          : msg("This connection cannot open an editor on this environment.");
 
       return fail(
-        new C.EnvironmentAuthorizationError({
-          requiredScope: C.AuthOrchestrationOperateScope,
-          message,
-        }),
+        withI18nMessage(
+          new C.EnvironmentAuthorizationError({
+            requiredScope: C.AuthOrchestrationOperateScope,
+            message: mSource(text),
+          }),
+          text,
+        ),
       );
     }
 
@@ -536,7 +558,7 @@ export async function executeOpenInDispatch<ServerError>(
   const input = {
     cwd: sp.path,
     editor: req.editor,
-    ...(sp.position !== undefined && { position: sp.position }),
+    ...(sp.position !== undefined ? { position: sp.position } : req.exactPath && { position: {} }),
     ...(req.projectRoot !== undefined && { projectRoot: req.projectRoot }),
     ...(req.reveal && { reveal: true }),
   };

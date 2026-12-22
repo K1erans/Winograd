@@ -26,6 +26,14 @@ describe("truncateLongDiffLines", () => {
           .join(""),
     );
   });
+
+  it("returns a patch whose lines all fit unchanged and still cuts a long last line", () => {
+    const fits = patchOf("diff --git a/a.txt b/a.txt", "@@ -1,2 +1,2 @@", `+${"a".repeat(15)}`);
+    assert.strictEqual(truncateLongDiffLines(fits, 15), fits);
+
+    const truncated = truncateLongDiffLines(`${fits}-${"b".repeat(17)}`, 15);
+    assert.strictEqual(truncated, `${fits}-${"b".repeat(15)} …[2 more characters]`);
+  });
 });
 
 describe("parseDiffFileRevisions", () => {
@@ -146,14 +154,12 @@ describe("diffFileSection", () => {
   it("picks a file by where it ends up, so a swapped rename is not read as its partner", () => {
     const aToB = patchOf("diff --git a/a.ts b/b.ts", "rename from a.ts", "rename to b.ts");
     const bToA = patchOf("diff --git a/b.ts b/a.ts", "rename from b.ts", "rename to a.ts");
-
     const gone = patchOf(
       "diff --git a/gone.ts b/gone.ts",
       "deleted file mode 100644",
       "--- a/gone.ts",
       "+++ /dev/null",
     );
-
     const patch = `${aToB}${bToA}${gone}`;
     assert.strictEqual(diffFileSection(patch, "a.ts"), bToA);
     assert.strictEqual(diffFileSection(patch, "gone.ts"), gone);

@@ -1,17 +1,16 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 
-const ENV = EnvironmentId.make("env-history");
-const THREAD = ThreadId.make("thread-history");
+const ENV = "env-history" as EnvironmentId;
+const THREAD = "thread-history" as ThreadId;
 
 function handler(
   tag: string,
 ): ThreadHistoryController.ThreadHistoryHandler & { readonly tag: string; readonly calls: number } {
   const state = { tag, calls: 0 };
-
   return {
     get tag() {
       return state.tag;
@@ -21,8 +20,9 @@ function handler(
     },
     loadEarlier: () => {
       state.calls += 1;
-
-      return Effect.succeed(ThreadHistoryController.ThreadHistoryLoadEarlierResult.loaded());
+      return Effect.succeed({
+        _tag: "loaded",
+      } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult);
     },
     reconcilePendingWork: () => Effect.void,
   };
@@ -41,14 +41,12 @@ describe("ThreadHistoryController", () => {
       yield* controller.unregister(olderRegistration);
 
       const result = yield* controller.loadEarlier(ENV, THREAD);
-      expect(result).toEqual(ThreadHistoryController.ThreadHistoryLoadEarlierResult.loaded());
+      expect(result).toEqual({ _tag: "loaded" });
       expect(newer.calls).toBe(1);
       expect(older.calls).toBe(0);
 
       yield* controller.unregister(newerRegistration);
-      expect(yield* controller.loadEarlier(ENV, THREAD)).toEqual(
-        ThreadHistoryController.ThreadHistoryLoadEarlierResult.noop(),
-      );
+      expect(yield* controller.loadEarlier(ENV, THREAD)).toEqual({ _tag: "noop" });
     }).pipe(Effect.provide(ThreadHistoryController.layer)),
   );
 });

@@ -1,4 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  markedTextEnglish,
+  type MarkedText,
+  thrownErrorMessage,
+} from "@t3tools/client-runtime/errors";
 import type {
   AuthBrowserSessionResult,
   AuthClientMetadata,
@@ -21,9 +25,7 @@ import {
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
-import { Match, Predicate, type Types } from "effect";
+import { getMessages, msg } from "gt-react";
 
 const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "fetch-session-state",
@@ -36,7 +38,6 @@ const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "revoke-client-session",
   "revoke-other-client-sessions",
 ]);
-
 type PrimaryEnvironmentRequestOperation = typeof PrimaryEnvironmentRequestOperation.Type;
 
 export class PrimaryEnvironmentRequestError extends Schema.TaggedError<PrimaryEnvironmentRequestError>()(
@@ -56,24 +57,23 @@ export class PrimaryEnvironmentRequestError extends Schema.TaggedError<PrimaryEn
     readonly sessionId?: string;
   }): PrimaryEnvironmentRequestError {
     const status = readHttpApiStatus(input.cause) ?? 500;
-
-    const fields: Types.Mutable<ConstructorParameters<typeof PrimaryEnvironmentRequestError>[0]> = {
+    return new PrimaryEnvironmentRequestError({
       operation: input.operation,
       status,
+      ...(input.pairingLinkId !== undefined ? { pairingLinkId: input.pairingLinkId } : {}),
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
       cause: input.cause,
-    };
-
-    if (input.pairingLinkId !== undefined) fields.pairingLinkId = input.pairingLinkId;
-
-    if (input.sessionId !== undefined) fields.sessionId = input.sessionId;
-
-    return new PrimaryEnvironmentRequestError(fields);
+    });
   }
 
   override get message(): string {
-    return m(
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
       msg`Primary environment request failed during ${{ operation: this.operation }} (HTTP ${{ status: this.status }}).`,
-    );
+    ];
   }
 }
 
@@ -87,7 +87,11 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return m(msg("Invalid pairing token. Check the token and try again."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Invalid pairing token. Check the token and try again.")];
   }
 }
 
@@ -99,7 +103,11 @@ export class PrimaryEnvironmentAuthSessionTimeoutError extends Schema.TaggedErro
   },
 ) {
   override get message(): string {
-    return m(msg("Timed out waiting for authenticated session after bootstrap."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Timed out waiting for authenticated session after bootstrap.")];
   }
 }
 
@@ -110,7 +118,11 @@ export class PrimaryEnvironmentPairingCredentialRequiredError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return m(msg("Enter a pairing token to continue."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Enter a pairing token to continue.")];
   }
 }
 
@@ -160,23 +172,18 @@ export function peekPairingTokenFromUrl(): string | null {
 export function stripPairingTokenFromUrl() {
   const url = new URL(window.location.href);
   const next = stripPairingTokenUrl(url);
-
   if (next.toString() === url.toString()) {
     return;
   }
-
   window.history.replaceState(window.history.state, document.title, next.toString());
 }
 
 export function takePairingTokenFromUrl(): string | null {
   const token = peekPairingTokenFromUrl();
-
   if (!token) {
     return null;
   }
-
   stripPairingTokenFromUrl();
-
   return token;
 }
 
@@ -184,8 +191,7 @@ function getDesktopBootstrapCredential(): string | null {
   // DesktopBackendConfiguration gives primary and WSL the same bootstrap token.
   const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
   const primary = bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
-
-  return Predicate.isString(primary?.bootstrapToken) && primary.bootstrapToken.length > 0
+  return typeof primary?.bootstrapToken === "string" && primary.bootstrapToken.length > 0
     ? primary.bootstrapToken
     : null;
 }
@@ -207,26 +213,30 @@ export async function fetchSessionState(): Promise<AuthSessionState> {
   });
 }
 
-function readHttpApiStatus(cause: unknown): number | null {
-  if (isEnvironmentHttpCommonError(cause)) {
-    return readEnvironmentHttpErrorStatus(cause);
+function readHttpApiStatus(error: unknown): number | null {
+  if (isEnvironmentHttpCommonError(error)) {
+    return readEnvironmentHttpErrorStatus(error);
   }
-
-  return HttpClientError.isHttpClientError(cause) && cause.response !== undefined
-    ? cause.response.status
+  return HttpClientError.isHttpClientError(error) && error.response !== undefined
+    ? error.response.status
     : null;
 }
 
 function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): number {
-  return Match.valueTags(error, {
-    EnvironmentRequestInvalidError: () => 400,
-    EnvironmentAuthInvalidError: () => 401,
-    EnvironmentScopeRequiredError: () => 403,
-    EnvironmentOperationForbiddenError: () => 403,
-    EnvironmentConnectApprovalPendingError: () => 403,
-    EnvironmentResourceNotFoundError: () => 404,
-    EnvironmentInternalError: () => 500,
-  });
+  switch (error._tag) {
+    case "EnvironmentRequestInvalidError":
+      return 400;
+    case "EnvironmentAuthInvalidError":
+      return 401;
+    case "EnvironmentScopeRequiredError":
+    case "EnvironmentOperationForbiddenError":
+    case "EnvironmentConnectApprovalPendingError":
+      return 403;
+    case "EnvironmentResourceNotFoundError":
+      return 404;
+    case "EnvironmentInternalError":
+      return 500;
+  }
 }
 
 async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
@@ -240,7 +250,7 @@ async function exchangeBootstrapCredential(credential: string): Promise<AuthBrow
     } catch (error) {
       if (
         isEnvironmentHttpCommonError(error) &&
-        Predicate.isTagged(error, "EnvironmentAuthInvalidError") &&
+        error._tag === "EnvironmentAuthInvalidError" &&
         error.reason === "invalid_credential"
       ) {
         throw new PrimaryEnvironmentPairingCredentialRejectedError({
@@ -248,7 +258,6 @@ async function exchangeBootstrapCredential(credential: string): Promise<AuthBrow
           cause: error,
         });
       }
-
       throw PrimaryEnvironmentRequestError.fromCause({
         operation: "exchange-bootstrap-credential",
         cause: error,
@@ -262,13 +271,11 @@ async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionS
 
   while (true) {
     const session = await fetchSessionState();
-
     if (session.authenticated) {
       return session;
     }
 
     const elapsedMs = Date.now() - startedAt;
-
     if (elapsedMs >= AUTH_SESSION_ESTABLISH_TIMEOUT_MS) {
       throw new PrimaryEnvironmentAuthSessionTimeoutError({
         timeoutMs: AUTH_SESSION_ESTABLISH_TIMEOUT_MS,
@@ -286,7 +293,6 @@ const BOOTSTRAP_RETRY_STEP_MS = 500;
 
 async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<T> {
   const startedAt = Date.now();
-
   while (true) {
     try {
       return await operation();
@@ -310,33 +316,29 @@ function waitForBootstrapRetry(delayMs: number): Promise<void> {
   });
 }
 
-function isTransientBootstrapError(cause: unknown): boolean {
-  if (isPrimaryEnvironmentRequestError(cause)) {
-    return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(cause.status) || isTransportError(cause.cause);
+function isTransientBootstrapError(error: unknown): boolean {
+  if (isPrimaryEnvironmentRequestError(error)) {
+    return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) || isTransportError(error.cause);
   }
 
-  if (cause instanceof TypeError) {
+  if (error instanceof TypeError) {
     return true;
   }
 
-  return cause instanceof DOMException && cause.name === "AbortError";
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
-function isTransportError(cause: unknown): boolean {
-  return (
-    HttpClientError.isHttpClientError(cause) && Predicate.isTagged(cause.reason, "TransportError")
-  );
+function isTransportError(error: unknown): boolean {
+  return HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
 }
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
   const currentSession = await fetchSessionState();
-
   if (currentSession.authenticated && !urlCredential) {
     return { status: "authenticated" };
   }
 
   const bootstrapCredential = urlCredential ?? getDesktopBootstrapCredential();
-
   if (!bootstrapCredential) {
     return {
       status: "requires-auth",
@@ -347,9 +349,9 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
   try {
     await exchangeBootstrapCredential(bootstrapCredential);
     await waitForAuthenticatedSessionAfterBootstrap();
-
     return { status: "authenticated" };
   } catch (error) {
+    const m = await getMessages();
     return {
       status: "requires-auth",
       auth: currentSession.auth,
@@ -360,7 +362,6 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
 
 export async function submitServerAuthCredential(credential: string): Promise<void> {
   const trimmedCredential = credential.trim();
-
   if (!trimmedCredential) {
     throw new PrimaryEnvironmentPairingCredentialRequiredError({
       providedLength: credential.length,
@@ -383,16 +384,13 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   } else if (peekPairingTokenFromUrl()) {
     explicitPairingRequested = true;
   }
-
   if (explicitPairingRequested) {
     const currentSession = await fetchSessionState();
-
     return { status: "requires-auth", auth: currentSession.auth };
   }
 
   const urlCredential = takePairingTokenFromUrl();
   const previousPromise = bootstrapPromise;
-
   if (urlCredential) {
     resolvedAuthenticatedGateState = null;
   } else {
@@ -410,19 +408,15 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
         .catch(() => undefined)
         .then(() => {
           resolvedAuthenticatedGateState = null;
-
           return bootstrapServerAuth(urlCredential);
         })
     : bootstrapServerAuth(urlCredential);
-
   bootstrapPromise = nextPromise;
-
   return nextPromise
     .then((result) => {
       if (bootstrapPromise === nextPromise && result.status === "authenticated") {
         resolvedAuthenticatedGateState = result;
       }
-
       return result;
     })
     .finally(() => {

@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
 import { ScreenContent } from "./ScreenContent";
-
 export type { FitSheetProps } from "./FitSheet.types";
 
 export function FitSheet({
@@ -18,7 +17,6 @@ export function FitSheet({
   ...scrollProps
 }: FitSheetProps) {
   const insets = useSafeAreaInsets();
-
   return (
     <SheetContainer avoidsKeyboard={avoidsKeyboard}>
       {header}

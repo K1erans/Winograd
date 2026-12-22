@@ -3,7 +3,6 @@ import { LoadingIndicator } from "@expo/ui/jetpack-compose";
 import { size as composeSize } from "@expo/ui/jetpack-compose/modifiers";
 import { StyleSheet, View, type ActivityIndicatorProps } from "react-native";
 import { useResolveClassNames, withUniwind } from "uniwind";
-import { Predicate } from "effect";
 
 function AndroidActivityIndicator({
   animating = true,
@@ -16,7 +15,7 @@ function AndroidActivityIndicator({
   ...viewProps
 }: ActivityIndicatorProps) {
   const { color: primaryColor } = useResolveClassNames("text-primary");
-  const diameter = Predicate.isNumber(size) ? size : size === "large" ? 48 : 20;
+  const diameter = typeof size === "number" ? size : size === "large" ? 48 : 20;
 
   return (
     <View

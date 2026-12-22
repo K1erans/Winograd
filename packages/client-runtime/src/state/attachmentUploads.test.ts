@@ -3,6 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
+import { ConnectionTransientError } from "../connection/model.ts";
+import { translatableError } from "../errors/translatable.ts";
 
 import {
   attachmentUploadError,
@@ -36,33 +38,21 @@ function createQueue(options: {
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
   readonly concurrencyPerEnvironment?: number;
+  readonly address?: () => string;
 }) {
-  return createAttachmentUploadRegistry<UploadRequest>(
-    options.onUploaded
-      ? {
-          key: (candidate) => uploadKey(candidate.environmentId, candidate.attachment.id),
-          environmentId: (candidate) => candidate.environmentId,
-          concurrencyPerEnvironment: options.concurrencyPerEnvironment ?? 3,
-          upload: (candidate, report) =>
-            Effect.tryPromise({
-              try: (signal) => options.upload(candidate, signal, report),
-              catch: attachmentUploadError,
-            }),
-          onUploaded: options.onUploaded,
-          onChange: options.onChange,
-        }
-      : {
-          key: (candidate) => uploadKey(candidate.environmentId, candidate.attachment.id),
-          environmentId: (candidate) => candidate.environmentId,
-          concurrencyPerEnvironment: options.concurrencyPerEnvironment ?? 3,
-          upload: (candidate, report) =>
-            Effect.tryPromise({
-              try: (signal) => options.upload(candidate, signal, report),
-              catch: attachmentUploadError,
-            }),
-          onChange: options.onChange,
-        },
-  );
+  return createAttachmentUploadRegistry<UploadRequest>({
+    key: (candidate) => uploadKey(candidate.environmentId, candidate.attachment.id),
+    environmentId: (candidate) => candidate.environmentId,
+    concurrencyPerEnvironment: options.concurrencyPerEnvironment ?? 3,
+    upload: (candidate, report) =>
+      Effect.tryPromise({
+        try: (signal) => options.upload(candidate, signal, report),
+        catch: attachmentUploadError,
+      }),
+    ...(options.onUploaded ? { onUploaded: options.onUploaded } : {}),
+    ...(options.address ? { address: options.address } : {}),
+    onChange: options.onChange,
+  });
 }
 
 describe("attachment upload registry", () => {
@@ -72,24 +62,19 @@ describe("attachment upload registry", () => {
     const firstThreeStarted = Promise.withResolvers<void>();
     let active = 0;
     let maximum = 0;
-
     const upload = vi.fn(async (input: UploadRequest) => {
       active += 1;
       maximum = Math.max(maximum, active);
       const gate = Promise.withResolvers<string>();
       gates.set(input.attachment.id, gate);
-
       if (gates.size === 3) firstThreeStarted.resolve();
-
       if (gates.size === 4) fourthStarted.resolve();
-
       try {
         return await gate.promise;
       } finally {
         active -= 1;
       }
     });
-
     const queue = createQueue({ upload, onChange: () => {} });
     const requests = [request("one"), request("two"), request("three"), request("four")];
     queue.sync(requests);
@@ -98,7 +83,6 @@ describe("attachment upload registry", () => {
     expect(upload).toHaveBeenCalledTimes(3);
     gates.get("one")!.resolve("uploaded");
     await fourthStarted.promise;
-
     for (const gate of gates.values()) gate.resolve("uploaded");
     await queue.settled();
     queue.sync(requests);
@@ -112,23 +96,19 @@ describe("attachment upload registry", () => {
     const started = Promise.withResolvers<void>();
     let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
     let signal: AbortSignal | undefined;
-
     const upload = vi.fn(async (_request: UploadRequest, currentSignal: AbortSignal) => {
       signal = currentSignal;
       started.resolve();
-
       return new Promise<string>((resolve) =>
         currentSignal.addEventListener("abort", () => resolve("aborted"), { once: true }),
       );
     });
-
     const queue = createQueue({
       upload,
       onChange: (next) => {
         states = next;
       },
     });
-
     const local = request("offline-draft");
     queue.sync([local]);
     await started.promise;
@@ -147,21 +127,69 @@ describe("attachment upload registry", () => {
     queue.dispose();
   });
 
+  it.effect("keeps a running upload through a lost connection and starts the others after it", () =>
+    Effect.gen(function* () {
+      const runs: Array<PromiseWithResolvers<string> & { readonly id: string }> = [];
+      const aborted: string[] = [];
+      let address = "http://lan";
+      const queue = createQueue({
+        upload: ({ attachment: { id } }, signal) => {
+          const run = { ...Promise.withResolvers<string>(), id };
+          signal.addEventListener("abort", () => aborted.push(id));
+          runs.push(run);
+          return run.promise;
+        },
+        onChange: () => {},
+        concurrencyPerEnvironment: 2,
+        address: () => address,
+      });
+      const ids = ["running", "broken", "waiting"];
+      const requests = ids.map((id) => request(id));
+      const statuses = () => ids.map((id) => queue.status(uploadKey(environmentId, id))?.status);
+      const disconnected = new Set([environmentId]);
+      queue.sync(requests);
+      queue.sync(requests, disconnected);
+      runs[1]!.reject(new ConnectionTransientError({ reason: "transport", detail: "Lost" }));
+      runs[0]!.resolve("uploaded");
+      yield* Effect.promise(() => queue.settled());
+      expect(aborted).toEqual([]);
+      expect(runs).toHaveLength(2);
+      expect(statuses()).toEqual(["ready", undefined, undefined]);
+
+      queue.sync(requests);
+      expect(runs.slice(2).map((run) => run.id)).toEqual(["broken", "waiting"]);
+      queue.sync(requests, disconnected);
+      const refused = queue.current(uploadKey(environmentId, "waiting"))!;
+      runs[3]!.reject(new Error("Upload rejected (413)"));
+      yield* Fiber.await(refused);
+      // The other transfer still sends to the address that is gone. It stays for a waiting send.
+      address = "http://relay";
+      const send = yield* Effect.forkChild(queue.upload(requests[1]!), { startImmediately: true });
+      queue.sync(requests);
+      expect(runs).toHaveLength(4);
+      yield* Fiber.interrupt(send);
+      queue.sync(requests);
+      expect(runs.slice(4).map((run) => run.id)).toEqual(["broken"]);
+      runs[4]!.resolve("uploaded");
+      yield* Effect.promise(() => queue.settled());
+      expect(aborted).toEqual(["broken"]);
+      expect(statuses()).toEqual(["ready", "ready", "failed"]);
+      queue.dispose();
+    }),
+  );
+
   it("retries a failed attachment when the worker restores requests after reconnect", async () => {
     let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
-
     const upload = vi
       .fn()
       .mockRejectedValueOnce(new Error("Disconnected"))
       .mockResolvedValue("uploaded");
-
     const queue = createQueue({
       upload,
       onChange: (next) => {
         states = next;
       },
     });
-
     const local = request("failed-upload");
     const key = uploadKey(environmentId, local.attachment.id);
     queue.sync([local]);
@@ -181,7 +209,6 @@ describe("attachment upload registry", () => {
   it("keeps failures stable until retry and reports bounded progress", async () => {
     let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
     const progress: number[] = [];
-
     const upload = vi.fn(
       async (
         _request: UploadRequest,
@@ -191,20 +218,17 @@ describe("attachment upload registry", () => {
         report(0.12);
         report(0.13);
         report(1.1);
-        throw new Error("Server unavailable");
+        throw translatableError("Server unavailable");
       },
     );
-
     const queue = createQueue({
       upload,
       onChange: (next) => {
         states = next;
         const state = next[uploadKey(environmentId, "file")];
-
         if (state?.status === "uploading") progress.push(state.progress);
       },
     });
-
     queue.sync([request("file")]);
     await queue.settled();
     queue.sync([request("file")]);
@@ -212,11 +236,11 @@ describe("attachment upload registry", () => {
     expect(states[uploadKey(environmentId, "file")]).toEqual({
       status: "failed",
       reason: "Server unavailable",
+      i18nMessage: ["Server unavailable"],
     });
     expect(progress).toEqual([0, 0.1, 1]);
     upload.mockImplementationOnce(async (_request, _signal, report) => {
       report(0.5);
-
       return "uploaded";
     });
     queue.retry(uploadKey(environmentId, "file"));
@@ -235,15 +259,11 @@ describe("attachment upload registry", () => {
       const gate = Promise.withResolvers<string>();
       const started = Promise.withResolvers<void>();
       const uploaded = vi.fn();
-
       const upload = vi.fn(async () => {
         started.resolve();
-
         return gate.promise;
       });
-
       let states: Readonly<Record<string, AttachmentUploadStatus>> = {};
-
       const queue = createQueue({
         upload,
         onUploaded: uploaded,
@@ -251,7 +271,6 @@ describe("attachment upload registry", () => {
           states = next;
         },
       });
-
       const local = request("video");
       queue.sync([local]);
       yield* Effect.promise(() => started.promise);

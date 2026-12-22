@@ -28,12 +28,14 @@ export const CHANGE_KIND_SWATCH_CLASS = {
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
+  formatCount = formatDiffCount,
   breakdown,
   total,
   swatches = false,
   fill = false,
   comments,
 }: {
+  formatCount?: typeof formatDiffCount;
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
   swatches?: boolean;
@@ -61,6 +63,7 @@ export function ChangeBreakdownGrid({
 
         const row = (
           <BreakdownRow
+            formatCount={formatCount}
             key={kind}
             label={m(KIND_LABELS[kind])}
             swatch={swatches ? CHANGE_KIND_SWATCH_CLASS[kind] : undefined}
@@ -73,6 +76,7 @@ export function ChangeBreakdownGrid({
           <Fragment key={kind}>
             {row}
             <BreakdownRow
+              formatCount={formatCount}
               label={gt({
                 context: "comment lines among changed code, an estimate",
               })`Comments (approx.)`}
@@ -90,6 +94,7 @@ export function ChangeBreakdownGrid({
         <>
           <div className="col-span-3 border-t border-border" />
           <BreakdownRow
+            formatCount={formatCount}
             label={gt({ context: "sum of changed lines" })`Total`}
             additions={total.additions}
             deletions={total.deletions}
@@ -106,7 +111,14 @@ function BreakdownRow({
   muted = false,
   additions,
   deletions,
-}: DiffTotals & { label: string; swatch?: string | undefined; muted?: boolean }) {
+  formatCount,
+}: DiffTotals & {
+  label: string;
+  swatch?: string | undefined;
+  muted?: boolean;
+  formatCount: typeof formatDiffCount;
+}) {
+  const gt = useGT();
   return (
     <>
       <span
@@ -118,12 +130,15 @@ function BreakdownRow({
         {swatch ? (
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", swatch)} />
         ) : null}
-        {label}
+        {label}{" "}
+        <span className="sr-only">{gt`${{ additions }} additions, ${{ deletions }} deletions`}</span>
       </span>
-      <span className="text-right text-diff-addition-foreground">
-        +{formatDiffCount(additions)}
+      <span aria-hidden="true" className="text-right text-diff-addition-foreground">
+        +{formatCount(additions)}
       </span>
-      <span className="text-right text-diff-deletion">-{formatDiffCount(deletions)}</span>
+      <span aria-hidden="true" className="text-right text-diff-deletion">
+        -{formatCount(deletions)}
+      </span>
     </>
   );
 }

@@ -25,14 +25,17 @@ const encodeThreadStreamItem = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.subscribeThread.output),
 );
 
+function encodedBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
 function encodedThreadStreamChunkBytes(value: OrchestrationV2ThreadStreamItem): number {
   const response = {
     _tag: "Chunk",
     requestId: 0,
     values: [encodeThreadStreamItem(value)],
   } satisfies RpcMessage.ResponseChunkEncoded;
-
-  return Buffer.byteLength(JSON.stringify(response), "utf8");
+  return encodedBytes(response);
 }
 
 function makeCommandItem(index: number): OrchestrationV2TurnItem {
@@ -73,13 +76,11 @@ describe("thread transport payload budget", () => {
     const sourceItem = makeCommandItem(0);
     const sourceEvent = makeTurnItemEvent(sourceItem);
     const projectedEvent = projectDomainEventForWire(sourceEvent);
-
     const preOmissionStreamItem: OrchestrationV2ThreadStreamItem = {
       kind: "event",
       sequence: 1,
       event: sourceEvent,
     };
-
     const projectedStreamItem: OrchestrationV2ThreadStreamItem = {
       kind: "event",
       sequence: 1,

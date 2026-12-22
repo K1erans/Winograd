@@ -13,7 +13,6 @@ export function NewThreadButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-
   return (
     <Pressable
       accessibilityLabel={gt`New thread`}

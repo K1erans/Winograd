@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Event-driven fake of the portal transport.
 import * as NodeEvents from "node:events";
 import { DBusError, Message, MessageType, Variant, type MessageBus } from "dbus-next";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,15 +20,11 @@ class FakeBus extends NodeEvents.EventEmitter {
 
   async call(message: Message) {
     this.calls.push(message);
-
     if (message.member === "AddMatch")
       return new Message({ type: MessageType.METHOD_RETURN, replySerial: "1" });
-
     if (message.member === "ReadOne") this.readOneCalled.resolve();
     const value = await (message.member === "ReadOne" ? this.settings.readOne : this.settings.read);
-
     if (value === undefined) throw new DBusError("org.freedesktop.DBus.Error.UnknownMethod", "");
-
     return new Message({
       type: MessageType.METHOD_RETURN,
       replySerial: "1",
@@ -54,13 +49,10 @@ class FakeBus extends NodeEvents.EventEmitter {
 
 function watch(bus: FakeBus) {
   const schemes: LinuxColorScheme[] = [];
-
   const { ready, stop } = watchLinuxColorScheme(
     (scheme) => schemes.push(scheme),
-    // SAFETY: watchLinuxColorScheme calls only the bus members FakeBus implements.
-    bus as FakeBus & MessageBus,
+    bus as unknown as MessageBus,
   );
-
   return { schemes, ready, stop };
 }
 

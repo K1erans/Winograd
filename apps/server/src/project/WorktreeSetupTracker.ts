@@ -1,11 +1,14 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import type {
   ThreadId,
   WorktreeSetupSnapshot,
   WorktreeSetupStage,
   WorktreeSetupStageId,
   WorktreeSetupStageStatus,
+  WorktreeSetupSubscribeInput,
 } from "@t3tools/contracts";
 import {
+  pendingWorktreeSetupStage,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
   WORKTREE_SETUP_STAGE_ORDER,
@@ -19,7 +22,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -39,6 +41,7 @@ export class WorktreeSetupTracker extends Context.Service<
       readonly branch: string | null;
       readonly baseRef: string | null;
       readonly stages: ReadonlyArray<WorktreeSetupStageId>;
+      readonly projectCheckStartedAt?: string;
       readonly fiber: Fiber.Fiber<unknown, unknown> | null;
     }) => Effect.Effect<void>;
     readonly update: (
@@ -73,6 +76,9 @@ export class WorktreeSetupTracker extends Context.Service<
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Why a launch with no run could not make its worktree; a new hold clears it. */
+    readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
+    readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
     ) => Effect.Effect<
@@ -82,22 +88,42 @@ export class WorktreeSetupTracker extends Context.Service<
     >;
     readonly stopWorkspaceRetries: (threadId: ThreadId) => Effect.Effect<void>;
     readonly get: (threadId: ThreadId) => Effect.Effect<WorktreeSetupSnapshot | null>;
-    readonly stream: (threadId: ThreadId) => Stream.Stream<WorktreeSetupSnapshot | null>;
+    readonly stream: (
+      input: WorktreeSetupSubscribeInput,
+    ) => Stream.Stream<WorktreeSetupSnapshot | null>;
   }
 >()("wino/project/WorktreeSetupTracker") {}
 
 const TAIL_LINE_LIMIT = 4;
 
+const MARK = /^\p{M}/u;
+const MAX_GRAPHEME_UNITS = 32;
+
+// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
+// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
+// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
+export function cutGraphemes(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
+  let cut = 0;
+  for (const { index, segment } of graphemeSegmenter().segment(probe)) {
+    const end = index + segment.length;
+    if (end > maxLength) break;
+    if (!MARK.test(probe.slice(end, end + 2))) cut = end;
+  }
+  if (maxLength - cut > MAX_GRAPHEME_UNITS) {
+    return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
+  }
+  return value.slice(0, cut);
+}
+
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  const end = splitsSurrogatePair(text, maxLength - 1) ? maxLength - 2 : maxLength - 1;
-
-  return `${text.slice(0, end)}\u2026`;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const clampDetail = (detail: string | null): string | null =>
   detail === null ? null : clampText(detail, WORKTREE_SETUP_DETAIL_MAX_LENGTH);
-
 const FINISHED_RETENTION = "30 seconds";
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -107,33 +133,18 @@ interface TrackedSetup {
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
 }
 
-function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
-  return {
-    id,
-    status: "pending",
-    startedAt: null,
-    endedAt: null,
-    percent: null,
-    detail: null,
-    tail: [],
-  };
-}
-
 export const make = Effect.gen(function* () {
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
-
   const workspaceHolds = new Map<
     ThreadId,
     { count: number; readonly released: Deferred.Deferred<void> }
   >();
-
   const workspaceRetries = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
-
+  const workspaceFailures = new Map<ThreadId, string>();
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
   }>();
-
   const retentionFibers = new Map<ThreadId, Fiber.Fiber<void, never>>();
   // Keep sequences increasing across setups so existing subscribers accept the next setup's first snapshot.
   const lastSequenceByThread = new Map<ThreadId, number>();
@@ -147,26 +158,21 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<WorktreeSetupSnapshot | null> =>
     Ref.modify(setups, (current) => {
       const existing = current.get(threadId);
-
       if (!existing) return [null, current] as const;
       const nextTracked = mutate(existing);
-
       const nextSnapshot = {
         ...nextTracked.snapshot,
         sequence: existing.snapshot.sequence + 1,
       };
-
       lastSequenceByThread.set(threadId, nextSnapshot.sequence);
       const next = new Map(current);
       next.set(threadId, { ...nextTracked, snapshot: nextSnapshot });
-
       return [nextSnapshot, next] as const;
     }).pipe(Effect.tap((snapshot) => (snapshot ? publish(threadId, snapshot) : Effect.void)));
 
   const clearRetention = (threadId: ThreadId) => {
     const fiber = retentionFibers.get(threadId);
     retentionFibers.delete(threadId);
-
     return fiber ? Fiber.interrupt(fiber).pipe(Effect.ignore) : Effect.void;
   };
 
@@ -175,7 +181,6 @@ export const make = Effect.gen(function* () {
       if (!current.has(threadId)) return current;
       const next = new Map(current);
       next.delete(threadId);
-
       return next;
     }).pipe(
       Effect.andThen(publish(threadId, null)),
@@ -187,28 +192,35 @@ export const make = Effect.gen(function* () {
     function* (input) {
       yield* clearRetention(input.threadId);
       const startedAt = yield* nowIso;
-      const ordered = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id));
-
+      const stages = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id)).map(
+        pendingWorktreeSetupStage,
+      );
+      if (input.projectCheckStartedAt) {
+        stages.unshift({
+          ...pendingWorktreeSetupStage("check-project"),
+          status: "done",
+          startedAt: input.projectCheckStartedAt,
+          endedAt: startedAt,
+        });
+      }
       const snapshot: WorktreeSetupSnapshot = {
         threadId: input.threadId,
         phase: "running",
-        startedAt,
+        startedAt: input.projectCheckStartedAt ?? startedAt,
         endedAt: null,
         branch: input.branch,
         baseRef: input.baseRef,
         worktreePath: null,
         setupScript: null,
-        stages: ordered.map(emptyStage),
+        stages,
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
         attemptId: SecureRandom.uuidV4Unsafe(),
       };
-
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
       yield* Ref.update(setups, (current) => {
         const next = new Map(current);
         next.set(input.threadId, { snapshot, fiber: input.fiber });
-
         return next;
       });
       yield* publish(input.threadId, snapshot);
@@ -225,9 +237,11 @@ export const make = Effect.gen(function* () {
       ...snapshot,
       stages: snapshot.stages.map((entry) =>
         entry.id === stageId
-          ? patch.detail === undefined
-            ? { ...entry, ...patch }
-            : { ...entry, ...patch, detail: clampDetail(patch.detail ?? null) }
+          ? {
+              ...entry,
+              ...patch,
+              ...(patch.detail === undefined ? {} : { detail: clampDetail(patch.detail ?? null) }),
+            }
           : entry,
       ),
     }));
@@ -245,13 +259,15 @@ export const make = Effect.gen(function* () {
           stages: snapshot.stages.map((entry) => {
             if (entry.id !== stageId) return entry;
             const startedAt = entry.startedAt ?? (status === "pending" ? null : at);
-
             const endedAt =
               status === "running" || status === "pending" ? null : (entry.endedAt ?? at);
-
-            return detail === undefined
-              ? { ...entry, status, startedAt, endedAt }
-              : { ...entry, status, startedAt, endedAt, detail: clampDetail(detail ?? null) };
+            return {
+              ...entry,
+              status,
+              startedAt,
+              endedAt,
+              ...(detail === undefined ? {} : { detail: clampDetail(detail ?? null) }),
+            };
           }),
         })),
       ),
@@ -276,7 +292,6 @@ export const make = Effect.gen(function* () {
     "WorktreeSetupTracker.finish",
   )(function* (threadId, phase, error) {
     const endedAt = yield* nowIso;
-
     const snapshot = yield* modify(threadId, (tracked) => ({
       fiber: null,
       snapshot: {
@@ -291,21 +306,15 @@ export const make = Effect.gen(function* () {
           entry.status === "running"
             ? {
                 ...entry,
-                status: Match.value(phase).pipe(
-                  Match.when("done", () => "done" as const),
-                  Match.when("cancelled", () => "skipped" as const),
-                  Match.orElse(() => "failed" as const),
-                ),
+                status: phase === "done" ? "done" : phase === "cancelled" ? "skipped" : "failed",
                 endedAt,
               }
             : entry,
         ),
       },
     }));
-
     if (!snapshot) return null;
     yield* clearRetention(threadId);
-
     const fiber = yield* remove(threadId).pipe(
       Effect.delay(FINISHED_RETENTION),
       Effect.ensuring(
@@ -315,20 +324,16 @@ export const make = Effect.gen(function* () {
       ),
       Effect.forkDetach,
     );
-
     retentionFibers.set(threadId, fiber);
-
     return snapshot;
   });
 
   const markUncancellable: WorktreeSetupTracker["Service"]["markUncancellable"] = (threadId) =>
     Ref.update(setups, (current) => {
       const existing = current.get(threadId);
-
       if (!existing || existing.fiber === null) return current;
       const next = new Map(current);
       next.set(threadId, { ...existing, fiber: null });
-
       return next;
     });
 
@@ -337,13 +342,10 @@ export const make = Effect.gen(function* () {
   )(function* (threadId) {
     const current = yield* Ref.get(setups);
     const tracked = current.get(threadId);
-
     if (!tracked || tracked.snapshot.phase !== "running" || !tracked.fiber) {
       return false;
     }
-
     yield* Fiber.interrupt(tracked.fiber);
-
     return true;
   });
 
@@ -352,20 +354,18 @@ export const make = Effect.gen(function* () {
 
   const holdWorkspace = (threadId: ThreadId) =>
     Effect.sync(() => {
+      workspaceFailures.delete(threadId);
       const hold = workspaceHolds.get(threadId) ?? {
         count: 0,
         released: Deferred.makeUnsafe<void>(),
       };
-
       hold.count += 1;
       workspaceHolds.set(threadId, hold);
       let released = false;
-
       return Effect.sync(() => {
         if (released) return;
         released = true;
         hold.count -= 1;
-
         if (hold.count > 0) return;
         workspaceHolds.delete(threadId);
         Deferred.doneUnsafe(hold.released, Effect.void);
@@ -377,9 +377,16 @@ export const make = Effect.gen(function* () {
   const awaitWorkspaceRelease = (threadId: ThreadId) =>
     Effect.suspend(() => {
       const hold = workspaceHolds.get(threadId);
-
       return hold === undefined ? Effect.void : Deferred.await(hold.released);
     });
+
+  const failWorkspace = (threadId: ThreadId, detail: string) =>
+    Effect.sync(() => {
+      workspaceFailures.set(threadId, detail);
+    });
+
+  const workspaceFailure = (threadId: ThreadId) =>
+    Effect.sync(() => workspaceFailures.get(threadId) ?? null);
 
   const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
     threadId: ThreadId,
@@ -388,21 +395,17 @@ export const make = Effect.gen(function* () {
       Effect.sync(() => {
         const stopped = Deferred.makeUnsafe<void>();
         let retries = workspaceRetries.get(threadId);
-
         if (retries === undefined) workspaceRetries.set(threadId, (retries = new Set()));
         retries.add(stopped);
-
         return stopped;
       }),
       (stopped) =>
         Effect.sync(() => {
           const retries = workspaceRetries.get(threadId);
           retries?.delete(stopped);
-
           if (retries?.size === 0) workspaceRetries.delete(threadId);
         }),
     );
-
     return {
       awaitStop: Deferred.await(stopped),
       isStopped: Deferred.isDone(stopped),
@@ -420,7 +423,7 @@ export const make = Effect.gen(function* () {
   });
 
   // One-slot sliding mailboxes bound slow WebSockets to the newest setup snapshot.
-  const stream: WorktreeSetupTracker["Service"]["stream"] = (threadId) =>
+  const stream: WorktreeSetupTracker["Service"]["stream"] = ({ threadId, includeProjectCheck }) =>
     Stream.callback<WorktreeSetupSnapshot | null>(
       (mailbox) =>
         Effect.gen(function* () {
@@ -433,7 +436,6 @@ export const make = Effect.gen(function* () {
             Stream.runForEach((change) =>
               Effect.sync(() => {
                 if (change.threadId !== threadId) return;
-
                 if (change.snapshot !== null && change.snapshot.sequence <= lastSequence) return;
                 lastSequence = change.snapshot?.sequence ?? -1;
                 Queue.offerUnsafe(mailbox, change.snapshot);
@@ -443,6 +445,12 @@ export const make = Effect.gen(function* () {
           );
         }),
       { bufferSize: 1, strategy: "sliding" },
+    ).pipe(
+      Stream.map((snapshot) =>
+        !includeProjectCheck && snapshot?.stages[0]?.id === "check-project"
+          ? { ...snapshot, stages: snapshot.stages.slice(1) }
+          : snapshot,
+      ),
     );
 
   return WorktreeSetupTracker.of({
@@ -457,6 +465,8 @@ export const make = Effect.gen(function* () {
     holdWorkspace,
     workspaceIsHeld,
     awaitWorkspaceRelease,
+    failWorkspace,
+    workspaceFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,
     get,

@@ -38,7 +38,6 @@ it.effect("refuses private callbacks unless allowlisted, and the client never re
         Effect.flip,
         Effect.map((error) => error._tag),
       );
-
     expect(yield* refused("https://10.0.0.1/hook")).toBe("WebhookAddressRejected");
     expect(yield* refused("https://[::1]/hook")).toBe("WebhookAddressRejected");
     expect(yield* refused("https://localhost/hook")).toBe("WebhookAddressRejected");
@@ -52,7 +51,6 @@ it.effect("refuses private callbacks unless allowlisted, and the client never re
     // The client resolves again when it connects, so a name for a private address fails there.
     const pinned = yield* Effect.flip(client.post(`http://localhost:${port}/target`));
     expect(pinned.reason._tag).toBe("TransportError");
-    // SAFETY: a TransportError reason carries the underlying failure in `cause`.
     expect(String((pinned.reason as { readonly cause?: unknown }).cause)).toContain(
       "localhost is not a public address",
     );

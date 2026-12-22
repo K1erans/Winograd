@@ -12,7 +12,6 @@ describe("selectGitHubBaseRepository", () => {
     entries
       .flatMap(([name, url]) => [`${name}\t${url} (fetch)`, `${name}\t${url} (push)`])
       .join("\n");
-
   const select = (input: { remotes: string; resolved?: string }) =>
     selectGitHubBaseRepository({ resolved: "", host: "github.com", ...input });
 
@@ -21,12 +20,10 @@ describe("selectGitHubBaseRepository", () => {
       owner: "me",
       name: "web",
     });
-
     const fork = remotes(
       ["origin", "git@github.com:me/web.git"],
       ["upstream", "https://github.com/Acme/Web.git"],
     );
-
     assert.deepStrictEqual(select({ remotes: fork }), { owner: "acme", name: "web" });
     assert.deepStrictEqual(select({ remotes: fork, resolved: "remote.origin.gh-resolved base" }), {
       owner: "me",
@@ -102,12 +99,10 @@ describe("github.com-<name> SSH aliases", () => {
       "origin\tgit@github.com-scale:scalable-so/scalablev2.git (fetch)",
       "origin\tgit@github.com-scale:scalable-so/scalablev2.git (push)",
     ].join("\n");
-
     const expected = {
       host: "github.com",
       locator: { host: "github.com", owner: "scalable-so", name: "scalablev2" },
     };
-
     for (const hostHint of ["github.com-scale", undefined]) {
       assert.deepStrictEqual(
         resolveGitHubRepository({ remotes, resolved: "", hostHint, defaultHost: "github.com" }),
@@ -124,7 +119,6 @@ describe("parseGitHubRepositorySelector", () => {
       owner: "acme",
       name: "web",
     });
-
     for (const selector of [
       "evil.com#.ghe.com/acme/web",
       "evil.com?.ghe.com/acme/web",

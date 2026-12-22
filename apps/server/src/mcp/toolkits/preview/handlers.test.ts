@@ -16,10 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
-import {
-  createPendingAttachmentId,
-  parseThreadSegmentFromAttachmentId,
-} from "../../../attachmentStore.ts";
+import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -27,7 +24,6 @@ import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
-import { Predicate } from "effect";
 
 const withPreviewScope = flow(
   Effect.provideService(McpInvocationContext.McpInvocationContext, {
@@ -55,15 +51,12 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const connected = yield* Deferred.make<void>();
     const tabId = PreviewTabId.make("opened-tab");
-
     const target = {
       kind: "environment-port" as const,
       port: 3000,
       path: "/settings?tab=account",
     };
-
     const requests: PreviewAutomationRequest[] = [];
-
     const status = {
       available: true,
       visible: false,
@@ -72,16 +65,13 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       title: "Settings",
       loading: false,
     };
-
     const events = yield* broker.connect({
       clientId: "client-1",
       environmentId: scope.environmentId,
     });
-
     yield* Stream.runForEach(events, (event) => {
       if (event.type === "connected") return Deferred.succeed(connected, undefined);
       requests.push(event.request);
-
       return broker.respond({
         clientId: "client-1",
         connectionId: event.connectionId,
@@ -91,11 +81,9 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       });
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(connected);
-
     const toolkit = yield* PreviewStandardToolkit.pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
     );
-
     const results = yield* toolkit
       .handle("preview_open", {
         url: "http://localhost:3000",
@@ -104,7 +92,6 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
         reuseExistingTab: false,
       })
       .pipe(Stream.unwrap, Stream.runCollect);
-
     expect(results.at(-1)?.result).toEqual(status);
     expect(requests.map(({ operation, input }) => ({ operation, input }))).toEqual([
       { operation: "open", input: { open: false, show: false, reuseExistingTab: false } },
@@ -125,7 +112,6 @@ describe("claimPreviewRecording", () => {
       const pendingPath = path.join(config.attachmentsDir, `${uploadedAttachmentId}.webm`);
       yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
       yield* fileSystem.writeFileString(pendingPath, "video!");
-
       const response = {
         id: "desktop-recording",
         tabId: "tab-1",
@@ -135,25 +121,20 @@ describe("claimPreviewRecording", () => {
         createdAt: "2026-09-07T00:00:00.000Z",
         uploadedAttachmentId,
       };
-
       const claim = claimPreviewRecording(ThreadId.make("thread-1"), response);
       const [first, second] = yield* Effect.all([claim, claim], { concurrency: "unbounded" });
       expect(first).toEqual(second);
       expect(yield* claim).toEqual(first);
       expect(yield* fileSystem.readFileString(first.path)).toBe("video!");
       expect(yield* fileSystem.exists(pendingPath)).toBe(false);
-
       const wrongThread = yield* claimPreviewRecording(ThreadId.make("thread-2"), response).pipe(
         Effect.result,
       );
-
       expect(wrongThread._tag).toBe("Failure");
-
       const wrongPath = yield* claimPreviewRecording(ThreadId.make("thread-1"), {
         ...response,
         uploadedAttachmentId: `../${uploadedAttachmentId}`,
       }).pipe(Effect.result);
-
       expect(wrongPath._tag).toBe("Failure");
     }).pipe(
       Effect.provide(
@@ -164,53 +145,35 @@ describe("claimPreviewRecording", () => {
     ),
   );
 
-  it.effect.each([5])(
-    "claims only a complete uploaded recording (reported bytes: %s)",
-    (sizeBytes) =>
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const uploadedAttachmentId = createPendingAttachmentId(".webm");
-        const pendingPath = path.join(config.attachmentsDir, `${uploadedAttachmentId}.webm`);
-        yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
-        yield* fileSystem.writeFileString(pendingPath, "video!");
-
-        const response = {
-          id: "desktop-recording",
-          tabId: "tab-1",
-          path: "/desktop/recording.webm",
-          mimeType: "video/webm",
-          sizeBytes,
-          createdAt: "2026-09-07T00:00:00.000Z",
-          uploadedAttachmentId,
-        };
-
-        const result = yield* claimPreviewRecording(ThreadId.make("thread-1"), response).pipe(
-          Effect.result,
-        );
-
-        if (sizeBytes === 6) {
-          expect(result._tag).toBe("Success");
-
-          if (!Predicate.isTagged(result, "Success")) return;
-          expect(result.success.path).not.toBe(response.path);
-          expect(parseThreadSegmentFromAttachmentId(result.success.id)).toBe("thread-1");
-          expect(yield* fileSystem.readFileString(result.success.path)).toBe("video!");
-          expect(yield* fileSystem.exists(pendingPath)).toBe(false);
-        } else {
-          expect(result._tag).toBe("Failure");
-
-          if (!Predicate.isTagged(result, "Failure")) return;
-          expect(result.failure._tag).toBe("PreviewAutomationRecordingTransferError");
-          expect(yield* fileSystem.exists(pendingPath)).toBe(true);
-        }
-      }).pipe(
-        Effect.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
+  it.effect("rejects an incomplete uploaded recording and keeps the pending file", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const uploadedAttachmentId = createPendingAttachmentId(".webm");
+      const pendingPath = path.join(config.attachmentsDir, `${uploadedAttachmentId}.webm`);
+      yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(pendingPath, "video!");
+      const response = {
+        id: "desktop-recording",
+        tabId: "tab-1",
+        path: "/desktop/recording.webm",
+        mimeType: "video/webm",
+        sizeBytes: 5,
+        createdAt: "2026-09-07T00:00:00.000Z",
+        uploadedAttachmentId,
+      };
+      const failure = yield* claimPreviewRecording(ThreadId.make("thread-1"), response).pipe(
+        Effect.flip,
+      );
+      expect(failure._tag).toBe("PreviewAutomationRecordingTransferError");
+      expect(yield* fileSystem.exists(pendingPath)).toBe(true);
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
+    ),
   );
 });

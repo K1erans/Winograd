@@ -1,4 +1,5 @@
 import {
+  ChatAttachmentId,
   EventId,
   GuestMessageId,
   GuestShareId,
@@ -17,6 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
+  createGuestAttachmentUrls,
   initialGuestStreamState,
   unplacedGuestMessages,
   type GuestStreamState,
@@ -119,7 +121,6 @@ describe("applyGuestStreamEvent", () => {
         hasMoreHistory: true,
       },
     };
-
     const page = (id: string, nextCursor: string | null) => ({
       snapshotSequence: 1,
       items: [
@@ -134,21 +135,88 @@ describe("applyGuestStreamEvent", () => {
       nextCursor,
       hasMoreHistory: nextCursor !== null,
     });
-
     const live = apply([windowed, itemEvent(2, reply("a1", "Hi"))]);
     expect(live.historyCursor).toBe("cursor-1");
     // A page fetched before a reconnect moved the cursor changes nothing.
     const stale = { type: "history-page" as const, cursor: "cursor-0", page: page("old", null) };
     expect(applyGuestStreamEvent(live, stale)).toBe(live);
-
     const merged = applyGuestStreamEvent(live, {
       type: "history-page",
       cursor: "cursor-1",
       page: page("o1", null),
     });
-
     expect(itemIds(merged)).toEqual(["o1", "a1"]);
     expect(merged.historyCursor).toBeNull();
+  });
+
+  it("keeps an approved message from a queued run waiting when the page opens after approval", () => {
+    const guestMessageId = GuestMessageId.make("approved");
+    const runId = RunId.make("run-queued");
+    const queuedSnapshot: GuestStreamEvent = {
+      type: "thread",
+      item: {
+        kind: "snapshot",
+        snapshotSequence: 1,
+        projection: {
+          ...projection,
+          runs: [
+            {
+              id: runId,
+              threadId: projection.thread.id,
+              ordinal: 2,
+              providerInstanceId: projection.thread.providerInstanceId,
+              modelSelection: projection.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("m-approved"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+          messages: [
+            {
+              id: MessageId.make("m-approved"),
+              threadId: projection.thread.id,
+              runId,
+              nodeId: null,
+              role: "user",
+              createdBy: "user",
+              creationSource: "web",
+              text: "Why?",
+              context: {
+                version: 1,
+                records: [],
+                guest: { guestMessageId, name: "Sam", text: "Why?" },
+              },
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+        },
+      },
+    };
+    const sentView: GuestShareView = {
+      ...view,
+      messages: [
+        {
+          id: guestMessageId,
+          text: "Why?",
+          status: "sent",
+          submittedAt: "2026-10-23T10:00:00.000Z",
+        },
+      ],
+    };
+    const opened = apply([{ type: "view", view: sentView }, queuedSnapshot]);
+    expect([...opened.awaitingRowIds]).toEqual([guestMessageId]);
+    const placed = apply([itemEvent(2, guestMessageRow("u1", guestMessageId))], opened);
+    expect(placed.awaitingRowIds.size).toBe(0);
   });
 
   it("replaces the thread on a new snapshot, as after a reconnect", () => {
@@ -174,11 +242,9 @@ describe("unplacedGuestMessages", () => {
       message("dismissed", "dismissed", "2026-10-23T10:01:00.000Z"),
       message("old-history", "sent", "2026-10-23T09:00:00.000Z"),
     ];
-
     const seen = new Set(
       ["placed", "queued", "dismissed", "late"].map((id) => GuestMessageId.make(id)),
     );
-
     const items = [
       {
         position: 0,
@@ -188,11 +254,59 @@ describe("unplacedGuestMessages", () => {
         item: guestMessageRow("u1", GuestMessageId.make("placed")),
       },
     ];
-
     expect(unplacedGuestMessages(messages, items, seen).map((m) => m.id)).toEqual([
       "queued",
       "dismissed",
       "late",
     ]);
+  });
+});
+
+describe("createGuestAttachmentUrls", () => {
+  const rowOf = (item: OrchestrationV2TurnItem, position: number) => ({
+    position,
+    visibility: "local" as const,
+    sourceThreadId: projection.thread.id,
+    sourceItemId: item.id,
+    item,
+  });
+
+  const userWithAttachments = (id: string, attachmentIds: ReadonlyArray<string>) =>
+    rowOf(
+      {
+        ...base,
+        id: TurnItemId.make(id),
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(id),
+        inputIntent: "turn_start",
+        text: "Look",
+        attachments: attachmentIds.map((attId) => ({
+          type: "image" as const,
+          id: ChatAttachmentId.make(attId),
+          name: `${attId}.png`,
+          mimeType: "image/png",
+          sizeBytes: 100,
+        })),
+      },
+      0,
+    );
+
+  it("keeps Map identity across streaming ticks when attachment ids are unchanged", () => {
+    const resolveUrls = createGuestAttachmentUrls("share-1");
+    const first = resolveUrls([userWithAttachments("u1", ["att-1"]), rowOf(reply("a1", "Hel"), 1)]);
+    const second = resolveUrls([
+      userWithAttachments("u1", ["att-1"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(second).toBe(first);
+
+    const third = resolveUrls([
+      userWithAttachments("u1", ["att-1", "att-2"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(third).not.toBe(first);
+    expect(third.size).toBe(2);
   });
 });

@@ -13,9 +13,7 @@ export function useSearchScrollRestoration(
       previousSearchMode.current !== undefined &&
       previousSearchMode.current !== "resting" &&
       searchMode === "resting";
-
     previousSearchMode.current = searchMode;
-
     if (cancelledSearch) restore();
   }, [searchMode, restore]);
 }

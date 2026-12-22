@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -38,25 +37,20 @@ export function ThreadHandoffSheet() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const focused = useIsFocused();
-  // SAFETY: this sheet is only registered as the ThreadHandoff detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
-
   const targets = useAtomValue(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
-
   const targetsData = AsyncResult.getOrElse(targets, () => null);
-
-  const targetsError = Predicate.isTagged(targets, "Failure")
-    ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
-      m(msg("Could not load linked machines.")))
-    : null;
-
+  const targetsError =
+    targets._tag === "Failure"
+      ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
+        m(msg("Could not load linked machines.")))
+      : null;
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
-
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
@@ -65,30 +59,24 @@ export function ThreadHandoffSheet() {
     impactHaptic();
     setStarting(target);
     setError(null);
-
-    const startInput = {
-      threadId,
-      environmentId: target,
-    };
-
     const result = await runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
       {
         environmentId,
-        input: projectId === undefined ? startInput : { ...startInput, projectId },
+        input: {
+          threadId,
+          environmentId: target,
+          ...(projectId === undefined ? {} : { projectId }),
+        },
       },
       { reportFailure: false },
     );
-
     setStarting(null);
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       if (focused) navigation.goBack();
-
       return;
     }
-
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
@@ -97,7 +85,6 @@ export function ThreadHandoffSheet() {
   const options = targetsData?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
-
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
@@ -141,15 +128,12 @@ export function ThreadHandoffSheet() {
               (option.reason !== null && !option.projectSelectionRequired) ||
               starting !== null ||
               outboxWaiting;
-
             const selected = picked === option.environmentId;
-
             return (
               <Pressable
                 key={option.environmentId}
                 onPress={() => {
                   if (disabled) return;
-
                   if (option.projectSelectionRequired) setPicked(option.environmentId);
                   else void choose(option.environmentId);
                 }}

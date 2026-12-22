@@ -20,7 +20,6 @@ import {
   type PullRequestDiffPage,
   type WithheldFileLoad,
 } from "./pullRequestDiffPages";
-import { Predicate, type Types } from "effect";
 
 export type PullRequestParams = {
   readonly environmentId: string;
@@ -37,39 +36,27 @@ export type PullRequestDiffParams = PullRequestParams & { readonly commit?: stri
 
 /** The pull request a route names, without whatever else arrived on that route. */
 export function pullRequestParams(params: PullRequestParams): PullRequestParams {
-  const route: Types.Mutable<PullRequestParams> = {
+  return {
     environmentId: params.environmentId,
     projectId: params.projectId,
     repository: params.repository,
     number: params.number,
+    ...(params.host === undefined ? {} : { host: params.host }),
+    ...(params.navigationUrl === undefined ? {} : { navigationUrl: params.navigationUrl }),
+    ...(params.navigationId === undefined ? {} : { navigationId: params.navigationId }),
+    ...(params.initialSummary === undefined ? {} : { initialSummary: params.initialSummary }),
   };
-
-  if (params.host !== undefined) route.host = params.host;
-
-  if (params.navigationUrl !== undefined) route.navigationUrl = params.navigationUrl;
-
-  if (params.navigationId !== undefined) route.navigationId = params.navigationId;
-
-  if (params.initialSummary !== undefined) route.initialSummary = params.initialSummary;
-
-  return route;
 }
 
 export function pullRequestTarget(params: PullRequestParams) {
   return {
     environmentId: EnvironmentId.make(params.environmentId),
-    input: params.host
-      ? {
-          projectId: ProjectId.make(params.projectId),
-          repository: params.repository,
-          number: params.number,
-          host: params.host,
-        }
-      : {
-          projectId: ProjectId.make(params.projectId),
-          repository: params.repository,
-          number: params.number,
-        },
+    input: {
+      projectId: ProjectId.make(params.projectId),
+      repository: params.repository,
+      number: params.number,
+      ...(params.host ? { host: params.host } : {}),
+    },
   };
 }
 
@@ -80,20 +67,16 @@ type PullRequestDiffTarget = Parameters<typeof composerPullRequests.diff>[0];
 
 // Keyed by the diff's serialized target, which the hook already holds as its scope.
 const withheldFileDiff = (targetKey: string, path: string) => {
-  // SAFETY: targetKey is JSON.stringify of a PullRequestDiffTarget made by this hook.
   const target = JSON.parse(targetKey) as PullRequestDiffTarget;
-
   return composerPullRequests.diff({ ...target, input: { ...target.input, path } });
 };
 
 // One read per withheld file the reader asked for, so only that file's diff crosses the wire.
 const withheldFileDiffsAtom = Atom.family((key: string) => {
-  // SAFETY: the family key is JSON.stringify of this exact shape, built by this hook.
   const { targetKey, paths } = JSON.parse(key) as {
     readonly targetKey: string;
     readonly paths: readonly string[];
   };
-
   return Atom.make((get) => paths.map((path) => get(withheldFileDiff(targetKey, path)))).pipe(
     Atom.withLabel(`mobile:pull-request-withheld-file-diffs:${key}`),
   );
@@ -111,33 +94,25 @@ export function usePullRequestDiffEntry(navigation: {
     if (ready) return;
     let opening = false;
     let closing = false;
-
     const finish = () => {
       if (!closing) setReady(true);
     };
-
     const removeStart = navigation.addListener("transitionStart", ({ data }) => {
       closing = data.closing;
-
       if (!closing) opening = true;
     });
-
     const removeEnd = navigation.addListener("transitionEnd", ({ data }) => {
       closing = data.closing;
-
       if (!closing) finish();
     });
-
     // Initial and unanimated presentations may have no transition events; let the shell paint first.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         if (!opening) finish();
       });
     });
-
     // A missing native completion must not strand the route on its loading state.
     const fallback = setTimeout(finish, 1_000);
-
     return () => {
       removeStart();
       removeEnd();
@@ -145,7 +120,6 @@ export function usePullRequestDiffEntry(navigation: {
       clearTimeout(fallback);
     };
   }, [navigation, ready]);
-
   return ready;
 }
 
@@ -154,12 +128,10 @@ export function usePullRequestDiff(
   terminology: ChangeRequestTerminology,
 ) {
   const reference = pullRequestTarget(params);
-
   const target = {
     ...reference,
-    input: params.commit ? { ...reference.input, commit: params.commit } : { ...reference.input },
+    input: { ...reference.input, ...(params.commit ? { commit: params.commit } : {}) },
   };
-
   const key = JSON.stringify(target);
   const messages = useMessages();
   const locale = useLocale();
@@ -168,7 +140,6 @@ export function usePullRequestDiff(
   const refreshFirstPage = useAtomRefresh(firstPageAtom);
   const registry = useContext(RegistryContext);
   const { refreshing, onRefresh } = usePullToRefresh(firstPageAtom);
-
   const [state, setState] = useState<{
     key: string;
     cursor: string | null;
@@ -178,40 +149,32 @@ export function usePullRequestDiff(
     /** Pages past the first may be cached from an older head and must be read again. */
     staleContinuations?: boolean;
   }>({ key, cursor: null, pages: NO_PAGES });
-
   const stored = state.key === key ? state.pages : NO_PAGES;
   const cursor = state.key === key ? state.cursor : null;
   const reloadedFrom = state.key === key ? state.reloadedFrom : undefined;
-
   const pageAtom = (pageCursor: string | null) =>
     composerPullRequests.diff({
       ...target,
-      input: pageCursor ? { ...target.input, cursor: pageCursor } : { ...target.input },
+      input: { ...target.input, ...(pageCursor ? { cursor: pageCursor } : {}) },
     });
-
   const query = useEnvironmentQuery(pageAtom(cursor));
   // Past page one only a settled read counts; a refetch still holds the page an older head gave.
   const pageData = cursor === null ? query.data : (query.successResult?.value ?? null);
-
   // Pages read again (after a reconnect, say) may come from a newer head than the pages beside
   // them, so any changed page restarts from page one instead of joining the others.
   const restarted =
     cursor !== null &&
-    ((Predicate.isTagged(firstPage, "Success") &&
+    ((firstPage._tag === "Success" &&
       !firstPage.waiting &&
       retainPullRequestDiffPage(stored, null, firstPage.value) !== stored) ||
       (pageData !== null &&
         stored.some((page) => page.cursor === cursor) &&
         retainPullRequestDiffPage(stored, cursor, pageData) !== stored));
-
   const staleContinuations = state.key === key && (restarted || state.staleContinuations === true);
-
   const pages = useMemo(() => {
     if (restarted) return stored.slice(0, 1);
-
     return pageData ? retainPullRequestDiffPage(stored, cursor, pageData) : stored;
   }, [cursor, pageData, restarted, stored]);
-
   if (state.key !== key || state.pages !== pages)
     setState({
       key,
@@ -225,50 +188,40 @@ export function usePullRequestDiff(
     readonly key: string;
     readonly paths: readonly string[];
   }>({ key: "", paths: NO_PATHS });
-
   const withheldPaths = withheldLoads.key === key ? withheldLoads.paths : NO_PATHS;
-
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(JSON.stringify({ targetKey: key, paths: withheldPaths })),
   );
-
   const refreshWithheldFiles = () => {
     for (const path of withheldPaths) registry.refresh(withheldFileDiff(key, path));
   };
-
   const loadWithheldFile = (path: string) => {
     // The read is keyed without the head, so even a first load must not reuse an older one.
     registry.refresh(withheldFileDiff(key, path));
-
     if (!withheldPaths.includes(path)) setWithheldLoads({ key, paths: [...withheldPaths, path] });
   };
-
   // A refetch keeps showing the last patch, whose lines may not exist at the new head.
   const withheldRefetching = withheldResults.some((result) => result.waiting);
   const loads = new Map<string, WithheldFileLoad>();
   withheldPaths.forEach((path, index) => {
     const result = withheldResults[index];
-
     if (result === undefined) return;
     // A failed refetch still carries the last patch; show the failure instead.
     loads.set(
       path,
-      Predicate.isTagged(result, "Failure")
+      result._tag === "Failure"
         ? { status: "error" }
-        : Predicate.isTagged(result, "Success")
+        : result._tag === "Success"
           ? { status: "loaded", result: result.value }
           : { status: "loading" },
     );
   });
-
   const pagesParsed = useMemo(
     () => getCachedPullRequestDiffPages(pages, key, terminology, messages, locale),
     [key, pages, terminology, messages, locale],
   );
-
   // The server says whether a withheld file can be read alone; GitHub may refuse the whole diff.
   const withheldFilesReadable = pages[0]?.result.withheldFilesReadable === true;
-
   const parsed = withWithheldFiles(
     pagesParsed,
     loads,
@@ -277,27 +230,22 @@ export function usePullRequestDiff(
     messages,
     locale,
   );
-
   const patch = useMemo(() => pages.map((page) => page.result.patch).join("\n"), [pages]);
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   // Pull to refresh starts its refetch a tick later; until then the first page's cursor is the old one.
   const reloadStarting = reloadedFrom !== undefined && firstPage === reloadedFrom;
-
   const canLoadMore =
     nextCursor !== null &&
     nextCursor !== cursor &&
     !query.isPending &&
     query.error === null &&
     !reloadStarting;
-
   const loadMore = () => {
     if (!canLoadMore) return;
-
     // Cursors are page numbers, so a page cached before the reload may hold an older head's lines.
     if (staleContinuations) registry.refresh(pageAtom(nextCursor));
     setState({ key, cursor: nextCursor, pages, reloadedFrom, staleContinuations });
   };
-
   const reload = (refreshFirst: () => void) => {
     setState({
       key,
@@ -309,7 +257,6 @@ export function usePullRequestDiff(
     refreshFirst();
     refreshWithheldFiles();
   };
-
   return {
     ...query,
     /** Reads the whole diff again from page one, whichever page was showing or had failed. */

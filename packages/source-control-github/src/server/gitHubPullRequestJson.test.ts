@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -27,69 +26,33 @@ import {
   ReviewerCandidates,
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
-import { ReviewThreadComments, ReviewThreads } from "./pullRequestReviews.graphql.ts";
-
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue | undefined };
-
-type JsonObject = { readonly [key: string]: JsonValue | undefined };
-
-const JsonValueSchema: Schema.Codec<JsonValue> = Schema.Union([
-  Schema.String,
-  Schema.Number,
-  Schema.Boolean,
-  Schema.Null,
-  Schema.Array(Schema.suspend(() => JsonValueSchema)),
-  Schema.Record(
-    Schema.String,
-    Schema.suspend(() => JsonValueSchema),
-  ),
-]);
-
-const decodeJsonEnvelope = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ data: Schema.Unknown })),
-);
-
-const decodeJsonDataEnvelope = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ data: Schema.Record(Schema.String, JsonValueSchema) })),
-);
-
-const decodeJsonObject = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Record(Schema.String, JsonValueSchema)),
-);
-
-const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
-  Predicate.isObject(value) && !Array.isArray(value);
-
-const asJsonObject = (value: JsonValue | undefined): JsonObject =>
-  isJsonObject(value) ? value : {};
-
-const asJsonObjectArray = (value: JsonValue | undefined): ReadonlyArray<JsonObject> =>
-  Array.isArray(value) ? value.filter(isJsonObject) : [];
+import {
+  ConversationThreadComments,
+  PullRequestConversation,
+  ReviewThreadComments,
+  ReviewThreadPages,
+  ReviewThreads,
+} from "./pullRequestReviews.graphql.ts";
 
 const through =
   <S extends Schema.Codec<unknown, unknown>, A>(schema: S, map: (result: S["Type"]) => A | null) =>
   (raw: string): Result.Result<A, unknown> => {
-    const decoded = Schema.decodeUnknownResult(schema)(decodeJsonEnvelope(raw).data);
-
+    const decoded = Schema.decodeUnknownResult(schema)(
+      (JSON.parse(raw) as { readonly data: unknown }).data,
+    );
     if (Result.isFailure(decoded)) return Result.fail(decoded.failure);
     const mapped = map(decoded.success);
-
     return mapped === null ? Result.fail("not found") : Result.succeed(mapped);
   };
 
-const user = (login: string, fields: JsonObject = {}) => ({
+const user = (login: string, fields: Record<string, unknown> = {}) => ({
   __typename: "User",
   login,
   ...fields,
 });
 
-const row = (fields: JsonObject) => ({
+const row = (fields: Record<string, unknown>) => ({
+  id: "PR_1",
   number: 1,
   title: "Add the pull requests page",
   url: "https://github.com/pingdotgg/t3code/pull/1",
@@ -112,43 +75,34 @@ const row = (fields: JsonObject) => ({
 });
 
 const listPage = (page: ReturnType<typeof toPullRequestRows>) => ({
-  items: page.rows.map((row) =>
-    row.repository === null ? { ...row.item } : { ...row.item, repository: row.repository },
-  ),
+  items: page.rows.map((row) => ({
+    ...row.item,
+    ...(row.repository === null ? {} : { repository: row.repository }),
+  })),
   rawCount: page.rawCount,
 });
-
 const decodePullRequestListJson = through(LenientPullRequestList.result, (result) =>
   listPage(toPullRequestRows(result.repository?.pullRequests)),
 );
-
 const decodePullRequestActivityJson = through(
   PullRequestActivity.result,
   toPullRequestActivityPage,
 );
-
 const decodePullRequestCoreJson = through(PullRequestCore.result, toPullRequestCore);
-
+type Json = Record<string, any>;
 const LAST_PAGE = { hasNextPage: false, endCursor: null };
-
-const nodesIn = (connection: JsonValue | undefined): ReadonlyArray<JsonObject> =>
-  isJsonObject(connection) ? asJsonObjectArray(connection["nodes"]) : [];
-
-const actor = (raw: JsonValue | undefined): JsonObject | null =>
-  !isJsonObject(raw) ? null : { __typename: "User", avatarUrl: "", ...raw };
-
-const reactionGroups = (groups: JsonValue | undefined) =>
-  asJsonObjectArray(groups).map(({ reactors, ...group }) => ({
+const nodesIn = (connection: Json | null | undefined): ReadonlyArray<Json> =>
+  connection?.["nodes"] ?? [];
+const actor = (raw: Json | null | undefined) =>
+  raw === null || raw === undefined ? null : { __typename: "User", avatarUrl: "", ...raw };
+const reactionGroups = (groups: ReadonlyArray<Json> | undefined) =>
+  (groups ?? []).map(({ reactors, ...group }) => ({
     viewerHasReacted: false,
     ...group,
-    reactors: {
-      totalCount: 0,
-      ...asJsonObject(reactors),
-      nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })),
-    },
+    reactors: { totalCount: 0, ...reactors },
+    named: { nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })) },
   }));
-
-const remark = ({ author, reactionGroups: groups, ...raw }: JsonObject) => ({
+const remark = ({ author, reactionGroups: groups, ...raw }: Json) => ({
   body: "",
   lastEditedAt: null,
   isMinimized: false,
@@ -158,56 +112,22 @@ const remark = ({ author, reactionGroups: groups, ...raw }: JsonObject) => ({
   author: actor(author),
   reactionGroups: reactionGroups(groups),
 });
-
-const threadCommentsOf = (rawConnection: JsonValue | undefined) => {
-  const { nodes, ...connection } = asJsonObject(rawConnection);
-  const items = asJsonObjectArray(nodes);
-
-  return {
-    totalCount: items.length,
-    pageInfo: LAST_PAGE,
-    ...connection,
-    nodes: items.map(remark),
-  };
-};
-
-const requestedReviewer = (raw: JsonValue | undefined) =>
-  !isJsonObject(raw)
+const threadCommentsOf = ({ nodes, ...connection }: Json) => ({
+  totalCount: (nodes ?? []).length,
+  pageInfo: LAST_PAGE,
+  ...connection,
+  nodes: (nodes ?? []).map(remark),
+});
+const requestedReviewer = (raw: Json | null) =>
+  raw === null
     ? null
     : "login" in raw
       ? { name: null, ...actor(raw) }
       : { __typename: "Team", ...raw };
-
-const reviewCommit = (rawCommitNode: JsonObject) => {
-  const { authors, ...commit } = asJsonObject(rawCommitNode["commit"]);
-
-  return {
-    commit: {
-      messageHeadline: "",
-      committedDate: "",
-      ...commit,
-      authors: {
-        nodes: nodesIn(authors).map((author) => ({
-          name: null,
-          avatarUrl: "",
-          user: null,
-          ...author,
-        })),
-      },
-    },
-  };
-};
-
 const withReviewDefaults = (raw: string): string => {
-  const data = { ...decodeJsonDataEnvelope(raw).data };
-  const repository = isJsonObject(data["repository"]) ? { ...data["repository"] } : null;
-
-  const pr =
-    repository !== null && isJsonObject(repository["pullRequest"])
-      ? repository["pullRequest"]
-      : null;
-
-  if (repository !== null && pr !== null && pr["reviewThreads"] !== undefined) {
+  const { data } = JSON.parse(raw) as { data: Json };
+  const pr = data["repository"]?.["pullRequest"];
+  if (pr?.["reviewThreads"] !== undefined) {
     const {
       reviewThreads,
       author,
@@ -216,11 +136,9 @@ const withReviewDefaults = (raw: string): string => {
       reviews,
       reviewRequests,
       latestReviews,
-      commits,
       ...rest
     } = pr;
-
-    repository["pullRequest"] = {
+    data["repository"]["pullRequest"] = {
       viewerCanUpdate: true,
       viewerDidAuthor: false,
       reviewDismissals: { pageInfo: LAST_PAGE, nodes: [] },
@@ -242,11 +160,10 @@ const withReviewDefaults = (raw: string): string => {
           author: actor(node["author"]),
         })),
       },
-      commits: { nodes: nodesIn(commits).map(reviewCommit) },
       reviewThreads: {
         totalCount: nodesIn(reviewThreads).length,
         pageInfo: LAST_PAGE,
-        ...asJsonObject(reviewThreads),
+        ...reviewThreads,
         nodes: nodesIn(reviewThreads).map((thread) => ({
           isResolved: false,
           isOutdated: false,
@@ -257,68 +174,59 @@ const withReviewDefaults = (raw: string): string => {
         })),
       },
     };
-
-    data["repository"] = repository;
   }
-
-  if (isJsonObject(data["node"])) {
+  if (data["node"] !== undefined && data["node"] !== null) {
     data["node"] = {
       __typename: "PullRequestReviewThread",
       ...data["node"],
       comments: threadCommentsOf(data["node"]["comments"]),
     };
   }
-
   data["viewer"] ??= { login: "viewer" };
-
   return JSON.stringify({ data });
 };
-
 const decodeReviewThreadsJson = (raw: string) =>
   through(ReviewThreads.result, toReviewThreadPage)(withReviewDefaults(raw));
-
 const decodeReviewThreadCommentsJson = (raw: string) =>
   through(ReviewThreadComments.result, toReviewThreadCommentsPage)(withReviewDefaults(raw));
-
 const decodeViewerPermissionsJson = through(ViewerPermissions.result, toViewerPermissions);
 const decodeReviewerCandidatesJson = through(ReviewerCandidates.result, toReviewerCandidates);
 
-function listJson(entries: ReadonlyArray<JsonObject>): string {
+function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify({
     data: {
       repository: {
         pullRequests: {
           pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: entries.map(({ reviewRequests, latestReviews, checks, ...entry }) => {
-            const fields = { ...entry };
-
-            if (reviewRequests !== undefined) {
-              fields["reviewRequests"] = {
-                nodes: (Array.isArray(reviewRequests) ? reviewRequests : []).map(
-                  (requestedReviewer) => ({
-                    requestedReviewer,
+          nodes: entries.map(({ reviewRequests, latestReviews, checks, ...entry }) =>
+            row({
+              ...(reviewRequests === undefined
+                ? {}
+                : {
+                    reviewRequests: {
+                      nodes: (reviewRequests as ReadonlyArray<unknown>).map(
+                        (requestedReviewer) => ({
+                          requestedReviewer,
+                        }),
+                      ),
+                    },
                   }),
-                ),
-              };
-            }
-
-            if (latestReviews !== undefined) {
-              fields["latestReviews"] = {
-                nodes: asJsonObjectArray(latestReviews).map((review) => ({
-                  isMinimized: false,
-                  ...review,
-                })),
-              };
-            }
-
-            if (checks !== undefined) {
-              fields["commits"] = {
-                nodes: [{ commit: { statusCheckRollup: { state: checks } } }],
-              };
-            }
-
-            return row(fields);
-          }),
+              ...(latestReviews === undefined
+                ? {}
+                : {
+                    latestReviews: {
+                      nodes: (latestReviews as ReadonlyArray<Json>).map((review) => ({
+                        isMinimized: false,
+                        ...review,
+                      })),
+                    },
+                  }),
+              ...(checks === undefined
+                ? {}
+                : { commits: { nodes: [{ commit: { statusCheckRollup: { state: checks } } }] } }),
+              ...entry,
+            }),
+          ),
         },
       },
     },
@@ -327,9 +235,7 @@ function listJson(entries: ReadonlyArray<JsonObject>): string {
 
 function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   expect(Result.isSuccess(result)).toBe(true);
-
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
-
   return result.success;
 }
 
@@ -367,7 +273,6 @@ describe("pull request list decoding", () => {
         ]),
       ),
     );
-
     expect(batch.items.map((entry) => entry.reviewDecision)).toEqual([
       "approved",
       "changes-requested",
@@ -381,14 +286,13 @@ describe("pull request list decoding", () => {
     const batch = expectSuccess(
       decodePullRequestListJson(listJson([{}, { number: "not-a-number" }])),
     );
-
     expect(batch.items).toHaveLength(1);
     expect(batch.rawCount).toBe(2);
   });
 });
 
 describe("pull request detail decoding", () => {
-  const check = (fields: JsonObject) =>
+  const check = (fields: Record<string, unknown>) =>
     fields["__typename"] === "StatusContext"
       ? {
           context: "",
@@ -409,14 +313,13 @@ describe("pull request detail decoding", () => {
           checkSuite: { workflowRun: null },
           ...fields,
         };
-
   const inWorkflow = ({
     workflowName,
     workflowId = `W_kwDORLtfbc4${String(workflowName)}`,
     event = "pull_request",
     runNumber = 95380,
     ...fields
-  }: JsonObject) =>
+  }: Record<string, unknown>) =>
     check({
       ...fields,
       checkSuite: {
@@ -424,7 +327,10 @@ describe("pull request detail decoding", () => {
       },
     });
 
-  const coreJson = (rollup: ReadonlyArray<JsonObject>, pullRequest: JsonObject = {}) =>
+  const coreJson = (
+    rollup: ReadonlyArray<Record<string, unknown>>,
+    pullRequest: Record<string, unknown> = {},
+  ) =>
     JSON.stringify({
       data: {
         repository: {
@@ -462,6 +368,8 @@ describe("pull request detail decoding", () => {
             headRef: null,
             author: null,
             autoMergeRequest: null,
+            isInMergeQueue: false,
+            mergeQueueEntry: null,
             viewerCanUpdate: true,
             viewerDidAuthor: false,
             viewerCanUpdateBranch: false,
@@ -473,6 +381,7 @@ describe("pull request detail decoding", () => {
                 {
                   commit: {
                     statusCheckRollup: {
+                      state: "SUCCESS",
                       contexts: {
                         nodes: rollup,
                         pageInfo: { hasNextPage: false, endCursor: null },
@@ -487,9 +396,10 @@ describe("pull request detail decoding", () => {
         },
       },
     });
-
-  const detailOf = (rollup: ReadonlyArray<JsonObject>, pullRequest?: JsonObject) =>
-    expectSuccess(decodePullRequestCoreJson(coreJson(rollup, pullRequest)));
+  const detailOf = (
+    rollup: ReadonlyArray<Record<string, unknown>>,
+    pullRequest?: Record<string, unknown>,
+  ) => expectSuccess(decodePullRequestCoreJson(coreJson(rollup, pullRequest)));
 
   it.each([
     [{}, true],
@@ -506,7 +416,6 @@ describe("pull request detail decoding", () => {
         headRef: { id: "REF_7" },
         ...overrides,
       });
-
       expect(detail.maintainerCanModify).toBe(false);
       expect(detail.canEditMaintainerEdits).toBe(allowed);
     },
@@ -523,15 +432,12 @@ describe("pull request detail decoding", () => {
         oid: "abc1234",
         messageHeadline: "Ship the timeline",
         committedDate: "2026-07-05T00:00:00Z",
-        authors: [
-          { login: "octocat", name: "Octo Cat", email: "octo@example.com" },
-          { name: "Pair Author", email: "pair@example.com" },
-        ],
+        authors: [{ login: "octocat", name: "Octo Cat" }, { name: "Pair Author" }],
       },
     ],
   });
 
-  const activityJson = (raw: JsonObject) =>
+  const activityJson = (raw: Record<string, unknown>) =>
     JSON.stringify({
       data: {
         repository: {
@@ -539,48 +445,55 @@ describe("pull request detail decoding", () => {
             author: null,
             comments: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: asJsonObjectArray(raw["comments"]).map((comment) => ({
-                lastEditedAt: null,
-                url: "https://github.com/c",
-                isMinimized: false,
-                author: null,
-                ...comment,
-              })),
+              nodes: ((raw["comments"] ?? []) as ReadonlyArray<Record<string, unknown>>).map(
+                (comment) => ({
+                  lastEditedAt: null,
+                  url: "https://github.com/c",
+                  isMinimized: false,
+                  author: null,
+                  ...comment,
+                }),
+              ),
             },
             reviews: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: asJsonObjectArray(raw["reviews"]).map((review) => ({
-                lastEditedAt: null,
-                url: "https://github.com/r",
-                isMinimized: false,
-                author: null,
-                submittedAt: null,
-                ...review,
-              })),
+              nodes: ((raw["reviews"] ?? []) as ReadonlyArray<Record<string, unknown>>).map(
+                (review) => ({
+                  lastEditedAt: null,
+                  url: "https://github.com/r",
+                  isMinimized: false,
+                  author: null,
+                  submittedAt: null,
+                  ...review,
+                }),
+              ),
             },
             commits: {
-              nodes: asJsonObjectArray(raw["commits"]).map(({ authors, ...commit }) => ({
-                commit: {
-                  id: "commit-id",
-                  parents: { totalCount: 1 },
-                  ...commit,
-                  authors: {
-                    nodes: asJsonObjectArray(authors).map(({ login, ...author }) => ({
-                      name: null,
-                      email: null,
-                      ...author,
-                      user: login === undefined ? null : { login },
-                    })),
+              nodes: ((raw["commits"] ?? []) as ReadonlyArray<Record<string, unknown>>).map(
+                ({ authors, ...commit }) => ({
+                  commit: {
+                    id: "commit-id",
+                    parents: { totalCount: 1 },
+                    ...commit,
+                    authors: {
+                      nodes: ((authors ?? []) as ReadonlyArray<Record<string, unknown>>).map(
+                        ({ login, ...author }) => ({
+                          name: null,
+                          avatarUrl: "https://avatars/a",
+                          ...author,
+                          user: login === undefined ? null : { login },
+                        }),
+                      ),
+                    },
                   },
-                },
-              })),
+                }),
+              ),
             },
           },
         },
       },
     });
-
-  const activity = (raw: JsonObject) =>
+  const activity = (raw: Record<string, unknown>) =>
     Result.map(decodePullRequestActivityJson(activityJson(raw)), (page) => ({
       comments: page.remarks.toSorted((left, right) =>
         left.createdAt.localeCompare(right.createdAt),
@@ -607,7 +520,6 @@ describe("pull request detail decoding", () => {
       startedAt: "2026-10-08T04:06:10Z",
       completedAt: "2026-10-08T04:18:58Z",
     };
-
     const running = {
       ...finished,
       status: "IN_PROGRESS",
@@ -615,12 +527,9 @@ describe("pull request detail decoding", () => {
       startedAt: "2026-10-08T04:06:13Z",
       completedAt: "0001-01-01T00:00:00Z",
     };
-
     const queued = { ...running, status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" };
-
-    const checksOf = (rollup: ReadonlyArray<JsonObject>) => {
+    const checksOf = (rollup: ReadonlyArray<Record<string, unknown>>) => {
       const detail = detailOf(rollup.map(inWorkflow));
-
       return [detail.checks.map((check) => [check.name, check.status]), detail.checksState];
     };
 
@@ -643,7 +552,6 @@ describe("pull request detail decoding", () => {
       startedAt: "2026-10-30T10:00:00Z",
       completedAt: "2026-10-30T10:00:05Z",
     };
-
     const replacement = {
       workflowName: "CI",
       workflowId: "W_kwDORLtfbc4N00ni",
@@ -653,7 +561,6 @@ describe("pull request detail decoding", () => {
       startedAt: "2026-10-30T10:00:10Z",
       completedAt: "2026-10-30T10:05:00Z",
     };
-
     const rollup = [
       inWorkflow({ ...superseded, name: "check", conclusion: "CANCELLED" }),
       inWorkflow({
@@ -665,7 +572,6 @@ describe("pull request detail decoding", () => {
       inWorkflow({ ...replacement, name: "web browser tests (runner 1 of 6)" }),
       inWorkflow({ ...replacement, name: "web browser tests (runner 2 of 6)" }),
     ];
-
     const detail = detailOf(rollup);
 
     expect([detail.checks.map((check) => [check.name, check.status]), detail.checksState]).toEqual([
@@ -708,14 +614,13 @@ describe("pull request detail decoding", () => {
   );
 
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
-    const detail = expectSuccess(activity(decodeJsonObject(detailJson)));
+    const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
     expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);
     expect(detail.comments.at(-1)?.reviewState).toBe("APPROVED");
   });
 
   it("drops the bodyless review GitHub opens to hold line comments", () => {
-    const raw = decodeJsonObject(detailJson);
-
+    const raw = JSON.parse(detailJson) as Record<string, unknown>;
     const detail = expectSuccess(
       activity({
         ...raw,
@@ -737,9 +642,9 @@ describe("pull request detail decoding", () => {
 
 describe("review thread decoding", () => {
   const threadsJson = (
-    nodes: ReadonlyArray<JsonObject>,
+    nodes: ReadonlyArray<Record<string, unknown>>,
     totalCount = nodes.length,
-    pageInfo: JsonObject = { hasNextPage: false, endCursor: null },
+    pageInfo: Record<string, unknown> = { hasNextPage: false, endCursor: null },
   ): string =>
     JSON.stringify({
       data: { repository: { pullRequest: { reviewThreads: { totalCount, pageInfo, nodes } } } },
@@ -770,7 +675,6 @@ describe("review thread decoding", () => {
         ]),
       ),
     );
-
     const comments = reviewThreadConversation(result.threads.map((entry) => entry.thread));
     expect(comments.map((comment) => comment.id)).toEqual(["t1", "t2"]);
     // A reply-only review has no text of its own; its link finds it through the reply it posted.
@@ -800,7 +704,6 @@ describe("review thread decoding", () => {
         }),
       ),
     );
-
     expect(decoded.comments.map((comment) => comment.id)).toEqual(["t9"]);
     expect(decoded.hiddenCount).toBe(1);
     expect(decoded.nextCursor).toBeNull();
@@ -828,7 +731,6 @@ describe("repository access decoding", () => {
         true,
       );
     }
-
     for (const permission of ["TRIAGE", "READ", "NONE"]) {
       expect(expectSuccess(decodeViewerPermissionsJson(repositoryJson(permission))).canWrite).toBe(
         false,
@@ -844,7 +746,7 @@ describe("repository access decoding", () => {
 });
 
 describe("viewer permission decoding", () => {
-  const viewerJson = (repository: JsonObject) =>
+  const viewerJson = (repository: Record<string, unknown>) =>
     JSON.stringify({
       data: {
         repository: {
@@ -863,12 +765,17 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "READ",
-            pullRequest: { viewerCanUpdate: false, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: false,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
     ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
+      headSha: "abc123",
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
@@ -880,7 +787,10 @@ describe("viewer permission decoding", () => {
 });
 
 describe("review thread decoding", () => {
-  const threadsJson = (nodes: ReadonlyArray<JsonObject>, pullRequest: JsonObject = {}) =>
+  const threadsJson = (
+    nodes: ReadonlyArray<Record<string, unknown>>,
+    pullRequest: Record<string, unknown> = {},
+  ) =>
     JSON.stringify({
       data: {
         repository: {
@@ -926,7 +836,6 @@ describe("review thread decoding", () => {
         ]),
       ),
     );
-
     expect(reviewThreads.threads.map((entry) => entry.thread)).toEqual([
       {
         id: "PRRT_1",
@@ -964,25 +873,29 @@ describe("review thread decoding", () => {
 });
 
 describe("ReviewThreads", () => {
-  it("caps the initial query after the 104-point rate-limit regression", () => {
+  it("bounds the nested comment cost of the initial review query", () => {
+    for (const query of [PullRequestConversation, ConversationThreadComments]) {
+      expect(query.document).not.toMatch(/reactors|reactionGroups|commits\(|reviewRequests/u);
+    }
     const match = ReviewThreads.document.match(
       /reviewThreads\(first:(\d+)[\s\S]*?\.\.\.ThreadComment[\s\S]*$/u,
     );
-
     const comments = ReviewThreads.document.match(/comments\(first:(\d+)\)\{totalCount/u);
 
     expect(match).not.toBeNull();
     expect(comments).not.toBeNull();
-
     if (match === null || comments === null) throw new Error("expected review-thread connections");
     expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
+    // A page of names for each remark made this query 14 points. Only the description has one.
+    expect(ReviewThreads.document.match(/\.\.\.Reactors/gu)).toHaveLength(1);
+    expect(ReviewThreadPages.document).not.toContain("...Reactors");
   });
 });
 
 describe("reviewer candidate decoding", () => {
   const candidatesJson = (input: {
-    readonly assignable: ReadonlyArray<JsonObject | null>;
-    readonly requested?: ReadonlyArray<JsonObject | null>;
+    readonly assignable: ReadonlyArray<Record<string, unknown> | null>;
+    readonly requested?: ReadonlyArray<Record<string, unknown> | null>;
     readonly author?: string;
     readonly hasNextPage?: boolean;
   }) =>
@@ -1025,7 +938,6 @@ describe("reviewer candidate decoding", () => {
         }),
       ),
     );
-
     expect(list.candidates).toEqual([
       {
         id: "octocat",
@@ -1059,7 +971,6 @@ describe("review submission payload", () => {
         },
       ],
     });
-
     expect(payload).toEqual({
       commit_id: "0a1b2c3d4e5f",
       event: "REQUEST_CHANGES",
@@ -1071,7 +982,7 @@ describe("review submission payload", () => {
     });
   });
 
-  it("sends a range from its first line, and a one-line range as one line", () => {
+  it("combines comments only at the same GitHub position after normalizing one-line ranges", () => {
     const payload = buildReviewSubmission({
       verdict: "comment",
       body: "",
@@ -1088,9 +999,23 @@ describe("review submission payload", () => {
           position: { kind: "added", newLine: 2 },
           body: "this line",
         },
+        {
+          path: "src/a.ts",
+          position: { kind: "added", newLine: 9 },
+          body: "just the end",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "added", newLine: 2 },
+          body: "another note",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "deleted", oldLine: 2 },
+          body: "old line",
+        },
       ],
     });
-
     expect(payload.comments).toEqual([
       {
         path: "src/a.ts",
@@ -1100,7 +1025,9 @@ describe("review submission payload", () => {
         side: "RIGHT",
         body: "this block",
       },
-      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line" },
+      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line\n\nanother note" },
+      { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end" },
+      { path: "src/b.ts", line: 2, side: "LEFT", body: "old line" },
     ]);
   });
 });
@@ -1189,7 +1116,7 @@ describe("decodePullRequestFilesJson", () => {
 });
 
 describe("host-native stack decoding", () => {
-  function stack(overrides: JsonObject = {}) {
+  function stack(overrides: Record<string, unknown> = {}) {
     return {
       id: 42,
       number: 3,
@@ -1212,11 +1139,9 @@ describe("host-native stack decoding", () => {
     };
   }
 
-  function expectStack(overrides: JsonObject = {}) {
+  function expectStack(overrides: Record<string, unknown> = {}) {
     const decoded = expectSuccess(decodePullRequestStacksJson(JSON.stringify([stack(overrides)])));
-
     if (decoded === null) throw new Error("expected a stack");
-
     return decoded;
   }
 
@@ -1236,8 +1161,7 @@ describe("host-native stack decoding", () => {
 });
 
 const decodeWatchedResult = Schema.decodeUnknownSync(PullRequestWatchFingerprint.result);
-
-const decodeWatched = (pullRequest: JsonObject) =>
+const decodeWatched = (pullRequest: object) =>
   decodeWatchedResult({ repository: { pullRequest } }).repository!.pullRequest!;
 
 describe("repository references", () => {
@@ -1262,7 +1186,6 @@ describe("repository references", () => {
         issueOrPullRequest: { __typename: "Issue", number: 1, title: "Exact", issueState: "OPEN" },
       },
     });
-
     expect(result).toEqual({
       items: [
         { reference: "#1", kind: "issue", number: 1, title: "Exact", state: "open" },
@@ -1310,10 +1233,8 @@ describe("pull request watch fingerprints", () => {
         ],
       },
     });
-
     const fingerprint = (input: Parameters<typeof pullRequest>[0]) =>
       toPullRequestWatchFingerprint(decodeWatched(pullRequest(input)));
-
     const base = {
       running: 2,
       failed: 0,
@@ -1322,7 +1243,6 @@ describe("pull request watch fingerprints", () => {
       removals: 0,
       timelineItems: 3,
     };
-
     const before = fingerprint(base);
     const checkFinished = fingerprint({ ...base, running: 1, failed: 1 });
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });

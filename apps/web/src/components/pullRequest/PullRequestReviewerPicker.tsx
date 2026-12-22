@@ -20,7 +20,7 @@ import { CheckIcon, UserPlusIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -31,7 +31,6 @@ import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { PullRequestActorLabel } from "./pullRequestPresentation";
 import { readableFailure } from "./pullRequestDetail.logic";
-import { Predicate } from "effect";
 
 const TRUNCATED_LABELS: Record<
   ReviewerTruncation,
@@ -76,12 +75,10 @@ export function PullRequestReviewerPicker({
     open ? pullRequestEnvironment.reviewerCandidates({ environmentId, input: reference }) : null,
     resolve,
   );
-
   // Past the first page the host is asked, since what was loaded cannot answer for the rest.
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const searchInput = { loaded: candidatesQuery.data, searchable, query, debouncedQuery };
   const hostQuery = hostReviewerQuery(searchInput);
-
   const searchResult = useEnvironmentQuery(
     open && hostQuery !== null
       ? pullRequestEnvironment.reviewerSearch({
@@ -90,7 +87,6 @@ export function PullRequestReviewerPicker({
         })
       : null,
   );
-
   const requestReviewers = useAtomCommand(pullRequestEnvironment.requestReviewers, {
     reportFailure: false,
   });
@@ -103,7 +99,6 @@ export function PullRequestReviewerPicker({
   const send = async (people: ReadonlyArray<PullRequestReviewerCandidate>, requested: boolean) => {
     for (const batch of changeBatches(people)) await sendBatch(batch, requested);
   };
-
   const sendBatch = async (
     people: ReadonlyArray<PullRequestReviewerCandidate>,
     requested: boolean,
@@ -116,17 +111,16 @@ export function PullRequestReviewerPicker({
         requested,
       },
     });
-
-    if (Predicate.isTagged(result, "Success")) return;
+    if (result._tag === "Success") return;
     const logins = people.map((person) => person.login).join(", ");
     toastManager.add({
       type: "error",
       title: requested
-        ? m(msg`Could not ask ${{ logins }} for a review`)
-        : m(msg`Could not take back the review request to ${{ logins }}`),
+        ? resolve(msg`Could not ask ${{ logins }} for a review`)
+        : resolve(msg`Could not take back the review request to ${{ logins }}`),
       description: readableFailure(
         squashAtomCommandFailure(result),
-        m(
+        resolve(
           msg(
             "The host refused it. Check that you have write access on this repository, and that they still have access to it.",
           ),
@@ -137,28 +131,22 @@ export function PullRequestReviewerPicker({
 
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-
     if (nextOpen) return;
-
     // Loaded rows first: they carry the request state mutations update.
     const latest = [
       ...(candidatesQuery.data?.candidates ?? []),
       ...(searchResult.data?.candidates ?? []),
     ];
-
     const { add, remove } = selectionChanges(
       draft,
       (key, person) =>
         latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
         person.isRequested,
     );
-
     setDraft(emptySelection());
-
     // A search result is keyed by what was typed, so the writes do not reach it on their own.
     const refreshSearch =
       hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
-
     // Removing first lets a host that keeps one reviewer take the new one.
     void send(remove, false)
       .then(() => send(add, true))

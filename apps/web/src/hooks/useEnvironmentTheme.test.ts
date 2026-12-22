@@ -1,20 +1,15 @@
 import type { EnvironmentTheme } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const publishedThemes = await vi.hoisted(async () => {
+const publishedThemes = vi.hoisted(() => ({
+  atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
+}));
+vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
-
-  return { atom: Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]) };
-});
-
-vi.mock(import("../state/server"), () => {
-  // SAFETY: the hook under test reads only themeServerEnvironmentThemesAtom from this module.
+  publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
   return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
 });
-
 const refreshTheme = vi.hoisted(() => vi.fn());
-
-// SAFETY: the hook under test calls only refreshTheme from this module.
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -35,7 +30,6 @@ afterEach(() => {
 describe("environment themes", () => {
   it("keeps seeds, partial palettes, and usable alternate appearances", () => {
     const theme = { name: "Shared", appearance: "dark" } as const;
-
     const definitions = publishedThemeDefinitions([
       NIGHTFALL_THEME,
       {

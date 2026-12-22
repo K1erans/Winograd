@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Benchmarks Local Mirror & On-Demand Local Files end-to-end against server, Desktop engines, and Rust helper.
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off globalConsole:off globalDate:off globalRandom:off -- Standalone benchmark runner script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-random -- Standalone benchmark runner script.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

@@ -4,14 +4,11 @@ import { coalescedRun } from "./coalescedRun";
 
 function deferredRuns() {
   const runs: Array<PromiseWithResolvers<void>> = [];
-
   const run = () => {
     const next = Promise.withResolvers<void>();
     runs.push(next);
-
     return next.promise;
   };
-
   return { runs, run };
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
+  filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
@@ -63,14 +64,12 @@ describe("getProjectScopeSelectionTarget", () => {
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("t3code", "mac");
     const server = makeProject("t3code", "server");
-
     const target = (connected: ReadonlyArray<string>, preferred: string | null = null) =>
       getProjectScopeSelectionTarget(
         makeScope([mac, server]),
         preferred === null ? null : EnvironmentId.make(preferred),
         new Set(connected.map((id) => EnvironmentId.make(id))),
       );
-
     expect(target(["server"])).toBe(server);
     expect(target(["server"], "mac")).toBe(server);
     expect(target(["mac", "server"], "server")).toBe(server);
@@ -81,11 +80,21 @@ describe("getProjectScopeSelectionTarget", () => {
   });
 });
 
+describe("filterProjectScopes", () => {
+  it("finds a project typed without its accents", () => {
+    const composed = makeScope([makeProject("cv", "environment", { title: "Résumé" })]);
+    const decomposed = makeScope([
+      makeProject("cv", "environment", { title: "Re\u0301sume\u0301" }),
+    ]);
+    expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
+    expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
+  });
+});
+
 describe("newTaskListEnvironmentId", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
     const enabled = EnvironmentId.make("enabled");
-
     const environments = [
       { environmentId: disabled, isEnabled: false },
       { environmentId: enabled, isEnabled: true },
@@ -100,12 +109,10 @@ describe("newTaskListEnvironmentId", () => {
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
     const selected = makeProject("t3code", "mac", { repositoryKey: "github.com/t3tools/t3code" });
-
     const target = [
       makeProject("other", "server", { repositoryKey: "github.com/t3tools/other" }),
       makeProject("t3code-clone", "server", { repositoryKey: "github.com/t3tools/t3code" }),
     ];
-
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });

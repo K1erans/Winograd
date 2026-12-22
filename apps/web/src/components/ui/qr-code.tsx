@@ -1,8 +1,6 @@
 import { memo } from "react";
 import { QrCode } from "@t3tools/shared/qrCode";
 
-import { cn } from "~/lib/utils";
-
 type QRCodeSvgProps = {
   value: string;
   size?: number;
@@ -34,7 +32,6 @@ function buildQrPathData(qrCode: ReturnType<typeof QrCode.encodeText>, marginSiz
         if (runStart === -1) {
           runStart = x;
         }
-
         continue;
       }
 
@@ -67,13 +64,15 @@ export const QRCodeSvg = memo(function QRCodeSvg({
 
   return (
     <svg
+      data-broadcast-private
       xmlns="http://www.w3.org/2000/svg"
       viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
       width={size}
       height={size}
+      shapeRendering="crispEdges"
       role={title ? "img" : undefined}
       aria-label={title}
-      className={cn("[shape-rendering:crispEdges]", className)}
+      className={className}
     >
       {title ? <title>{title}</title> : null}
       <rect width={viewBoxSize} height={viewBoxSize} fill={backgroundColor} />

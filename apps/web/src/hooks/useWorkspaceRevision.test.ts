@@ -4,10 +4,8 @@ import { advanceWorkspaceVisit, workspaceRevisionOf } from "./useWorkspaceRevisi
 
 function visitThread(threadKey: string, unloaded: boolean, mutationId: string | null) {
   let visit = advanceWorkspaceVisit(null, { threadKey, unloaded, mutationId }, "view");
-
   return (next: { unloaded: boolean; mutationId: string | null }) => {
     visit = advanceWorkspaceVisit(visit, { threadKey, ...next }, "view");
-
     return workspaceRevisionOf(visit, next.mutationId);
   };
 }

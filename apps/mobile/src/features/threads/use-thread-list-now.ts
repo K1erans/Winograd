@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
-import { nextSnoozeWakeAfter } from "./threadListV2";
+import { nextSnoozeWakeAfter } from "./threadList";
 
 /**
  * The thread list's clock as an ISO timestamp. It advances on each wall-clock
@@ -19,8 +19,6 @@ export function useThreadListNow(
   const [latestMs, setLatestMs] = useState(minuteMs);
   const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
-
   if (nowMs !== latestMs) setLatestMs(nowMs);
-
   return new Date(nowMs).toISOString();
 }

@@ -40,7 +40,6 @@ const Issue = Schema.Struct({
   ),
   assignees: Schema.Array(Schema.Struct({ actor: Json.Actor })),
 });
-
 type Issue = typeof Issue.Type;
 
 const IssuePage = Schema.Struct({ items: Schema.Array(Issue), next: Schema.NullOr(Schema.String) });
@@ -63,9 +62,7 @@ const sameName = (left: string, right: string) => left.toLowerCase() === right.t
 
 function issueState(issue: Issue): IssueState {
   const name = issue.stateType.charAt(0).toUpperCase() + issue.stateType.slice(1);
-
   if (issue.closedAt === null) return { category: "open", name };
-
   return {
     category: "closed",
     name,
@@ -101,11 +98,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       detail: string,
       cause?: unknown,
     ) =>
-      new IssueTrackerError(
-        cause === undefined
-          ? { tracker: KIND, operation, reason, detail }
-          : { tracker: KIND, operation, reason, detail, cause },
-      );
+      new IssueTrackerError({
+        tracker: KIND,
+        operation,
+        reason,
+        detail,
+        ...(cause === undefined ? {} : { cause }),
+      });
 
     const read = Effect.fn("GitCafeIssueTracker.read")(function* <
       S extends Schema.Codec<unknown, unknown, never, never>,
@@ -123,11 +122,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       ) {
         return yield* failure(operation, "failed", "This is not a GitCafe repository.");
       }
-
       const raw = yield* api
         .request({ host: target.host, operation, path })
         .pipe(Effect.mapError((error) => failure(operation, error.reason, error.detail, error)));
-
       return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
         Effect.mapError((cause) =>
           failure(operation, "failed", "GitCafe returned an unreadable response.", cause),
@@ -143,19 +140,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
     ) {
       const comments: Array<IssueComment> = [];
       let after: string | null = null;
-
       for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
         const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
-
         if (after !== null) query.set("after", after);
-
         const found: typeof CommentPage.Type = yield* read(
           "getIssue",
           target,
           `${issuePath(target)}/comments/?${query}`,
           CommentPage,
         );
-
         for (const comment of found.items) {
           comments.push({
             id: comment.id,
@@ -165,11 +158,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
             url: null,
           });
         }
-
         if (found.next === null) return comments;
         after = found.next;
       }
-
       return yield* failure("getIssue", "failed", "This issue has too many comments to show here.");
     });
 
@@ -183,33 +174,25 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
     ) {
       const ids = new Map<string, string>();
       let after: string | null = null;
-
       for (let page = 0; page < MAX_LABEL_PAGES; page++) {
         const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
-
         if (after !== null) query.set("after", after);
-
         const found: typeof Json.GitCafeLabels.Type = yield* read(
           "listIssues",
           target,
           `/repos/${target.scope}/labels?${query}`,
           Json.GitCafeLabels,
         );
-
         for (const label of found.items) {
           const name = names.find((wanted) => sameName(wanted, label.name));
-
           if (name !== undefined) ids.set(name.toLowerCase(), label.id);
         }
-
         if (names.every((name) => ids.has(name.toLowerCase()))) {
           return ids.get(names[0]!.toLowerCase())!;
         }
-
         if (found.next === null) return null;
         after = found.next;
       }
-
       return yield* failure("listIssues", "failed", "This repository has too many labels.");
     });
 
@@ -236,36 +219,27 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       listIssues: Effect.fn("GitCafeIssueTracker.listIssues")(function* (input) {
         // GitCafe cannot tell who an issue mentions.
         if (input.involvement === "mentioned") return { items: [], nextCursor: null };
-
         const query = new URLSearchParams({
           limit: String(Math.min(PAGE_SIZE, Math.max(1, input.limit))),
           sort: input.sort,
           direction: "desc",
         });
-
         if (input.state !== "all") query.set("statuses", input.state);
         const text = input.query?.trim() ?? "";
-
         if (text.length > 0) query.set("q", text);
-
         if (input.involvement !== "all") {
           const viewer = yield* read("listIssues", input, "/auth/principal", Principal);
           query.set(input.involvement === "authored" ? "author" : "assignee", viewer.actorId);
         }
-
         const labels = input.labels ?? [];
-
         if (labels.length > 0) {
           // Without the label list, the rows below still apply every label.
           const narrow = yield* labelToNarrowBy(input, labels).pipe(
             Effect.orElseSucceed(() => undefined),
           );
-
           if (narrow === null) return { items: [], nextCursor: null };
-
           if (narrow !== undefined) query.set("labels", narrow);
         }
-
         if (input.cursor !== undefined) query.set("after", input.cursor);
 
         const page = yield* read(
@@ -274,10 +248,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           `/repos/${input.scope}/issues/?${query}`,
           IssuePage,
         );
-
         // GitCafe filters by id, so label and assignee names are matched on the rows.
         const assignee = input.assignee ?? null;
-
         return {
           items: page.items
             .map((issue) => toSummary(issue, input))
@@ -295,14 +267,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
         if (!/^[1-9]\d{0,9}$/u.test(input.key)) {
           return yield* failure("getIssue", "not-found", "GitCafe could not find the issue.");
         }
-
         // A token that may read issues but not comments still shows the issue.
         const [issue, comments] = yield* Effect.all(
           [read("getIssue", input, issuePath(input), Issue), Effect.option(allComments(input))],
           { concurrency: 2 },
         );
-
-        const loaded = {
+        return {
           ...toSummary(issue, input),
           commentCount: Option.match(comments, { onNone: () => 0, onSome: (all) => all.length }),
           body: issue.description ?? "",
@@ -317,13 +287,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           states: [],
           comments: Option.getOrElse(comments, () => []),
           commentsCursor: null,
+          ...(Option.isNone(comments) ? { commentsUnavailable: true } : {}),
+          events: [],
+          linkedPullRequests: [],
         };
-
-        const linked = { events: [], linkedPullRequests: [] };
-
-        return Option.isNone(comments)
-          ? { ...loaded, commentsUnavailable: true, ...linked }
-          : { ...loaded, ...linked };
       }),
 
       // The detail reads every comment, so it hands out no cursor to page with.

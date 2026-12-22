@@ -1,3 +1,4 @@
+import * as NodeModule from "node:module";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
@@ -6,6 +7,7 @@ import {
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherRevealTargetMissingError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
@@ -14,6 +16,7 @@ import {
   type FileManagerRevealKind,
   type LaunchEditorInput,
 } from "@t3tools/contracts";
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -26,30 +29,28 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { staleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import * as WindowsShellOpen from "./windowsShellOpen.ts";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
-
 export {
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherRevealTargetMissingError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
 } from "@t3tools/contracts";
-
 export type { LaunchEditorInput };
-
 interface EditorLaunch {
   readonly editor: EditorId;
   readonly target: string;
@@ -75,7 +76,6 @@ interface TargetPathAndPosition {
 // cmd shims reparse %* after escaping is gone; newlines and quotes can expose shell operators.
 const WINDOWS_SHIM_UNSAFE_ARG_PATTERN = /[\u0000-\u001f\u007f"]/;
 const TARGET_WITH_POSITION_PATTERN = /^(.*?):(\d+)(?::(\d+))?$/;
-
 const POWERSHELL_ARGUMENTS_PREFIX = [
   "-NoProfile",
   "-NonInteractive",
@@ -134,7 +134,6 @@ const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(()
 
 function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAndPosition> {
   const match = TARGET_WITH_POSITION_PATTERN.exec(target);
-
   if (!match?.[1] || !match[2]) {
     return Option.none();
   }
@@ -163,7 +162,6 @@ function resolveCommandEditorArgs(
             column: Option.fromUndefinedOr(position.column).pipe(Option.map(String)),
           })),
         );
-
   const positionedTarget = Option.match(parsedTarget, {
     onNone: () => target,
     onSome: ({ path, line, column }) => [path, line, ...Option.toArray(column)].join(":"),
@@ -176,14 +174,12 @@ function resolveCommandEditorArgs(
       // An existing folder wins over a position: `build:2026` is a legal folder name.
       // Without a window flag, VS Code's window settings may replace the user's last active window.
       if (isDirectory) return ["--new-window", target];
-
       // VS Code splits every numeric colon segment, including ones inside the filename.
       if (
         position !== undefined &&
         target.split(":").some((segment) => !Number.isNaN(Number(segment)))
       )
         return [target];
-
       return Option.isSome(parsedTarget) ? ["--goto", positionedTarget] : [target];
     case "line-column":
       return Option.match(parsedTarget, {
@@ -206,13 +202,11 @@ function resolveCommandEditorArgs(
 
 function encodeUtf16LeBase64(input: string): string {
   const bytes = new Uint8Array(input.length * 2);
-
   for (let index = 0; index < input.length; index += 1) {
     const code = input.charCodeAt(index);
     bytes[index * 2] = code & 0xff;
     bytes[index * 2 + 1] = code >>> 8;
   }
-
   return Base64.encode(bytes);
 }
 
@@ -257,7 +251,6 @@ function resolveWindowsBrowserLaunch(
   const encodedCommand = encodeUtf16LeBase64(
     `$ProgressPreference = 'SilentlyContinue'; Start ${escapePowerShellStringLiteral(target)}`,
   );
-
   return {
     command,
     args: [...POWERSHELL_ARGUMENTS_PREFIX, encodedCommand],
@@ -290,7 +283,6 @@ function fileManagerCommandForPlatform(
       if (shouldUseWindowsHostFromWsl(platform, env)) {
         return env.WSL_DISTRO_NAME?.trim() ? "explorer.exe" : undefined;
       }
-
       return hasGraphicalLinuxSession(env) ? "xdg-open" : undefined;
   }
 }
@@ -315,7 +307,6 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
     // On desktops xdg-utils does not recognize, xdg-mime runs `xprop -root`, and a compositor
     // with on-demand Xwayland then starts an X server. The query only reads mimeapps.list.
     const { DISPLAY: _display, ...hostEnv } = yield* HostProcess.Environment;
-
     return yield* spawner
       .spawn(
         ChildProcess.make("xdg-mime", ["query", "default", "inode/directory"], {
@@ -351,7 +342,6 @@ const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManag
     if (!(yield* isCommandAvailable(command, { env }))) {
       return false;
     }
-
     return command !== "xdg-open" || (yield* hasUsableLinuxDirectoryHandler(env));
   },
 );
@@ -368,11 +358,9 @@ const resolveUsableFileManagerCommand = Effect.fn(
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   const command = fileManagerCommandForPlatform(platform, env);
-
   if (command !== undefined && (yield* isUsableFileManagerCommand(command, env))) {
     return command;
   }
-
   if (
     shouldUseWindowsHostFromWsl(platform, env) &&
     hasGraphicalLinuxSession(env) &&
@@ -380,7 +368,6 @@ const resolveUsableFileManagerCommand = Effect.fn(
   ) {
     return "xdg-open";
   }
-
   return undefined;
 });
 
@@ -397,13 +384,11 @@ const fileManagerRevealKindForPlatform = Effect.fn(
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   if (platform === "darwin") return "finder";
-
   if (platform === "win32") {
     return (yield* isCommandAvailable(resolvePowerShellPath(env), { env }))
       ? "file-explorer"
       : undefined;
   }
-
   if (shouldUseWindowsHostFromWsl(platform, env)) {
     if (
       env.WSL_DISTRO_NAME?.trim() &&
@@ -412,18 +397,15 @@ const fileManagerRevealKindForPlatform = Effect.fn(
     ) {
       return "file-explorer";
     }
-
     return hasGraphicalLinuxSession(env) && (yield* isUsableFileManagerCommand("xdg-open", env))
       ? "files"
       : undefined;
   }
-
   return hasGraphicalLinuxSession(env) ? "files" : undefined;
 });
 
 function wslUncFallbackPath(target: string, distroName: string): string {
   const relativePath = target.replace(/^\/+/, "").replaceAll("/", "\\");
-
   return `\\\\wsl.localhost\\${distroName}${relativePath.length > 0 ? `\\${relativePath}` : ""}`;
 }
 
@@ -436,7 +418,6 @@ export const resolveWslFileManagerPath = Effect.fn("externalLauncher.resolveWslF
     distroName: string,
   ): Effect.fn.Return<string, never, ChildProcessSpawner.ChildProcessSpawner> {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
     return yield* spawner
       .spawn(ChildProcess.make("wslpath", ["-w", target], { stdin: "ignore", stderr: "ignore" }))
       .pipe(
@@ -447,7 +428,6 @@ export const resolveWslFileManagerPath = Effect.fn("externalLauncher.resolveWslF
         ),
         Effect.map(([stdout, exitCode]) => {
           const translated = stdout.trim();
-
           return exitCode === 0 && translated.length > 0
             ? translated
             : wslUncFallbackPath(target, distroName);
@@ -506,12 +486,10 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
       if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
         available.push(editor.id);
       }
-
       continue;
     }
 
     const command = yield* resolveEditorCommand(editor, env);
-
     if (Option.isSome(command)) {
       available.push(editor.id);
     }
@@ -525,7 +503,6 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 ) {
   const platform = yield* HostProcess.Platform;
   const env = yield* readBrowserLaunchEnv;
-
   return { launch: buildBrowserLaunch(target, platform, env), env };
 });
 
@@ -533,14 +510,12 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 // server discovers and launches them with that session's display.
 const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
   const env = { ...(yield* readBrowserLaunchEnv), ...(yield* readCommandLookupEnv) };
-
   return hasGraphicalLinuxSession(env) ? env : { ...env, ...(yield* readGraphicalSessionEnv()) };
 });
 
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-
   return yield* buildAvailableEditors(platform, env);
 });
 
@@ -548,7 +523,6 @@ const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileMana
   function* () {
     const platform = yield* HostProcess.Platform;
     const env = yield* readEditorEnv();
-
     return yield* fileManagerRevealKindForPlatform(platform, env);
   },
 );
@@ -586,14 +560,12 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     "externalLauncher.platform": platform,
   });
   const editorDef = EDITORS.find((editor) => editor.id === input.editor);
-
   if (!editorDef) {
     return yield* new ExternalLauncherUnknownEditorError({ editor: input.editor });
   }
 
   const target = input.cwd;
   let position = input.position;
-
   if (editorDef.id === "zed" && position?.line !== undefined) {
     // Zed resolves existing paths before positions, so ambiguous spellings must stay literal.
     const collision =
@@ -601,29 +573,24 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       (yield* (yield* FileSystem.FileSystem)
         .exists(`${target}:${position.line}${position.column ? `:${position.column}` : ""}`)
         .pipe(Effect.orElseSucceed(() => true)));
-
     if (collision) position = {};
   }
 
   if (editorDef.commands) {
     const resolved = yield* resolveEditorCommand(editorDef, env);
-
     if (Option.isNone(resolved)) {
       return yield* new ExternalLauncherCommandNotFoundError({
         editor: editorDef.id,
         command: editorDef.commands[0],
       });
     }
-
     const { command, baseArgs } = resolved.value;
-
     const isDirectory =
       editorDef.launchStyle === "goto" &&
       (yield* (yield* FileSystem.FileSystem).stat(target).pipe(
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
       ));
-
     return {
       editor: editorDef.id,
       target: input.cwd,
@@ -640,30 +607,38 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   }
 
   const command = yield* resolveUsableFileManagerCommand(platform, env);
-
   if (command === undefined) {
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
+  const hostTarget = yield* toHostDrivePath(target);
+  const parsedTarget =
+    position === undefined ? parseTargetPathAndPosition(hostTarget) : Option.none();
+  // Without a position, `a.js:12` is a diagnostic suffix unless that literal name exists.
+  const fileManagerTarget =
+    Option.isSome(parsedTarget) &&
+    !(yield* (yield* FileSystem.FileSystem)
+      .exists(hostTarget)
+      .pipe(Effect.orElseSucceed(() => true)))
+      ? parsedTarget.value.path
+      : hostTarget;
 
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.
     const exists = yield* (yield* FileSystem.FileSystem)
-      .exists(target)
+      .exists(fileManagerTarget)
       .pipe(Effect.orElseSucceed(() => true));
-
     if (!exists) {
       return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
     }
-
-    return yield* resolveFileManagerRevealLaunch(target, platform, env, command);
+    return yield* resolveFileManagerRevealLaunch(fileManagerTarget, platform, env, command);
   }
 
   if (platform === "win32") {
     // ShellExecute honours replacement folder handlers that explorer.exe bypasses.
     return {
       ...powerShellFileManagerLaunch(
-        target,
-        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(target))}`,
+        fileManagerTarget,
+        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
         resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
@@ -672,12 +647,12 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
 
   return {
     editor: editorDef.id,
-    target,
+    target: fileManagerTarget,
     command,
     args:
       command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
-        ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
-        : [target],
+        ? [yield* resolveWslFileManagerPath(fileManagerTarget, env.WSL_DISTRO_NAME)]
+        : [fileManagerTarget],
   };
 });
 
@@ -691,7 +666,6 @@ function windowsFolderClass(parent: string): "Directory" | "Drive" {
 function buildFileManagerRevealPowerShellSource(target: string, parent: string): string {
   const literal = escapePowerShellStringLiteral(target);
   const folderClass = windowsFolderClass(parent);
-
   // Explorer's ordinary open/explore handlers may also be explicit defaults.
   return String.raw`$ProgressPreference = 'SilentlyContinue'; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { $verb } } }; if ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
 }
@@ -737,7 +711,6 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
   if (platform === "win32") {
     const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
     const windowsTarget = normalizeWindowsFileManagerPath(target);
-
     return {
       ...powerShellFileManagerLaunch(
         target,
@@ -757,7 +730,6 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
       // WSL names may contain quotes that Explorer's /select cannot encode.
       // Open the parent through the shell so replacement managers still apply.
       const path = yield* Path.Path;
-
       // .NET path parsing rejects characters that are legal in WSL filenames.
       const [explorerTarget, parent] = yield* Effect.all(
         [
@@ -766,22 +738,16 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
         ],
         { concurrency: "unbounded" },
       );
-
       const source = explorerTarget.includes('"')
         ? `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)}`
         : buildFileManagerRevealPowerShellSource(explorerTarget, parent);
-
       return powerShellFileManagerLaunch(target, source, WSL_POWERSHELL_COMMAND);
     }
-
     if (hasGraphicalLinuxSession(env) && (yield* isUsableFileManagerCommand("xdg-open", env))) {
       const path = yield* Path.Path;
-
       return { editor: "file-manager", target, command: "xdg-open", args: [path.dirname(target)] };
     }
-
     const path = yield* Path.Path;
-
     return {
       editor: "file-manager",
       target,
@@ -791,20 +757,17 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
   }
 
   const path = yield* Path.Path;
-
   return { editor: "file-manager", target, command, args: [path.dirname(target)] };
 });
 
 const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
   function* (target: string) {
     const env = yield* readCommandLookupEnv;
-
     if (!(yield* isCommandAvailable("gdbus", { env }))) return false;
 
     const path = yield* Path.Path;
     const uri = yield* path.toFileUrl(target);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
     const exitCode = yield* spawner.exitCode(
       ChildProcess.make(
         "gdbus",
@@ -830,7 +793,6 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
         },
       ),
     );
-
     return exitCode === 0;
   },
   Effect.timeout("2 seconds"),
@@ -841,47 +803,305 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
   }),
 );
 
-const hasStockWindowsShellVerb = Effect.fn("externalLauncher.hasStockWindowsShellVerb")(function* (
+const HKEY_CLASSES_ROOT = -0x80000000;
+const ERROR_SUCCESS = 0;
+const ERROR_FILE_NOT_FOUND = 2;
+const ERROR_MORE_DATA = 234;
+const ERROR_UNSUPPORTED_TYPE = 1630;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_STRING = 0x6; // RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ
+const INITIAL_REG_VALUE_BYTES = 4096;
+const MAX_REG_VALUE_BYTES = 64 * 1024;
+
+// A single-executable server resolves packages on disk only through `require`.
+const requireForKoffi = NodeModule.createRequire(import.meta.url);
+
+type KoffiExternalLauncherModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
+
+export type WindowsRegistryStringResult =
+  | { readonly _tag: "value"; readonly value: string }
+  | { readonly _tag: "not-found" }
+  | { readonly _tag: "error" };
+
+export interface WindowsNativeProbesService {
+  readonly queryProcessSessionId: (pid: number) => number | null;
+  readonly readClassesRootString: (
+    subKey: string,
+    valueName: string | null,
+  ) => Promise<WindowsRegistryStringResult>;
+}
+
+const decodeUtf16LeRegistryString = (buffer: Buffer, byteLength: number): string => {
+  const clamped = Math.min(byteLength, buffer.length);
+  const raw = buffer.subarray(0, clamped).toString("utf16le");
+  const nulIndex = raw.indexOf("\0");
+  return (nulIndex >= 0 ? raw.slice(0, nulIndex) : raw).trim();
+};
+
+export function makeWindowsNativeProbes(
+  loadKoffi: () => KoffiExternalLauncherModule,
+): WindowsNativeProbesService {
+  let kernel32SessionFn: ((pid: number, sessionOut: [number]) => number) | undefined;
+  let advapi32GetValueFn:
+    | {
+        readonly async: (
+          root: number,
+          subKey: string,
+          valueName: string | null,
+          flags: number,
+          typeOut: null,
+          data: Buffer,
+          bytes: Buffer,
+          callback: (error: Error | null, status: number) => void,
+        ) => void;
+      }
+    | undefined;
+
+  const getSessionFn = () => {
+    if (kernel32SessionFn !== undefined) return kernel32SessionFn;
+    const koffi = loadKoffi();
+    const fn = koffi
+      .load("kernel32.dll")
+      .func("__stdcall", "ProcessIdToSessionId", "int", [
+        "uint32",
+        koffi.out(koffi.pointer("uint32")),
+      ]);
+    kernel32SessionFn = (pid, sessionOut) => fn(pid, sessionOut) as number;
+    return kernel32SessionFn;
+  };
+
+  const getRegValueFn = () => {
+    if (advapi32GetValueFn !== undefined) return advapi32GetValueFn;
+    const koffi = loadKoffi();
+    advapi32GetValueFn = koffi
+      .load("advapi32.dll")
+      .func("__stdcall", "RegGetValueW", "int32", [
+        "intptr_t",
+        "str16",
+        "str16",
+        "uint32",
+        "void *",
+        "void *",
+        "void *",
+      ]) as unknown as NonNullable<typeof advapi32GetValueFn>;
+    return advapi32GetValueFn;
+  };
+
+  const readValue = (
+    regGetValueW: NonNullable<typeof advapi32GetValueFn>,
+    subKey: string,
+    valueName: string | null,
+    bufferSize: number,
+  ) =>
+    new Promise<{ readonly status: number; readonly data: Buffer; readonly bytes: number }>(
+      (resolve, reject) => {
+        const data = Buffer.alloc(bufferSize);
+        const bytes = Buffer.alloc(4);
+        bytes.writeUInt32LE(data.length, 0);
+        regGetValueW.async(
+          HKEY_CLASSES_ROOT,
+          subKey,
+          valueName,
+          RRF_NOEXPAND | RRF_RT_STRING,
+          null,
+          data,
+          bytes,
+          (error, status) =>
+            error ? reject(error) : resolve({ status, data, bytes: bytes.readUInt32LE(0) }),
+        );
+      },
+    );
+
+  return {
+    queryProcessSessionId: (pid) => {
+      const sessionId: [number] = [0];
+      const ok = getSessionFn()(pid, sessionId);
+      return ok === 0 ? null : sessionId[0];
+    },
+    readClassesRootString: async (subKey, valueName) => {
+      const regGetValueW = getRegValueFn();
+      let response = await readValue(regGetValueW, subKey, valueName, INITIAL_REG_VALUE_BYTES);
+      if (response.status === ERROR_MORE_DATA) {
+        if (response.bytes <= 0 || response.bytes > MAX_REG_VALUE_BYTES) {
+          return { _tag: "error" };
+        }
+        response = await readValue(regGetValueW, subKey, valueName, response.bytes);
+      }
+      if (response.status === ERROR_FILE_NOT_FOUND || response.status === ERROR_UNSUPPORTED_TYPE) {
+        return { _tag: "not-found" };
+      }
+      if (response.status !== ERROR_SUCCESS) {
+        return { _tag: "error" };
+      }
+      return {
+        _tag: "value",
+        value: decodeUtf16LeRegistryString(response.data, response.bytes),
+      };
+    },
+  };
+}
+
+const defaultWindowsNativeProbes = makeWindowsNativeProbes(
+  () => requireForKoffi("koffi") as KoffiExternalLauncherModule,
+);
+
+/** Native Win32 session and HKCR registry probes via `koffi`; `null` forces subprocess fallbacks. */
+export const WindowsNativeProbes = Context.Reference<WindowsNativeProbesService | null>(
+  "t3/process/externalLauncher/WindowsNativeProbes",
+  {
+    defaultValue: () => defaultWindowsNativeProbes,
+  },
+);
+
+const queryWindowsRegistryValue = Effect.fn("externalLauncher.queryWindowsRegistryValue")(
+  function* (systemRoot: string, key: string, value: ReadonlyArray<string>) {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(`${systemRoot}\\System32\\reg.exe`, ["query", key, ...value], {
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
+    );
+    const [stdout, exitCode] = yield* Effect.all(
+      [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" },
+    );
+    if (exitCode !== 0) return undefined;
+    return /REG_(?:EXPAND_)?SZ[ \t]*(.*)$/m.exec(stdout)?.[1]?.trim();
+  },
+  Effect.scoped,
+);
+
+const EXPLORER_DELEGATE_EXECUTE = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
+const EXPLORER_COMMAND = /^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)/i;
+
+type WindowsFolderHandlers = ReadonlyMap<string, "stock" | "replaced">;
+
+const windowsFolderHandlerNative = Effect.fn("externalLauncher.windowsFolderHandlerNative")(
+  function* (native: WindowsNativeProbesService, folderClass: string) {
+    const subKey = `${folderClass}\\shell`;
+    const verbResult = yield* Effect.tryPromise({
+      try: () => native.readClassesRootString(subKey, null),
+      catch: () => "RegistryReadFailed" as const,
+    });
+    if (verbResult._tag === "error") return undefined;
+    if (verbResult._tag === "not-found") return "stock" as const;
+    const verb = verbResult.value.trim();
+    if (verb.length === 0 || verb.toLowerCase() === "none") return "stock" as const;
+
+    const commandSubKey = `${subKey}\\${verb}\\command`;
+    const [handlerResult, delegateResult] = yield* Effect.all(
+      [
+        Effect.tryPromise({
+          try: () => native.readClassesRootString(commandSubKey, null),
+          catch: () => "RegistryReadFailed" as const,
+        }),
+        Effect.tryPromise({
+          try: () => native.readClassesRootString(commandSubKey, "DelegateExecute"),
+          catch: () => "RegistryReadFailed" as const,
+        }),
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (handlerResult._tag === "error" || delegateResult._tag === "error") return undefined;
+    const handler = handlerResult._tag === "value" ? handlerResult.value.trim() : undefined;
+    const delegate = delegateResult._tag === "value" ? delegateResult.value.trim() : undefined;
+    return delegate?.toLowerCase() === EXPLORER_DELEGATE_EXECUTE ||
+      EXPLORER_COMMAND.test(handler ?? "")
+      ? ("stock" as const)
+      : ("replaced" as const);
+  },
+);
+
+// The same test the PowerShell reveal makes: a verb other than none whose handler is not Explorer.
+const windowsFolderHandler = Effect.fn("externalLauncher.windowsFolderHandler")(function* (
   systemRoot: string,
   folderClass: string,
 ) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
-  const handle = yield* spawner.spawn(
-    ChildProcess.make(
-      `${systemRoot}\\System32\\reg.exe`,
-      ["query", `HKCR\\${folderClass}\\shell`, "/ve"],
-      { stdin: "ignore", stderr: "ignore" },
-    ),
-  );
-
-  const [stdout, exitCode] = yield* Effect.all(
-    [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
-    { concurrency: "unbounded" },
-  );
-
+  const key = `HKCR\\${folderClass}\\shell`;
+  const verb = yield* queryWindowsRegistryValue(systemRoot, key, ["/ve"]);
+  if (verb === undefined) return undefined;
   // Folder\shell has no default on stock Windows, which reg.exe prints as a localized
   // "(value not set)"; the PowerShell reveal treats that and an empty verb as stock too.
-  return exitCode === 0 && /REG_SZ[ \t]*(?:none|\(.*\))?[ \t]*$/im.test(stdout);
-}, Effect.scoped);
+  if (/^(?:none|\(.*\))?$/i.test(verb)) return "stock";
+  const command = `${key}\\${verb}\\command`;
+  const [handler, delegate] = yield* Effect.all(
+    [
+      queryWindowsRegistryValue(systemRoot, command, ["/ve"]),
+      queryWindowsRegistryValue(systemRoot, command, ["/v", "DelegateExecute"]),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return delegate?.toLowerCase() === EXPLORER_DELEGATE_EXECUTE ||
+    EXPLORER_COMMAND.test(handler ?? "")
+    ? "stock"
+    : "replaced";
+});
 
-// Stock Windows answers "none"; any other verb may be a replacement file manager, which only
-// the PowerShell reveal honors. Reading stdout is about 600 ms faster than spawner.string here.
-const stockWindowsFolderClasses = Effect.fn("externalLauncher.stockWindowsFolderClasses")(
+// Stock Windows answers "none"; any other verb may be a replacement file manager. A class whose
+// lookup failed is left out. Reading stdout is about 600 ms faster than spawner.string here.
+const windowsFolderHandlers = Effect.fn("externalLauncher.windowsFolderHandlers")(
   function* () {
-    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
     const classes = ["Directory", "Drive", "Folder"];
-
-    const stock = yield* Effect.forEach(
+    const native = yield* WindowsNativeProbes;
+    if (native !== null) {
+      const nativeHandlers = yield* Effect.forEach(
+        classes,
+        (folderClass) => windowsFolderHandlerNative(native, folderClass),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.option);
+      if (Option.isSome(nativeHandlers)) {
+        return new Map(
+          classes.flatMap((folderClass, index) => {
+            const handler = nativeHandlers.value[index];
+            return handler === undefined ? [] : [[folderClass, handler] as const];
+          }),
+        );
+      }
+    }
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
+    const handlers = yield* Effect.forEach(
       classes,
-      (folderClass) => hasStockWindowsShellVerb(systemRoot, folderClass),
+      (folderClass) => windowsFolderHandler(systemRoot, folderClass),
       { concurrency: "unbounded" },
     );
-
-    return new Set(classes.filter((_, index) => stock[index]));
+    return new Map(
+      classes.flatMap((folderClass, index) => {
+        const handler = handlers[index];
+        return handler === undefined ? [] : [[folderClass, handler] as const];
+      }),
+    );
   },
   Effect.timeout("2 seconds"),
-  Effect.orElseSucceed((): ReadonlySet<string> => new Set()),
+  Effect.orElseSucceed((): WindowsFolderHandlers => new Map()),
+);
+
+// Session 0 has no desktop: Explorer started there runs but never shows a window.
+const isWindowsServiceSession = Effect.fn("externalLauncher.isWindowsServiceSession")(
+  function* () {
+    const native = yield* WindowsNativeProbes;
+    if (native !== null) {
+      const sessionId = yield* Effect.try({
+        try: () => native.queryProcessSessionId(process.pid),
+        catch: () => "ProcessSessionProbeFailed" as const,
+      }).pipe(Effect.option);
+      if (Option.isSome(sessionId) && sessionId.value !== null) {
+        return sessionId.value === 0;
+      }
+    }
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
+    const output = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).string(
+      ChildProcess.make(
+        `${systemRoot}\\System32\\tasklist.exe`,
+        ["/fi", `PID eq ${process.pid}`, "/fo", "csv", "/nh"],
+        { stdin: "ignore", stderr: "ignore" },
+      ),
+    );
+    // Image name, PID, session name (localized), session number, memory.
+    return /^"[^"]*","\d+","[^"]*","0"/m.test(output);
+  },
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => false),
 );
 
 // Explorer parses /select itself, so it needs the argument verbatim rather than Node's quoting.
@@ -906,20 +1126,19 @@ const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(functi
 
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
-  stockFolderClasses: Effect.Effect<ReadonlySet<string>>,
+  folderHandlers: Effect.Effect<WindowsFolderHandlers>,
+  serviceSession: Effect.Effect<boolean>,
+  revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
+  openFolder: WindowsShellOpen.WindowsFolderOpener,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
-
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
-
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
-
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
-
     if (
       platform === "linux" &&
       launch.command === "xdg-open" &&
@@ -927,19 +1146,39 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
     ) {
       return;
     }
-
     if (platform === "win32") {
+      if (yield* serviceSession) {
+        return yield* new ExternalLauncherNoDesktopSessionError({
+          editor: "file-manager",
+          target: launch.target,
+        });
+      }
       // Mirror the PowerShell reveal: Folder plus the class of the folder being opened.
-      const stock = yield* stockFolderClasses;
+      const handlers = yield* folderHandlers;
       const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
       const parent = path.dirname(normalizeWindowsFileManagerPath(launch.target));
-
-      if (stock.has("Folder") && stock.has(windowsFolderClass(parent))) {
+      const folder = handlers.get("Folder");
+      const ownClass = handlers.get(windowsFolderClass(parent));
+      if (folder === "stock" && ownClass === "stock") {
+        // Each explorer.exe /select leaves an Explorer process running after its window closes;
+        // the desktop app selects the file in the running Explorer instead.
+        if (yield* revealInDesktopApp(normalizeWindowsFileManagerPath(launch.target))) return;
         return yield* revealWindowsItem(launch.target);
+      }
+      // A replacement manager opens the parent like the PowerShell reveal's Invoke-Item, without
+      // paying PowerShell's startup on every reveal.
+      if (folder === "replaced" || ownClass === "replaced") {
+        const opened = yield* Effect.promise(() => openFolder(parent));
+        if (opened === "opened") return;
+        // A late open may still finish; the PowerShell reveal too could open the folder twice.
+        if (opened === "timed-out") {
+          return yield* Effect.logWarning("Opening the folder in the file manager timed out", {
+            path: parent,
+          });
+        }
       }
     }
   }
-
   yield* launchEditorProcess(launch);
 });
 
@@ -959,13 +1198,10 @@ const decodeManagerEnvironment = Schema.decodeUnknownEffect(
 const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSessionEnv")(
   function* () {
     const hostEnv = yield* HostProcess.Environment;
-
     if ((yield* HostProcess.Platform) !== "linux" || hasGraphicalLinuxSession(hostEnv)) {
       return {};
     }
-
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
     const output = yield* spawner.string(
       ChildProcess.make(
         "busctl",
@@ -981,14 +1217,11 @@ const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSession
         { stdin: "ignore", stderr: "ignore" },
       ),
     );
-
     const { data } = yield* decodeManagerEnvironment(output);
-
     return Object.fromEntries(
       data.flatMap((line) => {
         const separator = line.indexOf("=");
         const key = line.slice(0, separator);
-
         return separator > 0 && GRAPHICAL_SESSION_ENV_KEYS.has(key)
           ? [[key, line.slice(separator + 1)]]
           : [];
@@ -1006,10 +1239,9 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // Inherited ELECTRON_RUN_AS_NODE would make Electron apps opened by this launcher run as Node and exit.
   const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
-
   const command = ChildProcess.make(launch.command, launch.args, {
     ...launch.options,
-    env: { ...env, ...launch.options.env },
+    env: { ...stripAppImageRuntimeEnv(env), ...launch.options.env },
     extendEnv: false,
   });
 
@@ -1018,11 +1250,9 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
       Effect.mapError(onError),
       Effect.catchDefect((cause) => Effect.fail(onError(cause))),
     );
-
     if (exitCode !== 0) {
       return yield* onError(new Error(`${launch.command} exited with status ${exitCode}`));
     }
-
     return;
   }
 
@@ -1037,43 +1267,34 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
 });
 
 const isSpawnNotFound = (error: ExternalLauncherError) =>
-  Predicate.isTagged(error, "ExternalLauncherBrowserSpawnError") &&
+  error._tag === "ExternalLauncherBrowserSpawnError" &&
   PlatformError.isPlatformError(error.cause) &&
-  Predicate.isTagged(error.cause.reason, "NotFound") &&
+  error.cause.reason._tag === "NotFound" &&
   error.cause.reason.method === "spawn";
 
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
   const { launch, env } = yield* resolveBrowserLaunch(target);
-
   const spawnBrowser = (command: string) =>
     launchProcess(
       { ...launch, command },
       (cause) =>
         new ExternalLauncherBrowserSpawnError({ target, command, args: launch.args, cause }),
     );
-
   const wslDefault = launch.command === resolveWslPowerShellPath();
   const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
-
-  if (Result.isSuccess(firstAttempt)) return;
-
+  if (firstAttempt._tag === "Success") return;
   if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
     return yield* firstAttempt.failure;
   }
-
   // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
   const mounted = yield* toHostDrivePath(resolvePowerShellPath(env));
-
   if (mounted.startsWith("/") && mounted !== launch.command) {
     const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
-
-    if (Result.isSuccess(mountedAttempt)) return;
-
+    if (mountedAttempt._tag === "Success") return;
     if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
   }
-
   return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
 });
 
@@ -1085,7 +1306,6 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const env = yield* readCommandLookupEnv;
-
   if (!(yield* isCommandAvailable(launch.command, { env }))) {
     return yield* new ExternalLauncherCommandNotFoundError({
       editor: launch.editor,
@@ -1094,11 +1314,9 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   }
 
   const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, { env });
-
   if (spawnCommand.shell && launch.args.some((arg) => WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg))) {
     return yield* new ExternalLauncherUnsupportedTargetError({ editor: launch.editor });
   }
-
   yield* launchProcess(
     {
       command: spawnCommand.command,
@@ -1138,26 +1356,52 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  const cachedAvailableEditors = yield* staleWhileRevalidate(
+  const cachedAvailableEditors = yield* makeStaleWhileRevalidate(
     provideCommandResolutionServices(resolveAvailableEditors()).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-
-  const cachedFileManagerRevealKind = yield* staleWhileRevalidate(
+  const cachedFileManagerRevealKind = yield* makeStaleWhileRevalidate(
     provideCommandResolutionServices(resolveFileManagerRevealKind()).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-
-  const { read: cachedStockWindowsFolderClasses } = yield* staleWhileRevalidate(
-    stockWindowsFolderClasses().pipe(
+  const nativeProbes = yield* WindowsNativeProbes;
+  const { read: cachedWindowsFolderHandlers } = yield* makeStaleWhileRevalidate(
+    windowsFolderHandlers().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(WindowsNativeProbes, nativeProbes),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
+
+  const cachedWindowsServiceSession = yield* Effect.cached(
+    isWindowsServiceSession().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(WindowsNativeProbes, nativeProbes),
+    ),
+  );
+
+  // Optional: only a server hosted by the desktop app has one, and the CLI builds this layer too.
+  const desktop = yield* Effect.serviceOption(DesktopTelemetryReceiver.DesktopTelemetryReceiver);
+  const revealInDesktopApp = (target: string) =>
+    Option.match(desktop, {
+      onNone: () => Effect.succeed(false),
+      onSome: (receiver) =>
+        receiver.revealItemInFolder(target).pipe(Effect.orElseSucceed(() => false)),
+    });
+  const openFolder =
+    (yield* WindowsShellOpen.Opener) ??
+    (yield* Effect.acquireRelease(
+      Effect.all({
+        executable: HostProcess.ExecutablePath,
+        isExecutable: HostProcess.IsExecutable,
+        environment: HostProcess.Environment,
+      }).pipe(Effect.map(WindowsShellOpen.makeWorkerOpener)),
+      (opener) => Effect.sync(opener.close),
+    )).open;
 
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
@@ -1182,7 +1426,13 @@ export const make = Effect.gen(function* () {
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedStockWindowsFolderClasses),
+          launchEditor(
+            input,
+            cachedWindowsFolderHandlers,
+            cachedWindowsServiceSession,
+            revealInDesktopApp,
+            openFolder,
+          ),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

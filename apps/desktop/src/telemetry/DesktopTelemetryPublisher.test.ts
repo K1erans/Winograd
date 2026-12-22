@@ -17,6 +17,7 @@ import * as NodeEvents from "node:events";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopTelemetryPublisher from "./DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -37,7 +38,7 @@ function layerElectronApp(
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit: Effect.void,
     exit: () => Effect.void,
     relaunch: () => Effect.void,
@@ -47,7 +48,6 @@ function layerElectronApp(
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.sync(() => {
       onMetricsRead();
-
       return metrics;
     }),
     setAsDefaultProtocolClient: () => Effect.succeed(true),
@@ -67,7 +67,6 @@ describe("DesktopTelemetryPublisher", () => {
       Effect.gen(function* () {
         const pollStarted = yield* Deferred.make<void>();
         const blockPoll = yield* Deferred.make<void>();
-
         const layerPower = Layer.succeed(
           ElectronPowerMonitor.ElectronPowerMonitor,
           ElectronPowerMonitor.ElectronPowerMonitor.of({
@@ -83,13 +82,13 @@ describe("DesktopTelemetryPublisher", () => {
             onSpeedLimitChange: () => Effect.void,
           }),
         );
-
         const layer = DesktopTelemetryPublisher.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
               layerElectronApp([]),
               layerPower,
               layerHistory,
+              Layer.mock(ElectronShell.ElectronShell, {}),
               Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
                 installIntoProcess: Effect.succeed(true),
                 awaitDiscovery: Effect.succeed(true),
@@ -106,19 +105,15 @@ describe("DesktopTelemetryPublisher", () => {
             ),
           ),
         );
-
         const scope = yield* Scope.make();
 
         const context = yield* Layer.buildWithScope(layer, scope);
         const publisher = Context.get(context, DesktopTelemetryPublisher.DesktopTelemetryPublisher);
-
         const update = yield* publisher.encoded.pipe(
           Stream.filter((bytes) => new TextDecoder().decode(bytes).includes("shellEnvironment")),
           Stream.runHead,
         );
-
         assert.isTrue(Option.isSome(update));
-
         if (Option.isSome(update))
           assert.include(new TextDecoder().decode(update.value), "/discovered/bin");
         yield* Deferred.await(pollStarted);
@@ -136,18 +131,14 @@ describe("DesktopRendererHistory", () => {
   it.effect("rotates retained incident history within three 256 kib files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-renderer-rotation-",
       });
-
       const filePath = `${directory}/renderer-history.ndjson`;
       const maxBytes = 256 * 1_024;
-
       const encodeSeed = Schema.encodeEffect(
         Schema.fromJsonString(Schema.Struct({ seed: Schema.String })),
       );
-
       for (const [suffix, seed] of [
         ["", "current"],
         [".1", "previous"],
@@ -160,9 +151,7 @@ describe("DesktopRendererHistory", () => {
           `${encodedSeed.padEnd(maxBytes - 1, " ")}\n`,
         );
       }
-
       const written = yield* Deferred.make<void>();
-
       const layerFile = Layer.succeed(FileSystem.FileSystem, {
         ...fileSystem,
         writeFile: (target, bytes, options) =>
@@ -170,13 +159,11 @@ describe("DesktopRendererHistory", () => {
             .writeFile(target, bytes, options)
             .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
       });
-
       const layer = DesktopRendererHistory.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(
               DesktopEnvironment.DesktopEnvironment,
-              // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
               DesktopEnvironment.DesktopEnvironment.of({
                 logDir: directory,
               } as DesktopEnvironment.DesktopEnvironment["Service"]),
@@ -185,19 +172,16 @@ describe("DesktopRendererHistory", () => {
           ),
         ),
       );
-
       const renderer = Object.assign(new NodeEvents.EventEmitter(), {
         id: 7,
         getOSProcessId: () => 9_001,
         isDestroyed: () => false,
       });
-
       yield* Effect.gen(function* () {
         const history = yield* DesktopRendererHistory.DesktopRendererHistory;
-        // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
-        yield* history.register(renderer as Electron.WebContents, {
+        yield* history.register(renderer as unknown as Electron.WebContents, {
           surface: "preview",
-          tabId: "t".repeat(1_000),
+          tabId: `${"h".repeat(500)}${"t".repeat(500)}`,
         });
         yield* Deferred.await(written);
       }).pipe(Effect.provide(layer));
@@ -207,18 +191,17 @@ describe("DesktopRendererHistory", () => {
         "renderer-history.ndjson.2",
       ]);
       let totalBytes = 0;
-
       for (const suffix of ["", ".1", ".2"]) {
         const size = Number((yield* fileSystem.stat(`${filePath}${suffix}`)).size);
         assert.isAtMost(size, maxBytes);
         totalBytes += size;
       }
-
       assert.isAtMost(totalBytes, 3 * maxBytes);
       assert.include(yield* fileSystem.readFileString(`${filePath}.1`), '"seed":"current"');
       assert.include(yield* fileSystem.readFileString(`${filePath}.2`), '"seed":"previous"');
       const current = yield* fileSystem.readFileString(filePath);
-      assert.include(current, `"tabId":"${"t".repeat(128)}"`);
+      assert.include(current, `"tabId":"${"h".repeat(127)}…${"t".repeat(128)}"`);
+      assert.notInclude(current, "h".repeat(128));
       assert.notInclude(current, "t".repeat(129));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

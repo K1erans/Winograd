@@ -1,3 +1,4 @@
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   buildMenuItems,
@@ -45,24 +46,19 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const m = useMessages();
   const noWrite = m(msg("This connection cannot change source control."));
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: the GitOverview detail route registers this screen with those params; the inspector embed in ThreadScreen always passes `inspector`, so routeParams is read only when mounted as that route.
   const routeParams = useRoute().params as DetailRoutes["GitOverview"];
   const inspectorPane = useInspectorPane();
   const inspector = props?.inspector;
-
   const openFromInspector = (present: () => void) => {
     if (inspectorPane?.presentedInSheet) inspectorPane.closeAndRun(present);
     else present();
   };
-
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
   const threadId = inspector?.threadId ?? routeParams.threadId;
-
   const [threadRef] = useState(() => ({
     environmentId,
     threadId,
   }));
-
   const git = useThreadGit(threadRef);
   const { status, target } = git;
   const busy = git.operationLabel !== null;
@@ -73,7 +69,6 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
     isRepo ? buildMenuItems(status, busy, status?.hasPrimaryRemote ?? false, m) : []
   ).map((item) => {
     const blocked = !git.canWrite && item.kind !== "open_pr";
-
     return {
       item: { ...item, disabled: item.disabled || blocked },
       reason: blocked
@@ -92,45 +87,36 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
 
   const detail = (item: GitActionMenuItem): string | undefined => {
     if (status === null) return undefined;
-
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
+      const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
       return m(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
       );
     }
-
     if (item.dialogAction === "push" && status.aheadCount > 0) {
       return m(
         msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} commit ahead`, other: part`${{ count: status.aheadCount }} commits ahead` })}`,
       );
     }
-
     if (item.kind === "open_pr" && status.pr?.number != null) {
       return m(
         msg`${select({ term: termKind(status) }, { mr: part`MR #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}`, cr: part`change request #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}`, other: part`PR #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}` })}`,
       );
     }
-
     return undefined;
   };
 
   const press = (item: GitActionMenuItem) => {
     if (item.disabled || target === null) return;
-
     if (item.kind === "open_pr") {
       openFromInspector(() => openExistingPullRequest(navigation, target, status));
-
       return;
     }
-
     if (!git.canWrite) return;
-
     if (item.dialogAction === "commit") {
       openFromInspector(() => navigation.push("GitCommit", threadRef));
-
       return;
     }
-
     const action = item.dialogAction === "push" ? "push" : "create_pr";
     void runThreadGitActionWithPrompt(
       navigation,
@@ -148,12 +134,11 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
 
   const behind = status?.behindCount ?? 0;
   const worktreePath = target?.worktreePath ?? null;
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: status?.refName ?? git.shell?.branch ?? m(msg("Detached HEAD")),
+          text: resolveCheckoutBranch(status, git.shell?.branch ?? null) ?? m(msg("Detached HEAD")),
           subtitle: git.operationLabel ?? statusSummary(status, m),
         }}
         actions={{

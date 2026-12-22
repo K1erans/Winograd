@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts";
 
 import { clearBrowserProfileData } from "./IntegrationsSettings";
 
-const environmentId = EnvironmentId.make("environment-a");
-const secondEnvironmentId = EnvironmentId.make("environment-b");
+const environmentId = "environment-a" as EnvironmentId;
+const secondEnvironmentId = "environment-b" as EnvironmentId;
 
 describe("clearBrowserProfileData with server browsers", () => {
   it("clears server-hosted profiles without a desktop bridge", async () => {
@@ -21,7 +21,6 @@ describe("clearBrowserProfileData with server browsers", () => {
       clearCookies: vi.fn().mockResolvedValue(undefined),
       clearCache: vi.fn().mockResolvedValue(undefined),
     };
-
     const failure = new Error("server failed");
     await expect(
       clearBrowserProfileData(bridge, [environmentId], "profile-a", {

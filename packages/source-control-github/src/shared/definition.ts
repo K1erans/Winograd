@@ -19,29 +19,27 @@ import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
-const CHECKOUT_COMMAND = /^gh\s+pr\s+checkout\s+(.+)$/i;
-
+const CHECKOUT_COMMAND = /^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$/i;
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)(?:[/?#].*)?$/i;
 
 // GitHub Enterprise Server runs on any hostname, so the `<owner>/<repo>/pull/<n>` route alone
 // identifies a GitHub pull request.
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
+const COMMIT_PATH =
+  /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/(?:commits|changes))\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
 }
 
 function isRepositoryPath(repository: string): boolean {
   const segments = repository.split("/");
-
   return (
     segments.length === 2 &&
     // GitHub owner and repository names are only these characters, so nothing here can
@@ -59,7 +57,6 @@ export const APP_SIGN_IN: SourceControlAppSignIn = {
 };
 
 export const settings = makeProviderSettingsSchema(hostCredentialSettingsFields);
-
 export type GitHubSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
@@ -76,6 +73,7 @@ export const definition = defineSourceControl({
     tokenAccess: "read and write access to pull requests and contents",
     newTokenUrl: (host) => `https://${host}/settings/personal-access-tokens/new`,
     appSignIn: APP_SIGN_IN,
+    accountRules: true,
   },
   changeRequest: {
     shortLabel: "PR",
@@ -91,11 +89,8 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "https",
   changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) => {
     if (!Number.isSafeInteger(number) || number < 1) return null;
-
     if (webUrl) return changeRequestUrlBelow(webUrl, `pull/${number}`);
-
     if (!isRepositoryPath(repository)) return null;
-
     try {
       return new URL(`/${repository}/pull/${number}`, remoteWebOrigin(host, remoteUrl)).toString();
     } catch {
@@ -117,11 +112,9 @@ export const definition = defineSourceControl({
   // GitHub writes every bare reference through `/issues/`, including pull requests.
   changeRequestUrlFromReferenceAutolink: (url) => {
     const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
-
     if (match?.[1] === undefined || match[2] === undefined) return null;
     const candidate = new URL(url);
     candidate.pathname = `/${match[1]}/pull/${match[2]}`;
-
     return candidate.toString();
   },
   changeRequestActions: new Set([
@@ -148,6 +141,8 @@ export const definition = defineSourceControl({
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,
   changeRequestChecksUrl: (changeRequestUrl) => `${changeRequestUrl.replace(/\/+$/u, "")}/checks`,
+  changeRequestArtifactsUrl: (url) =>
+    url.startsWith("https://github.com/") ? changeRequestUrlBelow(url, "artifacts") : null,
   // Before servers reported their actions, GitHub was the only host they acted on from a list.
   changeRequestActionsWhenUnreported: new Set(["close", "merge", "ready", "reopen"] as const),
   // One search reads every repository on the host.

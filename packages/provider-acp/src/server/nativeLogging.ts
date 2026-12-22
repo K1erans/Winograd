@@ -12,39 +12,23 @@ import {
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
 import type * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 
-interface FormattedRequestLogPayload {
-  method: ReturnType<typeof structuralProtocolMethod>;
-  status: AcpSessionRuntime.AcpSessionRequestLogEvent["status"];
-  request: ReturnType<typeof summarizeNativeProtocolPayload>;
-  result?: ReturnType<typeof summarizeNativeProtocolPayload>;
-  errorTag?: ReturnType<typeof causeErrorTag>;
-  reasonCount?: number;
-}
-
-function formatRequestLogPayload(
-  event: AcpSessionRuntime.AcpSessionRequestLogEvent,
-): FormattedRequestLogPayload {
-  const payload: FormattedRequestLogPayload = {
+function formatRequestLogPayload(event: AcpSessionRuntime.AcpSessionRequestLogEvent) {
+  return {
     method: structuralProtocolMethod(event.method),
     status: event.status,
     request: summarizeNativeProtocolPayload(event.payload),
+    ...(event.result !== undefined ? { result: summarizeNativeProtocolPayload(event.result) } : {}),
+    ...(event.cause !== undefined
+      ? {
+          errorTag: causeErrorTag(event.cause),
+          reasonCount: event.cause.reasons.length,
+        }
+      : {}),
   };
-
-  if (event.result !== undefined) {
-    payload.result = summarizeNativeProtocolPayload(event.result);
-  }
-
-  if (event.cause !== undefined) {
-    payload.errorTag = causeErrorTag(event.cause);
-    payload.reasonCount = event.cause.reasons.length;
-  }
-
-  return payload;
 }
 
 export const makeAcpNativeLoggerFactory = Effect.fn("makeAcpNativeLoggerFactory")(function* () {
   const random = yield* SecureRandom.SecureRandom;
-
   return (input: {
     readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
     readonly provider: ProviderDriverKind;

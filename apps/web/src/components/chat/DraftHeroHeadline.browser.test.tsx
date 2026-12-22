@@ -31,30 +31,21 @@ vi.mock(
       import("../../../test/fakeEnvironment"),
       import("effect/Layer"),
     ]);
-
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // The no-project hero has no project picker (the composer's project chip replaces it), so the
 // "or start without a project" button hands focus to the composer instead of dropping it.
 it("starting without a project moves focus to the composer", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
-
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: scratchProjectId, title: "scratch" }],
     scratchWorkspaceRoot: "/workspace/scratch",
   });
-
   using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
     Effect.succeed({ projectId: scratchProjectId }),
   );
-
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -67,7 +58,6 @@ it("starting without a project moves focus to the composer", async () => {
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${emptyDraft}`] }));
   await router.load();
-
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
@@ -83,4 +73,35 @@ it("starting without a project moves focus to the composer", async () => {
     .toBeVisible();
   expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+});
+
+it("lays a right-to-left project name out right to left in the project tooltip", async () => {
+  const rtlProjectId = ProjectId.make("project-rtl");
+  const projectTitle = "مشروع لوحة التحكم الرئيسية (النسخة 2)";
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: rtlProjectId, title: projectTitle }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const draftId = DraftId.make("draft-rtl-project-tooltip");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, rtlProjectId), draftId);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const trigger = page.getByRole("combobox", { name: projectTitle });
+  await expect.element(trigger).toBeVisible();
+  await trigger.hover();
+
+  const tooltip = page.getByText(projectTitle, { exact: true }).last();
+  await vi.waitFor(() => {
+    expect(tooltip.element().closest("[data-slot='tooltip-popup']")).not.toBeNull();
+  });
+  expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
 });

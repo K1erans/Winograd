@@ -1,15 +1,13 @@
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts";
+import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
 import { recommendSpeechModels } from "@t3tools/shared/speech";
 
 export type SpeechModelSort = "recommended" | "size" | "accuracy" | "speed";
 
 const modelSortOrder = (model: EnvironmentSpeechModel) => {
   if (model.active) return 0;
-
   if (model.state === "installed") return 1;
-
   if (model.state === "downloading" || model.state === "verifying") return 2;
-
   return 3;
 };
 
@@ -17,6 +15,7 @@ export function filterSpeechModels(
   models: readonly EnvironmentSpeechModel[],
   options: {
     readonly search: string;
+    readonly locale: string;
     readonly languages: readonly string[];
     readonly downloadedOnly: boolean;
     readonly sort: SpeechModelSort;
@@ -25,9 +24,7 @@ export function filterSpeechModels(
   },
   recommendations = recommendSpeechModels(models, options.languages, options.benchmarkTier),
 ) {
-  const query = options.search.trim().toLocaleLowerCase();
   const ranks = new Map([...recommendations.keys()].map((id, index) => [id, index]));
-
   const score = (model: EnvironmentSpeechModel) => {
     switch (options.sort) {
       case "size":
@@ -42,13 +39,12 @@ export function filterSpeechModels(
         return modelSortOrder(model) * 4 + (ranks.get(model.id) ?? 3);
     }
   };
-
   return models
     .filter(
       (model) =>
         options.languages.every((language) => model.languages.includes(language)) &&
         (!options.downloadedOnly || model.state === "installed") &&
-        (!query || (model.name + " " + model.description).toLocaleLowerCase().includes(query)),
+        speechModelMatchesSearch(model, options.search, options.locale),
     )
     .toSorted(
       (left, right) => score(left) - score(right) || modelSortOrder(left) - modelSortOrder(right),

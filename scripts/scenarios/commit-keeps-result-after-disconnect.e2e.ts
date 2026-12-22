@@ -23,7 +23,6 @@ test(
 
     await browser.addInitScript(() => {
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: the wrapper implements the generic (string, listener, options) overload and forwards every call to the original (wrapping only function listeners for "message"); only the keyed-event overloads cannot be spelled by one function expression.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -33,17 +32,13 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         let completedRequest: string | undefined;
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            // SAFETY: this listener is registered only for the "message" type (other types return early above), and WebSocket dispatches those events as MessageEvent.
             const { data } = event as MessageEvent;
             const messages = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             // Let the client handle the real result while holding back the stream's closing reply.
             if (
               messages.some(
@@ -52,16 +47,13 @@ test(
               )
             )
               return;
-
             const completed = messages.find(
               (message) =>
                 message?._tag === "Chunk" &&
                 message.values.some((value: { kind?: string }) => value.kind === "action_finished"),
             );
-
             if (completed) completedRequest = String(completed.requestId);
             listener.call(this, event);
-
             if (completed) {
               document.documentElement.dataset.scenarioCommitResult = "received";
               document.addEventListener(
@@ -81,7 +73,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await t3.open("/");
+    await t3.open("/", { threadDetailsItems: { gitActions: true } });
     const actions = screen.getByRole("button", "Git action options");
     await actions.tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
@@ -92,11 +84,9 @@ test(
       .waitFor({ state: "attached" });
 
     const commit = (await git("log", "-1", "--format=%s")).stdout.trim();
-
     if (commit !== "Commit the local change") throw new Error(`Unexpected commit: ${commit}`);
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("scenario-disconnect"));
-
       return null;
     });
     await browser

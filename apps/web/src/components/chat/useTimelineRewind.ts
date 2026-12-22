@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -21,7 +21,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -35,8 +35,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
-import { Predicate } from "effect";
-
+import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
@@ -54,7 +53,7 @@ interface TimelineRewindInput {
   readonly promptRef: { current: string };
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
-  readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
+  readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
 /**
@@ -62,6 +61,7 @@ interface TimelineRewindInput {
  * the composer) and forking a new thread from a run.
  */
 export function useTimelineRewind(input: TimelineRewindInput) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadRef,
@@ -81,10 +81,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     composerDraftTarget,
     setThreadError,
   } = input;
-
   const navigate = useNavigate();
   const router = useRouter();
-
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
@@ -93,7 +91,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
     reportFailure: false,
   });
-
   const forkThreadFromRun = useAtomCommand(threadEnvironment.forkFromRun, {
     reportFailure: false,
   });
@@ -104,7 +101,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     restoreFiles?: boolean,
   ) => {
     const localApi = readLocalApi();
-
     if (
       !localApi ||
       !activeThread ||
@@ -113,7 +109,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     )
       return;
     const message = timelineMessages.find((message) => message.id === messageId);
-
     if (!message || message.role !== "user") return;
 
     if (!supportsConversationRollback) {
@@ -125,10 +120,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           ),
         ),
       );
-
       return;
     }
-
     if (activeEnvironmentUnavailable && activeEnvironmentUnavailableLabel) {
       setThreadError(
         activeThread.id,
@@ -136,22 +129,17 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           msg`Reconnect ${{ environment: activeEnvironmentUnavailableLabel }} before reverting checkpoints.`,
         ),
       );
-
       return;
     }
-
     if (phase === "running" || isSendBusy) {
       setThreadError(
         activeThread.id,
         m(msg("Interrupt the current turn before reverting checkpoints.")),
       );
-
       return;
     }
-
     if (restoreFiles === undefined) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
-
       return;
     }
 
@@ -159,7 +147,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
-
     const rewind = await rewindToMessage({
       message,
       environmentId,
@@ -174,20 +161,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       createAssetUrl: createAttachmentAssetUrl,
       revertThreadCheckpoint,
     });
-
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
       remaining.delete(routeThreadKey);
-
       return { rewindingThreadKeys: remaining };
     });
-
     if (rewind.error !== null) {
       setThreadError(activeThread.id, rewind.error);
-
       return;
     }
-
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       const nextPrompt = rewind.prompt;
       promptRef.current = nextPrompt;
@@ -197,13 +179,10 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       });
     }
   };
-
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
-
   const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
     void onRevertToTurnCount(turnCount, messageId, restoreFiles);
   };
-
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 
   const onForkFromRun = async (input: {
@@ -214,7 +193,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
-
     const result = await forkThreadFromRun({
       environmentId,
       input: {
@@ -224,8 +202,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         title: m(msg`${{ title: activeThread.title }} fork`),
       },
     });
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -233,12 +210,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           thrownErrorMessage(error, m) ?? m(msg("Failed to fork this response.")),
         );
       }
-
       return;
     }
-
     const targetThreadReady = await waitForThreadShell(targetThreadRef);
-
     if (!targetThreadReady) {
       setThreadError(
         activeThread.id,
@@ -248,10 +222,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           ),
         ),
       );
-
       return;
     }
-
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;
     await navigate({
@@ -259,15 +231,11 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       params: buildThreadRouteParams(targetThreadRef),
     });
   };
-
   const onForkFromRunStable = useStableCallback(onForkFromRun);
-
   const onRevertTimelineTurn = (targetTurnCount: number, messageId: MessageId) => {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
-
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
-
   return {
     onConfirmRevertStable,
     onForkFromRunStable,

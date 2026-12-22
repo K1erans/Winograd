@@ -1,12 +1,10 @@
-import type { Properties } from "hast";
 import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
-import { Predicate } from "effect";
 
 type HastNode = {
   type?: string;
   tagName?: string;
   value?: string;
-  properties?: Properties;
+  properties?: Record<string, unknown>;
   children?: HastNode[];
 };
 
@@ -15,8 +13,10 @@ type HastNode = {
 const BLOCK_TAGS = new Set([
   "blockquote",
   "br",
+  "dd",
   "details",
   "div",
+  "dt",
   "h1",
   "h2",
   "h3",
@@ -35,32 +35,31 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
-function proseText(node: HastNode): string {
+function isLeftOut(node: HastNode, skipMath: boolean): boolean {
+  return node.tagName === "code" || (skipMath && node.properties?.dataMarkdownMath === "inline");
+}
+
+function proseText(node: HastNode, skipMath: boolean): string {
   if (node.type === "text") return node.value ?? "";
-
-  if (node.tagName === "code") return " ";
-  const text = (node.children ?? []).map(proseText).join("");
-
+  if (isLeftOut(node, skipMath)) return " ";
+  const text = (node.children ?? []).map((child) => proseText(child, skipMath)).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
 function isolateInlineCode(node: HastNode): void {
   if (node.tagName === "pre") return;
-
   if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
-
     return;
   }
-
   node.children?.forEach(isolateInlineCode);
 }
 
 /**
  * Gives each top-level block the direction of its own words, so an Arabic or
  * Hebrew reply reads right to left beside English ones. Lines inside a list or
- * quote follow it, keeping markers and rules on one side. Inline code is left
- * out of the count and isolated left to right, so its punctuation stays put.
+ * quote follow it, keeping markers and rules on one side. Inline code and math
+ * stay out of the count and isolated left to right, so their punctuation stays put.
  */
 export function rehypeTextDirection() {
   return (tree: HastNode) => {
@@ -74,33 +73,30 @@ function blockTextDirections(tree: HastNode) {
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
-
-    if (Predicate.isString(authored) && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const dir = scriptOf(block) === "rtl" ? textDirection(proseText(block)) : scriptOf(block);
-
+    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
+    // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
+    const dir = directionOf(block, true) ?? directionOf(block, false);
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
 
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
-function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
+function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
   let found: "ltr" | undefined;
-
   const visit = (current: HastNode): boolean => {
     if (current.type === "text") {
       const value = current.value ?? "";
-
       if (RTL_LETTER.test(value)) return true;
-
       if (!found && LETTER.test(value)) found = "ltr";
-
       return false;
     }
-
-    if (current.tagName === "code") return false;
-
+    if (isLeftOut(current, skipMath)) return false;
     return (current.children ?? []).some(visit);
   };
-
   return visit(node) ? "rtl" : found;
+}
+
+function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
+  const script = scriptOf(block, skipMath);
+  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
 }

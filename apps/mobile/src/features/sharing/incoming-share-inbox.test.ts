@@ -23,18 +23,15 @@ function draft(id: string, createdAt = "2026-07-16T08:00:00.000Z"): IncomingShar
 
 function deferred() {
   let resolve!: () => void;
-
   const promise = new Promise<void>((next) => {
     resolve = next;
   });
-
   return { promise, resolve };
 }
 
 function createHarness(overrides: Partial<IncomingShareInboxDependencies> = {}) {
   const persisted = new Map<string, IncomingShareDraft>();
   let payloads: ReadonlyArray<SharePayload> = [PAYLOAD];
-
   const dependencies: IncomingShareInboxDependencies = {
     loadDrafts: async () => [...persisted.values()],
     writeDraft: async (value) => {
@@ -55,7 +52,6 @@ function createHarness(overrides: Partial<IncomingShareInboxDependencies> = {}) 
     now: () => "2026-07-16T08:00:00.000Z",
     ...overrides,
   };
-
   return { inbox: new IncomingShareInbox(dependencies), persisted };
 }
 
@@ -65,7 +61,6 @@ describe("IncomingShareInbox", () => {
       draft: draft(id, createdAt),
       cleanup: async () => undefined,
     }));
-
     const cleanupReplayedPayloads = vi.fn(async () => undefined);
     const { inbox, persisted } = createHarness({ buildDraft, cleanupReplayedPayloads });
     persisted.set("share-stable", draft("share-stable"));
@@ -73,17 +68,53 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
     expect(buildDraft).not.toHaveBeenCalled();
     expect(cleanupReplayedPayloads).toHaveBeenCalledWith([PAYLOAD]);
+
+    await expect(inbox.consume("share-stable")).resolves.toEqual([]);
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
+    expect(buildDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native handoff available when persistence fails and acknowledges it after retry", async () => {
+    let failWrite = true;
+    const { inbox, persisted } = createHarness({
+      writeDraft: async (value) => {
+        if (failWrite) throw new Error("disk busy");
+        persisted.set(value.id, value);
+      },
+    });
+
+    await expect(inbox.refresh({ ingestNative: true })).rejects.toThrow("disk busy");
+    expect(persisted.size).toBe(0);
+
+    failWrite = false;
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect([...persisted.values()]).toEqual([draft("share-stable")]);
+
+    await expect(inbox.consume("share-stable")).resolves.toEqual([]);
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
+  });
+
+  it("keeps the persisted share when native payload acknowledgement throws", async () => {
+    const clearError = new Error("clear failed");
+    const onClearError = vi.fn();
+    const { inbox, persisted } = createHarness({
+      clearPayloads: () => {
+        throw clearError;
+      },
+      onClearError,
+    });
+
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect([...persisted.values()]).toEqual([draft("share-stable")]);
+    expect(onClearError).toHaveBeenCalledWith(clearError);
   });
 
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {
     let failLoad = false;
-
     const loadDrafts = vi.fn(async () => {
       if (failLoad) throw new Error("disk busy");
-
       return [draft("share-stable")];
     });
-
     const { inbox } = createHarness({ loadDrafts, getPayloads: () => [] });
 
     await inbox.refresh({ ingestNative: true });
@@ -99,13 +130,10 @@ describe("IncomingShareInbox", () => {
 
   it("serializes concurrent refreshes so one native payload creates one inbox item", async () => {
     const building = deferred();
-
     const buildDraft = vi.fn(async ({ id, createdAt }) => {
       await building.promise;
-
       return { draft: draft(id, createdAt), cleanup: async () => undefined };
     });
-
     const { inbox } = createHarness({ buildDraft });
 
     const first = inbox.refresh({ ingestNative: true });

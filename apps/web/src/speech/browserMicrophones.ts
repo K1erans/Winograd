@@ -9,21 +9,20 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from "./microphoneOrder";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 export type BrowserMicrophone = Pick<MediaDeviceInfo, "deviceId" | "label">;
 
 /** Audio inputs as the browser reports them. Labels stay empty until microphone permission. */
 export async function listAudioInputs(): Promise<BrowserMicrophone[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();
-
   return devices
     .filter((device) => device.kind === "audioinput")
     .map(({ deviceId, label }) => ({ deviceId, label }));
 }
 
 export async function listBrowserMicrophones(): Promise<BrowserMicrophone[]> {
+  const m = await getMessages();
   return (await listAudioInputs()).map(({ deviceId, label }, index) => ({
     deviceId,
     label: label || m(msg`Microphone ${{ number: index + 1 }}`),
@@ -35,12 +34,9 @@ export function updateMicrophoneOrder(
   change: (order: ReadonlyArray<MicrophoneEntry>) => ReadonlyArray<MicrophoneEntry>,
 ): ReadonlyArray<MicrophoneEntry> {
   const known = microphoneOrder(getClientSettings());
-
   if (!isClientSettingsHydrated()) return known;
   const next = change(known);
-
   if (next !== known) void updateClientSettings({ voiceMicrophones: [...next] });
-
   return next;
 }
 
@@ -48,7 +44,6 @@ export function updateMicrophoneOrder(
 export async function chooseRecordingMicrophone(): Promise<string> {
   // Rejects where the browser has no media devices, such as plain HTTP.
   const devices = await listAudioInputs().catch(() => []);
-
   return preferredMicrophoneId(
     updateMicrophoneOrder((order) => rememberMicrophones(order, devices)),
     devices,

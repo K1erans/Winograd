@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { Predicate } from "effect";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
@@ -22,11 +21,7 @@ import {
   localSwitchBlockReason,
   type ChannelSwitchRelease,
 } from "../sidebar/updateEverything.logic";
-import {
-  isHostedByThisApp,
-  type ReportLocalUpdateError,
-  useUpdateEverything,
-} from "../sidebar/useUpdateEverything";
+import { isHostedByThisApp, useUpdateEverything } from "../sidebar/useUpdateEverything";
 import {
   localUpdaterStaysPut,
   nothingToMove,
@@ -56,13 +51,10 @@ export function UpdateTrackSwitchDialog({
   const m = useMessages();
   // npm dist-tags match the desktop channel names.
   const release = useAtomValue(npmReleaseAtom(channel));
-
   if (AsyncResult.isSuccess(release) && release.value !== null) {
     return <SwitchPlan release={{ channel, ...release.value }} onClose={onClose} />;
   }
-
   const label = channelSwitchLabel(channel, m);
-
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogPopup>
@@ -108,7 +100,6 @@ function SwitchPlan({
   const [checking, setChecking] = useState(false);
   const everything = useUpdateEverything(switchesLocal ? release.version : null, release);
   const label = channelSwitchLabel(release.channel, m);
-
   const idle = nothingToMove(
     {
       label,
@@ -121,7 +112,6 @@ function SwitchPlan({
     },
     m,
   );
-
   // This app's reinstall restarts every server it hosts, so each of their databases must allow it.
   const localBlocked = localSwitchBlockReason(
     APP_VERSION,
@@ -137,11 +127,9 @@ function SwitchPlan({
 
   const run = async () => {
     const bridge = window.desktopBridge;
-
     if (!bridge) return;
     // Stay open while the feed is checked; the run's own progress takes over after.
     setChecking(true);
-
     const fail = (description: string) =>
       toastManager.add(
         stackedThreadToast({
@@ -150,63 +138,55 @@ function SwitchPlan({
           description,
         }),
       );
-
     const prepared = await prepareLocalTrackSwitch(bridge, {
       channel: release.channel,
       version: release.version,
       reinstall: switchesLocal,
     });
-
     onClose();
-
     if (!prepared.ok) {
       fail(prepared.message);
-
       return;
     }
-
     const { local } = prepared;
-
-    // Install only a build the database check covers, pinned so nothing replaces it.
-    const installLocal = async (reportError: ReportLocalUpdateError) => {
-      const { downloadedVersion } = await bridge.getUpdateState();
-
-      if (
-        downloadedVersion === null ||
-        !acceptsTrackSwitchRelease(downloadedVersion, release.channel, release.version)
-      ) {
-        reportError(
-          gt`Could not install update`,
-          downloadedVersion === null
-            ? gt`This app downloaded nothing, not ${{ version: release.version }} or newer.`
-            : gt`This app downloaded ${{ downloaded: downloadedVersion }}, not ${{ version: release.version }} or newer.`,
-        );
-
-        return false;
-      }
-
-      return installLocalUpdate(bridge, reportError, downloadedVersion);
-    };
-
     const result = await settlePromise(() =>
       everything.run(
         local === null
           ? {}
-          : local.status === "available"
-            ? {
-                downloadLocal: (reportError) =>
-                  downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
-                installLocal,
-              }
-            : { installLocal },
+          : {
+              ...(local.status === "available"
+                ? {
+                    downloadLocal: (reportError) =>
+                      downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
+                  }
+                : {}),
+              // A newer build can finish downloading while the other machines switch tracks.
+              resolveInstallVersion: async (reportError) => {
+                const { downloadedVersion } = await bridge.getUpdateState();
+                if (
+                  downloadedVersion === null ||
+                  !acceptsTrackSwitchRelease(downloadedVersion, release.channel, release.version)
+                ) {
+                  reportError(
+                    gt`Could not install update`,
+                    downloadedVersion === null
+                      ? gt`This app downloaded nothing, not ${{ version: release.version }} or newer.`
+                      : gt`This app downloaded ${{ downloaded: downloadedVersion }}, not ${{ version: release.version }} or newer.`,
+                  );
+                  return null;
+                }
+                return downloadedVersion;
+              },
+              installLocal: (reportError, version) =>
+                installLocalUpdate(bridge, version, reportError),
+            },
       ),
     );
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       fail(
         error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? error.message)
           : gt`An unexpected error occurred.`,
       );
     }

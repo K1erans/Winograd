@@ -4,16 +4,14 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import {
-  isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
 import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
-import { msg, plural, part } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { type M, mSource, getMessages, msg, plural, part } from "gt-react-native";
 
 import { DraftComposerAttachmentSchema } from "../../lib/composer-image-schema";
 import { fitComposerImage } from "../../lib/composerImageFit";
@@ -50,24 +48,24 @@ export const IncomingShareDraftSchema = Schema.Struct({
   warnings: Schema.Array(Schema.String),
 });
 
-export const decodeIncomingShareDraft = Schema.decodeUnknownSync(IncomingShareDraftSchema);
+const decodeIncomingShareDraftSync = Schema.decodeUnknownSync(IncomingShareDraftSchema);
+
+export function decodeIncomingShareDraft(value: unknown): IncomingShareDraft {
+  return decodeIncomingShareDraftSync(value);
+}
 
 /** Strip iOS /private so /var and /private/var paths compare equally. */
 function normalizedFileUriPath(uri: string): string | null {
   try {
     const url = new URL(uri);
-
     if (url.protocol !== "file:") {
       return null;
     }
-
     const path = decodeURIComponent(url.pathname);
-
     // URL parsing leaves encoded separators; reject decoded .. segments before lexical containment checks.
     if (path.split("/").includes("..")) {
       return null;
     }
-
     return path.startsWith("/private/var/") ? path.slice("/private".length) : path;
   } catch {
     return null;
@@ -80,20 +78,15 @@ export function isShareFileUriUnderOwnedRoots(
   ownedRootUris: ReadonlyArray<string>,
 ): boolean {
   const path = normalizedFileUriPath(uri);
-
   if (path === null) {
     return false;
   }
-
   return ownedRootUris.some((rootUri) => {
     const rootPath = normalizedFileUriPath(rootUri);
-
     if (rootPath === null) {
       return false;
     }
-
     const root = rootPath.endsWith("/") ? rootPath : `${rootPath}/`;
-
     return path.startsWith(root) && path.length > root.length;
   });
 }
@@ -113,14 +106,11 @@ export function isOwnedShareFileUri(
   if (owned.platform !== "android") {
     return isShareFileUriUnderOwnedRoots(uri, [owned.cacheUri, ...owned.otherRootUris]);
   }
-
   // The resolver reports its copy by canonical path, where `/data/user/0` is `/data/data`.
   const canonical = (fileUri: string) =>
     normalizedFileUriPath(fileUri)?.replace(/^\/data\/user\/0\//, "/data/data/");
-
   const path = canonical(uri);
   const cachePath = canonical(owned.cacheUri)?.replace(/\/*$/, "/");
-
   return (
     path !== undefined &&
     cachePath !== undefined &&
@@ -136,15 +126,16 @@ export interface IncomingShareFileReader {
   readonly readSize?: (uri: string) => Promise<number | null>;
 }
 
-export interface SelectedIncomingShareAttachments {
+export function selectIncomingShareAttachments(
+  input: {
+    readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+    readonly maxFileAttachmentBytes: number | null;
+  },
+  m: M = mSource,
+): {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly warnings: ReadonlyArray<string>;
-}
-
-export function selectIncomingShareAttachments(input: {
-  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
-  readonly maxFileAttachmentBytes: number | null;
-}): SelectedIncomingShareAttachments {
+} {
   const attachments: DraftComposerAttachment[] = [];
   const warnings: string[] = [];
 
@@ -153,7 +144,6 @@ export function selectIncomingShareAttachments(input: {
       attachments.push(attachment);
       continue;
     }
-
     if (input.maxFileAttachmentBytes === null) {
       warnings.push(
         m(
@@ -162,30 +152,30 @@ export function selectIncomingShareAttachments(input: {
       );
       continue;
     }
-
     const maxFileAttachmentBytes = clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
-
     if (attachment.sizeBytes > maxFileAttachmentBytes) {
       warnings.push(fileAttachmentTooLargeMessage(attachment.name, maxFileAttachmentBytes, m));
       continue;
     }
-
     attachments.push(attachment);
   }
 
   return { attachments, warnings };
 }
 
-export function selectIncomingShareAttachmentsForServer(input: {
-  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
-  readonly serverConfig: {
-    readonly environment: {
-      readonly capabilities: {
-        readonly fileAttachments?: { readonly maxUploadBytes: number };
+export function selectIncomingShareAttachmentsForServer(
+  input: {
+    readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+    readonly serverConfig: {
+      readonly environment: {
+        readonly capabilities: {
+          readonly fileAttachments?: { readonly maxUploadBytes: number };
+        };
       };
-    };
-  } | null;
-}):
+    } | null;
+  },
+  m: M = mSource,
+):
   | { readonly status: "pending" }
   | {
       readonly status: "ready";
@@ -193,42 +183,37 @@ export function selectIncomingShareAttachmentsForServer(input: {
       readonly warnings: ReadonlyArray<string>;
     } {
   const hasFiles = input.attachments.some((attachment) => attachment.type === "file");
-
   if (hasFiles && input.serverConfig === null) {
     return { status: "pending" };
   }
-
   const capabilities = input.serverConfig?.environment.capabilities;
   const maxFileAttachmentBytes = capabilities?.fileAttachments?.maxUploadBytes ?? null;
-
   return {
     status: "ready",
-    ...selectIncomingShareAttachments({
-      attachments: input.attachments,
-      maxFileAttachmentBytes,
-    }),
+    ...selectIncomingShareAttachments(
+      {
+        attachments: input.attachments,
+        maxFileAttachmentBytes,
+      },
+      m,
+    ),
   };
 }
 
 function sharedText(payloads: ReadonlyArray<SharePayload>): string {
   const seen = new Set<string>();
   const values: string[] = [];
-
   for (const payload of payloads) {
     if (payload.shareType !== "text" && payload.shareType !== "url") {
       continue;
     }
-
     const value = payload.value.trim();
-
     if (!value || seen.has(value)) {
       continue;
     }
-
     seen.add(value);
     values.push(value);
   }
-
   return values.join("\n\n");
 }
 
@@ -239,30 +224,24 @@ function resolvedImageFor(
   consumedIndexes: Set<number>,
 ): ResolvedSharePayload | undefined {
   const sameIndex = resolvedPayloads[index];
-
   if (
     !consumedIndexes.has(index) &&
     sameIndex?.shareType === payload.shareType &&
     sameIndex.value === payload.value
   ) {
     consumedIndexes.add(index);
-
     return sameIndex;
   }
-
   const matchingIndex = resolvedPayloads.findIndex(
     (candidate, candidateIndex) =>
       !consumedIndexes.has(candidateIndex) &&
       candidate.shareType === payload.shareType &&
       candidate.value === payload.value,
   );
-
   if (matchingIndex < 0) {
     return undefined;
   }
-
   consumedIndexes.add(matchingIndex);
-
   return resolvedPayloads[matchingIndex];
 }
 
@@ -285,18 +264,14 @@ function fallbackName(uri: string, index: number, mimeType: string): string {
   try {
     const pathName = new URL(uri).pathname.split("/").findLast((segment) => segment.length > 0);
     const name = pathName && nonBlankName(decodeURIComponent(pathName));
-
     if (name) {
       return name;
     }
   } catch {}
-
   const family = mimeType.split("/")[0]?.toLowerCase();
   const kind = family === "image" || family === "audio" || family === "video" ? family : "file";
-
   const extension =
     mimeType.split("/")[1]?.replace(/[^a-z0-9.+-]/gi, "") || (kind === "image" ? "png" : "bin");
-
   return `shared-${kind}-${index + 1}.${extension}`;
 }
 
@@ -306,7 +281,9 @@ export async function buildIncomingShareDraft(input: {
   readonly fileReader: IncomingShareFileReader;
   readonly id: string;
   readonly createdAt: string;
+  readonly resizeImages?: boolean;
 }): Promise<IncomingShareDraft> {
+  const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
   const warnings: string[] = [];
   const consumedResolvedPayloadIndexes = new Set<number>();
@@ -321,16 +298,13 @@ export async function buildIncomingShareDraft(input: {
     ) {
       continue;
     }
-
     const resolved = resolvedImageFor(
       payload,
       index,
       input.resolvedPayloads,
       consumedResolvedPayloadIndexes,
     );
-
     const uri = resolved?.contentUri ?? payload.value;
-
     if (attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       if (!warnedAttachmentLimit) {
         warnings.push(
@@ -354,7 +328,6 @@ export async function buildIncomingShareDraft(input: {
         );
         warnedAttachmentLimit = true;
       }
-
       await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
       continue;
     }
@@ -364,24 +337,19 @@ export async function buildIncomingShareDraft(input: {
       payload.mimeType ??
       (payload.shareType === "image" ? "image/png" : "application/octet-stream")
     ).toLowerCase();
-
     const name =
       nonBlankName(resolved?.originalName) ??
       nonBlankName(payload.originalName) ??
       fallbackName(uri, index, mimeType);
-
     if (payload.shareType !== "image") {
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));
         continue;
       }
-
       let persistedFileUri: string | undefined;
       let retainedFileUri: string | undefined;
-
       try {
         let sizeBytes = resolved?.contentSize ?? (await input.fileReader.readSize?.(uri)) ?? null;
-
         if (
           (sizeBytes === null || (sizeBytes === 0 && uri.startsWith("content:"))) &&
           input.fileReader.persistFile
@@ -389,52 +357,39 @@ export async function buildIncomingShareDraft(input: {
           persistedFileUri = await input.fileReader.persistFile(uri, name);
           sizeBytes = (await input.fileReader.readSize?.(persistedFileUri)) ?? null;
         }
-
         if (sizeBytes === null) {
           warnings.push(m(msg`The size of '${{ name }}' could not be determined.`));
-
           if (persistedFileUri) {
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
           }
-
           continue;
         }
-
         if (sizeBytes <= 0) {
           warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
-
           if (persistedFileUri) {
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
           }
-
           continue;
         }
-
         if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
           warnings.push(fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m));
-
           if (persistedFileUri) {
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
           }
-
           continue;
         }
-
         if (persistedFileUri === undefined && input.fileReader.persistFile) {
           persistedFileUri = await input.fileReader.persistFile(uri, name);
           // Android content sources can misreport size; record the stored copy's measured size.
           const storedSize = (await input.fileReader.readSize?.(persistedFileUri)) ?? null;
-
           if (storedSize !== null) {
             sizeBytes = storedSize;
           }
-
           if (sizeBytes <= 0) {
             warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
             continue;
           }
-
           if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
             warnings.push(
               fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m),
@@ -443,7 +398,6 @@ export async function buildIncomingShareDraft(input: {
             continue;
           }
         }
-
         attachments.push({
           id: `${input.id}-file-${index}`,
           type: "file",
@@ -459,7 +413,6 @@ export async function buildIncomingShareDraft(input: {
             ? (errorDisplayMessage(error, m) ?? error.message)
             : m(msg`Could not read '${{ name }}'.`),
         );
-
         if (persistedFileUri !== undefined) {
           await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
         }
@@ -469,22 +422,19 @@ export async function buildIncomingShareDraft(input: {
           [uri, payload.value].filter((candidate) => candidate !== retainedFileUri),
         );
       }
-
       continue;
     }
-
     if (!uri || !mimeType.startsWith("image/")) {
       warnings.push(m(msg("One shared item was not a supported image.")));
       await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
       continue;
     }
-
-    if (!isProviderSendTurnSupportedImageMimeType(mimeType)) {
+    const supportedImageMimeType = imageMimeType({ name, mimeType });
+    if (supportedImageMimeType === null) {
       warnings.push(m(msg`'${{ name }}' is not a supported image type.`));
       await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
       continue;
     }
-
     if (
       resolved?.contentSize !== null &&
       resolved?.contentSize !== undefined &&
@@ -497,49 +447,41 @@ export async function buildIncomingShareDraft(input: {
 
     let persistedImageUri: string | undefined;
     let retainedImageUri: string | undefined;
-
     try {
       const sharedBase64 = await input.fileReader.readBase64(uri);
-
       // Use already-read bytes because native image loaders may not read the provider's file.
       const fitted = await fitComposerImage({
-        uri: `data:${mimeType};base64,${sharedBase64}`,
-        mimeType,
+        uri: `data:${supportedImageMimeType};base64,${sharedBase64}`,
+        mimeType: supportedImageMimeType,
         base64: sharedBase64,
+        resize: input.resizeImages,
       });
-
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);
-
       if (decodedSize <= 0) {
         warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
         continue;
       }
-
       if (decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`));
         continue;
       }
-
       if (input.fileReader.persistFile) {
         persistedImageUri = await input.fileReader.persistFile(fitted?.uri ?? uri, name);
         const sizeBytes = (await input.fileReader.readSize?.(persistedImageUri)) ?? null;
-
         if (sizeBytes === null || sizeBytes <= 0) {
           warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
           continue;
         }
-
         if (sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
           warnings.push(fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m));
           continue;
         }
-
         attachments.push({
           id: `${input.id}-image-${index}`,
           type: "image",
           name,
-          mimeType,
+          mimeType: supportedImageMimeType,
           sizeBytes,
           fileUri: persistedImageUri,
           previewUri: persistedImageUri,
@@ -547,13 +489,12 @@ export async function buildIncomingShareDraft(input: {
         retainedImageUri = persistedImageUri;
         continue;
       }
-
-      const dataUrl = `data:${mimeType};base64,${base64}`;
+      const dataUrl = `data:${supportedImageMimeType};base64,${base64}`;
       attachments.push({
         id: `${input.id}-image-${index}`,
         type: "image",
         name,
-        mimeType,
+        mimeType: supportedImageMimeType,
         sizeBytes: decodedSize,
         dataUrl,
         // Data-backed previews outlive temporary share files and App Group entries.

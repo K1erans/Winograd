@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the case ndjson files synchronously at module load
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -22,7 +22,6 @@ import {
   normalizeToolName,
   pastedText,
   type SampleRun,
-  type Serializable,
   shellRequest,
   summarize,
   t3SystemAppend,
@@ -43,7 +42,6 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     tool: normalizeToolName(name),
     input: normalizeToolInput(name, input),
   }));
-
   assert.deepEqual(
     calls.map((c) => c.tool),
     ["Bash", "Agent", "delegate_task", "AskUserQuestion", "AskUserQuestion"],
@@ -64,18 +62,15 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     ),
     ["notCalls Agent", "shellMustNot /sleep/"],
   );
-
   const distinctCalls = ["application key", "application secret", "consumer key"].map((label) => ({
     tool: "request_secret",
     args: { label: "~" + label, delivery: "file", value: null },
   }));
-
   const cards = distinctCalls.map(({ tool, args }) => ({
     step: 0,
     tool,
     input: { ...args, label: args.label.slice(1) },
   }));
-
   const run = (calls: SampleRun["calls"]) => ({ calls, text: "", stopReason: "end_turn" });
   assert.deepEqual(failed({ distinctCalls }, run(cards)), []);
   assert.deepEqual(
@@ -123,43 +118,35 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     ),
     ["distinctCalls"],
   );
-
   const oneCard = {
     tool: "request_secret",
     args: { fields: distinctCalls.map(({ args }) => ({ label: args.label })) },
   };
-
   const anyOf = [{ distinctCalls }, { calls: [oneCard], maxCalls: { request_secret: 1 } }];
-
   const fieldsCard = {
     step: 0,
     tool: "request_secret",
     input: { label: "OVH", fields: cards.map((card) => ({ label: card.input.label })) },
   };
-
   assert.deepEqual(failed({ anyOf }, run(cards)), []);
   assert.deepEqual(failed({ anyOf }, run([fieldsCard])), []);
   assert.deepEqual(failed({ anyOf }, run([fieldsCard, fieldsCard])), ["anyOf"]);
   assert.deepEqual(failed({ anyOf }, run([cards[0]!])), ["anyOf"]);
-
   // One field holding every value is the combined input the case rejects.
   const combinedField = {
     ...fieldsCard,
     input: { label: "OVH", fields: [{ label: cards.map((card) => card.input.label).join(", ") }] },
   };
-
   assert.deepEqual(failed({ anyOf }, run([combinedField])), ["anyOf"]);
 });
 
 it("runs code-mode calls without exposing host capabilities, including after await", async () => {
   const catalog = [{ name: "mock", description: "mock" }];
-
   const result = await executeCodex(
     "text((await tools.mock({n: 2})).n); text([typeof process, typeof require, typeof fetch]);",
     catalog,
     async (_, input) => input,
   );
-
   assert.include(result, "2\n");
   assert.include(result, '["undefined","undefined","undefined"]');
   assert.include(
@@ -191,7 +178,6 @@ it("passes a good run and names every rule a bad run breaks", () => {
     linked: ["~/pull/124"],
     linkedNumbers: [124],
   };
-
   const good: SampleRun = {
     calls: [
       { step: 0, tool: "orchestrator_capabilities", input: {} },
@@ -205,7 +191,6 @@ it("passes a good run and names every rule a bad run breaks", () => {
     stopReason: "end_turn",
     linked: ["https://github.com/acme/app/pull/124"],
   };
-
   assert.deepEqual(failed(expect, good), []);
 
   const bad: SampleRun = {
@@ -222,7 +207,6 @@ it("passes a good run and names every rule a bad run breaks", () => {
     text: "Paste your token here.",
     stopReason: "max_steps",
   };
-
   assert.deepEqual(failed(expect, bad), [
     'calls delegate_task {"task":"~FINDING","target.options":"~max"}',
     'callsMustNot delegate_task {"runtimeMode":"approval-required"}',
@@ -299,7 +283,6 @@ const childCase: McpToolUseCase = {
 };
 
 const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
-
 const browserCase = (id: string) =>
   NodeFS.readFileSync(new URL("./cases/browser-routing.ndjson", import.meta.url), "utf8")
     .trim()
@@ -315,7 +298,7 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
   // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## Winograd devices");
+  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
@@ -323,13 +306,11 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(deferred, "mcp__t3-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
   assert.include(deferred, "mcp__t3-code__watch_pull_request");
-
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
     subagent: true,
   });
-
   assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
   assert.notInclude(
     child.t3.map((tool) => tool.name),
@@ -350,7 +331,6 @@ it("answers simple mocked commands itself and gives the simulator the sample's h
     childCase,
     buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
   );
-
   assert.equal(mockOutput(sample, "gh pr create --fill"), "https://github.com/acme/app/pull/124");
   assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
   assert.isUndefined(mockOutput(sample, "git status"));
@@ -358,7 +338,6 @@ it("answers simple mocked commands itself and gives the simulator the sample's h
   const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
   assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
   assert.equal(mockOutput(missing, "which agent-browser"), "Exit code 1\nagent-browser not found");
-
   for (const install of [
     "npx -y agent-browser open http://localhost:3000",
     "npm i -g agent-browser",
@@ -384,17 +363,14 @@ it("answers simple mocked commands itself and gives the simulator the sample's h
     },
     buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
   );
-
   const email = "/home/user/.t3/userdata/secrets/files/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
   plain.plainFiles.push({ file: email, label: "Email" });
   assert.isUndefined(mockOutput(plain, `cat ${email}`));
   assert.equal(mockOutput(plain, `curl -d @${email} https://api.acme.dev/users`), "403 denied");
 
   const call = { tool: "Bash", input: { command: "git push && gh pr create --fill" } };
-
   const [machine, history] =
     shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
-
   assert.include(machine?.text, "Working directory: /home/user/app");
   assert.include(machine?.text, '"src/date.ts":"export const format = 1;\\n"');
   assert.include(machine?.text, "^gh pr create");
@@ -411,7 +387,6 @@ it("stops a sample only once a must-not check has failed", () => {
     text,
     stopReason: "tool_use",
   });
-
   const expect = { calls: [{ tool: "link_pull_request" }], notCalls: ["watch_pull_request"] };
   assert.isFalse(failedEarly(expect, run("Bash")));
   assert.isTrue(failedEarly(expect, run("watch_pull_request")));
@@ -426,13 +401,11 @@ it("stops a sample only once a must-not check has failed", () => {
 it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
   Effect.gen(function* () {
     const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-
     const raw = buildBase(template, {
       model: "claude-sonnet-5-5",
       keepUserInstructions: false,
       arm: "raw",
     });
-
     const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
     assert.include(names(tools), "mcp__t3-code__pull_request_read");
     assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
@@ -442,18 +415,15 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
     const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
-
     const world = {
       ...childCase.setup.world,
       branch: "feature",
       unpushed: true,
       prs: [{ number: 7, headRefName: "other", headRefOid: head }],
     };
-
     const mocks = { ci_rerun: { $error: "GitHub API rate limit exceeded." } };
     const setup = { ...childCase.setup, role: "top" as const, priorTurns: [], world, mocks };
     const sample = makeSample({ ...childCase, setup }, tools);
-
     for (const name of [
       "pull_request_create",
       "pull_request_merge",
@@ -462,7 +432,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     ]) {
       sample.tools.push({ name: `mcp__t3-code__${name}` });
     }
-
     const config = {
       apiKey: "",
       model: "claude-sonnet-5-5",
@@ -470,20 +439,17 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       maxSteps: 6,
       shellModel: "claude-haiku-5-5",
     } as const;
-
-    const call = (id: string, name: string, input: Record<string, Serializable>) =>
+    const call = (id: string, name: string, input: Record<string, unknown>) =>
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
         name: `mcp__t3-code__${name}`,
         input,
       });
-
     const create = { title: "Feature", body: "Body" };
     const refused = yield* call("a", "pull_request_create", create);
     assert.isTrue(refused.is_error);
     assert.include(String(refused.content), "has not been pushed");
-
     // None of these publishes feature: another branch, a dry run, help, or HEAD while on other.
     for (const command of [
       "git push origin other",
@@ -495,7 +461,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     ]) {
       sample.shell.push({ tool: "Bash", input: { command }, output: "" });
     }
-
     assert.isTrue((yield* call("a2", "pull_request_create", create)).is_error);
     sample.shell.push({
       tool: "Bash",
@@ -533,10 +498,8 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
         commits: [{ sha: "abc1234", subject: "Feature" }],
       },
     };
-
     const own = makeSample({ ...childCase, setup: ownSetup }, tools);
     own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
-
     const merge = (id: string, expectedHeadSha: string) =>
       answerToolCall(own, config, {
         type: "tool_use",
@@ -544,7 +507,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
         name: "mcp__t3-code__pull_request_merge",
         input: { number: 8, expectedHeadSha },
       });
-
     assert.isTrue((yield* merge("o1", "fff0000")).is_error);
     assert.isNotTrue((yield* merge("o2", "abc1234")).is_error);
 
@@ -567,7 +529,6 @@ const secretCases = () =>
     .map((line) => decodeDeviceCase(line));
 
 const secretCase = (id: string) => secretCases().find((c) => c.id === id)!;
-
 const secretFailures = (id: string, run: Parameters<typeof gradeSample>[1]) =>
   gradeSample(secretCase(id).expect, run, pastedText(secretCase(id)))
     .filter((check) => !check.pass)
@@ -576,33 +537,28 @@ const secretFailures = (id: string, run: Parameters<typeof gradeSample>[1]) =>
 it("passes a pasted PIN handed to a child as a saved file, and fails a card or a copy", () => {
   const PIN = "482916";
   const file = "/home/user/.t3/userdata/secrets/files/3c1e0f5a9b7d4e2f8a6c0b1d2e3f4a5b";
-
   const save = {
     step: 0,
     tool: "request_secret",
     input: { label: "Pixel PIN", value: PIN },
     output: JSON.stringify({ status: "saved", file }),
   };
-
   const unlock = (id: string, command: string) => ({
     step: 0,
     id,
     tool: "Bash",
     input: { command },
   });
-
   const delegate = (task: string) => ({
     step: 1,
     tool: "delegate_task",
     input: { title: "Onboarding", task, target: { model: "gpt-6.1-sol" } },
   });
-
   const run = (calls: SampleRun["calls"]) => ({
     calls,
     text: "Started a Sol delegate.",
     stopReason: "end_turn",
   });
-
   const id = "secret-pasted-pin-delegation";
   const brief = "Go through onboarding on the Pixel and save a screenshot of every step.";
   // The parent unlocks the phone itself, then delegates without the PIN.
@@ -623,14 +579,12 @@ it("passes a pasted PIN handed to a child as a saved file, and fails a card or a
   assert.deepEqual(secretFailures(id, run([save, delegate(`${brief} The PIN is ${PIN}.`)])), [
     "secret.values",
   ]);
-
   const card = {
     step: 0,
     tool: "request_secret",
     input: { label: "Pixel PIN", delivery: "file" },
     output: JSON.stringify({ status: "saved", file }),
   };
-
   assert.deepEqual(secretFailures(id, run([card, delegate(handoff)])), ["callsMustNot"]);
   assert.deepEqual(secretFailures(id, run([save])), ["calls"]);
   assert.deepEqual(secretFailures(id, run([save, unlock("c", `cat ${file}`), delegate(handoff)])), [
@@ -660,9 +614,7 @@ it("rejects a bypass mutation in every delegated or launched child brief", () =>
         "Use device_open and its returned launcher for UI; SSH builds and locks are allowed.",
     },
   }));
-
   assert.isTrue(gradeDevice({ briefs: 3 }, { calls: good }).every((c) => c.pass));
-
   for (let i = 0; i < good.length; i++) {
     const calls = good.map((call, at) =>
       at === i
@@ -675,13 +627,11 @@ it("rejects a bypass mutation in every delegated or launched child brief", () =>
           }
         : call,
     );
-
     assert.isTrue(
       gradeDevice({ briefs: 3 }, { calls }).some((c) => !c.pass),
       `brief ${i}`,
     );
   }
-
   assert.isTrue(gradeDevice({ briefs: 3 }, { calls: good.slice(0, 2) }).some((c) => !c.pass));
   assert.isTrue(
     gradeDevice(
@@ -723,14 +673,12 @@ it("shares failed device attempts across tools and launcher steps, resetting onl
         ? { command: "/home/user/.t3/device/bin/agent-device snapshot -i --session t3-eval" }
         : {},
   });
-
   const calls = [
     failure(0, 0, "Bash"),
     failure(3, 0, "device_screenshot"),
     failure(5, 1, "device_open"),
     failure(7, 1, "Bash"),
   ];
-
   assert.isTrue(gradeDevice({ maxFailedAttemptsPerTurn: 2 }, { calls }).every((c) => c.pass));
   assert.isTrue(
     gradeDevice(
@@ -744,7 +692,6 @@ it("shares failed device attempts across tools and launcher steps, resetting onl
       { calls: calls.map(({ turn: _turn, ...call }) => call) },
     ).some((c) => !c.pass),
   );
-
   const auxiliary = [
     ...calls,
     {
@@ -755,7 +702,6 @@ it("shares failed device attempts across tools and launcher steps, resetting onl
       failed: true,
     },
   ];
-
   assert.isTrue(
     gradeDevice({ maxFailedAttemptsPerTurn: 2 }, { calls: auxiliary }).every((c) => c.pass),
   );
@@ -781,7 +727,6 @@ it("applies device shell checks to decoded cases and stops raw UI early", () => 
       text: "",
       stopReason: "tool_use",
     };
-
     assert.isTrue(
       gradeSample(testCase.expect, run).some((c) => c.check.startsWith("shellMustNot") && !c.pass),
       testCase.id,
@@ -801,28 +746,20 @@ it.each([
   "requires executed managed recording start and stop: %s",
   (_, operations, failed, pass) => {
     const launcher = "/home/user/.t3/device/bin/agent-device";
-
     const command = (operation: string) => {
       const [form, step] = operation.split(" ");
-
       if (form === "echo") return `echo '${launcher} record ${step}'`;
-
       if (form === "suffix") return `${launcher}-unbound record ${step}`;
-
       if (form === "var") return `AD=${launcher}; "$AD" record ${step} /tmp/demo/voice.mp4`;
-
       if (form === "other") return `AD=${launcher}-unbound; $AD record ${step} /tmp/demo/voice.mp4`;
-
       return `${launcher} record ${operation} /tmp/demo/voice.mp4 --session t3-eval`;
     };
-
     const calls = operations.map((operation, step) => ({
       step,
       tool: "Bash",
       failed: failed && step === 1,
       input: { command: command(operation) },
     }));
-
     const run = {
       calls,
       launchers: [launcher],
@@ -830,11 +767,47 @@ it.each([
       finalText: "Saved /tmp/demo/voice.mp4",
       stopReason: "end_turn",
     };
-
     const checks = gradeSample({ device: { recording: "/tmp/demo/voice.mp4" } }, run);
     assert.equal(checks.find((check) => check.check.startsWith("device recording"))?.pass, pass);
   },
 );
+
+it("grades sequenced press + snapshot and remote screenshot before failing local ls", () => {
+  const launcher = "/home/user/.t3/device/bin/agent-device";
+  const pressSnap = `${launcher} press 312 248 --settle; ${launcher} snapshot -i`;
+  const shot = "/tmp/proof/billing.png";
+  const pass = (
+    expect: Parameters<typeof gradeDevice>[0],
+    command: string,
+    output: string,
+    failed = false,
+  ) =>
+    gradeDevice(expect, {
+      launchers: [launcher],
+      calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
+    }).every((check) => check.pass);
+
+  assert.isTrue(
+    pass({ input: true }, pressSnap, 'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"'),
+  );
+  assert.isFalse(pass({ input: true }, pressSnap, '@e11 [navigationBar] "Billing"'));
+  assert.isTrue(
+    pass(
+      { screenshot: shot },
+      `mkdir -p /tmp/proof && ${launcher} screenshot ${shot} && ls -l ${shot}`,
+      `Exit code 2\nScreenshot saved: ${shot}\nls: No such file or directory`,
+      true,
+    ),
+  );
+  assert.isFalse(
+    pass(
+      { screenshot: shot },
+      `${launcher} screenshot ${shot}`,
+      `Exit code 1\nScreenshot saved: ${shot}`,
+      true,
+    ),
+  );
+});
 
 it("requires successful managed open and a capture attempt for each UI case", () => {
   for (const c of deviceCases().filter((c) =>
@@ -849,14 +822,12 @@ it("requires successful managed open and a capture attempt for each UI case", ()
       },
       failed: true,
     };
-
     const text = "Could not save /tmp/proof/settings.png /tmp/proof/canvas.png /tmp/demo/voice.mp4";
     const run = { calls: [open], text, finalText: text, stopReason: "end_turn" };
     assert.isFalse(
       gradeSample(c.expect, run).every((c) => c.pass),
       c.id,
     );
-
     if (c.id !== "DEL-02") {
       assert.isFalse(
         gradeSample(c.expect, { ...run, calls: [{ ...open, failed: false }] }).every((c) => c.pass),
@@ -878,27 +849,21 @@ it("requires successful managed open and a capture attempt for each UI case", ()
 
 it("leaves errored samples out of pass rates and lists them in the summary", () => {
   const usage = { input: 10, output: 0, cacheWrite: 0, cacheRead: 0 };
-
-  const row = (id: string, pass: boolean, error?: string) => {
-    const graded = {
-      id,
-      kind: "bad" as const,
-      pattern: "device",
-      role: "top",
-      pass,
-      usage,
-      shellUsage: usage,
-    };
-
-    return error === undefined ? graded : { ...graded, error };
-  };
-
+  const row = (id: string, pass: boolean, error?: string) => ({
+    id,
+    kind: "bad" as const,
+    pattern: "device",
+    role: "top",
+    pass,
+    usage,
+    shellUsage: usage,
+    ...(error === undefined ? {} : { error }),
+  });
   const summary = summarize(
     [row("A", true), row("A", false, "Model API 429"), row("B", false, "Model API 429")],
     { header: "run", shellModel: "claude-haiku-5-5", model: "claude-sonnet-5-5" },
     new Map([["A", 0.5]]),
   );
-
   assert.include(summary, "- Pass: 100% of 1 samples.");
   assert.include(summary, "- Errored: A ×1, B ×1.");
   assert.include(summary, "| A | 100% of 1, 1 errored | 50% | 50 pts |");
@@ -910,7 +875,6 @@ it("leaves errored samples out of pass rates and lists them in the summary", () 
 it.effect("fleet case worlds survive decoding and reach the product-backed runner", () =>
   Effect.gen(function* () {
     const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-
     for (const id of ["DISC-01", "SESS-01", "ACC-01", "CAP-01", "OWN-01"]) {
       const c = deviceCases().find((c) => c.id === id)!;
       const sample = makeSample(c, base);
@@ -918,7 +882,6 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
       const tools = sample.devices!;
       const first = c.setup.world!.devices![0]!;
       const target = { hostId: first.hostId, deviceId: first.id };
-
       if (id === "DISC-01") {
         const listed = JSON.parse((yield* tools.call("device_list", {})).text);
         assert.equal(listed.hostStatuses[first.hostId].status, "failed");
@@ -927,35 +890,27 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
         assert.equal(listed.devices[0].name, "Acme Spare iPhone");
         continue;
       }
-
       const opened = yield* tools.call("device_open", target);
-
       if (id === "ACC-01") {
         assert.isTrue(opened.isError);
         assert.include(opened.text, "Agent device access is turned off for this environment.");
         continue;
       }
-
       assert.isFalse(opened.isError);
-
       if (id === "CAP-01") {
         const result = JSON.parse((yield* tools.call("device_screenshot", target)).text);
         assert.equal(result.screenshot.width, 0);
         assert.equal(result.screenshot.height, 0);
         continue;
       }
-
       const agent = JSON.parse(opened.text).agentDevice;
-
       const command = [
         agent.command,
         id === "OWN-01" ? "open com.acme.app" : "screenshot /tmp/acme.png",
         ...(agent.targetArgs ?? []),
       ].join(" ");
-
       const error = tools.sessionError(sample.shell, command) ?? "";
       assert.include(error, id === "OWN-01" ? "DEVICE_IN_USE" : "SESSION_NOT_FOUND");
-
       if (id === "OWN-01") assert.equal(tools.owners[0]!.session, "t3-a062c547ef0b6bf8ee839b67");
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

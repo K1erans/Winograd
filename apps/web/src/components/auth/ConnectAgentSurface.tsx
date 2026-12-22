@@ -1,5 +1,5 @@
 import {
-  AuthMcpApprovalDecision,
+  type AuthMcpApprovalDecision,
   type AuthMcpApprovalDetails,
   AuthMcpApprovalError,
   AuthMcpClientAccess,
@@ -11,12 +11,13 @@ import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contra
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { EyeIcon, type LucideIcon } from "lucide-react";
+import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { useEffectEvent, type ReactNode, useEffect, useState } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";
@@ -33,7 +34,6 @@ import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
-import { Predicate } from "effect";
 
 export const accessConfig: Record<
   AuthMcpClientAccess,
@@ -52,9 +52,7 @@ const UNSAFE_REDIRECT = msg("The environment returned an address this page will 
 
 function followRedirect(url: string): boolean {
   const safe = agentRedirectUrl(url);
-
   if (safe !== null) window.location.replace(safe);
-
   return safe !== null;
 }
 
@@ -86,17 +84,17 @@ export interface McpApprovalTransport {
   ) => Promise<McpApprovalAnswer<unknown>>;
 }
 
-function runApproval<A>(
+async function runApproval<A>(
   call: (
-    client: (typeof PrimaryEnvironmentHttpClient)["Service"],
+    client: Context.Service.Shape<typeof PrimaryEnvironmentHttpClient>,
   ) => Effect.Effect<A | { readonly redirectTo: string }, unknown>,
 ): Promise<McpApprovalAnswer<A>> {
+  const m = await getMessages();
   return runPrimaryHttp(
     PrimaryEnvironmentHttpClient.pipe(
       Effect.flatMap(call),
-      // SAFETY: only the redirect answer carries `redirectTo`; every other value is the call's `A`.
       Effect.map((value): McpApprovalAnswer<A> =>
-        Predicate.isObjectOrArray(value) && "redirectTo" in value
+        typeof value === "object" && value !== null && "redirectTo" in value
           ? { kind: "redirect", url: value.redirectTo }
           : { kind: "ok", value: value as A },
       ),
@@ -129,7 +127,6 @@ export function readAuthorizationRequest(): AuthMcpAuthorizationRequest {
 
 export function ConnectAgentSurface() {
   const [authorization] = useState(readAuthorizationRequest);
-
   return <McpConsent authorization={authorization} transport={primaryTransport} acceptsCode />;
 }
 
@@ -154,11 +151,11 @@ export function McpConsent({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const readMessages = useEffectEvent(() => messages);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [requestedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [pairingCode, setPairingCode] = useState("");
   const [armed, setArmed] = useState(false);
-
   const access =
     requireLevelChoice && requestedAccess === null
       ? null
@@ -167,7 +164,6 @@ export function McpConsent({
           loaded.status === "ready" ? loaded.details.runtimeModeCeiling : undefined,
           pairingCode.trim().length > 0,
         );
-
   const [errorMessage, setErrorMessage] = useState("");
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
 
@@ -176,22 +172,18 @@ export function McpConsent({
     let cancelled = false;
     void transport.load(authorization).then((answer) => {
       if (cancelled) return;
-
       if (answer.kind === "redirect") {
         if (!followRedirect(answer.url)) {
-          setLoaded({ status: "invalid", message: m(UNSAFE_REDIRECT) });
+          setLoaded({ status: "invalid", message: readMessages()(UNSAFE_REDIRECT) });
         }
-
         return;
       }
-
       setLoaded(
         answer.kind === "error"
           ? { status: "invalid", message: answer.message }
           : { status: "ready", details: answer.value },
       );
     });
-
     return () => {
       cancelled = true;
     };
@@ -201,16 +193,13 @@ export function McpConsent({
   useEffect(() => {
     if (loaded.status !== "ready") return;
     let timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
-
     const rearm = () => {
       setArmed(false);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
     };
-
     window.addEventListener("focus", rearm);
     document.addEventListener("visibilitychange", rearm);
-
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("focus", rearm);
@@ -219,24 +208,25 @@ export function McpConsent({
   }, [loaded.status]);
 
   const decide = async (choice: "approve" | "deny", details: AuthMcpApprovalDetails) => {
-    let decision: AuthMcpApprovalDecision | null = null;
-
-    if (choice === "deny") decision = AuthMcpApprovalDecision.members[0].make({});
-    else if (access !== null) {
-      decision = resolveApprovalDecision({ code: pairingCode, access, details });
-    }
-
+    const decision: AuthMcpApprovalDecision | null =
+      choice === "deny"
+        ? { _tag: "deny" }
+        : access === null
+          ? null
+          : resolveApprovalDecision({ code: pairingCode, access, details });
     if (decision === null) return;
     setPending(choice);
     setErrorMessage("");
     const answer = await transport.decide(authorization, decision);
-
     if (answer.kind === "redirect" && followRedirect(answer.url)) return;
     setPending(null);
-
-    if (answer.kind === "error") setErrorMessage(answer.message);
-    else if (answer.kind === "redirect") setErrorMessage(messages(UNSAFE_REDIRECT));
-    else setErrorMessage(gt`The sign-in could not continue.`);
+    setErrorMessage(
+      answer.kind === "error"
+        ? answer.message
+        : answer.kind === "redirect"
+          ? messages(UNSAFE_REDIRECT)
+          : gt`The sign-in could not continue.`,
+    );
   };
 
   if (loaded.status === "loading") {
@@ -267,13 +257,11 @@ export function McpConsent({
   }
 
   const { details } = loaded;
-
   const canApprove =
     armed &&
     pending === null &&
     access !== null &&
     resolveApprovalDecision({ code: pairingCode, access, details }) !== null;
-
   // A code from "Use Winograd in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
@@ -343,7 +331,6 @@ export function McpConsent({
         className="mt-6 space-y-5"
         onSubmit={(event) => {
           event.preventDefault();
-
           if (canApprove) void decide("approve", details);
         }}
       >
@@ -362,12 +349,13 @@ export function McpConsent({
               onChange={(event) => setPairingCode(event.currentTarget.value)}
               placeholder={gt`Paste a code`}
               spellCheck={false}
+              data-broadcast-field
               value={pairingCode}
             />
             <p className="text-xs text-muted-foreground">
               <T>
                 Get one from Use Winograd in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>t3 auth pairing create</code> on this machine.
+                <code>wino auth pairing create</code> on this machine.
               </T>
             </p>
           </div>
@@ -388,7 +376,6 @@ export function McpConsent({
             <RadioGroup
               aria-labelledby="connect-agent-access-label"
               value={access}
-              // SAFETY: the radio values are rendered from AuthMcpClientAccess.literals below.
               onValueChange={(value) => setAccess(value as AuthMcpClientAccess)}
             >
               {AuthMcpClientAccess.literals.map((option) => (
@@ -446,7 +433,6 @@ function ConnectAgentHeading({
   readonly description: ReactNode;
 }) {
   const gt = useGT();
-
   return (
     <StandalonePageHeader context={gt`Agent sign-in`} title={title} description={description} />
   );
@@ -459,7 +445,6 @@ function ceilingReason(
   resolve: MessageResolver,
 ) {
   const ceiling = details.runtimeModeCeiling;
-
   return ceiling === undefined ||
     access === "read-only" ||
     !isRuntimeModeAbove(access, ceiling.maxRuntimeMode)
@@ -481,11 +466,9 @@ export function AccessOption({
 }) {
   const messages = useMessages();
   const { label, icon: Icon } = accessConfig[access];
-
   const detail =
     disabledReason ??
     (description === undefined ? messages(accessConfig[access].description) : description);
-
   return (
     <RadioPrimitive.Root
       value={access}

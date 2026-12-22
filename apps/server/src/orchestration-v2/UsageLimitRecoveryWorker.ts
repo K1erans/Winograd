@@ -1,4 +1,3 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,89 +11,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-
-export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
-
-export function limitRecoveryCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
-  autoResume: boolean,
-  nowMs: number,
-  snooze = false,
-): OrchestrationV2Command | null {
-  if (
-    thread.status !== "failed" ||
-    thread.lastErrorClass !== "usage_limit" ||
-    !thread.latestRunId ||
-    !thread.usageLimitResetAt ||
-    thread.archivedAt !== null ||
-    thread.settledOverride === "settled" ||
-    thread.pendingRuntimeRequest !== null
-  )
-    return null;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
-
-  // An already-expired window reported with a fresh failure cannot start a retry loop.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
-  )
-    return null;
-  const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
-  const recovery = thread.limitRecovery;
-
-  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
-    if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-
-    if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
-
-    return {
-      type: "thread.metadata.update",
-      commandId: CommandId.make(`limit-arm:${identity}`),
-      threadId: thread.id,
-      limitRecovery: {
-        runId: thread.latestRunId,
-        resetAt: thread.usageLimitResetAt,
-        autoResume,
-        snooze: snooze && resetMs > nowMs,
-      },
-    };
-  }
-
-  if (
-    !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
-  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
-
-  return recovery.requestId === undefined
-    ? {
-        type: "message.dispatch",
-        commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-        messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-        threadId: thread.id,
-        usageLimitContinuationOfRunId: thread.latestRunId,
-        text: "Continue where you left off.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
-      }
-    : {
-        type: "message.dispatch",
-        commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-        messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-        threadId: thread.id,
-        usageLimitContinuationOfRunId: thread.latestRunId,
-        usageLimitRecoveryRequestId: recovery.requestId,
-        text: "Continue where you left off.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
-      };
-}
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -112,28 +29,23 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const due = DueHint.make();
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
-
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
-
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
-
     let acted = false;
-
     for (const thread of candidates) {
       const command = limitRecoveryCommand(
         thread,
@@ -141,7 +53,6 @@ const makeSweep = Effect.gen(function* () {
         nowMs,
         preferences.snoozeLimitedThreads,
       );
-
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
@@ -163,7 +74,6 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
-
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);

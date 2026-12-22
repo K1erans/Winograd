@@ -8,12 +8,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const requests: string[] = [];
-
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
           assert.strictEqual(request.url, "https://api.openai.com/v1/models");
           requests.push(request.headers.authorization!);
-
           return HttpClientResponse.fromWeb(
             request,
             new Response(
@@ -60,21 +58,19 @@ it.effect(
           );
         }),
       );
-
       const native = [
         {
           slug: "first",
           name: "Cached first",
           isCustom: false,
+          supportsAudioInput: true,
           capabilities: { optionDescriptors: [] },
         },
         { slug: "not-entitled", name: "Cached other", isCustom: false, capabilities: null },
       ];
-
       const a = yield* chatGptModels("account-a", native).pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-
       assert.deepEqual(
         a.map((model) => [model.slug, model.name]),
         [
@@ -83,6 +79,7 @@ it.effect(
         ],
       );
       assert.deepEqual(a[1]!.capabilities, native[0]!.capabilities);
+      assert.isNotTrue(a[1]!.supportsAudioInput);
       assert.deepEqual(a[0]!.capabilities?.optionDescriptors, [
         {
           id: "reasoningEffort",
@@ -95,11 +92,9 @@ it.effect(
           currentValue: "low",
         },
       ]);
-
       const b = yield* chatGptModels("account-b", native).pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-
       assert.deepEqual(
         b.map((model) => model.slug),
         ["account-b-only"],

@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use } from "react";
+import { use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -9,7 +9,9 @@ import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
-import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { isDuoDevice } from "../../lib/device-type";
+import { useScreenOptionsWriter } from "../../native/StackHeader";
+import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 /**
@@ -22,11 +24,9 @@ export function useBarInset(): number {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
-
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
-
   return headerHeight ?? columnMetrics?.safeArea.top ?? insets.top + IOS_NAV_BAR_HEIGHT;
 }
 
@@ -36,8 +36,18 @@ export function useBarInset(): number {
  */
 export function useBarOverlap(): number {
   const barInset = useBarInset();
-
   return Platform.OS === "android" ? 0 : barInset;
+}
+
+export function usePreventHeaderMinimization() {
+  const setOptions = useScreenOptionsWriter();
+  const duo = isDuoDevice(useDeviceType());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
+  useLayoutEffect(() => {
+    if (!duo || !setOptions) return;
+    setOptions({ headerMinimizationDisabled: true });
+    return () => setOptions({ headerMinimizationDisabled: false });
+  }, [duo, setOptions]);
 }
 
 /**
@@ -48,7 +58,6 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 
@@ -56,7 +65,6 @@ export function useContentTopInset(): number {
 export function useContentBottomInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.bottom ?? insets.bottom) : 0;
 }
 
@@ -64,7 +72,6 @@ export function useContentBottomInset(): number {
 export function useSearchToolbarInset(search: AppBarSearch | undefined): number {
   const { layout } = useAdaptiveWorkspaceLayout();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
-
   return search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar
@@ -76,7 +83,6 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
 export function useSheetContentBottomInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-
   return Platform.OS === "ios"
     ? (columnMetrics?.safeArea.bottom ?? insets.bottom) + 8
     : Math.max(insets.bottom, 18) + 18;
@@ -85,6 +91,5 @@ export function useSheetContentBottomInset(): number {
 /** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */
 export function useUnadjustedBottomInset(): number {
   const insets = useSafeAreaInsets();
-
   return Platform.OS === "android" ? insets.bottom : 0;
 }

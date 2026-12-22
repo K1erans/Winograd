@@ -26,14 +26,11 @@ import { MANAGED_ENDPOINT_KEY_PATTERN } from "../deploymentConfig.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
-import { Predicate } from "effect";
 
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
-
 /** URL budgets alone are bypassable by minting URLs; cap each endpoint too. */
 export const RELAY_HOOK_ENDPOINT_RATE_LIMIT = { limit: 600, periodSeconds: 60 } as const;
-
 /** No tunnel origin (530) or local server unavailable (502/503/504) means the environment did not take the request. */
 const ENVIRONMENT_UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([
   502,
@@ -61,7 +58,6 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "tracestate",
   "b3",
 ]);
-
 const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-"];
 
 /**
@@ -72,19 +68,16 @@ const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-
 const relayRoutedSegments = (url: string): Array<string> => {
   const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
   let decoded = path;
-
   try {
     decoded = decodeURI(path.replaceAll("%25", "%2525"));
   } catch {
     // The router rejects a malformed escape; still redact by the undecoded segments.
   }
-
   return decoded.split("/").filter((segment) => segment !== "");
 };
 
 export const isRelayHookPath = (url: string): boolean => {
   const [version, hooks] = relayRoutedSegments(url);
-
   return version?.toLowerCase() === "v1" && hooks?.toLowerCase() === "hooks";
 };
 
@@ -94,11 +87,9 @@ export const isRelayHookPath = (url: string): boolean => {
  */
 export const redactRelayHookUrl = (url: string): string => {
   const segments = relayRoutedSegments(url);
-
   const redacted = segments.map((segment, index) =>
     index < 3 || (index === 3 && segments.length === 5) ? segment : "redacted",
   );
-
   return `/${redacted.join("/")}`;
 };
 
@@ -144,7 +135,7 @@ export class HookForwarder extends Context.Service<
 class HookBodyTooLarge extends Schema.TaggedError<HookBodyTooLarge>()("HookBodyTooLarge", {}) {}
 
 const errorResponse = (status: number, error: string, headers?: Record<string, string>) =>
-  HttpServerResponse.jsonUnsafe({ error }, headers ? { status, headers } : { status });
+  HttpServerResponse.jsonUnsafe({ error }, { status, ...(headers ? { headers } : {}) });
 
 const hookNotFound = () => errorResponse(404, "hook_not_found");
 
@@ -165,14 +156,11 @@ function parseHookPath(url: string) {
   const path = queryIndex === -1 ? url : url.slice(0, queryIndex);
   const search = queryIndex === -1 ? "" : url.slice(queryIndex);
   const segments = path.split("/");
-
   if (segments.length !== 6) return null;
   const [, , , endpointKey, rawHookId, rawToken] = segments;
-
   if (!endpointKey || !MANAGED_ENDPOINT_KEY_PATTERN.test(endpointKey) || !rawHookId || !rawToken) {
     return null;
   }
-
   try {
     return {
       endpointKey,
@@ -188,23 +176,19 @@ function parseHookPath(url: string) {
   }
 }
 
-function forwardedHeaders(headers: Readonly<Record<string, string>>) {
-  const entries: Array<[string, string]> = [];
-
+function forwardedHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  const result: Record<string, string> = {};
   // Headers the sender names in Connection are hop-by-hop too (RFC 9110 7.6.1).
   const connectionValue =
     Object.entries(headers).find(([name]) => name.toLowerCase() === "connection")?.[1] ?? "";
-
   const nominated = new Set(
     connectionValue
       .split(",")
       .map((name) => name.trim().toLowerCase())
       .filter(Boolean),
   );
-
   for (const name in headers) {
     const lower = name.toLowerCase();
-
     if (
       DROPPED_REQUEST_HEADERS.has(lower) ||
       nominated.has(lower) ||
@@ -212,13 +196,10 @@ function forwardedHeaders(headers: Readonly<Record<string, string>>) {
     ) {
       continue;
     }
-
     const value = headers[name];
-
-    if (value !== undefined) entries.push([lower, value]);
+    if (value !== undefined) result[lower] = value;
   }
-
-  return Object.fromEntries(entries);
+  return result;
 }
 
 const hasNoBody = (request: HttpServerRequest.HttpServerRequest) =>
@@ -229,31 +210,24 @@ const readCappedBody = (request: HttpServerRequest.HttpServerRequest) =>
     if (hasNoBody(request)) {
       return Effect.succeed(new Uint8Array(0));
     }
-
     const chunks: Array<Uint8Array> = [];
     let total = 0;
-
     return request.stream.pipe(
       Stream.runForEach((chunk) => {
         total += chunk.length;
-
         if (total > RELAY_HOOK_MAX_BODY_BYTES) {
           return Effect.fail(new HookBodyTooLarge());
         }
-
         chunks.push(chunk);
-
         return Effect.void;
       }),
       Effect.map(() => {
         const body = new Uint8Array(total);
         let offset = 0;
-
         for (const chunk of chunks) {
           body.set(chunk, offset);
           offset += chunk.length;
         }
-
         return body;
       }),
     );
@@ -277,7 +251,6 @@ const make = Effect.gen(function* () {
       readonly jti: string;
     }) {
       const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-
       return yield* mint.sign({
         typ: RELAY_HOOK_DELIVERY_TYP,
         payload: {
@@ -301,47 +274,35 @@ const make = Effect.gen(function* () {
     request: HttpServerRequest.HttpServerRequest,
   ) {
     const outcome = (value: string) => Effect.annotateCurrentSpan({ "relay.hook.outcome": value });
-
     if (!FORWARDED_METHODS.has(request.method)) {
       yield* outcome("method_not_allowed");
-
       return errorResponse(405, "method_not_allowed", { allow: "GET, POST, PUT, PATCH" });
     }
-
     const receivedAt = DateTime.formatIso(yield* DateTime.now);
     const parsed = parseHookPath(request.url);
-
     if (!parsed) {
       yield* outcome("invalid_path");
-
       return hookNotFound();
     }
-
     yield* Effect.annotateCurrentSpan({
       "relay.hook.endpoint_key": parsed.endpointKey,
       "relay.hook_id": parsed.hookId,
     });
     const endpointAllowed = yield* rateLimiter.allowEndpoint(parsed.endpointKey);
-
     const hookAllowed =
       endpointAllowed && (yield* rateLimiter.allowHook(yield* hookBudgetKey(parsed)));
-
     if (!endpointAllowed || !hookAllowed) {
       yield* Effect.annotateCurrentSpan({
         "relay.hook.rate_limit": endpointAllowed ? "hook" : "endpoint",
       });
       yield* outcome("rate_limited");
-
       return errorResponse(429, "rate_limited", {
         "retry-after": String(RELAY_HOOK_RATE_LIMIT.periodSeconds),
       });
     }
-
     const declaredLength = Number(request.headers["content-length"] ?? "0");
-
     if (Number.isFinite(declaredLength) && declaredLength > RELAY_HOOK_MAX_BODY_BYTES) {
       yield* outcome("payload_too_large");
-
       return errorResponse(413, "payload_too_large");
     }
 
@@ -353,13 +314,10 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(null)),
       ),
     );
-
     if (!endpoint) {
       yield* outcome("not_found");
-
       return hookNotFound();
     }
-
     yield* Effect.annotateCurrentSpan({
       "relay.environment_id": endpoint.environmentId,
       "relay.hook.hold_while_offline": endpoint.holdWhileOffline,
@@ -369,23 +327,18 @@ const make = Effect.gen(function* () {
       request.method === "GET"
         ? Result.succeed(new Uint8Array(0))
         : yield* readCappedBody(request).pipe(Effect.result);
-
     if (Result.isFailure(body)) {
-      if (Predicate.isTagged(body.failure, "HookBodyTooLarge")) {
+      if (body.failure._tag === "HookBodyTooLarge") {
         yield* outcome("payload_too_large");
-
         return errorResponse(413, "payload_too_large");
       }
-
       yield* outcome("invalid_body");
-
       return errorResponse(400, "invalid_body");
     }
 
     // Reuse one delivery ID so inbox retries cannot rerun requests that reached the environment before timeout.
     yield* Effect.annotateCurrentSpan({ "relay.hook.body_bytes": body.success.byteLength });
     const deliveryId = yield* random.uuidV4();
-
     // Sign once before storing held requests so the inbox needs no signing key.
     const proof = yield* signDeliveryProof({
       environmentId: endpoint.environmentId,
@@ -394,7 +347,6 @@ const make = Effect.gen(function* () {
       hookId: parsed.hookId,
       jti: yield* random.uuidV4(),
     });
-
     const hook = {
       id: deliveryId,
       receivedAt,
@@ -406,15 +358,12 @@ const make = Effect.gen(function* () {
       headers: { ...forwardedHeaders(request.headers), [RELAY_HOOK_DELIVERY_HEADER]: proof },
       body: body.success,
     };
-
     // Keep offline outcomes on the enclosing relay.hooks.forward span.
     const holdOrFail = Effect.fnUntraced(function* (status: 503 | 504, error: string) {
       if (!endpoint.holdWhileOffline) {
         yield* outcome(error);
-
         return errorResponse(status, error);
       }
-
       const stored = yield* inbox
         .hold({
           endpointKey: parsed.endpointKey,
@@ -429,21 +378,15 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as(null)),
           ),
         );
-
       if (stored === null) {
         yield* outcome(error);
-
         return errorResponse(status, error);
       }
-
       if (!stored) {
         yield* outcome("inbox_full");
-
         return errorResponse(503, "inbox_full");
       }
-
       yield* outcome("held");
-
       return HttpServerResponse.jsonUnsafe({ queued: true }, { status: 202 });
     });
 
@@ -451,49 +394,37 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.result,
     );
-
     if (Result.isFailure(upstream)) {
       yield* Effect.annotateCurrentSpan({ "relay.hook.upstream_error": upstream.failure._tag });
-
       return yield* holdOrFail(503, "environment_unavailable");
     }
-
     if (Option.isNone(upstream.success)) {
       return yield* holdOrFail(504, "environment_timeout");
     }
-
     const response = upstream.success.value;
-
     if (ENVIRONMENT_UNREACHABLE_STATUSES.has(response.status)) {
       yield* Effect.annotateCurrentSpan({ "relay.hook.upstream_status": response.status });
-
       return yield* holdOrFail(503, "environment_unavailable");
     }
-
-    yield* Effect.annotateCurrentSpan(
-      response.outcome === undefined
-        ? { "relay.hook.outcome": "forwarded", "relay.hook.upstream_status": response.status }
-        : {
-            "relay.hook.outcome": "forwarded",
-            "relay.hook.upstream_status": response.status,
-            "relay.hook.upstream_outcome": response.outcome,
-          },
-    );
-
-    const headers = response.contentType
-      ? { ...SANDBOXED_RESPONSE_HEADERS, "content-type": response.contentType }
-      : { ...SANDBOXED_RESPONSE_HEADERS };
-
+    yield* Effect.annotateCurrentSpan({
+      "relay.hook.outcome": "forwarded",
+      "relay.hook.upstream_status": response.status,
+      ...(response.outcome === undefined
+        ? {}
+        : { "relay.hook.upstream_outcome": response.outcome }),
+    });
+    const headers = {
+      ...SANDBOXED_RESPONSE_HEADERS,
+      ...(response.contentType ? { "content-type": response.contentType } : {}),
+    };
     if (response.body.length === 0) {
       return HttpServerResponse.empty({ status: response.status, headers });
     }
-
-    return HttpServerResponse.uint8Array(
-      response.body,
-      response.contentType
-        ? { status: response.status, headers, contentType: response.contentType }
-        : { status: response.status, headers },
-    );
+    return HttpServerResponse.uint8Array(response.body, {
+      status: response.status,
+      headers,
+      ...(response.contentType ? { contentType: response.contentType } : {}),
+    });
   });
 
   return HookForwarder.of({ handle });
@@ -506,10 +437,8 @@ export const layerApi = HttpApiBuilder.group(
   "hooks",
   Effect.fnUntraced(function* (handlers) {
     const forwarder = yield* HookForwarder;
-
     const forward = ({ request }: { readonly request: HttpServerRequest.HttpServerRequest }) =>
       forwarder.handle(request);
-
     return handlers
       .handleRaw("forwardPost", forward)
       .handleRaw("forwardPut", forward)

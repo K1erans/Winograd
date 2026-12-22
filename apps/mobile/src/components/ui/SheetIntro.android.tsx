@@ -2,7 +2,6 @@ import { View } from "react-native";
 
 import { AppText as Text } from "./AppText";
 import type { SheetIntroProps } from "./SheetIntro.types";
-
 export type { SheetIntroProps } from "./SheetIntro.types";
 
 /** Material sheets lead with the question itself, so the eyebrow is left out. */

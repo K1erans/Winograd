@@ -38,9 +38,7 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
 
 function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): UpdatePolicy {
   const updates = document?.limits?.updates;
-
   if (document === undefined || updates === undefined) return unmanagedUpdatePolicy;
-
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl,

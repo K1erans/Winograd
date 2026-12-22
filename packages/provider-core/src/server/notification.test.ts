@@ -60,7 +60,6 @@ describe("notificationTurnItem", () => {
   const now = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
   const threadId = ThreadId.make("thread:parent");
   const parentRunId = RunId.make("run:parent");
-
   const userMessage: OrchestrationV2TurnItem = {
     id: TurnItemId.make("item:delivery"),
     threadId,
@@ -84,17 +83,16 @@ describe("notificationTurnItem", () => {
     createdBy: "agent",
     creationSource: "server",
   };
-
-  const task = (id: string, title: string, status: OrchestrationV2Subagent["status"]) => ({
-    id: NodeId.make(id),
-    runId: parentRunId,
-    origin: "app_owned" as const,
-    title,
-    prompt: `${title} prompt`,
-    status,
-    childThreadId: ThreadId.make(`thread:${id}`),
-  });
-
+  const task = (id: string, title: string, status: OrchestrationV2Subagent["status"]) =>
+    ({
+      id: NodeId.make(id),
+      runId: parentRunId,
+      origin: "app_owned",
+      title,
+      prompt: `${title} prompt`,
+      status,
+      childThreadId: ThreadId.make(`thread:${id}`),
+    }) as OrchestrationV2Subagent;
   const delivery = (taskIds: ReadonlyArray<string>) => ({
     delegatedCompletion: {
       parentRunId,
@@ -102,7 +100,6 @@ describe("notificationTurnItem", () => {
       taskIds: taskIds.map((taskId) => NodeId.make(taskId)),
     },
   });
-
   const tasks = [
     task("a", "Review src/math.ts", "completed"),
     task("b", "Write tests", "completed"),
@@ -120,5 +117,28 @@ describe("notificationTurnItem", () => {
         childThreadId: ThreadId.make("thread:a"),
       },
     });
+  });
+
+  it("counts each outcome separately when delegated tasks end differently", () => {
+    const mixed = [
+      task("a", "Review src/math.ts", "failed"),
+      task("b", "Write tests", "completed"),
+      task("c", "Update docs", "completed"),
+    ];
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["a", "b", "c"]), mixed), {
+      outcome: "failed",
+      summary:
+        "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+    });
+    assert.deepInclude(
+      notificationTurnItem(userMessage, delivery(["a", "b"]), [
+        ...mixed.slice(0, 2),
+        task("c", "Update docs", "running"),
+      ]),
+      {
+        summary:
+          "2 of 3 delegated tasks: 1 failed (Review src/math.ts) and 1 finished (Write tests)",
+      },
+    );
   });
 });

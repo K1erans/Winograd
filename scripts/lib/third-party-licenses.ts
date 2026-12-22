@@ -1,12 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Vite's build plugin runs before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Vite's build plugin runs before an Effect runtime exists.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeModule from "node:module";
 
-import { Predicate } from "effect";
-import type { Mutable } from "effect/Types";
 import type { Plugin } from "vite-plus";
 
 const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
@@ -46,35 +44,25 @@ interface GeneratedNoticeConfigEntry {
   readonly preamble?: ReadonlyArray<string>;
 }
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue };
-
-type JsonObject = { readonly [key: string]: JsonValue };
-
 interface PackageJson {
-  readonly bin?: JsonValue;
-  readonly browser?: JsonValue;
+  readonly bin?: unknown;
+  readonly browser?: unknown;
   readonly dependencies?: Readonly<Record<string, string>>;
-  readonly exports?: JsonValue;
-  readonly homepage?: JsonValue;
-  readonly license?: JsonValue;
-  readonly licenses?: JsonValue;
-  readonly main?: JsonValue;
-  readonly module?: JsonValue;
-  readonly name?: JsonValue;
+  readonly exports?: unknown;
+  readonly homepage?: unknown;
+  readonly license?: unknown;
+  readonly licenses?: unknown;
+  readonly main?: unknown;
+  readonly module?: unknown;
+  readonly name?: unknown;
   readonly optionalDependencies?: Readonly<Record<string, string>>;
-  readonly "react-native"?: JsonValue;
-  readonly repository?: JsonValue;
-  readonly sass?: JsonValue;
-  readonly style?: JsonValue;
-  readonly types?: JsonValue;
-  readonly typings?: JsonValue;
-  readonly version?: JsonValue;
+  readonly "react-native"?: unknown;
+  readonly repository?: unknown;
+  readonly sass?: unknown;
+  readonly style?: unknown;
+  readonly types?: unknown;
+  readonly typings?: unknown;
+  readonly version?: unknown;
 }
 
 interface CustomNoticeConfigEntry {
@@ -124,7 +112,6 @@ const EMPTY_CONFIG: ThirdPartyLicensesConfig = {
 };
 
 const NOTICE_FILE_PATTERN = /^(?:licen[cs]e|copying|notice)(?:[._-].*)?$/i;
-
 const NOTICE_TEXT_EXTENSIONS = new Set([
   "",
   ".0bsd",
@@ -143,7 +130,6 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
   ".txt",
   ".unlicense",
 ]);
-
 const FIRST_PARTY_PACKAGE_PREFIX = "@t3tools/";
 
 function isNoticeTextFile(fileName: string): boolean {
@@ -157,99 +143,79 @@ function asPath(value: string | URL): string {
   return value instanceof URL ? NodeURL.fileURLToPath(value) : NodePath.resolve(value);
 }
 
-function isRecord(value: JsonValue | undefined): value is JsonObject {
-  return Predicate.isObject(value);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function errorCode(cause: unknown): string | null {
-  return Predicate.isObject(cause) && Predicate.isString(cause.code) ? cause.code : null;
-}
-
-function readRequiredString(value: JsonObject, key: string, context: string): string {
+function readRequiredString(value: Record<string, unknown>, key: string, context: string): string {
   const field = value[key];
-
-  if (!Predicate.isString(field) || field.trim().length === 0) {
+  if (typeof field !== "string" || field.trim().length === 0) {
     throw new Error(`${context} must define a non-empty "${key}" string.`);
   }
-
   return field.trim();
 }
 
-function readOptionalString(value: JsonObject, key: string, context: string): string | undefined {
+function readOptionalString(
+  value: Record<string, unknown>,
+  key: string,
+  context: string,
+): string | undefined {
   const field = value[key];
-
   if (field === undefined) return undefined;
-
-  if (!Predicate.isString(field) || field.trim().length === 0) {
+  if (typeof field !== "string" || field.trim().length === 0) {
     throw new Error(`${context} must define "${key}" as a non-empty string when present.`);
   }
-
   return field.trim();
 }
 
 function readOptionalStringArray(
-  value: JsonObject,
+  value: Record<string, unknown>,
   key: string,
   context: string,
 ): ReadonlyArray<string> | undefined {
   const field = value[key];
-
   if (field === undefined) return undefined;
-
-  if (!Array.isArray(field) || field.length === 0) {
+  if (
+    !Array.isArray(field) ||
+    field.length === 0 ||
+    field.some((entry) => typeof entry !== "string" || entry.trim().length === 0)
+  ) {
     throw new Error(`${context} must define "${key}" as a non-empty string array.`);
   }
-
-  return field.map((entry) => {
-    if (!Predicate.isString(entry) || entry.trim().length === 0) {
-      throw new Error(`${context} must define "${key}" as a non-empty string array.`);
-    }
-
-    return entry.trim();
-  });
+  return field.map((entry) => (entry as string).trim());
 }
 
-function decodeGeneratedNotice(value: JsonValue, context: string): GeneratedNoticeConfigEntry {
+function decodeGeneratedNotice(value: unknown, context: string): GeneratedNoticeConfigEntry {
   if (!isRecord(value)) throw new Error(`${context} must be an object.`);
   const copyrights = readOptionalStringArray(value, "copyrights", context);
   const preamble = readOptionalStringArray(value, "preamble", context);
-
-  const notice: Mutable<GeneratedNoticeConfigEntry> = {
+  return {
     licenseId: readRequiredString(value, "licenseId", context),
+    ...(copyrights !== undefined ? { copyrights } : {}),
+    ...(preamble !== undefined ? { preamble } : {}),
   };
-
-  if (copyrights !== undefined) notice.copyrights = copyrights;
-
-  if (preamble !== undefined) notice.preamble = preamble;
-
-  return notice;
 }
 
 function decodeGeneratedNotices(
-  value: JsonValue | undefined,
+  value: unknown,
   context: string,
 ): ReadonlyArray<GeneratedNoticeConfigEntry> | undefined {
   if (value === undefined) return undefined;
-
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error(`${context} must define "generatedNotices" as a non-empty array.`);
   }
-
   return value.map((entry, index) =>
     decodeGeneratedNotice(entry, `${context} generated notice at index ${String(index)}`),
   );
 }
 
-function decodeCustomNotices(value: JsonValue | undefined): ReadonlyArray<CustomNoticeConfigEntry> {
+function decodeCustomNotices(value: unknown): ReadonlyArray<CustomNoticeConfigEntry> {
   if (value === undefined) return [];
-
   if (!Array.isArray(value)) {
     throw new Error('Third-party license config field "customNotices" must be an array.');
   }
-
   return value.map((entry, index) => {
     const context = `Third-party custom notice at index ${String(index)}`;
-
     if (!isRecord(entry)) throw new Error(`${context} must be an object.`);
     const version = readOptionalString(entry, "version", context);
     const sourceUrl = readOptionalString(entry, "sourceUrl", context);
@@ -258,72 +224,50 @@ function decodeCustomNotices(value: JsonValue | undefined): ReadonlyArray<Custom
     const noticeFile = readOptionalString(entry, "noticeFile", context);
     const noticeFiles = readOptionalStringArray(entry, "noticeFiles", context);
     const generatedNotices = decodeGeneratedNotices(entry.generatedNotices, context);
-
     const noticeSourceCount =
       Number(noticeFile !== undefined) +
       Number(noticeFiles !== undefined) +
       Number(generatedNotices !== undefined);
-
     if (noticeSourceCount !== 1) {
       throw new Error(
         `${context} must define exactly one of "noticeFile", "noticeFiles", or "generatedNotices".`,
       );
     }
-
-    const notice: Mutable<CustomNoticeConfigEntry> = {
+    return {
       name: readRequiredString(entry, "name", context),
       license: readRequiredString(entry, "license", context),
+      ...(noticeFile !== undefined ? { noticeFiles: [noticeFile] } : {}),
+      ...(noticeFiles !== undefined ? { noticeFiles } : {}),
+      ...(generatedNotices !== undefined ? { generatedNotices } : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+      ...(bundles !== undefined ? { bundles } : {}),
+      ...(includeInBundles !== undefined ? { includeInBundles } : {}),
     };
-
-    if (noticeFile !== undefined) notice.noticeFiles = [noticeFile];
-
-    if (noticeFiles !== undefined) notice.noticeFiles = noticeFiles;
-
-    if (generatedNotices !== undefined) notice.generatedNotices = generatedNotices;
-
-    if (version !== undefined) notice.version = version;
-
-    if (sourceUrl !== undefined) notice.sourceUrl = sourceUrl;
-
-    if (bundles !== undefined) notice.bundles = bundles;
-
-    if (includeInBundles !== undefined) notice.includeInBundles = includeInBundles;
-
-    return notice;
   });
 }
 
-function decodePackageOverrides(
-  value: JsonValue | undefined,
-): ReadonlyArray<PackageNoticeOverrideConfigEntry> {
+function decodePackageOverrides(value: unknown): ReadonlyArray<PackageNoticeOverrideConfigEntry> {
   if (value === undefined) return [];
-
   if (!Array.isArray(value)) {
     throw new Error('Third-party license config field "packageOverrides" must be an array.');
   }
-
   return value.map((entry, index) => {
     const context = `Third-party package override at index ${String(index)}`;
-
     if (!isRecord(entry)) throw new Error(`${context} must be an object.`);
     const name = readOptionalString(entry, "name", context);
     const repositoryUrl = readOptionalString(entry, "repositoryUrl", context);
-
     if ((name === undefined) === (repositoryUrl === undefined)) {
       throw new Error(`${context} must define exactly one of "name" or "repositoryUrl".`);
     }
-
     const version = readOptionalString(entry, "version", context);
     const license = readOptionalString(entry, "license", context);
     const noticeFile = readOptionalString(entry, "noticeFile", context);
-
     const generatedNotice =
       entry.generatedNotice === undefined
         ? undefined
         : decodeGeneratedNotice(entry.generatedNotice, `${context} generated notice`);
-
     const generatedNotices = decodeGeneratedNotices(entry.generatedNotices, context);
-
     if (
       Number(noticeFile !== undefined) +
         Number(generatedNotice !== undefined) +
@@ -334,28 +278,17 @@ function decodePackageOverrides(
         `${context} can define only one of "noticeFile", "generatedNotice", or "generatedNotices".`,
       );
     }
-
     const sourceUrl = readOptionalString(entry, "sourceUrl", context);
-
-    const override: Mutable<PackageNoticeOverrideConfigEntry> = {};
-
-    if (name !== undefined) override.name = name;
-
-    if (repositoryUrl !== undefined) override.repositoryUrl = repositoryUrl;
-
-    if (version !== undefined) override.version = version;
-
-    if (license !== undefined) override.license = license;
-
-    if (noticeFile !== undefined) override.noticeFile = noticeFile;
-
-    if (generatedNotice !== undefined) override.generatedNotices = [generatedNotice];
-
-    if (generatedNotices !== undefined) override.generatedNotices = generatedNotices;
-
-    if (sourceUrl !== undefined) override.sourceUrl = sourceUrl;
-
-    return override;
+    return {
+      ...(name !== undefined ? { name } : {}),
+      ...(repositoryUrl !== undefined ? { repositoryUrl } : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(license !== undefined ? { license } : {}),
+      ...(noticeFile !== undefined ? { noticeFile } : {}),
+      ...(generatedNotice !== undefined ? { generatedNotices: [generatedNotice] } : {}),
+      ...(generatedNotices !== undefined ? { generatedNotices } : {}),
+      ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+    };
   });
 }
 
@@ -366,13 +299,10 @@ async function readConfig(configFile: string | URL | undefined): Promise<{
   if (configFile === undefined) {
     return { config: EMPTY_CONFIG, directory: NodePath.resolve(".") };
   }
-
   const configPath = asPath(configFile);
   const source = await NodeFSP.readFile(configPath, "utf8");
-  const decoded: JsonValue = JSON.parse(source);
-
+  const decoded = JSON.parse(source) as unknown;
   if (!isRecord(decoded)) throw new Error("Third-party license config must contain an object.");
-
   return {
     config: {
       customNotices: decodeCustomNotices(decoded.customNotices),
@@ -391,16 +321,15 @@ function spdxTemplatePath(configDirectory: string, licenseId: string): string {
   );
 }
 
-function decodeSpdxLicenseDetails(value: JsonValue, expectedLicenseId: string): SpdxLicenseDetails {
+function decodeSpdxLicenseDetails(value: unknown, expectedLicenseId: string): SpdxLicenseDetails {
   if (
     !isRecord(value) ||
     value.licenseId !== expectedLicenseId ||
-    !Predicate.isString(value.licenseText) ||
+    typeof value.licenseText !== "string" ||
     value.licenseText.trim().length === 0
   ) {
     throw new Error(`SPDX returned invalid license details for ${expectedLicenseId}.`);
   }
-
   return { licenseId: expectedLicenseId, licenseText: value.licenseText.trim() };
 }
 
@@ -410,11 +339,9 @@ async function readSpdxLicense(
 ): Promise<SpdxLicenseDetails | null> {
   try {
     const source = await NodeFSP.readFile(spdxTemplatePath(configDirectory, licenseId), "utf8");
-
-    return decodeSpdxLicenseDetails(JSON.parse(source), licenseId);
+    return decodeSpdxLicenseDetails(JSON.parse(source) as unknown, licenseId);
   } catch (error) {
-    const code = errorCode(error);
-
+    const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
     if (code === "ENOENT") return null;
     throw error;
   }
@@ -423,16 +350,12 @@ async function readSpdxLicense(
 async function downloadSpdxLicense(configDirectory: string, licenseId: string): Promise<void> {
   const url = `https://raw.githubusercontent.com/spdx/license-list-data/${SPDX_LICENSE_LIST_REVISION}/json/details/${encodeURIComponent(licenseId)}.json`;
   const response = await fetch(url);
-
   if (!response.ok) {
     throw new Error(
       `Could not download SPDX license ${licenseId}: HTTP ${String(response.status)}.`,
     );
   }
-
-  // SAFETY: Response.json() only produces parsed JSON values.
-  const body = (await response.json()) as JsonValue;
-  const details = decodeSpdxLicenseDetails(body, licenseId);
+  const details = decodeSpdxLicenseDetails((await response.json()) as unknown, licenseId);
   const templatePath = spdxTemplatePath(configDirectory, licenseId);
   await NodeFSP.mkdir(NodePath.dirname(templatePath), { recursive: true });
   await NodeFSP.writeFile(templatePath, `${JSON.stringify(details, null, 2)}\n`, "utf8");
@@ -441,10 +364,8 @@ async function downloadSpdxLicense(configDirectory: string, licenseId: string): 
 function renderGeneratedNotice(config: GeneratedNoticeConfigEntry, licenseText: string): string {
   const copyrights = config.copyrights ?? [];
   let renderedLicense = licenseText;
-
   if (copyrights.length > 0) {
     const placeholderPattern = /^Copyright[^\n]*(?:<year>|<copyright holders>|<owner>)[^\n]*$/m;
-
     if (placeholderPattern.test(renderedLicense)) {
       renderedLicense = renderedLicense.replace(placeholderPattern, copyrights.join("\n"));
     } else if (config.licenseId === "ISC") {
@@ -456,7 +377,6 @@ function renderGeneratedNotice(config: GeneratedNoticeConfigEntry, licenseText: 
       renderedLicense = `${copyrights.join("\n")}\n\n${renderedLicense}`;
     }
   }
-
   return [...(config.preamble ?? []), renderedLicense].join("\n\n").trim();
 }
 
@@ -467,17 +387,14 @@ async function generatedNoticeText(
   const sections = await Promise.all(
     configs.map(async (config) => {
       const details = await readSpdxLicense(configDirectory, config.licenseId);
-
       if (!details) {
         throw new Error(
           `SPDX license template ${config.licenseId} is missing. Run \`vp run licenses:sync\` and commit ${SPDX_TEMPLATE_DIRECTORY}.`,
         );
       }
-
       return renderGeneratedNotice(config, details.licenseText);
     }),
   );
-
   return sections.join("\n\n---\n\n");
 }
 
@@ -497,7 +414,6 @@ async function syncConfiguredGeneratedNotices(
   const licenseIds = [
     ...new Set(configuredGeneratedNotices(config).map((notice) => notice.licenseId)),
   ].sort((left, right) => left.localeCompare(right));
-
   await Promise.all(
     licenseIds.map(async (licenseId) => {
       if (!(await readSpdxLicense(directory, licenseId))) {
@@ -514,22 +430,15 @@ export async function syncThirdPartyLicenseNotices(configFile: string | URL): Pr
 
 async function readPackageJson(packageJsonPath: string): Promise<PackageJson> {
   const source = await NodeFSP.readFile(packageJsonPath, "utf8");
-  const value: JsonValue = JSON.parse(source);
-
+  const value = JSON.parse(source) as unknown;
   if (!isRecord(value)) throw new Error(`Package manifest is not an object: ${packageJsonPath}`);
-
-  // SAFETY: every PackageJson field is optional and JSON-typed except the dependency maps, which
-  // package managers write as string-to-string objects.
   return value as PackageJson;
 }
 
 function packageIdentity(packageJson: PackageJson, packageRoot: string): string {
-  const name = Predicate.isString(packageJson.name)
-    ? packageJson.name
-    : NodePath.basename(packageRoot);
-
-  const version = Predicate.isString(packageJson.version) ? packageJson.version : "unknown";
-
+  const name =
+    typeof packageJson.name === "string" ? packageJson.name : NodePath.basename(packageRoot);
+  const version = typeof packageJson.version === "string" ? packageJson.version : "unknown";
   return `${name}@${version}`;
 }
 
@@ -542,27 +451,21 @@ async function findPackageRoot(
 
   while (current !== root) {
     const packageJsonPath = NodePath.join(current, "package.json");
-
     try {
       const packageJson = await readPackageJson(packageJsonPath);
-
       const matchesExpectedPackage =
         expectedName !== undefined
           ? packageJson.name === expectedName
-          : Predicate.isString(packageJson.name) && Predicate.isString(packageJson.version);
-
+          : typeof packageJson.name === "string" && typeof packageJson.version === "string";
       if (matchesExpectedPackage) {
         return { packageJson, packageRoot: await NodeFSP.realpath(current) };
       }
     } catch (error) {
-      const code = errorCode(error);
-
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
     }
-
     current = NodePath.dirname(current);
   }
-
   return null;
 }
 
@@ -572,42 +475,33 @@ async function resolveDependencyPackage(
 ): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
   const requireFromPackage = NodeModule.createRequire(fromPackageJsonPath);
   const candidates = [`${dependencyName}/package.json`, dependencyName];
-
   for (const candidate of candidates) {
     try {
       const resolved = requireFromPackage.resolve(candidate);
       const found = await findPackageRoot(resolved, dependencyName);
-
       if (found) return found;
     } catch (error) {
-      const code = errorCode(error);
-
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code !== "MODULE_NOT_FOUND" && code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") throw error;
     }
   }
 
   let current = NodePath.dirname(fromPackageJsonPath);
   const root = NodePath.parse(current).root;
-
   while (true) {
     const packageRoot = NodePath.join(current, "node_modules", dependencyName);
-
     try {
       const packageJson = await readPackageJson(NodePath.join(packageRoot, "package.json"));
-
       if (packageJson.name === dependencyName) {
         return { packageJson, packageRoot: await NodeFSP.realpath(packageRoot) };
       }
     } catch (error) {
-      const code = errorCode(error);
-
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
     }
-
     if (current === root) break;
     current = NodePath.dirname(current);
   }
-
   return null;
 }
 
@@ -625,17 +519,11 @@ interface ExportTarget {
   readonly underTypesCondition: boolean;
 }
 
-function exportTargets(
-  value: JsonValue | undefined,
-  underTypesCondition = false,
-): ReadonlyArray<ExportTarget> {
-  if (Predicate.isString(value)) return [{ path: value, underTypesCondition }];
-
+function exportTargets(value: unknown, underTypesCondition = false): ReadonlyArray<ExportTarget> {
+  if (typeof value === "string") return [{ path: value, underTypesCondition }];
   if (Array.isArray(value))
     return value.flatMap((item) => exportTargets(item, underTypesCondition));
-
-  if (!isRecord(value)) return [];
-
+  if (value === null || typeof value !== "object") return [];
   return Object.entries(value).flatMap(([key, item]) =>
     exportTargets(item, underTypesCondition || key.startsWith("types") || key === "typings"),
   );
@@ -649,16 +537,14 @@ function isTypeDeclaration(target: ExportTarget): boolean {
   );
 }
 
-function isDeclared(value: JsonValue | undefined): boolean {
-  if (Predicate.isString(value)) return value.trim() !== "";
-
-  return Predicate.isObjectOrArray(value) && Object.keys(value).length > 0;
+function isDeclared(value: unknown): boolean {
+  if (typeof value === "string") return value.trim() !== "";
+  return value !== null && typeof value === "object" && Object.keys(value).length > 0;
 }
 
 async function fileExists(path: string): Promise<boolean> {
   try {
     await NodeFSP.access(path);
-
     return true;
   } catch {
     return false;
@@ -668,14 +554,11 @@ async function fileExists(path: string): Promise<boolean> {
 /** Type declarations plus no JS entry mean nothing ships; a types name/condition alone does not prove that. */
 async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string): Promise<boolean> {
   const targets = exportTargets(packageJson.exports);
-
   const declaresTypes =
     isDeclared(packageJson.types) ||
     isDeclared(packageJson.typings) ||
     targets.some(isTypeDeclaration);
-
   if (!declaresTypes) return false;
-
   const entries = [
     packageJson.main,
     packageJson.module,
@@ -685,18 +568,14 @@ async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string):
     packageJson.style,
     packageJson.sass,
   ];
-
   if (entries.some(isDeclared) || targets.some((target) => !isTypeDeclaration(target))) {
     return false;
   }
-
   // Without `exports`, Node still loads the package's index file, an empty `main` included.
   if (packageJson.exports !== undefined && packageJson.exports !== null) return true;
-
   for (const indexFile of ["index.js", "index.json", "index.node"]) {
     if (await fileExists(NodePath.join(packageRoot, indexFile))) return false;
   }
-
   return true;
 }
 
@@ -706,27 +585,31 @@ async function collectProductionDependencyPackages(
   const collection: PackageCollection = {
     byIdentity: new Map(),
   };
-
   const visited = new Set<string>();
+  // Bundles share most of their tree, so the same edge would otherwise be resolved once per bundle.
+  const resolutions = new Map<string, ReturnType<typeof resolveDependencyPackage>>();
 
-  const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
-    const packageJson = await readPackageJson(packageJsonPath);
-
+  const visitManifest = async (
+    packageJsonPath: string,
+    bundle: string,
+    packageJson: PackageJson,
+  ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
-      const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
-
+      const edge = `${packageJsonPath}\0${dependencyName}`;
+      let resolution = resolutions.get(edge);
+      if (!resolution) {
+        resolution = resolveDependencyPackage(dependencyName, packageJsonPath);
+        resolutions.set(edge, resolution);
+      }
+      const resolved = await resolution;
       if (!resolved) continue;
       const visitKey = `${bundle}:${resolved.packageRoot}`;
-
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
 
       const dependencyPackageJsonPath = NodePath.join(resolved.packageRoot, "package.json");
-
-      const name = Predicate.isString(resolved.packageJson.name)
-        ? resolved.packageJson.name
-        : dependencyName;
-
+      const name =
+        typeof resolved.packageJson.name === "string" ? resolved.packageJson.name : dependencyName;
       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
       if (
         !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
@@ -734,7 +617,6 @@ async function collectProductionDependencyPackages(
       ) {
         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
         const existing = collection.byIdentity.get(identity);
-
         if (existing) {
           existing.bundles.add(bundle);
         } else {
@@ -746,33 +628,29 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle);
+      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
     }
   };
 
   for (const manifest of packageManifests) {
-    await visitManifest(asPath(manifest.path), manifest.bundle);
+    const path = asPath(manifest.path);
+    await visitManifest(path, manifest.bundle, await readPackageJson(path));
   }
-
   return collection;
 }
 
 function moduleFilePath(moduleId: string): string | null {
   if (moduleId.startsWith("\0") || moduleId.includes("\0")) return null;
   const withoutQuery = moduleId.split(/[?#]/, 1)[0] ?? moduleId;
-
   const viteFilePath = withoutQuery.startsWith("/@fs/")
     ? withoutQuery.slice("/@fs/".length)
     : withoutQuery;
-
   const filePath = withoutQuery.startsWith("file:")
     ? NodeURL.fileURLToPath(withoutQuery)
     : /^[A-Za-z]:[\\/]/.test(viteFilePath)
       ? viteFilePath
       : NodePath.resolve("/", viteFilePath);
-
   const normalized = filePath.replaceAll("\\", "/");
-
   return normalized.includes("/node_modules/") ? filePath : null;
 }
 
@@ -781,27 +659,27 @@ async function addBundledModulePackages(
   moduleIds: ReadonlyArray<string>,
   bundle: string,
 ): Promise<void> {
+  const scanned = new Set<string>();
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
-
     if (!filePath) continue;
     let found: Awaited<ReturnType<typeof findPackageRoot>>;
-
     try {
-      found = await findPackageRoot(await NodeFSP.realpath(filePath));
+      // Resolve symlinks before grouping: neighbouring links can point into different packages.
+      const resolved = await NodeFSP.realpath(filePath);
+      const directory = NodePath.dirname(resolved);
+      if (scanned.has(directory)) continue;
+      scanned.add(directory);
+      found = await findPackageRoot(resolved);
     } catch (error) {
-      const code = errorCode(error);
-
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code === "ENOENT" || code === "ENOTDIR") continue;
       throw error;
     }
-
-    if (!found || !Predicate.isString(found.packageJson.name)) continue;
-
+    if (!found || typeof found.packageJson.name !== "string") continue;
     if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
     const identity = packageIdentity(found.packageJson, found.packageRoot);
     const existing = collection.byIdentity.get(identity);
-
     if (existing) {
       existing.bundles.add(bundle);
     } else {
@@ -815,47 +693,38 @@ async function addBundledModulePackages(
 }
 
 function normalizeLicense(packageJson: PackageJson): string | null {
-  if (Predicate.isString(packageJson.license) && packageJson.license.trim().length > 0) {
+  if (typeof packageJson.license === "string" && packageJson.license.trim().length > 0) {
     return packageJson.license.trim();
   }
-
-  if (isRecord(packageJson.license) && Predicate.isString(packageJson.license.type)) {
+  if (isRecord(packageJson.license) && typeof packageJson.license.type === "string") {
     return packageJson.license.type.trim() || null;
   }
-
   const declaredLicenses = Array.isArray(packageJson.license)
     ? packageJson.license
     : packageJson.licenses;
-
   if (Array.isArray(declaredLicenses)) {
     const licenses = declaredLicenses
       .map((entry) => {
-        if (Predicate.isString(entry)) return entry.trim();
-
-        if (isRecord(entry) && Predicate.isString(entry.type)) return entry.type.trim();
-
+        if (typeof entry === "string") return entry.trim();
+        if (isRecord(entry) && typeof entry.type === "string") return entry.type.trim();
         return "";
       })
       .filter((entry) => entry.length > 0);
-
     if (licenses.length > 0) return licenses.join(" OR ");
   }
-
   return null;
 }
 
-function normalizeRepositoryUrl(value: JsonValue | undefined): string | null {
-  const raw = Predicate.isString(value)
-    ? value
-    : isRecord(value) && Predicate.isString(value.url)
-      ? value.url
-      : null;
-
+function normalizeRepositoryUrl(value: unknown): string | null {
+  const raw =
+    typeof value === "string"
+      ? value
+      : isRecord(value) && typeof value.url === "string"
+        ? value.url
+        : null;
   if (!raw) return null;
   const trimmed = raw.trim();
-
   if (trimmed.startsWith("github:")) return `https://github.com/${trimmed.slice(7)}`;
-
   const normalized = trimmed
     .replace(/^git\+ssh:\/\/git@github\.com\//, "https://github.com/")
     .replace(/^git\+/, "")
@@ -864,17 +733,14 @@ function normalizeRepositoryUrl(value: JsonValue | undefined): string | null {
     .replace(/^git:\/\/github\.com\//, "https://github.com/")
     .replace(/#.*$/, "")
     .replace(/\.git$/, "");
-
   if (/^[\w.-]+\/[\w.-]+$/.test(normalized)) return `https://github.com/${normalized}`;
-
   return normalized;
 }
 
 function packageSourceUrl(packageJson: PackageJson): string | null {
-  if (Predicate.isString(packageJson.homepage) && packageJson.homepage.trim().length > 0) {
+  if (typeof packageJson.homepage === "string" && packageJson.homepage.trim().length > 0) {
     return packageJson.homepage.trim();
   }
-
   return normalizeRepositoryUrl(packageJson.repository);
 }
 
@@ -891,12 +757,10 @@ async function readPackageNoticeText(packageRoot: string): Promise<string | null
     const directoryEntries = await NodeFSP.readdir(NodePath.join(packageRoot, directory), {
       withFileTypes: true,
     });
-
     const isLicenseDirectory = NodePath.basename(directory).toLowerCase() === "licenses";
     await Promise.all(
       directoryEntries.map(async (entry) => {
         const relativePath = NodePath.join(directory, entry.name);
-
         if (
           entry.isFile() &&
           (isNoticeTextFile(entry.name) ||
@@ -904,10 +768,8 @@ async function readPackageNoticeText(packageRoot: string): Promise<string | null
               NOTICE_TEXT_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())))
         ) {
           noticeFiles.push(relativePath);
-
           return;
         }
-
         if (
           depth > 0 &&
           entry.isDirectory() &&
@@ -919,7 +781,6 @@ async function readPackageNoticeText(packageRoot: string): Promise<string | null
       }),
     );
   };
-
   await Promise.all(
     rootEntries
       .filter(
@@ -928,24 +789,19 @@ async function readPackageNoticeText(packageRoot: string): Promise<string | null
       .map((entry) => collectNestedNoticeFiles(entry.name, 2)),
   );
   noticeFiles.sort((left, right) => left.localeCompare(right));
-
   if (noticeFiles.length === 0) return null;
 
   const sections: string[] = [];
-
   for (const fileName of noticeFiles) {
     const contents = (await NodeFSP.readFile(NodePath.join(packageRoot, fileName), "utf8")).trim();
-
     if (contents.length === 0) continue;
     sections.push(noticeFiles.length === 1 ? contents : `${fileName}\n\n${contents}`);
   }
-
   return sections.length > 0 ? sections.join("\n\n---\n\n") : null;
 }
 
 function repositoryNoticeKey(packageJson: PackageJson, license: string): string | null {
   const repositoryUrl = normalizeRepositoryUrl(packageJson.repository);
-
   return repositoryUrl ? `${repositoryUrl.toLowerCase()}\n${license.toLowerCase()}` : null;
 }
 
@@ -954,25 +810,19 @@ async function collectRepositoryNotices(
   packageNotices: Map<string, Promise<string | null>>,
 ): Promise<ReadonlyMap<string, string>> {
   const notices = new Map<string, string>();
-
   const candidates = await Promise.all(
     [...collection.byIdentity.values()].map(async (collected) => {
       const license = normalizeLicense(collected.packageJson);
-
       if (!license) return null;
       const key = repositoryNoticeKey(collected.packageJson, license);
-
       if (!key) return null;
       const noticeText = await packageNoticeText(collected.packageRoot, packageNotices);
-
       return noticeText ? { key, noticeText } : null;
     }),
   );
-
   for (const candidate of candidates) {
     if (candidate && !notices.has(candidate.key)) notices.set(candidate.key, candidate.noticeText);
   }
-
   return notices;
 }
 
@@ -981,11 +831,9 @@ function packageNoticeText(
   cache: Map<string, Promise<string | null>>,
 ): Promise<string | null> {
   const existing = cache.get(packageRoot);
-
   if (existing) return existing;
   const notice = readPackageNoticeText(packageRoot);
   cache.set(packageRoot, notice);
-
   return notice;
 }
 
@@ -996,12 +844,10 @@ function findPackageOverride(
   packageJson: PackageJson,
 ): PackageNoticeOverrideConfigEntry | undefined {
   const repositoryUrl = normalizeRepositoryUrl(packageJson.repository)?.toLowerCase();
-
   const matchesRepository = (override: PackageNoticeOverrideConfigEntry) =>
     repositoryUrl !== undefined &&
     override.repositoryUrl !== undefined &&
     normalizeRepositoryUrl(override.repositoryUrl)?.toLowerCase() === repositoryUrl;
-
   return (
     overrides.find((override) => override.name === name && override.version === version) ??
     overrides.find((override) => override.name === name && override.version === undefined) ??
@@ -1017,23 +863,19 @@ async function packageEntry(
   packageNotices: Map<string, Promise<string | null>>,
   repositoryNotices: ReadonlyMap<string, string>,
 ): Promise<ThirdPartyLicenseEntry> {
-  const name = Predicate.isString(collected.packageJson.name)
-    ? collected.packageJson.name
-    : NodePath.basename(collected.packageRoot);
-
-  const version = Predicate.isString(collected.packageJson.version)
-    ? collected.packageJson.version
-    : "unknown";
-
+  const name =
+    typeof collected.packageJson.name === "string"
+      ? collected.packageJson.name
+      : NodePath.basename(collected.packageRoot);
+  const version =
+    typeof collected.packageJson.version === "string" ? collected.packageJson.version : "unknown";
   const override = findPackageOverride(
     config.packageOverrides,
     name,
     version,
     collected.packageJson,
   );
-
   const license = override?.license ?? normalizeLicense(collected.packageJson);
-
   if (!license || /^(?:unlicensed|proprietary)$/i.test(license)) {
     throw new Error(
       `${name}@${version} does not declare a distributable license. Add a package override in the third-party license config if the package publishes its notice elsewhere.`,
@@ -1041,7 +883,6 @@ async function packageEntry(
   }
 
   const repositoryKey = repositoryNoticeKey(collected.packageJson, license);
-
   const noticeText = override?.generatedNotices
     ? await generatedNoticeText(override.generatedNotices, configDirectory)
     : override?.noticeFile
@@ -1050,7 +891,6 @@ async function packageEntry(
         ).trim()
       : ((await packageNoticeText(collected.packageRoot, packageNotices)) ??
         (repositoryKey ? repositoryNotices.get(repositoryKey) : undefined));
-
   if (!noticeText) {
     throw new Error(
       `${name}@${version} does not include a license or notice file. Add a package override with "noticeFile" or "generatedNotice" in the third-party license config.`,
@@ -1073,15 +913,13 @@ async function customEntries(
   configDirectory: string,
   includedBundles: ReadonlySet<string>,
 ): Promise<ReadonlyArray<ThirdPartyLicenseEntry>> {
-  const deviceToolVersions: JsonValue = JSON.parse(
+  const deviceToolVersions: unknown = JSON.parse(
     await NodeFSP.readFile(
       new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),
       "utf8",
     ),
   );
-
   if (!isRecord(deviceToolVersions)) throw new Error("Device tool versions must be an object.");
-
   const entries = await Promise.all(
     config.customNotices
       .filter(
@@ -1100,20 +938,16 @@ async function customEntries(
                   const contents = (
                     await NodeFSP.readFile(NodePath.resolve(configDirectory, noticeFile), "utf8")
                   ).trim();
-
                   if (contents.length === 0) {
                     throw new Error(`Custom third-party notice "${notice.name}" is empty.`);
                   }
-
                   return contents;
                 }),
               )
             ).join("\n\n---\n\n");
-
         if (noticeText.length === 0) {
           throw new Error(`Custom third-party notice "${notice.name}" is empty.`);
         }
-
         return {
           bundles: [...(notice.bundles ?? ["assets"])].sort((left, right) =>
             left.localeCompare(right),
@@ -1130,7 +964,6 @@ async function customEntries(
         };
       }),
   );
-
   return entries;
 }
 
@@ -1144,22 +977,19 @@ function entrySort(left: ThirdPartyLicenseEntry, right: ThirdPartyLicenseEntry):
 
 function assertUniqueEntries(entries: ReadonlyArray<ThirdPartyLicenseEntry>): void {
   const identities = new Set<string>();
-
   for (const entry of entries) {
     const identity = JSON.stringify([entry.kind, entry.name, entry.version]);
-
     if (identities.has(identity)) {
       throw new Error(
         `Third-party license generation found a duplicate ${entry.kind} notice for ${entry.name}${entry.version ? `@${entry.version}` : ""}.`,
       );
     }
-
     identities.add(identity);
   }
 }
 
 export async function generateThirdPartyLicenseManifest(input: {
-  readonly configFile?: string | URL | undefined;
+  readonly configFile?: string | URL;
   readonly packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>;
   readonly bundledModuleIds?: ReadonlyArray<string>;
   readonly bundleName?: string;
@@ -1168,7 +998,6 @@ export async function generateThirdPartyLicenseManifest(input: {
     readConfig(input.configFile),
     collectProductionDependencyPackages(input.packageManifests),
   ]);
-
   if (input.bundledModuleIds && input.bundleName) {
     await addBundledModulePackages(collection, input.bundledModuleIds, input.bundleName);
   }
@@ -1181,50 +1010,37 @@ export async function generateThirdPartyLicenseManifest(input: {
       packageEntry(collected, config, directory, packageNotices, repositoryNotices),
     ),
   );
-
   const failures = packageEntryResults.flatMap((result) =>
     result.status === "rejected"
       ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
       : [],
   );
-
   if (failures.length > 0) {
     throw new Error(
       `Third-party license generation found ${String(failures.length)} invalid package notice${failures.length === 1 ? "" : "s"}:\n${failures.map((failure) => `- ${failure}`).join("\n")}`,
     );
   }
-
   const packageEntries = packageEntryResults.flatMap((result) =>
     result.status === "fulfilled" ? [result.value] : [],
   );
-
   const includedBundles = new Set(input.packageManifests.map((manifest) => manifest.bundle));
-
   if (input.bundleName) includedBundles.add(input.bundleName);
   const manualEntries = await customEntries(config, directory, includedBundles);
   const entries = [...packageEntries, ...manualEntries].sort(entrySort);
   assertUniqueEntries(entries);
-
   return {
     schemaVersion: 1,
     entries,
   };
 }
 
-interface BundleOutput {
-  readonly type: "asset" | "chunk";
-  readonly modules?: Readonly<Record<string, { readonly code: string | null }>>;
-}
-
-function moduleIdsFromBundle(outputs: ReadonlyArray<BundleOutput>): ReadonlyArray<string> {
+function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {
   const ids = new Set<string>();
-
-  for (const output of outputs) {
-    if (output.type !== "chunk" || output.modules === undefined) continue;
-
+  if (!isRecord(bundle)) return [];
+  for (const output of Object.values(bundle)) {
+    if (!isRecord(output) || output.type !== "chunk" || !isRecord(output.modules)) continue;
     for (const id of Object.keys(output.modules)) ids.add(id);
   }
-
   return [...ids];
 }
 
@@ -1240,15 +1056,13 @@ export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOption
       server.middlewares.use((request, response, next) => {
         if (request.url?.split("?", 1)[0] !== `/${THIRD_PARTY_LICENSES_FILE_NAME}`) {
           next();
-
           return;
         }
-
         manifestPromise ??= generateThirdPartyLicenseManifest({
           packageManifests: options.packageManifests,
           bundleName: options.bundleName,
-          configFile: options.configFile,
-        }).catch((error) => {
+          ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
+        }).catch((error: unknown) => {
           manifestPromise = null;
           throw error;
         });
@@ -1259,7 +1073,7 @@ export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOption
             response.setHeader("Cache-Control", "no-store");
             response.end(serializeManifest(manifest));
           },
-          (error) => {
+          (error: unknown) => {
             next(error instanceof Error ? error : new Error(String(error)));
           },
         );
@@ -1268,11 +1082,10 @@ export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOption
     async generateBundle(_outputOptions, bundle) {
       const manifest = await generateThirdPartyLicenseManifest({
         packageManifests: options.packageManifests,
-        bundledModuleIds: moduleIdsFromBundle(Object.values(bundle)),
+        bundledModuleIds: moduleIdsFromBundle(bundle),
         bundleName: options.bundleName,
-        configFile: options.configFile,
+        ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
       });
-
       this.emitFile({
         type: "asset",
         fileName: THIRD_PARTY_LICENSES_FILE_NAME,

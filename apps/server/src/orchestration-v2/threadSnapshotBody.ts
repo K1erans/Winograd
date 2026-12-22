@@ -6,32 +6,28 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Predicate } from "effect";
 
 const ENCODE_BATCH_ITEMS = 256;
 const CHUNK_CHARS = 256 * 1024;
 
-type Encode = ReturnType<typeof Schema.encodeUnknownEffect<Schema.Codec<unknown, unknown>>>;
+type Encode = (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
 
 // The endpoint encodes its success with toCodecJson (HttpApiEndpoint): values come out as JSON.
-const encodeJson = (schema: Schema.Top) =>
-  // SAFETY: the contract schemas encoded here need no services; `Schema.Top` only widens them to `unknown`.
-  Schema.encodeUnknownEffect(Schema.toCodecJson(schema)) as Encode;
+const encodeJson = (schema: Schema.Top): Encode =>
+  Schema.encodeUnknownEffect(
+    Schema.toCodecJson(schema) as unknown as Schema.Codec<unknown, unknown>,
+  );
 
 const encodeSnapshot = encodeJson(OrchestrationV2ThreadDetailSnapshot);
-
-const encodeProjectionField = new Map(
+const encodeProjectionField = new Map<string, Encode>(
   Object.entries(OrchestrationV2ThreadProjection.fields).map(([key, schema]) => [
-    // SAFETY: the projection struct's decoded type has exactly its schema's field keys.
-    key as keyof OrchestrationV2ThreadProjection,
+    key,
     encodeJson(schema),
   ]),
 );
-
 const encodeRowsWithoutItem = encodeJson(
   Schema.Array(OrchestrationV2ProjectedTurnItem.mapFields(({ item: _item, ...fields }) => fields)),
 );
-
 // A row encodes its fields in schema order; a reused item matches that only as the last field.
 const ROW_ITEM_IS_LAST = Object.keys(OrchestrationV2ProjectedTurnItem.fields).at(-1) === "item";
 
@@ -47,26 +43,20 @@ const encodeVisibleRows = Effect.fnUntraced(function* (
   encodedItems: ReadonlyMap<unknown, unknown>,
   encodeRows: Encode,
 ) {
-  // SAFETY: encodeRowsWithoutItem encodes an array of structs, so its JSON is an array of objects.
   const rests = (yield* encodeRowsWithoutItem(
     rows.map(({ item: _item, ...rest }) => rest),
   )) as ReadonlyArray<object>;
-
   const encoded: Array<unknown> = [];
   const missed: Array<number> = [];
   rows.forEach((row, index) => {
     const item = ROW_ITEM_IS_LAST ? encodedItems.get(row.item) : undefined;
-
     if (item === undefined) missed.push(index);
     encoded.push(item === undefined ? undefined : { ...rests[index], item });
   });
-
   if (missed.length > 0) {
-    // SAFETY: encodeRows encodes an array schema, so its JSON is an array.
     const full = (yield* encodeRows(missed.map((index) => rows[index]))) as ReadonlyArray<unknown>;
     missed.forEach((index, position) => (encoded[index] = full[position]));
   }
-
   return encoded;
 });
 
@@ -77,10 +67,10 @@ type Json =
   | string
   | ReadonlyArray<Json>
   | { readonly [key: string]: Json };
-
 type Container = ReadonlyArray<Json> | { readonly [key: string]: Json };
 
-const isContainer = (value: Json): value is Container => Predicate.isObjectOrArray(value);
+const isContainer = (value: Json): value is Container =>
+  typeof value === "object" && value !== null;
 
 // Deeper values are written level by level: JSON.stringify recurses, and deep enough it throws.
 // Kept low so the lookahead below stays cheap on deeply nested values.
@@ -91,11 +81,9 @@ const MAX_NATIVE_DEPTH = 128;
 const tooLargeForOneString = (root: Json) => {
   let budget = CHUNK_CHARS;
   const pending: Array<readonly [Json, number]> = [[root, 0]];
-
   while (pending.length > 0 && budget >= 0) {
     const [value, depth] = pending.pop()!;
-
-    if (Predicate.isString(value)) budget -= value.length + 2;
+    if (typeof value === "string") budget -= value.length + 2;
     else if (!isContainer(value)) budget -= 8;
     else if (depth >= MAX_NATIVE_DEPTH) return true;
     else if (Array.isArray(value)) {
@@ -105,15 +93,13 @@ const tooLargeForOneString = (root: Json) => {
       }
     } else {
       budget -= 2;
-
+      // oxlint-disable-next-line typescript/no-for-in-array -- the Array.isArray branch above took the arrays, so this is a plain JSON object; for-in walks its keys without allocating a key list
       for (const key in value) {
         if ((budget -= key.length + 3) < 0) break;
-        // SAFETY: isContainer and !Array.isArray leave only a JSON object here.
         pending.push([(value as Readonly<Record<string, Json>>)[key]!, depth + 1]);
       }
     }
   }
-
   return budget < 0;
 };
 
@@ -121,25 +107,20 @@ const tooLargeForOneString = (root: Json) => {
 const sliceEnd = (text: string, start: number) => {
   const end = Math.min(start + CHUNK_CHARS, text.length);
   const last = text.charCodeAt(end - 1);
-
   return end < text.length && last >= 0xd800 && last <= 0xdbff ? end - 1 : end;
 };
 
 function* stringParts(text: string): Generator<string> {
   if (text.length <= CHUNK_CHARS) {
     yield JSON.stringify(text);
-
     return;
   }
-
   yield '"';
-
   for (let start = 0; start < text.length;) {
     const end = sliceEnd(text, start);
     yield JSON.stringify(text.slice(start, end)).slice(1, -1);
     start = end;
   }
-
   yield '"';
 }
 
@@ -147,29 +128,22 @@ function* stringParts(text: string): Generator<string> {
 function* jsonParts(root: Json): Generator<string> {
   if (!tooLargeForOneString(root)) {
     yield JSON.stringify(root);
-
     return;
   }
-
   if (!isContainer(root)) {
-    // SAFETY: a non-container that tooLargeForOneString rejects can only be a long string.
     yield* stringParts(root as string);
-
     return;
   }
-
   // Only the open containers are held: each with its keys, if an object, and the next index.
   const stack: Array<{
     readonly container: Container;
     readonly keys: ReadonlyArray<string> | undefined;
     index: number;
   }> = [];
-
   let next: Json | undefined = root;
-
   while (true) {
     if (next !== undefined) {
-      if (Predicate.isString(next)) yield* stringParts(next);
+      if (typeof next === "string") yield* stringParts(next);
       else if (!isContainer(next) || (next !== root && !tooLargeForOneString(next))) {
         yield JSON.stringify(next);
       } else {
@@ -177,37 +151,24 @@ function* jsonParts(root: Json): Generator<string> {
         yield keys === undefined ? "[" : "{";
         stack.push({ container: next, keys, index: 0 });
       }
-
       next = undefined;
     }
-
     const frame = stack.at(-1);
-
     if (frame === undefined) return;
     const { container, keys } = frame;
-
-    // SAFETY: a frame without keys was pushed for an array container.
-    const length = (keys ?? (container as ReadonlyArray<Json>)).length;
-
-    if (frame.index === length) {
+    if (frame.index === (keys ?? (container as ReadonlyArray<Json>)).length) {
       stack.pop();
       yield keys === undefined ? "]" : "}";
       continue;
     }
-
     if (frame.index > 0) yield ",";
-
-    if (keys === undefined) {
-      // SAFETY: a frame without keys was pushed for an array container.
-      next = (container as ReadonlyArray<Json>)[frame.index]!;
-    } else {
+    if (keys === undefined) next = (container as ReadonlyArray<Json>)[frame.index]!;
+    else {
       const key = keys[frame.index]!;
       yield* stringParts(key);
       yield ":";
-      // SAFETY: a frame with keys was pushed for an object container.
       next = (container as Readonly<Record<string, Json>>)[key]!;
     }
-
     frame.index++;
   }
 }
@@ -218,7 +179,6 @@ function* objectParts(
 ): Generator<string> {
   yield "{";
   let separator = "";
-
   for (const key of Object.keys(value)) {
     yield separator;
     yield* stringParts(key);
@@ -226,35 +186,29 @@ function* objectParts(
     yield* memberParts(key, value[key]!);
     separator = ",";
   }
-
   yield "}";
 }
 
 function* elementsParts(elements: ReadonlyArray<Json>): Generator<string> {
   yield "[";
-
   for (let index = 0; index < elements.length; index++) {
     if (index > 0) yield ",";
     yield* jsonParts(elements[index]!);
   }
-
   yield "]";
 }
 
 // Parts are sized before escaping, which can make one six times longer: cut the written text.
 function* chunks(parts: Iterable<string>): Generator<Uint8Array> {
   let pending = "";
-
   for (const part of parts) {
     pending += part;
-
     while (pending.length >= CHUNK_CHARS) {
       const end = sliceEnd(pending, 0);
       yield Buffer.from(pending.slice(0, end), "utf8");
       pending = pending.slice(end);
     }
   }
-
   if (pending.length > 0) yield Buffer.from(pending, "utf8");
 }
 
@@ -266,28 +220,20 @@ function* chunks(parts: Iterable<string>): Generator<Uint8Array> {
 export const encodeThreadSnapshotBody = Effect.fn("ThreadSnapshotBody.encode")(function* (
   snapshot: OrchestrationV2ThreadDetailSnapshot,
 ) {
-  const projection = snapshot.projection;
-
+  const projection = snapshot.projection as unknown as Readonly<Record<string, unknown>>;
   const arrayKeys = [...encodeProjectionField.keys()].filter((key) =>
     Array.isArray(projection[key]),
   );
-
-  // SAFETY: the snapshot schema is a struct, so its JSON encoding is an object.
   const envelope = (yield* encodeSnapshot({
     ...snapshot,
     projection: { ...projection, ...Object.fromEntries(arrayKeys.map((key) => [key, []])) },
   })) as Readonly<Record<string, Json>>;
-
   const encodedItems = new Map<unknown, unknown>();
   const arrays = new Map<string, ReadonlyArray<Json>>();
-
   for (const key of arrayKeys) {
     const encode = encodeProjectionField.get(key)!;
     const batches: Array<ReadonlyArray<unknown>> = [];
-
-    // SAFETY: arrayKeys only holds fields whose value passed Array.isArray.
     for (const batch of batchesOf(projection[key] as ReadonlyArray<unknown>)) {
-      // SAFETY: visibleTurnItems rows all carry an item; every field encoder encodes an array schema.
       const encoded =
         key === "visibleTurnItems"
           ? yield* encodeVisibleRows(
@@ -296,29 +242,22 @@ export const encodeThreadSnapshotBody = Effect.fn("ThreadSnapshotBody.encode")(f
               encode,
             )
           : ((yield* encode(batch)) as ReadonlyArray<unknown>);
-
       if (key === "turnItems")
         batch.forEach((item, index) => encodedItems.set(item, encoded[index]));
       batches.push(encoded);
       yield* Effect.yieldNow;
     }
-
-    // SAFETY: the batches are toCodecJson output, which is JSON.
     arrays.set(key, batches.flat() as ReadonlyArray<Json>);
   }
-
   encodedItems.clear();
-
   // The encoded arrays replace the envelope's empty ones, in the envelope's key order.
   return Stream.suspend(() =>
     Stream.fromIterable(
       chunks(
         objectParts(envelope, (key, value) =>
           key === "projection"
-            ? // SAFETY: the projection field encodes as a JSON object.
-              objectParts(value as Readonly<Record<string, Json>>, (field, member) => {
+            ? objectParts(value as Readonly<Record<string, Json>>, (field, member) => {
                 const elements = arrays.get(field);
-
                 return elements === undefined ? jsonParts(member) : elementsParts(elements);
               })
             : jsonParts(value),

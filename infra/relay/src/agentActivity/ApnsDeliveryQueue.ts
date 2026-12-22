@@ -1,5 +1,4 @@
-import * as Alchemy from "alchemy";
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +18,7 @@ import {
 } from "./agentActivityPayloads.ts";
 import {
   expiresAtForJob,
-  createApnsDeliveryJobPayload,
+  makeApnsDeliveryJobPayload,
   signApnsDeliveryJob,
   type ApnsDeliveryJobPayload,
   type SignedApnsDeliveryJob,
@@ -91,7 +90,6 @@ const make = Effect.gen(function* () {
           "relay.delivery.kind": input.kind,
         });
         const now = yield* DateTime.now;
-
         const jobId = yield* random.uuidV4().pipe(
           Effect.mapError(
             (cause) =>
@@ -105,10 +103,8 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
-
-        const payload = createApnsDeliveryJobPayload({
+        const payload = makeApnsDeliveryJobPayload({
           ...input,
           aggregate:
             input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate),
@@ -116,12 +112,10 @@ const make = Effect.gen(function* () {
           createdAt: DateTime.formatIso(now),
           expiresAt: expiresAtForJob(now.epochMilliseconds),
         });
-
         const signed = yield* signApnsDeliveryJob({
           secret: config.apnsDeliveryJobSigningSecret,
           payload,
         }).pipe(Effect.provideService(Mac.Mac, mac));
-
         yield* sender.send(signed).pipe(
           Effect.mapError(
             (cause) =>
@@ -135,7 +129,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
         return {
           deviceId: input.deviceId,
           kind: input.kind,
@@ -156,7 +149,6 @@ const make = Effect.gen(function* () {
           "relay.thread_id": input.notification.threadId,
         });
         const now = yield* DateTime.now;
-
         const jobId = yield* random.uuidV4().pipe(
           Effect.mapError(
             (cause) =>
@@ -170,10 +162,8 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
-
-        const payload = createApnsDeliveryJobPayload({
+        const payload = makeApnsDeliveryJobPayload({
           kind: "push_notification",
           userId: input.userId,
           deviceId: input.deviceId,
@@ -186,12 +176,10 @@ const make = Effect.gen(function* () {
           createdAt: DateTime.formatIso(now),
           expiresAt: expiresAtForJob(now.epochMilliseconds),
         });
-
         const signed = yield* signApnsDeliveryJob({
           secret: config.apnsDeliveryJobSigningSecret,
           payload,
         }).pipe(Effect.provideService(Mac.Mac, mac));
-
         yield* sender.send(signed).pipe(
           Effect.mapError(
             (cause) =>
@@ -205,7 +193,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
         return {
           deviceId: input.deviceId,
           kind: "push_notification" as const,
@@ -221,23 +208,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ApnsDeliveryQueue, make);
-
-export const layerCloudflareQueues = (
-  sender: Cloudflare.Queues.WriteQueueClient,
-  alchemyRuntimeContext: Alchemy.BaseRuntimeContext,
-) =>
-  layer.pipe(
-    Layer.provide(
-      Layer.succeed(
-        ApnsDeliveryQueueSender,
-        ApnsDeliveryQueueSender.of({
-          send: Effect.fn("ApnsDeliveryQueueSender.send")(
-            function* (body) {
-              return yield* sender.send(body);
-            },
-            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-          ),
-        }),
-      ),
-    ),
-  );

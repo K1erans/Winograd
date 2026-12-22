@@ -58,7 +58,6 @@ function appendDnsSafeSuffix(prefix: string, suffix: string): string {
   const truncatedPrefix = prefix
     .slice(0, DNS_LABEL_MAX_LENGTH - suffix.length - 1)
     .replace(/-+$/g, "");
-
   return `${truncatedPrefix}-${suffix}`;
 }
 
@@ -82,7 +81,6 @@ export function relayOwnsManagedEndpointZone(stage: string): boolean {
 export function relayPublicDomainForStage(stage: string, zoneName: string): string {
   const stageSlug = relayStageSlug(stage);
   const relayLabel = stage === "prod" ? "relay" : `relay-${stageSlug}`;
-
   if (relayLabel.length > DNS_LABEL_MAX_LENGTH) {
     throw new RelayPublicDomainLabelTooLongError({
       stage,
@@ -90,7 +88,6 @@ export function relayPublicDomainForStage(stage: string, zoneName: string): stri
       maxLength: DNS_LABEL_MAX_LENGTH,
     });
   }
-
   return `${relayLabel}.${normalizeZoneName(zoneName)}`;
 }
 
@@ -104,14 +101,12 @@ export function managedEndpointDigestInput(
 
 export function managedEndpointHostname(stage: string, baseDomain: string, hash: string): string {
   const label = appendDnsSafeSuffix(relayStageSlug(stage), stableSuffix(hash));
-
   return `${label}.${normalizeZoneName(baseDomain)}`;
 }
 
 export function isManagedEndpointHostname(hostname: string, baseDomain: string): boolean {
   const normalizedHostname = normalizeZoneName(hostname);
   const normalizedBaseDomain = normalizeZoneName(baseDomain);
-
   return (
     hostname === normalizedHostname &&
     isDnsName(normalizedHostname) &&

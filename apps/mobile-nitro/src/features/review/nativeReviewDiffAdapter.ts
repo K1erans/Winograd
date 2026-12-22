@@ -1,5 +1,8 @@
+import { wordDiffCannotStayWithinCoverage } from "@t3tools/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
-import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
+import { diffChangeMarker, findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import type {
   NativeReviewDiffFile,
   NativeReviewDiffRow,
@@ -7,7 +10,6 @@ import type {
 } from "./nativeReviewDiffTypes.ts";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
-import * as Match from "effect/Match";
 import type { Theme } from "../../ui/theme.ts";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs.ts";
 import {
@@ -41,18 +43,14 @@ export interface ReviewInlineComment {
 
 const NATIVE_REVIEW_MAX_WORD_DIFF_RANGE_COUNT = 4;
 const NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE = 0.45;
-
 // Keep eager word matching within the old 2,000-row budget while retaining more rendered rows.
 const NATIVE_REVIEW_MAX_WORD_DIFF_COMPARISONS = 1_000;
-
 // Bound the rows serialized to the native heap before mapping and word matching.
 const NATIVE_REVIEW_MAX_FILE_ROWS = 100_000;
 const TRUNCATED_FILE_NOTICE = msg("This diff is too large to show in full.");
 const NATIVE_HEX_COLOR = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})([\da-f]{2})?$/i;
-
 const NATIVE_RGBA_COLOR =
   /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/;
-
 // Git's a/, b/ (maybe quoted) or /dev/null paths, or a `diff -u` timestamp after a tab.
 const LONE_FILE_HEADER =
   /^(--- "?a\/|\+\+\+ "?b\/|(---|\+\+\+) (\/dev\/null(\t|$)|[^\t]+\t\d{4}-\d\d-\d\d \d\d:\d\d:\d\d))/;
@@ -60,28 +58,29 @@ const LONE_FILE_HEADER =
 export const NATIVE_REVIEW_DIFF_CONTENT_WIDTH = 2_800;
 
 export function buildNativeReviewSnippetRows(
-  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage">,
+  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage"> & {
+    readonly sectionId?: string;
+  },
 ): NativeReviewDiffRow[] {
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || !comment.diff.trim()) return [];
+  if (
+    (comment.sectionId && isFileReviewSectionId(comment.sectionId)) ||
+    (comment.fenceLanguage ?? "diff") !== "diff" ||
+    !comment.diff.trim()
+  ) {
+    return [];
+  }
   const lines = comment.diff.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-
   // A file header is a `--- ` line followed by `+++ `, or one shaped like a header on its own.
   // Any other `--- ` or `+++ ` line is a changed `-- ` or `++ ` line.
   const isFileHeader = (line: string, index: number) =>
     LONE_FILE_HEADER.test(line) ||
     (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ "));
-
   if (lines.some((line, index) => !/^[ +-]/.test(line) || isFileHeader(line, index))) return [];
-
   return lines.map((line, index) => ({
     kind: "line",
     id: `${comment.id}:snippet:${index}`,
     content: line.slice(1),
-    change: Match.value(line[0]).pipe(
-      Match.when("+", () => "add" as const),
-      Match.when("-", () => "delete" as const),
-      Match.orElse(() => "context" as const),
-    ),
+    change: line[0] === "+" ? "add" : line[0] === "-" ? "delete" : "context",
     oldLineNumber: null,
     newLineNumber: null,
   }));
@@ -92,14 +91,12 @@ export function reviewCommentDiffText(diff: string): string {
 }
 
 export function buildReviewCommentPatch(comment: ReviewInlineComment): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  if (isFileReviewSectionId(comment.sectionId) || (comment.fenceLanguage ?? "diff") !== "diff") {
     return "";
   }
-
   if (!comment.diff.trim()) {
     return "";
   }
-
   const diff = reviewCommentDiffText(comment.diff);
 
   if (diff.startsWith("diff --git ")) {
@@ -107,23 +104,17 @@ export function buildReviewCommentPatch(comment: ReviewInlineComment): string {
   }
 
   const normalizedPath = comment.filePath.replaceAll("\\", "/");
-
-  return [
-    `diff --git a/${normalizedPath} b/${normalizedPath}`,
-    `--- a/${normalizedPath}`,
-    `+++ b/${normalizedPath}`,
-    diff,
-  ].join("\n");
+  const oldPath = quoteGitPatchPath(`a/${normalizedPath}`);
+  const newPath = quoteGitPatchPath(`b/${normalizedPath}`);
+  return [`diff --git ${oldPath} ${newPath}`, `--- ${oldPath}`, `+++ ${newPath}`, diff].join("\n");
 }
 
 function opaqueNativeHexColor(color: string, background: string): string {
   const hex = NATIVE_HEX_COLOR.exec(color);
-
   if (hex && !hex[4]) return color;
 
   const rgba = NATIVE_RGBA_COLOR.exec(color);
   const backgroundHex = NATIVE_HEX_COLOR.exec(background);
-
   if ((!hex && !rgba) || !backgroundHex) return background;
 
   const alpha = hex
@@ -131,14 +122,11 @@ function opaqueNativeHexColor(color: string, background: string): string {
     : rgba?.[4] === undefined
       ? 1
       : Math.min(1, Math.max(0, Number(rgba[4])));
-
   const channels = [1, 2, 3].map((index) => {
     const foreground = hex ? Number.parseInt(hex[index] ?? "0", 16) : Number(rgba?.[index]);
     const behind = Number.parseInt(backgroundHex[index] ?? "0", 16);
-
     return Math.round(foreground * alpha + behind * (1 - alpha));
   });
-
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -155,12 +143,10 @@ export function createNativeReviewDiffStyle(
   typography?: NativeReviewDiffTypography,
 ) {
   const metrics = resolveCodeSurfaceMetrics(typography?.codeFontSize ?? DEFAULT_CODE_FONT_SIZE);
-
   const codeFontFamily =
     typography?.codeFontFamily === "ui-monospace"
       ? "Menlo"
       : (typography?.codeFontFamily ?? "Menlo");
-
   return {
     wordWrap,
     codeFontFamily,
@@ -232,7 +218,9 @@ interface PreparedNativeReviewFileRows {
   readonly filePath: string;
   /** One diff marker per source line, to match a note's excerpt against. */
   readonly changeMarkers: string;
-  readonly lineCount: number;
+  readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
+  /** The whole file, so comment matches are shared with draft relocation. */
+  readonly sourceRows: ReviewRenderableFile["rows"];
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -274,7 +262,6 @@ export function createNativeReviewDiffTheme(theme: Theme, dark: boolean): Native
   const screen = opaqueNativeHexColor(theme.screen, dark ? "#000000" : "#ffffff");
   const background = opaqueNativeHexColor(theme.codeBackground, screen);
   const nativeColor = (color: string) => opaqueNativeHexColor(color, background);
-
   return {
     background,
     text: nativeColor(theme.foreground),
@@ -319,18 +306,19 @@ function createNoticeRow(fileId: string, suffix: string, text: string): NativeRe
 
 function noticeRowsForFile(file: ReviewRenderableFile): ReadonlyArray<NativeReviewDiffRow> {
   if (file.notice) {
-    const notice = createNoticeRow(file.id, "loading", file.notice);
-    const toned = file.noticeTone === undefined ? notice : { ...notice, tone: file.noticeTone };
-
-    return [file.noticeActionable ? { ...toned, actionable: true } : toned];
+    return [
+      {
+        ...createNoticeRow(file.id, "loading", file.notice),
+        ...(file.noticeTone === undefined ? {} : { tone: file.noticeTone }),
+        ...(file.noticeActionable ? { actionable: true } : {}),
+      },
+    ];
   }
-
   if (file.rows.length > 0) {
     return [];
   }
 
   const previewState = getReviewFilePreviewState(file);
-
   if (previewState.kind === "suppressed" && previewState.reason === "non-text") {
     return [
       createNoticeRow(
@@ -363,7 +351,6 @@ function trimWordDiffRanges(
       while (start < end && /\s/.test(content[start] ?? "")) {
         start += 1;
       }
-
       while (end > start && /\s/.test(content[end - 1] ?? "")) {
         end -= 1;
       }
@@ -386,7 +373,6 @@ function shouldUseWordDiffRanges(
   }
 
   const meaningfulLength = nonWhitespaceLength(content);
-
   if (meaningfulLength === 0) {
     return false;
   }
@@ -395,7 +381,6 @@ function shouldUseWordDiffRanges(
     (total, range) => total + nonWhitespaceLength(content.slice(range.start, range.end)),
     0,
   );
-
   return highlightedLength / meaningfulLength <= NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE;
 }
 
@@ -412,7 +397,6 @@ function addNativeWordDiffRanges(
   rows.forEach((row, rowIndex) => {
     if (row.kind !== "line") return;
     const source = lineRows[lineIndex++];
-
     if (source?.change === "add" && source.additionTokenIndex !== null) {
       addedRowIndexes.set(source.additionTokenIndex, rowIndex);
     } else if (source?.change === "delete" && source.comparison?.change === "add") {
@@ -421,31 +405,34 @@ function addNativeWordDiffRanges(
   });
 
   let comparisonCount = 0;
-
   for (const { deletionRowIndex, additionTokenIndex } of pairs) {
     if (comparisonCount >= NATIVE_REVIEW_MAX_WORD_DIFF_COMPARISONS) break;
     const addedRowIndex = addedRowIndexes.get(additionTokenIndex);
-
     if (addedRowIndex === undefined) continue;
     const deletedRow = nextRows[deletionRowIndex];
     const addedRow = nextRows[addedRowIndex];
-
     if (!deletedRow?.content || !addedRow?.content) continue;
 
     comparisonCount += 1;
-
+    if (
+      wordDiffCannotStayWithinCoverage(
+        deletedRow.content,
+        addedRow.content,
+        NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE,
+      )
+    ) {
+      continue;
+    }
     const ranges = computeWordAltDiffRanges({
       deletionLine: deletedRow.content,
       additionLine: addedRow.content,
     });
-
     const deletionRanges = trimWordDiffRanges(deletedRow.content, ranges.deletion);
     const additionRanges = trimWordDiffRanges(addedRow.content, ranges.addition);
 
     if (shouldUseWordDiffRanges(deletedRow.content, deletionRanges)) {
       nextRows[deletionRowIndex] = { ...deletedRow, wordDiffRanges: deletionRanges };
     }
-
     if (shouldUseWordDiffRanges(addedRow.content, additionRanges)) {
       nextRows[addedRowIndex] = { ...addedRow, wordDiffRanges: additionRanges };
     }
@@ -460,8 +447,7 @@ function mapLineRow(
   rowIndex: number,
 ): NativeReviewDiffRow {
   const noteStart = cutLineNoteStart(row.content);
-
-  const mapped: NativeReviewDiffRow = {
+  return {
     kind: "line",
     id: `${file.id}:line:${rowIndex}:${row.id}`,
     fileId: file.id,
@@ -469,18 +455,15 @@ function mapLineRow(
     change: row.change,
     oldLineNumber: row.oldLineNumber,
     newLineNumber: row.newLineNumber,
+    ...(noteStart === null ? {} : { noteStart }),
   };
-
-  return noteStart === null ? mapped : { ...mapped, noteStart };
 }
 
 function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRows {
   const cached = nativeReviewFileRowsCache.get(file);
-
   if (cached) return cached;
   const commentTargetsByRowId = new Map<string, NativeReviewDiffCommentTarget>();
   const rowIdByCommentLineId = new Map<string, string>();
-
   const rows: NativeReviewDiffRow[] = [
     {
       kind: "file",
@@ -498,7 +481,6 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
     file.rows.length > NATIVE_REVIEW_MAX_FILE_ROWS
       ? file.rows.slice(0, NATIVE_REVIEW_MAX_FILE_ROWS)
       : file.rows;
-
   const lineRows = sourceRows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
   let lineIndex = 0;
   sourceRows.forEach((row, rowIndex) => {
@@ -509,7 +491,6 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
         fileId: file.id,
         text: row.context ? `${row.header} ${row.context}` : row.header,
       });
-
       return;
     }
 
@@ -527,33 +508,28 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   if (sourceRows !== file.rows) {
     rows.push(createNoticeRow(file.id, "truncated", m(TRUNCATED_FILE_NOTICE)));
   }
-
   rows.push(...noticeRowsForFile(file));
-
   if (file.noEOFCRAdditions || file.noEOFCRDeletions) {
     const text = file.noEOFCRAdditions
       ? file.noEOFCRDeletions
         ? m(msg("Old and new files have no newline at end of file."))
         : m(msg("New file has no newline at end of file."))
       : m(msg("Old file has no newline at end of file."));
-
     rows.push(createNoticeRow(file.id, "eof", text));
   }
-
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
     changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
-    lineCount: lineRows.length,
+    lines: lineRows,
+    sourceRows: file.rows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
     rowIdByCommentLineId,
     commentedRows: null,
   };
-
   nativeReviewFileRowsCache.set(file, prepared);
-
   return prepared;
 }
 
@@ -563,40 +539,33 @@ function insertFileComments(
 ): ReadonlyArray<NativeReviewDiffRow> {
   if (comments.length === 0) {
     file.commentedRows = null;
-
     return file.rows;
   }
-
   const commentsKey = buildReviewCommentsCacheKey(comments);
-
   if (file.commentedRows?.commentsKey === commentsKey) {
     return file.commentedRows.rows;
   }
 
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
-
   for (const comment of comments) {
-    if (comment.startIndex >= file.lineCount) continue;
-    const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
-
+    // A refresh can move the quoted lines; follow them before trusting the stored indices.
+    const found =
+      findDiffExcerptInRows(file.sourceRows, comment.diff, comment.startIndex).found ?? comment;
+    if (found.startIndex >= file.lines.length) continue;
+    const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;
     const existing = commentsByEndIndex.get(endIndex);
-
     if (existing) {
       existing.push(comment);
     } else {
       commentsByEndIndex.set(endIndex, [comment]);
     }
   }
-
   const rows: NativeReviewDiffRow[] = [];
   let lineIndex = 0;
-
   for (const row of file.rows) {
     rows.push(row);
-
     if (row.kind !== "line") continue;
-
     for (const comment of commentsByEndIndex.get(lineIndex) ?? []) {
       rows.push({
         kind: "comment",
@@ -608,12 +577,9 @@ function insertFileComments(
         commentSectionTitle: comment.sectionTitle,
       });
     }
-
     lineIndex += 1;
   }
-
   file.commentedRows = { commentsKey, rows };
-
   return rows;
 }
 
@@ -636,16 +602,13 @@ function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNati
     additions: file.additions,
     deletions: file.deletions,
   }));
-
   const commentTargetsByRowId = new Map<string, NativeReviewDiffCommentTarget>();
   const rowIdByCommentLineId = new Map<string, string>();
   const fileRows = parsedDiff.files.map(prepareFileRows);
-
   for (const file of fileRows) {
     for (const [rowId, target] of file.commentTargetsByRowId) {
       commentTargetsByRowId.set(rowId, target);
     }
-
     for (const [lineId, rowId] of file.rowIdByCommentLineId) {
       rowIdByCommentLineId.set(lineId, rowId);
     }
@@ -672,16 +635,12 @@ function pickCommentedFile(
   comment: ReviewInlineComment,
 ): PreparedNativeReviewFileRows {
   const sides = Array.from(comment.diff.matchAll(/^[ +-]/gm), (match) => match[0]).join("");
-
   const matches = files.filter((file) => {
     const prefix = file.changeMarkers.slice(comment.startIndex, comment.endIndex + 1);
-
     return prefix.length > 0 && sides.startsWith(prefix);
   });
-
   if (matches.length === 1) return matches[0]!;
-
-  return files.find((file) => file.lineCount > comment.startIndex) ?? files[0]!;
+  return files.find((file) => file.lines.length > comment.startIndex) ?? files[0]!;
 }
 
 function buildCommentedNativeReviewDiffData(
@@ -689,33 +648,26 @@ function buildCommentedNativeReviewDiffData(
   comments: ReadonlyArray<ReviewInlineComment>,
 ): NativeReviewDiffData {
   const filesByPath = new Map<string, PreparedNativeReviewFileRows[]>();
-
   for (const file of comments.length > 0 ? prepared.fileRows : []) {
     const existing = filesByPath.get(file.filePath);
-
     if (existing) {
       existing.push(file);
     } else {
       filesByPath.set(file.filePath, [file]);
     }
   }
-
   const commentsByFile = new Map<PreparedNativeReviewFileRows, ReviewInlineComment[]>();
-
   for (const comment of comments) {
     const files = filesByPath.get(comment.filePath);
-
     if (!files) continue;
     const file = files.length === 1 ? files[0]! : pickCommentedFile(files, comment);
     const existing = commentsByFile.get(file);
-
     if (existing) {
       existing.push(comment);
     } else {
       commentsByFile.set(file, [comment]);
     }
   }
-
   return {
     rows: Arr.flatMap(prepared.fileRows, (file) =>
       insertFileComments(file, commentsByFile.get(file) ?? []),
@@ -737,7 +689,6 @@ export function buildNativeReviewDiffData(
 ): NativeReviewDiffData {
   const parsedDiff = "parsedDiff" in input ? input.parsedDiff : input;
   const comments = "parsedDiff" in input ? (input.comments ?? []) : [];
-
   return buildCommentedNativeReviewDiffData(prepareNativeReviewDiffData(parsedDiff), comments);
 }
 
@@ -747,7 +698,6 @@ export function getCachedNativeReviewDiffData(
   const comments = input.comments ?? [];
   const commentsKey = buildReviewCommentsCacheKey(comments);
   const cached = nativeReviewDiffDataCache.get(input.parsedDiff);
-
   if (cached?.commentsKey === commentsKey) {
     return cached.data;
   }
@@ -755,6 +705,5 @@ export function getCachedNativeReviewDiffData(
   const prepared = cached?.prepared ?? prepareNativeReviewDiffData(input.parsedDiff);
   const data = buildCommentedNativeReviewDiffData(prepared, comments);
   nativeReviewDiffDataCache.set(input.parsedDiff, { prepared, commentsKey, data });
-
   return data;
 }

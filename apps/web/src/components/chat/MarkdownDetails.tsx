@@ -36,18 +36,14 @@ export function MarkdownDetails({
   // render; a closed panel mounts later, when find starts, so listen here.
   const revealRef = findRevealRef(revealForFind);
   const childNodes = Children.toArray(children);
-
   const summaryIndex = childNodes.findIndex(
     (child) => isValidElement(child) && child.type === "summary",
   );
-
   const summaryNode = summaryIndex >= 0 ? childNodes[summaryIndex] : null;
-
   const summary =
     isValidElement<{ children?: ReactNode }>(summaryNode) && summaryNode.props.children
       ? summaryNode.props.children
       : gt({ context: "fallback title of a collapsible section" })`Details`;
-
   const content = childNodes.filter((_, index) => index !== summaryIndex);
 
   // Most details stay closed: mount Base UI on hover or focus, before the first click.

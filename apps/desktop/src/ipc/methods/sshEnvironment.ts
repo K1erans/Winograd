@@ -41,7 +41,6 @@ const DesktopSshEnvironmentRequestOperation = Schema.Literals([
   "bootstrap-bearer-session",
   "fetch-session-state",
 ]);
-
 type DesktopSshEnvironmentRequestOperation = typeof DesktopSshEnvironmentRequestOperation.Type;
 
 type DesktopSshEnvironmentRequestCause = RemoteEnvironmentAuthError | SshHttpBridgeError;
@@ -51,38 +50,30 @@ const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentOperationForbiddenError = Schema.is(EnvironmentOperationForbiddenError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isEnvironmentScopeRequiredError = Schema.is(EnvironmentScopeRequiredError);
-
 const isRemoteEnvironmentAuthUndeclaredStatusError = Schema.is(
   RemoteEnvironmentAuthUndeclaredStatusError,
 );
-
 const isSshHttpBridgeError = Schema.is(SshHttpBridgeError);
 
 function readSshHttpStatus(cause: DesktopSshEnvironmentRequestCause): number | null {
   if (isRemoteEnvironmentAuthUndeclaredStatusError(cause) || isSshHttpBridgeError(cause)) {
     return cause.status ?? null;
   }
-
   if (isEnvironmentRequestInvalidError(cause)) {
     return 400;
   }
-
   if (isEnvironmentAuthInvalidError(cause)) {
     return 401;
   }
-
   if (isEnvironmentScopeRequiredError(cause)) {
     return 403;
   }
-
   if (isEnvironmentOperationForbiddenError(cause)) {
     return 403;
   }
-
   if (isEnvironmentInternalError(cause)) {
     return 500;
   }
-
   return null;
 }
 
@@ -97,7 +88,6 @@ export class DesktopSshEnvironmentRequestError extends Schema.TaggedError<Deskto
   // The web client matches "[ssh_http:500]" to explain version-skewed SSH pairing.
   override get message() {
     const prefix = this.sshHttpStatus === null ? "" : `[ssh_http:${this.sshHttpStatus}] `;
-
     return `${prefix}SSH remote API request failed during ${this.operation}.`;
   }
 }
@@ -126,7 +116,6 @@ export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   result: Schema.Array(DesktopDiscoveredSshHostSchema),
   handler: Effect.fn("desktop.ipc.sshEnvironment.discoverHosts")(function* () {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-
     return yield* sshEnvironment.discoverHosts();
   }),
 });
@@ -137,7 +126,6 @@ export const resolveSshHost = DesktopIpc.makeIpcMethod({
   result: DesktopSshEnvironmentTargetSchema,
   handler: Effect.fn("desktop.ipc.sshEnvironment.resolveHost")(function* (alias) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-
     return yield* sshEnvironment.resolveHost(alias);
   }),
 });
@@ -152,19 +140,15 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
   ) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
-
     const document =
       options?.claimTunnel === true && renderer !== undefined
         ? SshOnboardingClaims.watchDocument(renderer)
         : undefined;
-
     return yield* sshEnvironment.ensureEnvironment(target, options).pipe(
       Effect.tap((bootstrap) => {
         const token = bootstrap.tunnelClaim;
-
         if (token === undefined) return Effect.void;
         const finish = (retain: boolean) => sshEnvironment.finishTunnelClaim(token, retain);
-
         return renderer === undefined || document === undefined
           ? finish(false)
           : SshOnboardingClaims.track(renderer, document, token, finish);
@@ -185,7 +169,6 @@ export const releaseSshTunnelClaim = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.sshEnvironment.releaseTunnelClaim")(function* (claim, event) {
     const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
-
     if (renderer !== undefined) yield* SshOnboardingClaims.finish(renderer, claim);
   }),
 });

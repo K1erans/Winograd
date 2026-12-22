@@ -5,7 +5,6 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
 
 const INTENT_DELAY_MS = 150;
-
 // A tap leaves the row before its click opens the thread, so the hold outlives the pointer.
 const RELEASE_DELAY_MS = 1_000;
 
@@ -17,22 +16,18 @@ const RELEASE_DELAY_MS = 1_000;
 export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const release = useRef<(() => void) | null>(null);
-
   const stop = () => {
     clearTimeout(timer.current);
     release.current?.();
     release.current = null;
   };
-
   const start = () => {
     clearTimeout(timer.current);
-
     if (release.current !== null) return;
     release.current = appAtomRegistry.mount(
       environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId),
     );
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases a held thread subscription when the row unmounts
   useEffect(
     () => () => {
@@ -42,7 +37,6 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     },
     [],
   );
-
   return {
     onPointerEnter: (event: React.PointerEvent) => {
       if (event.pointerType !== "mouse") return;
@@ -51,7 +45,6 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     },
     onPointerLeave: () => {
       clearTimeout(timer.current);
-
       if (release.current !== null) timer.current = setTimeout(stop, RELEASE_DELAY_MS);
     },
     onPointerDown: start,

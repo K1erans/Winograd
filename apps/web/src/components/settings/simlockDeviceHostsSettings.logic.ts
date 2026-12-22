@@ -6,10 +6,9 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-import { Predicate } from "effect";
+import type { MessageResolver } from "../../i18n/messages";
 
 const parseSimlockDeviceHostDraft = Schema.decodeUnknownOption(SimlockDeviceHostConfig);
 
@@ -30,7 +29,6 @@ export function updateSimlockDeviceHosts(
   remove: boolean,
 ): ReadonlyArray<SimlockDeviceHostConfigType> {
   if (remove) return hosts.filter((candidate) => candidate.id !== host.id);
-
   return hosts.some((candidate) => candidate.id === host.id)
     ? hosts.map((candidate) => (candidate.id === host.id ? host : candidate))
     : [...hosts, host];
@@ -39,14 +37,11 @@ export function updateSimlockDeviceHosts(
 /** Why the shared fields keep a draft from saving, or null; tokens are checked per environment. */
 export function simlockDeviceHostProblem(
   host: SimlockDeviceHostConfigType,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const withToken = { ...host, agentToken: "token" };
-
   if (Option.isSome(parseSimlockDeviceHostDraft(withToken))) return null;
-
   if (!host.label.trim()) return resolve(msg("Give the host a label."));
-
   // With in-range limits, a draft that still fails has a bad gateway URL.
   return Option.isNone(
     parseSimlockDeviceHostDraft({ ...withToken, maxLeases: 1, maxLeaseMinutes: 60 }),
@@ -57,7 +52,7 @@ export function simlockDeviceHostProblem(
 
 export function simlockLeaseLimits(
   host: SimlockDeviceHostConfigType,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return resolve(
     msg`${plural(
@@ -90,7 +85,7 @@ export function planSimlockDeviceHostSave(
   environments: ReadonlyArray<SimlockHostEnvironment>,
   draft: SimlockDeviceHostConfigType,
   tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ):
   | { readonly problem: string }
   | {
@@ -100,28 +95,23 @@ export function planSimlockDeviceHostSave(
       }>;
     } {
   const shared = simlockDeviceHostProblem(draft, resolve);
-
   if (shared) return { problem: shared };
   const patches = [];
-
   for (const environment of environments) {
     const saved = environment.hosts.find((host) => host.id === draft.id)?.agentToken ?? "";
     const entry = tokens.get(environment.environmentId) ?? { kind: "cleared" };
-
     const agentToken =
       entry.kind === "saved"
         ? saved
         : entry.kind !== "new"
           ? ""
-          : Predicate.isString(entry.value)
+          : typeof entry.value === "string"
             ? entry.value.trim()
             : entry.value;
-
     patches.push({
       environmentId: environment.environmentId,
       hosts: updateSimlockDeviceHosts(environment.hosts, { ...draft, agentToken }, false),
     });
   }
-
   return { patches };
 }

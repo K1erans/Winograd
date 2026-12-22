@@ -11,9 +11,9 @@ import {
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -23,11 +23,15 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
-import { isProjectScopedSettingKey } from "./scopedSettings";
+import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
+import {
+  isProjectScopedSettingKey,
+  overrideChangesField,
+  pickSettingField,
+} from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
+import { textDirection } from "../../textDirection";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -37,21 +41,30 @@ interface InheritanceLayer {
   readonly set: boolean;
 }
 
-const WRITING_STYLE_LABELS = new Map<string, string>([
-  ["repo_conventions", msg("Repository conventions")],
-  ["conventional_commits", msg("Conventional Commits")],
-  ["custom", msg("Custom instructions")],
-]);
+const WRITING_STYLE_LABELS: Record<string, string> = {
+  repo_conventions: msg("Repository conventions"),
+  conventional_commits: msg("Conventional Commits"),
+  custom: msg("Custom instructions"),
+};
 
-const BACKGROUND_ACTIVITY_PROFILE_LABELS = new Map<string, string | Msg>([
-  ["balanced", msg("Balanced")],
-  ["performance", msg("Performance")],
-  ["battery-saver", msg("Battery saver")],
-  ["custom", msg({ context: "background activity power profile" })`Advanced`],
-]);
+const AGENT_FEEDBACK_MODE_LABELS: Record<string, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
 
-/** Formats any layer's value for `key`; generic because layers differ in value type. */
-function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageResolver = m): string {
+const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
+  balanced: msg("Balanced"),
+  performance: msg("Performance"),
+  "battery-saver": msg("Battery saver"),
+  custom: msg({ context: "background activity power profile" })`Advanced`,
+};
+
+function formatValue(
+  key: keyof ServerSettings,
+  value: unknown,
+  resolve: MessageResolver = mSource,
+): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
       ? resolve(msg("Last selected"))
@@ -67,14 +80,12 @@ function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageRes
                 ? resolve(msg("Inherit"))
                 : resolve(msg("Not set"));
   }
-
-  if (Predicate.isBoolean(value)) {
+  if (typeof value === "boolean") {
     return value
       ? resolve(msg({ context: "setting value" })`On`)
       : resolve(msg({ context: "setting value" })`Off`);
   }
-
-  if (Predicate.isNumber(value)) {
+  if (typeof value === "number") {
     return key === "sidebarAutoSettleAfterDays"
       ? resolve(
           msg`${plural(
@@ -87,35 +98,24 @@ function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageRes
         )
       : String(value);
   }
-
-  if (Predicate.isString(value)) {
-    const text: string = value;
-
-    if (key === "defaultThreadEnvMode" && (text === "local" || text === "worktree")) {
-      return resolveEnvModeLabel(text, resolve);
+  if (typeof value === "string") {
+    if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
+      return resolveEnvModeLabel(value, resolve);
     }
-
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
-      // SAFETY: the `in` check above proves value is a WORKTREE_SUBMODULES_LABELS key.
       return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
     }
-
     if (key === "pullRequestMergeMethod" && value in PULL_REQUEST_MERGE_METHOD_LABELS) {
-      // SAFETY: the `in` check above proves value is a PULL_REQUEST_MERGE_METHOD_LABELS key.
       return resolve(
         PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
       );
     }
-
     if (key === "idleCompaction" || key === "compactIdleThreads") {
       const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
-
       if (mode) return idleCompactionModeLabel(mode, resolve);
     }
-
     return value === "" ? resolve(msg("Empty")) : value;
   }
-
   if (Array.isArray(value)) {
     return resolve(
       msg`${plural(
@@ -127,37 +127,34 @@ function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageRes
       )}`,
     );
   }
-
-  if (Predicate.isObject(value)) {
-    if (key === "backgroundActivity" && "profile" in value && Predicate.isString(value.profile)) {
-      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS.get(value.profile);
-
+  if (typeof value === "object") {
+    if (key === "backgroundActivity" && "profile" in value && typeof value.profile === "string") {
+      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS[value.profile];
       return label ? resolve(label) : value.profile;
     }
-
-    if ("model" in value && Predicate.isString(value.model)) return value.model;
-
-    if ("mode" in value && Predicate.isString(value.mode)) {
+    if ("model" in value && typeof value.model === "string") return value.model;
+    if ("mode" in value && typeof value.mode === "string") {
       if (key === "worktreeCleanup") {
         return value.mode === "off"
           ? resolve(msg({ context: "setting value" })`Off`)
           : resolve(msg({ context: "setting value" })`Custom`);
       }
-
+      if (key === "agentFeedback") {
+        const label = AGENT_FEEDBACK_MODE_LABELS[value.mode];
+        return label ? resolve(label) : value.mode;
+      }
       return key === "sourceControlWritingStyle"
         ? (() => {
-            const label = WRITING_STYLE_LABELS.get(value.mode);
-
+            const label = WRITING_STYLE_LABELS[value.mode];
             return label ? resolve(label) : value.mode;
           })()
         : value.mode;
     }
   }
-
   return resolve(msg({ context: "setting value" })`Custom`);
 }
 
-function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings) {
+function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
   return key === "idleCompaction" || key === "compactIdleThreads"
     ? globalIdleCompaction(settings)
     : settings[key];
@@ -166,10 +163,11 @@ function settingValueForLayer(settings: ServerSettings, key: keyof ServerSetting
 export function isEnvironmentSettingCustomized(
   settings: ServerSettings,
   key: keyof ServerSettings,
+  field?: SettingField,
 ): boolean {
   return !Equal.equals(
-    settingValueForLayer(settings, key),
-    settingValueForLayer(DEFAULT_SERVER_SETTINGS, key),
+    pickSettingField(settingValueForLayer(settings, key), field),
+    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
   );
 }
 
@@ -178,28 +176,37 @@ export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
+  field?: SettingField,
 ): readonly InheritanceLayer[] {
-  const environmentValue = settingValueForLayer(environmentSettings, key);
-  const defaultValue = settingValueForLayer(DEFAULT_SERVER_SETTINGS, key);
-  const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const pick = (value: unknown): unknown => pickSettingField(value, field);
+  const environmentValue = pick(settingValueForLayer(environmentSettings, key));
+  const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
+  const keySource = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
+  const source =
+    keySource === "project" &&
+    !overrideChangesField(
+      target.settings[key],
+      settingValueForLayer(environmentSettings, key),
+      field,
+    )
+      ? "environment"
+      : keySource;
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
-
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
     layers.push({
       key: "project",
       label: resolve(msg("Project")),
       value:
         source === "project"
-          ? formatValue(key, target.settings[key], resolve)
+          ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
       effective: source === "project",
       set: source === "project",
     });
   }
-
   layers.push({
     key: "environment",
     label: target.label,
@@ -207,22 +214,20 @@ export function settingInheritanceLayers(
     effective: source === "environment" && environmentSet,
     set: environmentSet,
   });
-
   if (fileBacked && target.projectId !== null) {
     layers.push({
       key: "t3.json",
       label: "t3.json",
       value:
         source === "t3.json"
-          ? formatValue(key, target.settings[key], resolve)
+          ? formatValue(key, pick(target.settings[key]), resolve)
           : resolve(msg("Inherits")),
       effective: source === "t3.json",
       set: source === "t3.json",
     });
   }
-
   // File-backed defaults come from the resolver, not the schema's decoded null.
-  const builtIn = fileBacked ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn : defaultValue;
+  const builtIn = fileBacked ? pick(PROJECT_FILE_BACKED_SETTINGS[key].builtIn) : defaultValue;
   layers.push({
     key: "built-in",
     label: resolve(msg({ context: "built-in default value" })`Default`),
@@ -230,7 +235,6 @@ export function settingInheritanceLayers(
     effective: source === "environment" && !environmentSet,
     set: true,
   });
-
   return layers;
 }
 
@@ -258,6 +262,7 @@ export function SettingInheritance({
   targets,
   environments,
   keys,
+  field,
   overridingProjects = [],
   onClearOverrides,
 }: {
@@ -269,6 +274,7 @@ export function SettingInheritance({
     "environmentId" | "label" | "displayUrl" | "serverConfig"
   >[];
   keys: readonly (keyof ServerSettings)[];
+  field?: SettingField | undefined;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
@@ -276,10 +282,8 @@ export function SettingInheritance({
   const gt = useGT();
   const scopeContext = useOptionalSettingsScope();
   const key = keys[0];
-
   if (!key || targets.length === 0) return null;
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
-
   const overrideSummary =
     overridingProjects.length > 0
       ? gt`${{ summary }} · ${plural(
@@ -290,32 +294,26 @@ export function SettingInheritance({
           },
         )}`
       : summary;
-
   const chains = targets.flatMap((target) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === target.environmentId,
     );
-
     if (!environment?.serverConfig) return [];
     const labels = settingsScopeEnvironmentLabels(environment, environments);
-
     const path = scopeContext?.scope.members.find(
       (member) => member.environmentId === target.environmentId && member.id === target.projectId,
     )?.workspaceRoot;
-
     const secondary = [labels.secondary, path?.split(/[\\/]/).filter(Boolean).slice(-2).join("/")]
       .filter(Boolean)
       .join(" · ");
-
     const layers = settingInheritanceLayers(
       target,
       environment.serverConfig.settings,
       key,
       messages,
+      field,
     );
-
     const winningLayer = layers.find((layer) => layer.effective);
-
     return [
       {
         id: `${target.environmentId}:${target.projectId ?? ""}`,
@@ -334,30 +332,24 @@ export function SettingInheritance({
       },
     ];
   });
-
   const primary =
     chains.find(
       ({ target }) =>
         target.environmentId === scopeContext?.target?.environmentId &&
         target.projectId === scopeContext?.target?.projectId,
     ) ?? chains[0];
-
   const machineLabelFor = (environmentId: string) =>
     chains.find((entry) => entry.target.environmentId === environmentId)?.machineLabel ?? "";
-
   const groups: (typeof chains)[] = [];
-
   for (const chain of hasMultipleEnvironments && primary
     ? [primary, ...chains.filter((entry) => entry !== primary)]
     : chains) {
     const group =
       hasMultipleEnvironments &&
       groups.find(([first]) => first && Equal.equals(first.resolution, chain.resolution));
-
     if (group) group.push(chain);
     else groups.push([chain]);
   }
-
   return (
     <Popover>
       <SharedTooltipTrigger
@@ -386,10 +378,8 @@ export function SettingInheritance({
         <div className="divide-y divide-border/60">
           {groups.map((members) => {
             const first = members[0];
-
             if (!first) return null;
             const { id, target, machine, layers, winningLayer } = first;
-
             const chain = (
               <ol role="list" className="text-sm">
                 {layers.map((layer) => (
@@ -429,7 +419,6 @@ export function SettingInheritance({
                 ))}
               </ol>
             );
-
             return (
               <section key={id} className="px-3 py-2.5">
                 {!hasMultipleEnvironments ? (
@@ -503,10 +492,8 @@ export function SettingInheritance({
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),
                   );
-
                   if (overriding.length === 0) return null;
                   const foldOverrides = hasMultipleEnvironments && overriding.length > 3;
-
                   const header = (
                     <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
                       {foldOverrides ? (
@@ -529,7 +516,6 @@ export function SettingInheritance({
                       ) : null}
                     </div>
                   );
-
                   const projects = (
                     <ul
                       role="list"
@@ -545,7 +531,9 @@ export function SettingInheritance({
                               className="min-w-0 max-w-full justify-start"
                               onClick={project.open}
                             >
-                              <span className="truncate">{project.label}</span>
+                              <span className="truncate" dir={textDirection(project.label)}>
+                                {project.label}
+                              </span>
                             </InlineButton>
                             {hasMultipleEnvironments ? (
                               <span className="max-w-full truncate text-xs text-muted-foreground">
@@ -557,10 +545,13 @@ export function SettingInheritance({
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,
-                                  members.find(
-                                    (member) =>
-                                      member.target.environmentId === project.environmentId,
-                                  )?.overrides[project.projectId]?.[key],
+                                  pickSettingField(
+                                    members.find(
+                                      (member) =>
+                                        member.target.environmentId === project.environmentId,
+                                    )?.overrides[project.projectId]?.[key],
+                                    field,
+                                  ),
                                   messages,
                                 )
                               : null}
@@ -569,7 +560,6 @@ export function SettingInheritance({
                       ))}
                     </ul>
                   );
-
                   return (
                     <div className="mt-2 border-t border-border/60 pt-2">
                       {foldOverrides ? (

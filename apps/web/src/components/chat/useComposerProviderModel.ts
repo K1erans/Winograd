@@ -52,15 +52,12 @@ export function useComposerProviderModel(
     lockedInstanceId,
     threadStarted,
   } = input;
-
   const draftModelState = useComposerDraftModelState(threadRef);
-
   const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
     providerStatuses,
     settings,
     activeProjectId,
   );
-
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [
@@ -72,13 +69,10 @@ export function useComposerProviderModel(
     lockedProvider,
     lockedInstanceId,
   });
-
   const selectedInstanceId =
     selection.selectedProviderEntry?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId;
-
   const selectedProvider: ProviderDriverKind =
     selection.selectedProviderEntry?.driverKind ?? selection.requestedDriverKind;
-
   const modelState = deriveEffectiveComposerModelState({
     draft: draftModelState,
     threadStarted,
@@ -90,9 +84,7 @@ export function useComposerProviderModel(
     projectModelSelection,
     settings,
   });
-
   const selectedProviderModels = selection.selectedProviderEntry?.models ?? NO_PROVIDER_MODELS;
-
   const composerProviderState = getComposerProviderState({
     provider: selectedProvider,
     model: modelState.selectedModel,
@@ -100,7 +92,6 @@ export function useComposerProviderModel(
     promptInjectionState,
     modelOptions: modelState.modelOptions?.[selectedInstanceId],
   });
-
   return {
     providerInstanceEntries,
     ...selection,

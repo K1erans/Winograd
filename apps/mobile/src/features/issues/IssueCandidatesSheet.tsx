@@ -37,7 +37,6 @@ export function IssueCandidatesSheet(props: {
   const gt = useGT();
   const labels = props.noun === "labels";
   const searching = props.query.trim().length > 0;
-
   return (
     <PullRequestSearchSheet
       title={props.title}

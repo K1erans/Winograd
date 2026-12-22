@@ -4,17 +4,22 @@ import {
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageAccessRequest,
+  type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import {
+  refreshUsage,
+  usageSummaryInput,
+  withoutUsageProviders,
+} from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg, useMessages } from "gt-react-native";
+import { mSource, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
@@ -23,7 +28,6 @@ import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { Predicate } from "effect";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -39,25 +43,21 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
-    // SAFETY: window keys are only built by JSON.stringify of a UsageSummaryInput (see useUsage).
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
-
     for (const [environmentId, presentation] of presentations) {
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
-
       const access = resolveUsageAccess(
         {
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
-          hasSessionError: Predicate.isTagged(sessionResult, "Failure"),
+          hasSessionError: sessionResult._tag === "Failure",
         },
         // English: the screen resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
-
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
@@ -69,7 +69,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         });
         continue;
       }
-
       const result = get(
         serverEnvironment.usageSummary({
           environmentId,
@@ -79,7 +78,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           ),
         }),
       );
-
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
@@ -95,13 +93,10 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
-        error: Predicate.isTagged(result, "Failure")
-          ? msg("This environment could not report usage.")
-          : null,
+        error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
     }
-
     return statuses;
   }).pipe(Atom.withLabel(`mobile-usage:window:${windowKey}`)),
 );
@@ -133,7 +128,8 @@ export interface UsageView {
 
 export function useUsage(
   input: UsageSummaryInput,
-  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
   /** Off, it lists the environments without loading their usage. */
   load = true,
 ): UsageView {
@@ -156,16 +152,13 @@ export function useUsage(
       input.untilTime,
     ],
   );
-
   const messages = useMessages();
-
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
   // Usage tab holds its last value until shown.
   const markedEnvironments = useAtomValueWhileVisible(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
-
   const environments = useMemo(
     () =>
       markedEnvironments.map((environment) =>
@@ -175,16 +168,17 @@ export function useUsage(
       ),
     [markedEnvironments, messages],
   );
-
   const selectedEnvironments = useMemo(
     () =>
-      selectedEnvironmentIds === null
-        ? environments
-        : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
-    [environments, selectedEnvironmentIds],
+      withoutUsageProviders(
+        selectedEnvironmentIds === null
+          ? environments
+          : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
+        hiddenProviders,
+      ),
+    [environments, selectedEnvironmentIds, hiddenProviders],
   );
 
-  // SAFETY: windowKey is JSON.stringify of a UsageSummaryInput, built just above.
   const refresh = useCallback(
     (nextInput?: UsageSummaryInput) =>
       refreshUsage({
@@ -216,14 +210,12 @@ export function useUsage(
             },
           ],
     );
-
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
   }, [selectedEnvironments]);
 
   const answeredCount = selectedEnvironments.filter(
     (environment) => environment.summary !== null,
   ).length;
-
   const stillReporting = selectedEnvironments.filter(
     (environment) => environment.summary === null && environment.error === null,
   ).length;

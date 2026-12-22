@@ -71,7 +71,6 @@ const clientSettings: ClientSettings = {
   timestampFormat: "24-hour",
   wordWrap: true,
 };
-
 function layer(baseDir: string) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -104,11 +103,9 @@ const withClientSettings = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-client-settings-test-",
     });
-
     return yield* effect.pipe(Effect.provide(layer(baseDir)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -121,24 +118,19 @@ describe("DesktopClientSettings", () => {
           const environment = yield* DesktopEnvironment.DesktopEnvironment;
           const fileSystem = yield* FileSystem.FileSystem;
           const settings = yield* DesktopClientSettings.DesktopClientSettings;
-
           const savedSettings = {
             ...clientSettings,
             onboardingCompletedAt: "2026-09-05T12:00:00.000Z",
           };
-
           yield* settings.set(savedSettings);
           const savedContents = yield* fileSystem.readFileString(environment.clientSettingsPath);
-
           const cause = PlatformError.systemError({
             _tag: failure.reason,
             module: "FileSystem",
             method: "readFileString",
             pathOrDescriptor: environment.clientSettingsPath,
           });
-
           let failRead = true;
-
           const retryableSettings = yield* DesktopClientSettings.make.pipe(
             Effect.provideService(
               FileSystem.FileSystem,
@@ -186,7 +178,6 @@ describe("DesktopClientSettings", () => {
 
         const persisted = yield* settings.get;
         assert.isTrue(Option.isSome(persisted));
-
         if (Option.isSome(persisted)) {
           assert.equal(persisted.value.timestampFormat, "12-hour");
         }

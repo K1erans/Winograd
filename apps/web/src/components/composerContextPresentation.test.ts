@@ -18,14 +18,12 @@ describe("composerContextRecordsFromDraft", () => {
     const fileContextId = ComposerContextId.make("file_local-notes");
     const imageId = ChatAttachmentId.make("server-shot");
     const fileId = ChatAttachmentId.make("server-notes");
-
     const source = {
       kind: "snap-shot" as const,
       capturedAt: "2026-11-22T14:00:00.000Z",
       appName: "Safari",
       windowTitle: "Example",
     };
-
     const imageAttachment = {
       type: "image" as const,
       id: imageId,
@@ -34,7 +32,6 @@ describe("composerContextRecordsFromDraft", () => {
       sizeBytes: 67,
       source,
     };
-
     const draftRecords = composerContextRecordsFromDraft({
       terminalContexts: [],
       environmentId,
@@ -88,12 +85,10 @@ describe("composerContextRecordsFromDraft", () => {
 
     const fileEntry = draftRecords.get(fileContextId);
     expect(fileEntry?.kind).toBe("file");
-
     if (fileEntry?.kind === "file") {
       expect(composerFileNeedsReattach(fileEntry.record)).toBe(false);
       expect(fileEntry.record.uploadEnvironmentId).toBe(environmentId);
     }
-
     expect(uploadedContextRecordFromDraft(fileEntry!)).toMatchObject({
       kind: "file",
       contextId: fileContextId,

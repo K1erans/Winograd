@@ -9,8 +9,6 @@ import type {
   PullRequestReactionContent,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -25,8 +23,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
 import type { ActivityEvent } from "./pullRequestTimeline.ts";
@@ -37,13 +35,10 @@ const normalizedReviewState = (state: string | null) => state?.toUpperCase().rep
 function hasMoreLines(text: string, limit: number): boolean {
   let count = 0;
   let idx = -1;
-
   while ((idx = text.indexOf("\n", idx + 1)) !== -1) {
     count += 1;
-
     if (count > limit) return true;
   }
-
   return false;
 }
 
@@ -53,16 +48,13 @@ const TIMELINE_EVENT_LAYOUT = {
   paddingLeft: 16,
   paddingRight: 16,
 };
-
 const TIMELINE_RAIL_COL_LAYOUT = { width: 32, alignItems: "center" as const };
-
 const TIMELINE_RAIL_LINE_LAYOUT = {
   position: "absolute" as const,
   top: 0,
   bottom: 0,
   width: 1,
 };
-
 const TIMELINE_RAIL_BADGE_LAYOUT = {
   width: 32,
   height: 32,
@@ -70,48 +62,29 @@ const TIMELINE_RAIL_BADGE_LAYOUT = {
   alignItems: "center" as const,
   borderWidth: 1,
 };
-
 const TIMELINE_BODY_COL_LAYOUT = { flex: 1, gap: 8, paddingTop: 4, paddingBottom: 24 };
-
 const EVENT_HEADER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
 };
-
 const EVENT_HEADER_TEXT_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 4 };
 const FLEX_SHRINK_1 = { flexShrink: 1 } as const;
 const FLEX_1 = { flex: 1 } as const;
 const COMMENT_CARD_LAYOUT = { padding: 12, gap: 8 } as const;
-const COMMENT_COLLAPSED_LAYOUT = { maxHeight: 240, overflow: "hidden" as const };
-const COMMENT_EXPANDED_LAYOUT = { maxHeight: undefined, overflow: "visible" as const };
-
-const SHOW_MORE_LAYOUT = {
-  flexDirection: "row" as const,
-  justifyContent: "center" as const,
-  alignItems: "center" as const,
-  gap: 4,
-  paddingTop: 8,
-  paddingBottom: 4,
-};
-
 const DISCUSSION_CARD_LAYOUT = { padding: 12, gap: 8 } as const;
-
 const DISCUSSION_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
 };
-
 const COMMIT_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 };
-
 const FOOTER_LAYOUT = {
   flexDirection: "row" as const,
   flexWrap: "wrap" as const,
   alignItems: "center" as const,
   gap: 6,
 };
-
 const EDIT_BUTTON_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -132,10 +105,8 @@ type TimelineThemeStyles = {
 };
 
 const timelineStyleCache = new WeakMap<Theme, TimelineThemeStyles>();
-
 function timelineStyles(theme: Theme): TimelineThemeStyles {
   let cached = timelineStyleCache.get(theme);
-
   if (cached === undefined) {
     cached = {
       railLine: { background: theme.separator },
@@ -148,7 +119,6 @@ function timelineStyles(theme: Theme): TimelineThemeStyles {
     };
     timelineStyleCache.set(theme, cached);
   }
-
   return cached;
 }
 
@@ -161,34 +131,31 @@ export function PullRequestReactionPills(props: {
   readonly canReact: boolean;
 }) {
   const target = pullRequestTarget(props.params);
-
   const onReact = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const reaction = { content, reacted };
-
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.setReaction,
       {
         ...target,
-        input:
-          props.subjectId === undefined
-            ? { ...target.input, ...reaction }
-            : { ...target.input, subjectId: props.subjectId, ...reaction },
+        input: {
+          ...target.input,
+          ...(props.subjectId === undefined ? {} : { subjectId: props.subjectId }),
+          content,
+          reacted,
+        },
       },
       { reportFailure: false },
     );
-
-    if (Predicate.isTagged(result, "Failure")) return false;
+    if (result._tag === "Failure") return false;
     appAtomRegistry.refresh(pullRequests.activity(target));
-
     return true;
   };
-
   return <ReactionPills reactions={props.reactions} canReact={props.canReact} onReact={onReact} />;
 }
 
 /** Reactions and the edit button under a comment, like apps/mobile's PullRequestCommentFooter. */
 export function CommentFooter(props: {
+  readonly collapsed?: boolean;
   readonly params: PullRequestParams;
   readonly pr: PullRequestDetail | null;
   readonly comment: Pick<
@@ -205,35 +172,34 @@ export function CommentFooter(props: {
   const editableKind = comment.kind === "review" ? null : comment.kind;
   const canEdit = editableKind !== null && props.permissions.canEditComment(comment);
   const canReact = props.permissions.canReactComment(comment);
-
-  if (reactions.length === 0 && !canReact && !canEdit) return null;
-
+  const showReactions = !props.collapsed && (reactions.length > 0 || canReact);
+  if (!showReactions && !canEdit) return null;
   return (
     <View layout={FOOTER_LAYOUT}>
-      <PullRequestReactionPills
-        params={props.params}
-        subjectId={comment.id}
-        reactions={reactions}
-        canReact={canReact}
-      />
+      {showReactions ? (
+        <PullRequestReactionPills
+          params={props.params}
+          subjectId={comment.id}
+          reactions={reactions}
+          canReact={canReact}
+        />
+      ) : null}
       {canEdit && editableKind !== null ? <View layout={FLEX_1} /> : null}
       {canEdit && editableKind !== null ? (
         <Pressable
-          onPress={() => {
-            const editing = {
-              id: comment.id,
-              kind: editableKind,
-              body: comment.body,
-              author: comment.author,
-            };
-
+          onPress={() =>
             navigation.push("PullRequestEdit", {
               ...props.params,
               field: "comment",
-              comment:
-                comment.canEdit === undefined ? editing : { ...editing, canEdit: comment.canEdit },
-            });
-          }}
+              comment: {
+                id: comment.id,
+                kind: editableKind,
+                body: comment.body,
+                author: comment.author,
+                ...(comment.canEdit === undefined ? {} : { canEdit: comment.canEdit }),
+              },
+            })
+          }
           layout={EDIT_BUTTON_LAYOUT}
         >
           <Icon name="pencil" size={13} color={theme.iconMuted} />
@@ -254,7 +220,6 @@ function TimelineEvent(props: {
 }) {
   const theme = useTheme();
   const styles = timelineStyles(theme);
-
   return (
     <View layout={TIMELINE_EVENT_LAYOUT}>
       <View layout={TIMELINE_RAIL_COL_LAYOUT}>
@@ -263,11 +228,13 @@ function TimelineEvent(props: {
           <Icon
             name={props.icon}
             size={15}
-            color={Match.value(props.tone).pipe(
-              Match.when("success", () => theme.done),
-              Match.when("danger", () => theme.danger),
-              Match.orElse(() => theme.iconMuted),
-            )}
+            color={
+              props.tone === "success"
+                ? theme.online
+                : props.tone === "danger"
+                  ? theme.danger
+                  : theme.iconMuted
+            }
           />
         </View>
       </View>
@@ -284,7 +251,6 @@ function EventHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-
   return (
     <View layout={EVENT_HEADER_LAYOUT}>
       <Avatar actor={props.author} size={22} />
@@ -294,16 +260,17 @@ function EventHeader(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={FLEX_SHRINK_1}
         >
           {props.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.verb}
         </Text>
       </View>
       <Text fontSize={11} color={theme.tertiary}>
-        {relativeTime(props.date, props.nowMs)}
+        {formatCompactRelativeTime(props.date, m, props.nowMs)}
       </Text>
     </View>
   );
@@ -313,31 +280,32 @@ const COLLAPSED_LENGTH = 1200;
 
 export function commentPreviewMarkdown(body: string): string {
   const long = body.length > 450 || hasMoreLines(body, 8);
-
   if (!long) return body;
-
   return body.slice(
     0,
     splitsSurrogatePair(body, COLLAPSED_LENGTH) ? COLLAPSED_LENGTH - 1 : COLLAPSED_LENGTH,
   );
 }
 
-const TimelineComment = memo(function TimelineComment(props: {
+export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly comment: PullRequestComment;
+  readonly params: PullRequestParams;
+  readonly pr: PullRequestDetail | null;
+  readonly permissions: PullRequestPermissions;
   readonly nowMs: number;
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
-  readonly footer: ReactNode;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const styles = timelineStyles(theme);
   const { comment, expanded } = props;
-  const long = comment.body.length > 450 || hasMoreLines(comment.body, 8);
+  const hasBody = comment.body.trim() !== "";
+  const long = hasBody && (comment.body.length > 450 || hasMoreLines(comment.body, 8));
+  const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
   const changes = state === "CHANGES_REQUESTED";
-
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
@@ -360,28 +328,26 @@ const TimelineComment = memo(function TimelineComment(props: {
           {comment.path}
         </Text>
       ) : null}
-      {comment.body.trim() === "" ? null : (
+      {!hasBody ? null : (
         <View layout={COMMENT_CARD_LAYOUT} style={styles.card}>
-          <View layout={long && !expanded ? COMMENT_COLLAPSED_LAYOUT : COMMENT_EXPANDED_LAYOUT}>
-            <ForgeMarkdown
-              text={long && !expanded ? commentPreviewMarkdown(comment.body) : comment.body}
-            />
-          </View>
-          {long ? (
-            <Pressable onPress={props.onToggleExpanded} layout={SHOW_MORE_LAYOUT}>
-              <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                {expanded ? m(msg("Show less")) : m(msg("Show more"))}
-              </Text>
-              <Icon
-                name={expanded ? "chevron.up" : "chevron.down"}
-                size={10}
-                color={theme.foreground}
-              />
-            </Pressable>
-          ) : null}
+          <PullRequestBody
+            text={collapsed ? commentPreviewMarkdown(comment.body) : comment.body}
+            collapsed={collapsed}
+            fadeColor={theme.groupedCard}
+            onToggle={props.onToggleExpanded}
+          />
         </View>
       )}
-      {props.footer}
+      <CommentFooter
+        collapsed={collapsed}
+        params={props.params}
+        pr={props.pr}
+        comment={comment}
+        permissions={props.permissions}
+      />
+      {long && expanded ? (
+        <PullRequestBodyToggle expanded onToggle={props.onToggleExpanded} />
+      ) : null}
     </TimelineEvent>
   );
 });
@@ -398,7 +364,6 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
   const { thread } = props;
   const first = thread.comments[0];
   const count = thread.commentCount ?? thread.comments.length;
-
   return (
     <TimelineEvent icon="text.bubble" {...(thread.isResolved ? { tone: "success" as const } : {})}>
       <EventHeader
@@ -454,12 +419,17 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
 }) {
   const theme = useTheme();
   const { commit } = props;
-
   return (
     <TimelineEvent icon="smallcircle.filled.circle">
       <View layout={COMMIT_ROW_LAYOUT}>
         <Avatar actor={commit.authors?.[0] ?? null} size={22} />
-        <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={FLEX_1}>
+        <Text
+          fontSize={14}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={FLEX_1}
+        >
           {commit.messageHeadline}
         </Text>
         <Text fontSize={11} color={theme.secondary}>
@@ -467,33 +437,6 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
         </Text>
       </View>
     </TimelineEvent>
-  );
-});
-
-export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
-  readonly comment: PullRequestComment;
-  readonly params: PullRequestParams;
-  readonly pr: PullRequestDetail | null;
-  readonly permissions: PullRequestPermissions;
-  readonly nowMs: number;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
-}) {
-  return (
-    <TimelineComment
-      comment={props.comment}
-      nowMs={props.nowMs}
-      expanded={props.expanded}
-      onToggleExpanded={props.onToggleExpanded}
-      footer={
-        <CommentFooter
-          params={props.params}
-          pr={props.pr}
-          comment={props.comment}
-          permissions={props.permissions}
-        />
-      }
-    />
   );
 });
 
@@ -508,7 +451,6 @@ export function ActivityEventRow(props: {
   readonly onToggleExpanded: () => void;
 }) {
   const { event } = props;
-
   switch (event.kind) {
     case "comment":
       return (
@@ -548,7 +490,6 @@ export function ActivityFilters(props: {
   const { value } = props;
   const kindTitle = KINDS.find((entry) => entry.id === value.kind)?.title;
   const kind = kindTitle === undefined ? "" : m(kindTitle);
-
   return (
     <View
       layout={{
@@ -576,7 +517,6 @@ export function ActivityFilters(props: {
           }))}
           onSelect={(id) => {
             const picked = KINDS.find((entry) => entry.id === id);
-
             if (picked) props.onChange({ ...value, kind: picked.id });
           }}
         />

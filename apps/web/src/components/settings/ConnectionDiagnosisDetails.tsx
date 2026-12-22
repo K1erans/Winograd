@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -30,17 +31,14 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
   const m = useMessages();
   const environmentId = environment.environmentId;
-
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-
   const relayStatus = useRelayEnvironmentDiscovery().environments.get(environmentId)?.status;
   const routes = connectionRoutes(environment.entry);
   const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
   const phase = environment.connection.phase;
-
   const diagnosis =
     environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
       ? presentConnectionDiagnosis(
@@ -56,7 +54,6 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           m,
         )
       : null;
-
   return { diagnosis, state, relayOnly };
 }
 
@@ -70,7 +67,6 @@ export function ConnectionDiagnosisHeadline({
 }
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
-
 const HOP_NOTE = {
   ok: "",
   failed: msg({ context: "connection hop status" })`Failed`,
@@ -80,14 +76,12 @@ const HOP_NOTE = {
 /** Ticks once per second, and only while a retry is scheduled, so the list around it does not re-render. */
 function RetryCountdown({ retryAt }: { readonly retryAt: number }) {
   const gt = useGT();
-
   return useDeadlinePassed(retryAt) ? gt`retrying` : <RetryCountdownTicker retryAt={retryAt} />;
 }
 
 function RetryCountdownTicker({ retryAt }: { readonly retryAt: number }) {
   const gt = useGT();
   const seconds = Math.ceil((retryAt - useNowSecond()) / 1_000);
-
   return <>{seconds > 0 ? gt`retrying in ${{ seconds }}s` : gt`retrying`}</>;
 }
 
@@ -153,7 +147,6 @@ export function ConnectionDiagnosisPanel({
 }) {
   const gt = useGT();
   const m = useMessages();
-
   const { copyToClipboard } = useCopyToClipboard({
     target: {
       target: "connection diagnostics",
@@ -165,11 +158,10 @@ export function ConnectionDiagnosisPanel({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy diagnostics`,
-          description: error.message,
+          description: thrownErrorMessage(error, m) ?? error.message,
         }),
       ),
   });
-
   return (
     <div className="mt-2 grid gap-3 border-t border-border/50 pt-2 text-xs">
       <ol className="grid gap-0.5">

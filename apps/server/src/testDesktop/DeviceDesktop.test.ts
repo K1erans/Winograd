@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // Use a private disposable secrets directory to exercise durable host permissions.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

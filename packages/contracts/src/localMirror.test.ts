@@ -70,11 +70,6 @@ describe("localMirror contracts & settings", () => {
       '"preferSshOpen":true',
     );
     c(
-      C.ClientSettingsPatch,
-      '{"preferSshOpen":true,"localMirrorAutoEvict":false}',
-      '"preferSshOpen":true',
-    );
-    c(
       C.ServerSettingsPatch,
       `{"localMirrorFilter":${flt},"projectSettingsOverrides":{"proj-1":{"localMirrorFilter":${flt}}}}`,
       '"datasets/**"',

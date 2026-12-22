@@ -11,7 +11,6 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
-import { Predicate } from "effect";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -44,9 +43,10 @@ const MAX_ERROR_TRANSPORT_VALUE_LENGTH = 256;
  * detail may be upstream response text, so callers show a generic message instead.
  */
 export function userFacingSourceControlDetail(cause: unknown): string | undefined {
-  return Predicate.isObjectOrArray(cause) &&
+  return typeof cause === "object" &&
+    cause !== null &&
     "userFacingDetail" in cause &&
-    Predicate.isString(cause.userFacingDetail)
+    typeof cause.userFacingDetail === "string"
     ? cause.userFacingDetail
     : undefined;
 }
@@ -57,16 +57,13 @@ export function repositoryNotFoundDetail(repository: string): string {
 
 export function transportSafeSourceControlErrorValue(value: string): string {
   let printable = "";
-
   for (const character of value) {
     const codePoint = character.codePointAt(0);
     printable += codePoint !== undefined && (codePoint < 32 || codePoint === 127) ? " " : character;
   }
-
   const normalized = printable.trim().replace(/\s+/gu, " ");
 
   let safe = normalized;
-
   try {
     const url = new URL(normalized);
     url.username = "";
@@ -83,11 +80,9 @@ export function transportSafeSourceControlErrorValue(value: string): string {
   let end = MAX_ERROR_TRANSPORT_VALUE_LENGTH;
   const before = safe.charCodeAt(end - 1);
   const after = safe.charCodeAt(end);
-
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
     end -= 1;
   }
-
   return safe.slice(0, end);
 }
 
@@ -97,7 +92,6 @@ export function parseSourceControlOwnerRef(
   const match = /^([^:/\s]+):(.+)$/u.exec(headSelector.trim());
   const owner = match?.[1]?.trim();
   const refName = match?.[2]?.trim();
-
   return owner && refName ? { owner, refName } : undefined;
 }
 
@@ -122,7 +116,6 @@ export function sourceControlRefFromInput(input: {
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = url?.trim() ?? "";
   const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
-
   if (trimmed.length === 0) {
     return null;
   }
@@ -131,9 +124,7 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
     /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
       trimmed,
     );
-
   const path = match?.[1]?.trim() ?? "";
-
   return path.length > 0 ? path : null;
 }
 
@@ -147,7 +138,12 @@ export class SourceControlProvider extends Context.Service<
       readonly state: "open" | "all";
       /** `owner:branch` to read instead of bare names, when the caller knows the head's owner. */
       readonly ownerHeadSelector?: string | undefined;
-    }) => { readonly headSelectors: ReadonlyArray<string>; readonly limit: number };
+    }) => {
+      readonly headSelectors: ReadonlyArray<string>;
+      readonly limit: number;
+      /** Concurrent listings for these selectors can share a host request. */
+      readonly batches?: boolean;
+    };
     readonly readChangeRequestTemplate?: (input: {
       readonly cwd: string;
       readonly treeish: string;
@@ -226,6 +222,7 @@ export class SourceControlProvider extends Context.Service<
       readonly context?: SourceControlProviderContext;
       readonly reference: string;
     }) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
+    /** Returns the change request as the host's reply describes it, or void when the reply lacks it. */
     readonly createChangeRequest: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
@@ -239,7 +236,7 @@ export class SourceControlProvider extends Context.Service<
       readonly draft?: boolean;
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
       readonly private?: boolean;
-    }) => Effect.Effect<void, SourceControlProviderError>;
+    }) => Effect.Effect<ChangeRequest | void, SourceControlProviderError>;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
@@ -251,7 +248,10 @@ export class SourceControlProvider extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    /** Where `createRepository` would create from `cwd`; absent when the definition knows. */
+    readonly publishHost?: (input: { readonly cwd: string }) => Effect.Effect<string | null>;
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

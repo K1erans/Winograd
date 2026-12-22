@@ -1,14 +1,14 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListState,
-  ProjectId,
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListState,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { Match } from "effect";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -27,6 +27,8 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { useDebouncedValue } from "~/state/queries";
+import { textDirection } from "~/textDirection";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -61,7 +63,6 @@ export function IssueFiltersMenu(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-
   const count = [
     props.state !== "open",
     props.involvement !== "all",
@@ -69,10 +70,8 @@ export function IssueFiltersMenu(props: {
     props.assignee,
     ...props.labels,
   ].filter(Boolean).length;
-
   // Read when the menu opens, not with every listing: one request per scope.
   const scopes = open ? props.scopes : [];
-
   return (
     <Menu onOpenChange={setOpen}>
       <MenuTrigger render={<Button variant="outline" />}>
@@ -128,20 +127,17 @@ export function IssueFiltersMenu(props: {
                 <T>Labels</T>
               </span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-                {Match.value(props.labels.length).pipe(
-                  Match.when(0, () => gt({ context: "no label filter" })`Any`),
-                  Match.when(1, () => props.labels[0]),
-                  Match.orElse(
-                    (count) =>
-                      gt`${plural(
-                        { count },
+                {props.labels.length === 0
+                  ? gt({ context: "no label filter" })`Any`
+                  : props.labels.length === 1
+                    ? props.labels[0]
+                    : gt`${plural(
+                        { count: props.labels.length },
                         {
-                          one: part`${{ count }} label`,
-                          other: part`${{ count }} labels`,
+                          one: part`${{ count: props.labels.length }} label`,
+                          other: part`${{ count: props.labels.length }} labels`,
                         },
-                      )}`,
-                  ),
-                )}
+                      )}`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -175,7 +171,6 @@ const PROJECT_SEARCH_THRESHOLD = 8;
 /** A searchable submenu needs its own filter scope, as Labels and Assignee have. */
 function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
   const submenu = <MenuSub>{props.children}</MenuSub>;
-
   return props.searchable ? (
     <MenuPrimitive.FilterProvider filter={null}>{submenu}</MenuPrimitive.FilterProvider>
   ) : (
@@ -191,17 +186,12 @@ function ProjectChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-
   const visible = props.projects.filter((project) =>
     matchesIssueFilterQuery(needle, project.title),
   );
-
   const pairsOf = (keys: Iterable<string>) =>
-    // SAFETY: every key is `pullRequestProjectKey`'s JSON of an [EnvironmentId, ProjectId] pair.
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
-
   const allShown = props.hidden.size === 0;
-
   const choices = (
     <>
       <MenuCheckboxItem
@@ -221,14 +211,12 @@ function ProjectChoices(props: {
       {visible.length === 0 ? <MenuItem disabled>{gt`No matching projects.`}</MenuItem> : null}
       {visible.map((project) => {
         const key = pullRequestProjectKey(project);
-
         return (
           <MenuCheckboxItem
             key={key}
             checked={!props.hidden.has(key)}
             onCheckedChange={(shown) => {
               const next = new Set(props.hidden);
-
               if (shown) next.delete(key);
               else next.add(key);
               props.onChange(pairsOf(next));
@@ -236,16 +224,16 @@ function ProjectChoices(props: {
           >
             <span className="flex min-w-0 items-center gap-2">
               <ProjectFavicon project={project} className="size-3.5" />
-              <span className="min-w-0 flex-1 truncate">{project.title}</span>
+              <span className="min-w-0 flex-1 truncate" dir={textDirection(project.title)}>
+                {project.title}
+              </span>
             </span>
           </MenuCheckboxItem>
         );
       })}
     </>
   );
-
   if (props.projects.length <= PROJECT_SEARCH_THRESHOLD) return choices;
-
   return (
     <>
       <MenuSearchInput
@@ -270,7 +258,6 @@ function LabelChoices(props: {
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
   const visible = issueFilterLabelChoices(known.labels, props.value, query);
-
   return (
     <>
       <MenuSearchInput
@@ -290,7 +277,6 @@ function LabelChoices(props: {
         ) : null}
         {visible.map((label) => {
           const dot = pullRequestLabelColor(label.color);
-
           return (
             <MenuCheckboxItem
               key={label.name}
@@ -309,7 +295,9 @@ function LabelChoices(props: {
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                <span className="min-w-0 flex-1 truncate" dir={textDirection(label.name)}>
+                  {label.name}
+                </span>
               </span>
             </MenuCheckboxItem>
           );
@@ -332,14 +320,33 @@ function AssigneeChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const visible = issueFilterAssigneeChoices(known.assignees, props.value, query);
-
+  const trimmed = query.trim();
+  const searchQuery = trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
+  const searched = useIssueFilterCandidates(
+    searchQuery.length > 0 && debouncedQuery.length > 0
+      ? known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: debouncedQuery },
+        }))
+      : [],
+  );
+  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
+  const visible = issueFilterAssigneeChoices(
+    known.assignees,
+    props.value,
+    query,
+    current ? searched.assignees : [],
+  );
+  const searching =
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const error = known.error ?? (current ? searched.error : null);
   return (
     <>
       <MenuSearchInput
         autoFocus
         render={<MenuPrimitive.Input />}
-        busy={known.isPending}
+        busy={known.isPending || searching}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search people`}
@@ -365,7 +372,7 @@ function AssigneeChoices(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {visible.length === 0 && !known.isPending && known.error !== null ? (
+        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
           <MenuItem disabled>
             <T>The people could not be read</T>
           </MenuItem>

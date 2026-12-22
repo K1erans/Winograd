@@ -1,7 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 
 import { MOBILE_THEME_IDS, type MobileThemeId } from "../../lib/mobileTheme";
-import { Predicate } from "effect";
 
 const SHOWCASE_SCENES = [
   "threads",
@@ -11,7 +10,6 @@ const SHOWCASE_SCENES = [
   "environments",
   "agent-activity",
 ] as const;
-
 export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
 
 export type ShowcaseOrientation = "portrait" | "landscape";
@@ -34,9 +32,7 @@ function nativeShowcaseControls(): NativeShowcaseControls | null {
 export function getNativeShowcasePairingUrls(): ReadonlyArray<string> {
   try {
     let raw = nativeShowcaseControls()?.getShowcasePairingUrl?.()?.trim();
-
     if (!raw) return [];
-
     if (raw.startsWith("json-uri:")) {
       try {
         raw = decodeURIComponent(raw.slice("json-uri:".length));
@@ -44,18 +40,15 @@ export function getNativeShowcasePairingUrls(): ReadonlyArray<string> {
         return [];
       }
     }
-
     try {
       const parsed: unknown = JSON.parse(raw);
-
       if (Array.isArray(parsed)) {
         return parsed.filter(
           (candidate): candidate is string =>
-            Predicate.isString(candidate) && candidate.trim().length > 0,
+            typeof candidate === "string" && candidate.trim().length > 0,
         );
       }
     } catch {}
-
     return [raw];
   } catch {
     return [];
@@ -65,7 +58,6 @@ export function getNativeShowcasePairingUrls(): ReadonlyArray<string> {
 export function getNativeShowcaseScene(): ShowcaseScene | null {
   try {
     const scene = nativeShowcaseControls()?.getShowcaseScene?.()?.trim();
-
     return SHOWCASE_SCENES.find((candidate) => candidate === scene) ?? null;
   } catch {
     return null;
@@ -75,7 +67,6 @@ export function getNativeShowcaseScene(): ShowcaseScene | null {
 export function getNativeShowcaseTheme(): MobileThemeId | null {
   try {
     const theme = nativeShowcaseControls()?.getShowcaseTheme?.()?.trim();
-
     return MOBILE_THEME_IDS.find((candidate) => candidate === theme) ?? null;
   } catch {
     return null;
@@ -91,7 +82,6 @@ export function prepareNativeShowcaseCapture(): void {
 export function getNativeShowcaseOrientation(): ShowcaseOrientation | null {
   try {
     const orientation = nativeShowcaseControls()?.getShowcaseOrientation?.()?.trim();
-
     return orientation === "portrait" || orientation === "landscape" ? orientation : null;
   } catch {
     return null;
@@ -102,17 +92,14 @@ export async function applyNativeShowcaseOrientation(
   orientation: ShowcaseOrientation,
 ): Promise<boolean> {
   const controls = nativeShowcaseControls();
-
   if (!controls?.applyShowcaseOrientation || !controls.getInterfaceOrientation) {
     // Older binaries cannot change orientation; report success to avoid endless retries.
     return true;
   }
-
   try {
     await controls.applyShowcaseOrientation(orientation);
     // Confirm async geometry changes so requests made before foreground activation can retry.
     await new Promise((resolve) => setTimeout(resolve, 500));
-
     return (await controls.getInterfaceOrientation()) === orientation;
   } catch {
     return false;

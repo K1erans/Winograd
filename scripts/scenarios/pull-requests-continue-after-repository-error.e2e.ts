@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const HOST = "forgejo.scenario.invalid";
 
@@ -65,7 +65,7 @@ test(
   async ({ t3, app, screen }) => {
     const seed = await t3.project("Pagination fixtures");
     writeFakeCli({ directory: `${T3_HOME}/bin`, name: "gt", source: forgejoCli });
-    const { cli } = createState(T3_HOME);
+    const { cli } = makeState(T3_HOME);
 
     for (const name of ["steady", "flaky"]) {
       const repository = `${T3_HOME}/${name}`;

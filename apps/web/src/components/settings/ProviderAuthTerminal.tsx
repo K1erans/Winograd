@@ -1,7 +1,8 @@
 import type { ProviderAuthResponse } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { GhosttyTerminalSurface } from "../../terminal/ghostty/surface";
+import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
+import { webGhosttyHost } from "../../terminal/ghostty/host";
 import { ensureLocalApi } from "../../localApi";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
@@ -26,16 +27,15 @@ export default function ProviderAuthTerminal({
   useEffect(() => {
     if (!surface) return;
     const delta = offset - written.current;
-
     if (delta > 0 && delta <= output.length) surface.write(output.slice(-delta));
     else if (delta !== 0) surface.resetAndWrite(output);
     written.current = offset;
   }, [surface, output, offset]);
-
   const mountSurface = (element: HTMLDivElement) => {
     let disposed = false;
     let created: GhosttyTerminalSurface | null = null;
     void GhosttyTerminalSurface.create(element, {
+      host: webGhosttyHost,
       theme: terminalThemeFromApp(element),
       font: { size: 13 },
       onData: (data) => respond({ type: "terminal", data }),
@@ -54,23 +54,19 @@ export default function ProviderAuthTerminal({
       .then((terminal) => {
         if (disposed) {
           terminal.dispose();
-
           return;
         }
-
         created = terminal;
         written.current = 0;
         setSurface(terminal);
       })
       .catch(() => setError(gt`Could not load the sign-in terminal. Cancel and retry sign-in.`));
-
     return () => {
       disposed = true;
       created?.dispose();
       setSurface(null);
     };
   };
-
   return (
     <>
       <div

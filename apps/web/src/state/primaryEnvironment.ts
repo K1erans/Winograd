@@ -3,15 +3,13 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { Predicate } from "effect";
 
 export const primaryEnvironmentIdAtom = Atom.make((get) => {
   for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
-    if (Predicate.isTagged(entry.target, "PrimaryConnectionTarget")) {
+    if (entry.target._tag === "PrimaryConnectionTarget") {
       return environmentId;
     }
   }
-
   return null;
 }).pipe(Atom.withLabel("web-primary-environment-id"));
 
@@ -28,14 +26,11 @@ export function createLocalEnvironmentIdAtom(input: {
 }) {
   return Atom.make((get) => {
     const primaryEnvironmentId = get(input.primaryEnvironmentIdAtom);
-
     if (primaryEnvironmentId !== null) return primaryEnvironmentId;
     const hostEnvironmentId = get(input.hostEnvironmentIdAtom);
-
     for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
       if (environmentId === hostEnvironmentId) return environmentId;
     }
-
     return null;
   }).pipe(Atom.withLabel("web-local-environment-id"));
 }
@@ -45,6 +40,10 @@ export const localEnvironmentIdAtom = createLocalEnvironmentIdAtom({
   hostEnvironmentIdAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
 });
+
+export function readHostEnvironmentId(): string | null {
+  return appAtomRegistry.get(hostEnvironmentIdAtom);
+}
 
 export function startHostEnvironmentLookup(): void {
   void window.desktopBridge

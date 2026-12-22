@@ -6,7 +6,6 @@ export function terminalNumber(terminalId: string): string | undefined {
 
 export function getTerminalLabel(terminalId: string): string {
   const numericSuffix = terminalNumber(terminalId);
-
   if (numericSuffix) {
     return `Terminal ${numericSuffix}`;
   }
@@ -21,7 +20,6 @@ export function nextTerminalId(
 ): string {
   const usedNumbers = new Set(existingTerminalIds.map(terminalNumber));
   let nextIndex = 1;
-
   while (usedNumbers.has(String(nextIndex))) {
     nextIndex += 1;
   }

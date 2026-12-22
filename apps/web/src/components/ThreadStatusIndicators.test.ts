@@ -44,14 +44,12 @@ function mergedFeaturePr(): NonNullable<VcsStatusResult["pr"]> {
 describe("resolveDisplayedThreadPr", () => {
   const featureBranch = "feature/current";
   const mergedPr = mergedFeaturePr();
-
   const linkedPullRequest = {
     projectId: ProjectId.make("project-1"),
     repository: "pingdotgg/t3code",
     number: 42,
     url: "https://github.com/pingdotgg/t3code/pull/42",
   };
-
   const provider = {
     kind: SourceControlProviderKind.make("github"),
     name: "GitHub",
@@ -74,7 +72,6 @@ describe("resolveDisplayedThreadPr", () => {
     "only shows an unlinked branch PR while open (state=%s)",
     (state) => {
       const branchPr = { ...mergedPr, state };
-
       const input = {
         threadBranch: featureBranch,
         gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
@@ -89,7 +86,6 @@ describe("resolveDisplayedThreadPr", () => {
 
   it("hides the open branch PR once it is unlinked from the thread", () => {
     const branchPr = { ...mergedPr, state: "open" as const };
-
     const dismissed = {
       host: "github.com",
       repository: "pingdotgg/t3code",
@@ -100,7 +96,6 @@ describe("resolveDisplayedThreadPr", () => {
       snapshot: null,
       stack: null,
     };
-
     expect(
       resolveDisplayedThreadPr({
         threadBranch: featureBranch,
@@ -119,7 +114,6 @@ describe("resolveDisplayedThreadPr", () => {
       headRef: "main",
       state: "merged" as const,
     };
-
     expect(
       resolveDisplayedThreadPr({
         threadBranch: featureBranch,

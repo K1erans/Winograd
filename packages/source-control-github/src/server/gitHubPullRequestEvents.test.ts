@@ -24,18 +24,16 @@ function fakeRest(
 ) {
   const posts: Array<unknown> = [];
   const deletes: Array<string> = [];
-
   const rest = GitHubRest.GitHubRest.of({
+    withRepositoryAccount: (_input, effect) => effect,
     rest: (input) =>
       input.method === "DELETE"
         ? Effect.sync(() => {
             deletes.push(input.path);
-
             return { status: 204, headers: {}, body: "", truncated: false, invalidUtf8: false };
           })
         : Effect.suspend(() => {
             posts.push(input.body);
-
             return subscribe(posts.length);
           }).pipe(
             Effect.map((body) => ({
@@ -63,7 +61,6 @@ function fakeRest(
           : Option.none(),
       ),
   });
-
   return { rest, posts, deletes };
 }
 
@@ -82,7 +79,6 @@ it.effect("follows a pull request across a refused app token, reconnects, and re
   Effect.gen(function* () {
     const { rest, posts, deletes } = fakeRest(subscription);
     const connections: Array<string> = [];
-
     const answers = [
       // The app is not installed on this repository; the user's own token reads it.
       () => new Response(null, { status: 404 }),
@@ -99,11 +95,9 @@ it.effect("follows a pull request across a refused app token, reconnects, and re
         ),
       () => new Response(": heartbeat\n\n"),
     ];
-
     const httpClient = HttpClient.make((request) =>
       Effect.sync(() => {
         connections.push(`${request.url} ${request.headers.authorization}`);
-
         return HttpClientResponse.fromWeb(request, answers[connections.length - 1]!());
       }),
     );
@@ -138,16 +132,13 @@ it.effect("gives up on a silent stream and deletes its subscription", () =>
   Effect.gen(function* () {
     const { rest, posts, deletes } = fakeRest(subscription);
     let connections = 0;
-
     // Answers, then never sends a byte, not even a keep-alive.
     const httpClient = HttpClient.make((request) =>
       Effect.sync(() => {
         connections += 1;
-
         return HttpClientResponse.fromWeb(request, new Response(new ReadableStream()));
       }),
     );
-
     const events = yield* eventsOf(rest, httpClient);
     const fiber = yield* events(target).pipe(Stream.runCount, Effect.forkChild);
     yield* TestClock.adjust("15 minutes");
@@ -183,7 +174,6 @@ it.effect("leaves users without the app sign-in, other hosts, and refusals to po
         }),
       ),
     );
-
     const events = yield* eventsOf(refused.rest, httpClient);
     assert.equal(yield* Stream.runCount(events(target)), 0);
     assert.equal(yield* Stream.runCount(events({ ...target, number: 16 })), 0);
@@ -197,7 +187,6 @@ it.effect("leaves users without the app sign-in, other hosts, and refusals to po
         new GitHubApiNotFoundError({ host: "github.com", operation: "subscribePullRequestEvents" }),
       ),
     );
-
     const missingEvents = yield* eventsOf(missing.rest, httpClient);
     assert.equal(yield* Stream.runCount(missingEvents(target)), 0);
     assert.equal(yield* Stream.runCount(missingEvents(target)), 0);

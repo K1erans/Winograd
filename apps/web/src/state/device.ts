@@ -19,7 +19,8 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
+import type * as Cause from "effect/Cause";
+import { useEnvironmentQuery } from "./query";
 
 export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRuntime);
 
@@ -35,21 +36,23 @@ const EMPTY_DEVICE_STATE: DeviceServiceState = {
   revision: 0,
 };
 
-export interface DeviceStateQuery {
+export function readLoadedDeviceState(environmentId: EnvironmentId): DeviceServiceState | null {
+  const atom = deviceEnvironment.state({ environmentId, input: {} });
+  if (!appAtomRegistry.getNodes().has(atom)) return null;
+  return AsyncResult.getOrElse(appAtomRegistry.get(atom), () => null);
+}
+
+export function useDeviceState(environmentId: EnvironmentId | null): {
   readonly state: DeviceServiceState;
   readonly loaded: boolean;
   readonly error: string | null;
   readonly refresh: () => void;
-}
-
-export function useDeviceState(environmentId: EnvironmentId | null): DeviceStateQuery {
+} {
   const resolve = useMessages();
-
   const query = useEnvironmentQuery(
     environmentId === null ? null : deviceEnvironment.state({ environmentId, input: {} }),
     resolve,
   );
-
   return {
     state: query.data ?? EMPTY_DEVICE_STATE,
     loaded: query.data !== null,
@@ -64,9 +67,7 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       const prepared = Option.getOrNull(
         get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
-
       if (prepared === null) return Effect.never;
-
       return resolveDeviceHubAccess({ prepared, hubBasePath: EMPTY_DEVICE_STATE.hubBasePath });
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`device-hub-access:${environmentId}`)),
@@ -79,7 +80,6 @@ export function useDeviceHubAccess(
   const result = useAtomValue(
     environmentId === null ? EMPTY_ACCESS_ATOM : deviceHubAccessAtom(environmentId),
   );
-
   return AsyncResult.isSuccess(result)
     ? { ...result.value, query: { ...result.value.query, hostId } }
     : null;
@@ -100,7 +100,6 @@ export function renewDeviceHubAccess(
 ): Promise<DeviceHubAccess | null> {
   const atom = deviceHubAccessAtom(environmentId);
   appAtomRegistry.refresh(atom);
-
   return Effect.runPromise(
     AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
       Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),
@@ -119,7 +118,7 @@ export interface DeviceDetailKey {
 export interface DeviceDetailView {
   /** Settings the host last confirmed, by a read or by an action's answer. */
   readonly detail: DeviceDetail | null;
-  readonly error: string | null;
+  readonly error: Cause.Cause<unknown> | null;
 }
 
 export const deviceDetailAtom = Atom.family((key: DeviceDetailKey) =>
@@ -146,7 +145,7 @@ export const deviceDetailReadAtom = Atom.family((key: DeviceDetailKey) =>
           onFailure: (cause) =>
             get.set(deviceDetailAtom(key), {
               detail: null,
-              error: formatEnvironmentQueryError(cause),
+              error: cause,
             }),
         }),
       ),

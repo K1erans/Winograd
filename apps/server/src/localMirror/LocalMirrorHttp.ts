@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses NodeNet.Socket type for TCP backpressure on upgraded WS sockets.
 import type * as NodeNet from "node:net";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";

@@ -20,20 +20,16 @@ export function GitConfirmScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the GitConfirm detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["GitConfirm"];
-
   const [threadRef] = useState(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-
   const git = useThreadGit(threadRef);
   const { status, target } = git;
   const action = params.confirmAction;
   // The route only names the action; what the sheet says about it comes from the checkout.
   const branchName = status?.refName ?? null;
-
   const copy =
     branchName === null
       ? null

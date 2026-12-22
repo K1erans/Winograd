@@ -6,7 +6,6 @@ const snapshotStack = (
 ): References.StackFrame | undefined => {
   if (frame === undefined) return undefined;
   const stack = frame.stack();
-
   return { name: frame.name, stack: () => stack, parent: snapshotStack(frame.parent) };
 };
 
@@ -19,6 +18,5 @@ export const detachStackFrame = Effect.fnUntraced(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) {
   const frame = snapshotStack(yield* References.CurrentStackFrame);
-
   return yield* Effect.provideService(effect, References.CurrentStackFrame, frame);
 });

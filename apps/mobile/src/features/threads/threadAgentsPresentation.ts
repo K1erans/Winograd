@@ -2,7 +2,7 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
@@ -11,24 +11,17 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
-import { copySorted } from "@t3tools/shared/Array";
+import {
+  orchestrationV2SubagentDisplayStatus,
+  type OrchestrationV2Subagent,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
-
-export function orderAgentsSheetRows<T extends Pick<OrchestrationV2Subagent, "status">>(
-  subagents: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  return copySorted(
-    subagents,
-    (left, right) =>
-      Number(isActiveSubagentStatus(right.status)) - Number(isActiveSubagentStatus(left.status)),
-  );
-}
 
 export interface SubagentRowPresentation {
   readonly title: string;
@@ -46,22 +39,16 @@ function rowTitle(
   resolve: MessageResolver,
 ): string {
   const title = subagent.title?.trim();
-
   if (title) return formatSubagentDisplayTitle(title);
   const prompt = subagent.prompt.trim();
-
   if (prompt.length === 0) return resolve(msg("Subagent"));
-
   return promptTitle(prompt);
 }
 
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   if (isActiveSubagentStatus(status)) return "working";
-
   if (status === "completed") return "completed";
-
   if (status === "failed") return "failed";
-
   return "stopped";
 }
 
@@ -91,17 +78,23 @@ function rowStatusLabel(
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,
-    "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
+    | "title"
+    | "prompt"
+    | "status"
+    | "parked"
+    | "progress"
+    | "result"
+    | "childThreadId"
+    | "remoteChild"
   >,
   canOpenRemote = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
-
   return {
     title: rowTitle(subagent, resolve),
-    detail: subagentDetailPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
+    detail: subagentCardPreview(subagent),
+    statusLabel: rowStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
     tone: rowTone(subagent.status),
     live,
     canOpenThread:
@@ -122,26 +115,22 @@ export interface WorkflowRailItem {
 
 function railTone(members: ReadonlyArray<RuntimeSubagent>): WorkflowRailTone {
   if (members.every((member) => member.status === "pending")) return "queued";
-
   if (members.some((member) => isActiveSubagentStatus(member.status) || member.status === "idle")) {
     return "working";
   }
-
   if (members.some((member) => member.status === "failed")) return "failed";
-
   return members.every((member) => member.status === "completed") ? "completed" : "stopped";
 }
 
 export function workflowRail(
   group: SubagentWorkflowGroup,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<WorkflowRailItem> {
   const items = group.phases.map((phase) => ({
     key: String(phase.index),
     title: phase.title,
     members: phase.members,
   }));
-
   if (group.unphasedMembers.length > 0) {
     items.push({
       key: "unphased",
@@ -152,7 +141,6 @@ export function workflowRail(
       members: group.unphasedMembers,
     });
   }
-
   return items.map((item) => ({
     ...item,
     completedCount: item.members.filter((member) => member.status === "completed").length,
@@ -166,12 +154,9 @@ export function nextWorkflowSelection(
   tapped?: string,
 ): string | null {
   const open = rail.some((item) => item.key === selected) ? selected : null;
-
   if (tapped !== undefined) return tapped === open ? null : tapped;
-
   if (open !== null) return null;
   const filled = rail.filter((item) => item.members.length > 0);
-
   return (
     (
       filled.find((item) => item.tone === "working") ??
@@ -188,16 +173,14 @@ function capitalize(value: string): string {
 export function workflowMemberMetadata(
   member: Pick<RuntimeSubagent, "model" | "effort" | "speed">,
   provider: Pick<ServerProvider, "driver" | "models"> | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const model = member.model?.trim()
     ? resolveSubagentMetadata({ model: member.model, provider }, resolve).modelLabel
     : null;
-
   const slug = provider
     ? resolveSelectableModel(provider.driver, member.model, provider.models)
     : null;
-
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)
     ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
@@ -207,7 +190,6 @@ export function workflowMemberMetadata(
         : [],
     )
     .find((option) => option.id === member.effort);
-
   return {
     model,
     effort: member.effort ? (effortChoice?.label ?? capitalize(member.effort)) : null,
@@ -220,7 +202,7 @@ export function workflowMemberDetail(
   member: Pick<RuntimeSubagent, "status" | "progress" | "result" | "error">,
 ) {
   return {
-    detail: subagentCardDetail(subagentDetailPreview(member)),
+    detail: subagentCardPreview(member),
     error: member.status === "failed" ? subagentCardDetail(member.error) : null,
   };
 }

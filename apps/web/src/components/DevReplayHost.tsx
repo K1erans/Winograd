@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -6,7 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { useMessages, T, useGT, Var } from "gt-react";
 
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useProjects, useThreadShell } from "../state/entities";
@@ -18,7 +17,6 @@ import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoute
 import { Button } from "./ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
 import { toastManager } from "./ui/toast";
-import { Predicate } from "effect";
 
 // Dev servers register this free ACP agent; see ProviderInstanceRegistryHydration.ts.
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
@@ -28,6 +26,7 @@ const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
  * opens a picker, and `window.t3dev.replay(scenario)` does the same from the console.
  */
 export function DevReplayHost() {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -41,30 +40,24 @@ export function DevReplayHost() {
   const replayProvider = providers.find(
     (provider) => provider.instanceId === DEV_REPLAY_INSTANCE_ID && provider.enabled,
   );
-
   const scenarios = replayProvider?.models ?? [];
   const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
-
   const project =
     environmentProjects.find((candidate) => candidate.id === routeThread?.projectId) ??
     environmentProjects[0];
 
   const replay = async (scenario?: string): Promise<ThreadId> => {
     const model = scenario ?? scenarios[0]?.slug;
-
     if (environmentId === null || project === undefined || model === undefined) {
       throw new Error(gt`Replay needs a dev server with a project and the Replay (dev) provider.`);
     }
-
     if (!scenarios.some((candidate) => candidate.slug === model)) {
       throw new Error(gt`Unknown replay scenario "${{ model }}".`);
     }
-
     const threadId = newThreadId();
     const modelSelection = { instanceId: DEV_REPLAY_INSTANCE_ID, model };
     const title = `Replay: ${model}`;
     const createdAt = new Date().toISOString();
-
     const result = await startTurn({
       environmentId,
       input: {
@@ -88,13 +81,11 @@ export function DevReplayHost() {
         createdAt,
       },
     });
-
-    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
     });
-
     return threadId;
   };
 
@@ -107,18 +98,14 @@ export function DevReplayHost() {
       replayScenarios: () => listScenarios(),
       replay: (scenario) => replayFromConsole(scenario),
     };
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
-
       if (event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyR") {
         event.preventDefault();
         setOpen((current) => !current);
       }
     };
-
     window.addEventListener("keydown", onKeyDown);
-
     return () => {
       delete window.t3dev;
       window.removeEventListener("keydown", onKeyDown);
@@ -127,11 +114,11 @@ export function DevReplayHost() {
 
   const start = (scenario: string) => {
     setOpen(false);
-    replay(scenario).catch((cause: unknown) =>
+    replay(scenario).catch((error: unknown) =>
       toastManager.add({
         type: "error",
         title: gt`Replay failed`,
-        description: thrownErrorMessage(cause, m) ?? String(cause),
+        description: thrownErrorMessage(error, m) ?? String(error),
       }),
     );
   };

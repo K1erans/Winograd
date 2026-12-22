@@ -1,9 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -12,13 +15,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
 import { PiDriver } from "./driver.ts";
-import { Match } from "effect";
 
 const layerTest = Layer.mergeAll(
   TestProviderHost.layer({
@@ -33,14 +36,12 @@ const layerTest = Layer.mergeAll(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("Unexpected HTTP")),
   ),
-).pipe(Layer.provideMerge(NodeServices.layer));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const decodeRequest = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
-
 const encoder = new TextEncoder();
-
 const personalSkill = {
   name: "skill:personal",
   source: "skill",
@@ -52,17 +53,14 @@ const makePiSpawner = Effect.fnUntraced(function* (
 ) {
   const pendingCommand = yield* Deferred.make<void>();
   const launches: Array<ChildProcess.StandardCommand> = [];
-
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       assert.isTrue(ChildProcess.isStandardCommand(command));
-
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
       const version = command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
-
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
@@ -75,43 +73,39 @@ const makePiSpawner = Effect.fnUntraced(function* (
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) => {
           const request = decodeRequest(new TextDecoder().decode(chunk).trim());
-
           if (cwd === "/pending" && request.type === "get_commands") {
             return Deferred.succeed(pendingCommand, undefined).pipe(Effect.asVoid);
           }
-
           const failed = cwd === "/failed" && request.type === "get_commands";
-
-          const data = Match.value(request.type).pipe(
-            Match.when("get_commands", () => ({
-              commands: [
-                personalSkill,
-                ...(cwd?.endsWith("/pi-status-probe")
-                  ? []
-                  : [
-                      {
-                        name: `skill:${cwd?.slice(1)}`,
-                        source: "skill",
-                        sourceInfo: {
-                          scope: "project",
-                          path: `${cwd}/.agents/skills/SKILL.md`,
-                        },
-                      },
-                      { name: `prompt-${cwd?.slice(1)}`, source: "prompt" },
-                    ]),
-              ],
-            })),
-            Match.when("get_available_models", () => ({
-              models: discovery.models ?? [{ provider: "test", id: "model" }],
-            })),
-            Match.when("get_state", () => discovery.state ?? {}),
-            Match.orElse(() => ({})),
-          );
-
+          const data =
+            request.type === "get_commands"
+              ? {
+                  commands: [
+                    personalSkill,
+                    ...(cwd?.endsWith("/pi-status-probe")
+                      ? []
+                      : [
+                          {
+                            name: `skill:${cwd?.slice(1)}`,
+                            source: "skill",
+                            sourceInfo: {
+                              scope: "project",
+                              path: `${cwd}/.agents/skills/SKILL.md`,
+                            },
+                          },
+                          { name: `prompt-${cwd?.slice(1)}`, source: "prompt" },
+                        ]),
+                  ],
+                }
+              : request.type === "get_available_models"
+                ? { models: discovery.models ?? [{ provider: "test", id: "model" }] }
+                : request.type === "get_state"
+                  ? (discovery.state ?? {})
+                  : {};
           return Queue.offer(
             stdout,
             encoder.encode(
-              `${JSON.stringify(failed ? { type: "response", id: request.id, success: !failed, data, error: "commands unavailable" } : { type: "response", id: request.id, success: !failed, data })}\n`,
+              `${JSON.stringify({ type: "response", id: request.id, success: !failed, data, ...(failed ? { error: "commands unavailable" } : {}) })}\n`,
             ),
           ).pipe(Effect.asVoid);
         }),
@@ -123,7 +117,6 @@ const makePiSpawner = Effect.fnUntraced(function* (
       });
     }),
   );
-
   return { spawner, launches, pendingCommand };
 });
 
@@ -141,19 +134,15 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();
-
       const instance = yield* create({ launchArgs: '--approve --skill "extra skill"' }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-
       yield* instance.snapshot.refresh;
       assert.isDefined(instance.snapshotForCwd);
-
       const [first, second] = yield* Effect.all(
         [instance.snapshotForCwd!("/first"), instance.snapshotForCwd!("/second")],
         { concurrency: "unbounded" },
       );
-
       assert.deepEqual(
         first.skills.map((skill) => skill.name),
         ["personal", "first"],
@@ -190,7 +179,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
       // network refresh at launch.
       assert.isFalse(launches.some((launch) => launch.options.cwd === "/machine"));
-
       for (const isLaunch of [
         (cwd: string | undefined) => cwd?.endsWith("/pi-status-probe") === true,
         (cwd: string | undefined) => cwd === "/first",
@@ -198,7 +186,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         const discovery = launches.find(
           (launch) => isLaunch(launch.options.cwd) && launch.args.includes("--mode"),
         );
-
         assert.deepEqual(
           discovery?.args.filter((arg) => arg === "--offline"),
           ["--offline"],
@@ -212,20 +199,19 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     (known) =>
       Effect.gen(function* () {
         const { spawner } = yield* makePiSpawner({
-          state: known
-            ? { thinkingLevel: "high", model: { provider: "test", id: "model" } }
-            : { thinkingLevel: "high" },
+          state: {
+            thinkingLevel: "high",
+            ...(known ? { model: { provider: "test", id: "model" } } : {}),
+          },
           models: [
             { provider: "test", id: "model", reasoning: true },
             { provider: "other", id: "model", reasoning: true },
             { provider: "test", id: "other", reasoning: true },
           ],
         });
-
         const instance = yield* create().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-
         yield* instance.snapshot.refresh;
         const snapshot = yield* instance.snapshot.getSnapshot;
         assert.deepEqual(
@@ -238,12 +224,46 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
             ),
           ]),
           [
-            ["default", []],
+            ["default", known ? ["high"] : []],
             ["test/model", known ? ["high"] : []],
             ["other/model", []],
             ["test/other", []],
           ],
         );
       }),
+  );
+});
+
+it.layer(layerTest)("PiDriver maintenance", (it) => {
+  // Arch-style packages ship Pi's standalone release under /usr/lib and launch it from a
+  // /usr/bin wrapper script; that build refuses `pi update --self`.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not offer `pi update --self` for a package-managed standalone release behind a wrapper",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-package-" });
+        const releaseDir = path.join(root, "usr", "lib", "pi-coding-agent");
+        const releaseBinary = path.join(releaseDir, "pi");
+        yield* fileSystem.makeDirectory(path.join(releaseDir, "export-html"), { recursive: true });
+        yield* fileSystem.writeFileString(releaseBinary, "#!/bin/sh\n");
+        yield* fileSystem.chmod(releaseBinary, 0o755);
+        const wrapper = path.join(root, "usr", "bin", "pi");
+        yield* fileSystem.makeDirectory(path.dirname(wrapper), { recursive: true });
+        yield* fileSystem.writeFileString(
+          wrapper,
+          `#!/bin/sh\nexport PI_SKIP_VERSION_CHECK=1\nexec ${releaseBinary} "$@"\n`,
+        );
+        yield* fileSystem.chmod(wrapper, 0o755);
+        const { spawner } = yield* makePiSpawner();
+        const instance = yield* create({ binaryPath: wrapper }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const capabilities = yield* instance.snapshot.resolveMaintenance();
+
+        assert.isNull(capabilities.update);
+      }).pipe(Effect.scoped),
   );
 });

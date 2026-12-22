@@ -1,9 +1,9 @@
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  EnvironmentId,
+  type EnvironmentId,
   type UsageBucket,
-  UsageDay,
+  type UsageDay,
   type UsageProviderKind,
   UsageSummary,
 } from "@t3tools/contracts";
@@ -16,7 +16,7 @@ const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
 function bucket(overrides: Partial<UsageBucket> = {}): UsageBucket {
   return {
-    day: UsageDay.make("2026-08-07"),
+    day: "2026-08-07" as UsageDay,
     provider: "claude",
     model: "claude-fable-5",
     totals: {
@@ -52,25 +52,19 @@ function summary(
     contractVersion,
     readAt: "2026-08-07T00:00:00.000Z",
     timeZone: "UTC",
-    sinceDay: UsageDay.make("2026-08-01"),
-    untilDay: UsageDay.make("2026-08-31"),
+    sinceDay: "2026-08-01" as UsageDay,
+    untilDay: "2026-08-31" as UsageDay,
     buckets,
     sources: sources.map((source) => ({
-      fingerprint:
-        source.physicalSourceId === undefined
-          ? {
-              hostId: source.hostId,
-              provider: source.provider,
-              resolvedHomePath: source.homePath,
-              volumeId: source.volumeId ?? `vol-${source.hostId}`,
-            }
-          : {
-              hostId: source.hostId,
-              provider: source.provider,
-              resolvedHomePath: source.homePath,
-              volumeId: source.volumeId ?? `vol-${source.hostId}`,
-              physicalSourceId: source.physicalSourceId,
-            },
+      fingerprint: {
+        hostId: source.hostId,
+        provider: source.provider,
+        resolvedHomePath: source.homePath,
+        volumeId: source.volumeId ?? `vol-${source.hostId}`,
+        ...(source.physicalSourceId === undefined
+          ? {}
+          : { physicalSourceId: source.physicalSourceId }),
+      },
       status: "ok" as const,
       scannedFiles: 1,
       skippedFiles: 0,
@@ -84,13 +78,43 @@ function summary(
 }
 
 function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
-  return { environmentId: EnvironmentId.make(id), label: id, summary: usageSummary };
+  return { environmentId: id as EnvironmentId, label: id, summary: usageSummary };
 }
 
 describe("mergeUsage", () => {
+  it("distinguishes missing rates from zero savings across servers", () => {
+    const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
+    const costs = (...buckets: UsageBucket[]) =>
+      mergeUsage(
+        buckets.map((b, index) => {
+          const hostId = String(index);
+          return environment(
+            hostId,
+            summary([b], [{ provider: "claude", hostId, homePath: "/a" }]),
+          );
+        }),
+        USAGE_CONTRACT_VERSION,
+      ).costQuality;
+
+    expect(costs(reported).cacheSavingsStatus).toBe("unavailable");
+    expect(costs({ ...reported, pricedCachedInputTokens: 1000 })).toMatchObject({
+      cacheSavingsUsd: 0,
+      cacheSavingsStatus: "complete",
+    });
+    expect(costs(bucket(), { ...reported, pricedCachedInputTokens: 0 })).toMatchObject({
+      cacheSavingsUsd: 2,
+      cacheSavingsStatus: "partial",
+    });
+
+    const split = { input: 4, cacheRead: 1, cacheWrite: 1, output: 4 };
+    expect(costs(bucket({ categoryCostUsd: split })).cacheSavingsStatus).toBe("complete");
+    // An older server's mixed bucket: model-priced records split by category beside an unsplit charge.
+    const mixed = bucket({ categoryCostUsd: { ...split, output: 1 } });
+    expect(costs(mixed).cacheSavingsStatus).toBe("partial");
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
-
     const merged = mergeUsage(
       [
         environment("env-a", summary([bucket()], [shared])),
@@ -112,7 +136,6 @@ describe("mergeUsage", () => {
       hostId: "mac",
       homePath: "/home/theo/.claude",
     };
-
     const merged = mergeUsage(
       [
         environment("env-a", summary([bucket()], [sharedClaude])),
@@ -146,10 +169,8 @@ describe("mergeUsage", () => {
       hostId: "host",
       homePath,
     });
-
     const usage = (sourcePath: string, costUsd: number) =>
       bucket({ provider: "opencode", sourcePath, costUsd });
-
     const merged = mergeUsage(
       [
         environment(
@@ -163,14 +184,12 @@ describe("mergeUsage", () => {
       ],
       USAGE_CONTRACT_VERSION,
     );
-
     expect(merged.costUsd).toBe(15);
     expect(merged.sessions).toBe(3);
   });
 
   it("uses the newest scan when environments share the same transcript directory", () => {
     const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
-
     const environments = [
       environment("env-a", summary([bucket({ costUsd: 4, records: 2 })], [source])),
       environment("env-b", {
@@ -192,13 +211,11 @@ describe("mergeUsage", () => {
   it("prefers a complete scan over a newer partial scan of the same directory", () => {
     const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const incomplete = summary([bucket({ costUsd: 4, records: 2 })], [source]);
-
     const partial = environment("new", {
       ...incomplete,
       readAt: "2026-08-07T01:00:00.000Z",
       sources: incomplete.sources.map((entry) => ({ ...entry, status: "partial" as const })),
     });
-
     const complete = environment("old", summary([bucket()], [source]));
 
     for (const ordered of [
@@ -210,23 +227,20 @@ describe("mergeUsage", () => {
       expect(merged.contributingEnvironments).toEqual(["old"]);
       expect(merged.duplicateSources).toEqual(["new: /home/theo/.claude"]);
     }
-
     expect(mergeUsage([partial], USAGE_CONTRACT_VERSION).costUsd).toBe(4);
   });
 
   it("keeps new cells from a later partial scan without recounting older cells", () => {
     const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
-
     const complete = environment(
       "old",
       summary([bucket()], [source], USAGE_MERGE_COMPATIBLE_SINCE),
     );
-
     const partialSummary = summary(
       [
         bucket({ sourcePath: source.homePath, costUsd: 4, records: 2 }),
         bucket({
-          day: UsageDay.make("2026-08-08"),
+          day: "2026-08-08" as UsageDay,
           sourcePath: source.homePath,
           costUsd: 3,
           records: 1,
@@ -234,7 +248,6 @@ describe("mergeUsage", () => {
       ],
       [{ ...source, distinctSessions: 2 }],
     );
-
     const partial = environment("new", {
       ...partialSummary,
       readAt: "2026-08-08T01:00:00.000Z",
@@ -263,7 +276,6 @@ describe("mergeUsage", () => {
       ...partial.summary,
       modelFilter: { exclude: [{ model: "claude-fable-5" }] },
     });
-
     const merged = mergeUsage([complete, filtered], USAGE_CONTRACT_VERSION);
     expect(merged.costUsd).toBe(10);
     expect(merged.sessions).toBe(1);
@@ -300,7 +312,6 @@ describe("mergeUsage", () => {
 
   it("keeps known usage when newer providers and bucket variants cannot be decoded", () => {
     const known = summary([bucket()], [{ provider: "claude", hostId: "mac", homePath: "/a" }]);
-
     const decoded = decodeSummary({
       ...known,
       buckets: [
@@ -319,7 +330,6 @@ describe("mergeUsage", () => {
         },
       ],
     });
-
     expect(decoded).toEqual(known);
     const merged = mergeUsage([environment("env-a", decoded)], USAGE_CONTRACT_VERSION);
     expect(merged.costUsd).toBe(10);
@@ -328,16 +338,11 @@ describe("mergeUsage", () => {
   });
 
   it("keeps two machines apart when hostname and home path collide", () => {
-    const sharedSource = {
-      provider: "claude" as const,
-      hostId: "mac",
-      homePath: "/Users/theo/.claude",
-    };
-
+    const shape = { provider: "claude" as const, hostId: "mac", homePath: "/Users/theo/.claude" };
     const merged = mergeUsage(
       [
-        environment("env-a", summary([bucket()], [{ ...sharedSource, volumeId: "16777220:1234" }])),
-        environment("env-b", summary([bucket()], [{ ...sharedSource, volumeId: "16777221:9999" }])),
+        environment("env-a", summary([bucket()], [{ ...shape, volumeId: "16777220:1234" }])),
+        environment("env-b", summary([bucket()], [{ ...shape, volumeId: "16777221:9999" }])),
       ],
       USAGE_CONTRACT_VERSION,
     );
@@ -350,7 +355,6 @@ describe("mergeUsage", () => {
     // Fingerprints the reporter captured for one NTFS directory, read natively by
     // Windows and through the drvfs mount by WSL. Path and dev:ino both differ.
     const physicalSourceId = "physical-claude-projects";
-
     const windows = {
       provider: "claude" as const,
       hostId: "MainPC",
@@ -359,7 +363,6 @@ describe("mergeUsage", () => {
       physicalSourceId,
       distinctSessions: 142,
     };
-
     const wsl = {
       provider: "claude" as const,
       hostId: "MainPC",

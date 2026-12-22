@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   isModifierPairShortcut,
@@ -12,7 +12,7 @@ import { PlayIcon } from "lucide-react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
@@ -63,7 +63,6 @@ import {
   captureSetupShouldDisableOnClose,
   type CaptureSetupStep,
 } from "./SnapShotSetupDialog.logic";
-import { Predicate, Match } from "effect";
 
 const soundOptionRowClassName = "grid grid-cols-[1fr_auto]";
 
@@ -86,7 +85,6 @@ export function SnapShotSettings() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
-
   const settings = useClientSettings((current) => ({
     snapShotAnimations: current.snapShotAnimations,
     snapShotEnabled: current.snapShotEnabled,
@@ -96,62 +94,54 @@ export function SnapShotSettings() {
     snapShotShortcut: current.snapShotShortcut,
     snapShotSound: current.snapShotSound,
   }));
-
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bridge = getDesktopSnapShotBridge();
   const registry = useContext(RegistryContext);
-  const { state, refreshError } = useAtomValue(desktopSnapShotAtom);
+  const { state, refreshError: failure } = useAtomValue(desktopSnapShotAtom);
+  const refreshError =
+    failure &&
+    snapShotSetupError(messages(msg("Couldn't check capture setup")), failure.cause, messages);
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState<SnapShotSetupError | null>(null);
   // macOS can quit the app from a permission prompt; until the user opens or closes the wizard
   // themselves, a saved resume reopens it where it left off.
   const [resume] = useState(readSnapShotSetupResume);
-
   const [chosenWizard, setWizard] = useState<{
     initialStep: CaptureSetupStep;
     wasEnabled: boolean;
   } | null>();
-
   const wizard =
     chosenWizard !== undefined
       ? chosenWizard
       : state?.macPermissions && resume
         ? { initialStep: "access" as const, wasEnabled: resume.wasEnabled }
         : null;
-
   // The wizard shows errors inline; outside it there is nowhere to, so they become a toast.
-  const reportSetupError = (title: string, cause: unknown) => {
-    const report = snapShotSetupError(title, cause);
+  const reportSetupError = (title: string, error: unknown) => {
+    const report = snapShotSetupError(title, error, messages);
     setSetupError(report);
-
     if (!wizard)
       toastManager.add({ type: "error", title: report.title, description: report.message });
   };
-
   const refreshState = () =>
     refreshDesktopSnapShotState(registry, (error) =>
       reportSetupError(gt`Couldn't check capture setup`, error),
     );
-
   const [candidate, setCandidate] = useState<SnapShotShortcut>(settings.snapShotShortcut);
-
   const [latestShortcutCheck, setShortcutCheck] = useState<ShortcutCheck>({
     status: "idle",
     availability: null,
   });
-
   // A check answers for one candidate against one saved shortcut. Once either moves on (an edit,
   // or hydration saving a new shortcut) a late answer no longer shows, so a check for the
   // shortcut that just got saved can't claim it is ready to save.
   const savedShortcut = settings.snapShotShortcut;
-
   const shortcutCheck: ShortcutCheck =
     latestShortcutCheck.status === "idle" ||
     (sameSnapShotShortcut(latestShortcutCheck.shortcut, candidate) &&
       sameSnapShotShortcut(latestShortcutCheck.savedShortcut, savedShortcut))
       ? latestShortcutCheck
       : { status: "idle", availability: null };
-
   const shortcutCheckIdRef = useRef(0);
   const unavailableMessage = snapShotUnavailableMessage(Boolean(bridge), messages);
   const captureAvailable = Boolean(bridge) && state !== null && state.mode !== "unavailable";
@@ -159,27 +149,23 @@ export function SnapShotSettings() {
   const managedShortcut = state?.linuxBackend === "niri" || state?.linuxBackend === "hyprland";
   const shortcutChanged = !managedShortcut && !sameSnapShotShortcut(candidate, savedShortcut);
   const displayShortcut = shortcutChanged ? candidate : (state?.shortcut ?? savedShortcut);
-
   const candidateConflict = shortcutChanged
     ? snapShotKeybindingConflict(candidate, keybindings)
     : null;
-
   const canSaveShortcut =
     shortcutChanged && candidateConflict === null && shortcutCheck.availability?.available === true;
-
   const soundSelection = settings.snapShotPlaySound ? settings.snapShotSound : "off";
-
-  const soundLabel = Match.value(soundSelection).pipe(
-    Match.when("off", () => gt({ context: "snapshot sound turned off" })`Off`),
-    Match.when("soft-pop", () => gt`Whoosh (Default)`),
-    Match.orElse(() => gt({ context: "name of a camera-shutter sound" })`Click`),
-  );
+  const soundLabel =
+    soundSelection === "off"
+      ? gt({ context: "snapshot sound turned off" })`Off`
+      : soundSelection === "soft-pop"
+        ? gt`Whoosh (Default)`
+        : gt({ context: "name of a camera-shutter sound" })`Click`;
 
   const setup = async (action: DesktopSnapShotSetupAction) => {
     if (!bridge || setupBusy) return;
     setSetupBusy(true);
     setSetupError(null);
-
     const result = await settlePromise(async () => {
       if (
         state?.macPermissions &&
@@ -189,12 +175,10 @@ export function SnapShotSettings() {
         // macOS can quit the app from its permission prompt.
         saveSnapShotSetupResume(wizard.wasEnabled);
       }
-
       await bridge.setupSnapShot(action);
       await refreshState();
     });
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       reportSetupError(
         action === "retry-shortcut"
           ? gt`Couldn't open shortcut permissions`
@@ -202,13 +186,11 @@ export function SnapShotSettings() {
         Cause.squash(result.cause),
       );
     }
-
     setSetupBusy(false);
   };
 
   // Hydration can hand back an equal shortcut object; only a different shortcut resets the edit.
   const [renderedSavedShortcut, setRenderedSavedShortcut] = useState(savedShortcut);
-
   if (!sameSnapShotShortcut(renderedSavedShortcut, savedShortcut)) {
     setRenderedSavedShortcut(savedShortcut);
     setCandidate(savedShortcut);
@@ -217,10 +199,8 @@ export function SnapShotSettings() {
 
   const save = async (patch: ClientSettingsPatch) => {
     setSetupError(null);
-
     try {
       await updateClientSettings(patch);
-
       return await refreshState();
     } catch (error) {
       reportSetupError(gt`Couldn't save capture settings`, error);
@@ -241,13 +221,10 @@ export function SnapShotSettings() {
     const checkId = ++shortcutCheckIdRef.current;
     setCandidate(shortcut);
     const conflict = snapShotKeybindingConflict(shortcut, keybindings);
-
     if (conflict || !bridge) return;
     setShortcutCheck({ status: "checking", availability: null, shortcut, savedShortcut });
-
     try {
       const availability = await bridge.checkSnapShotShortcut(shortcut);
-
       if (checkId === shortcutCheckIdRef.current) {
         setShortcutCheck({ status: "checked", availability, shortcut, savedShortcut });
       }
@@ -261,7 +238,7 @@ export function SnapShotSettings() {
           available: false,
           message:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Could not check this shortcut.`,
         },
       });
@@ -270,6 +247,7 @@ export function SnapShotSettings() {
 
   const {
     recording,
+    hint: recordingHint,
     stopRecording,
     input: shortcutInput,
   } = useSnapShotShortcutRecorder({
@@ -292,7 +270,7 @@ export function SnapShotSettings() {
   });
 
   const shortcutStatus = recording
-    ? gt`Press your shortcut. Esc cancels.`
+    ? (recordingHint ?? gt`Press your shortcut. Esc cancels.`)
     : candidateConflict
       ? gt`Winograd already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
       : shortcutCheck.status === "checking"
@@ -320,22 +298,16 @@ export function SnapShotSettings() {
 
   const prepareSetup = async (requested: CaptureSetupStep | "resume") => {
     let current = await refreshState();
-
     if (!current) return;
-
     if (current.macPermissions) requested = "access";
-
     if (!settings.snapShotEnabled && captureSetupInitialStep(current, requested) !== "access") {
       current = await save({ snapShotEnabled: true });
-
       if (!current) {
         // Settings may save before status checking fails; keep Finish later available to disable capture.
         setWizard({ initialStep: "access", wasEnabled: false });
-
         return;
       }
     }
-
     setWizard({
       initialStep: captureSetupInitialStep(current, requested),
       wasEnabled: settings.snapShotEnabled,
@@ -346,36 +318,28 @@ export function SnapShotSettings() {
     if (setupBusy) return false;
     setSetupBusy(true);
     setSetupError(null);
-
     const verified = await settlePromise(async () => {
       if (state?.macPermissions) {
         saveSnapShotSetupResume(wizard?.wasEnabled ?? settings.snapShotEnabled);
         await bridge?.setupSnapShot("test-mac-capture");
       }
-
       if (state?.mode === "direct")
         await bridge?.requestSnapShotPermissions(settings.snapShotIncludeAccessibility);
-
       const nextState =
         settings.snapShotEnabled && !state?.message
           ? await refreshState()
           : await save({ snapShotEnabled: true });
-
       return nextState !== undefined && captureSetupAccessReady(nextState);
     });
-
     setSetupBusy(false);
-
-    if (Predicate.isTagged(verified, "Success")) return verified.value;
+    if (verified._tag === "Success") return verified.value;
     reportSetupError(gt`Couldn't verify capture access`, Cause.squash(verified.cause));
-
     return false;
   };
 
   const closeSetup = async (completed: boolean) => {
     if (!wizard || setupBusy) return;
     setSetupBusy(true);
-
     const closed = await settlePromise(async () => {
       if (
         settings.snapShotEnabled &&
@@ -383,17 +347,14 @@ export function SnapShotSettings() {
       ) {
         if (!(await save({ snapShotEnabled: false }))) return;
       }
-
       stopRecording();
       setSetupError(null);
       clearSnapShotSetupResume();
       setWizard(null);
     });
-
-    if (Predicate.isTagged(closed, "Failure")) {
+    if (closed._tag === "Failure") {
       reportSetupError(gt`Couldn't close capture setup`, Cause.squash(closed.cause));
     }
-
     setSetupBusy(false);
   };
 
@@ -401,7 +362,6 @@ export function SnapShotSettings() {
     if (!canSaveShortcut || setupBusy) return false;
     setSetupBusy(true);
     const saved = await save({ snapShotShortcut: candidate }).finally(() => setSetupBusy(false));
-
     return Boolean(saved?.shortcutRegistered || saved?.shortcutPending);
   };
 
@@ -475,7 +435,13 @@ export function SnapShotSettings() {
                     ? gt`Choose a window to capture from any app.`
                     : gt`Capture the window you're using without switching apps.`
                 }
-                status={managedShortcut ? undefined : shortcutStatus}
+                status={
+                  managedShortcut ? undefined : (
+                    <span role="status" className={shortcutStatus ? undefined : "sr-only"}>
+                      {shortcutStatus}
+                    </span>
+                  )
+                }
                 control={
                   managedShortcut ? (
                     <Button
@@ -539,22 +505,19 @@ export function SnapShotSettings() {
                       className="w-auto min-w-0"
                       disabled={!captureAvailable}
                     >
-                      {Match.value(soundSelection).pipe(
-                        Match.when("off", () => gt({ context: "snapshot sound turned off" })`Off`),
-                        Match.when("soft-pop", () => (
-                          <T>
-                            Whoosh <span className="text-muted-foreground">(Default)</span>
-                          </T>
-                        )),
-                        Match.orElse(
-                          () => gt({ context: "name of a camera-shutter sound" })`Click`,
-                        ),
+                      {soundSelection === "off" ? (
+                        gt({ context: "snapshot sound turned off" })`Off`
+                      ) : soundSelection === "soft-pop" ? (
+                        <T>
+                          Whoosh <span className="text-muted-foreground">(Default)</span>
+                        </T>
+                      ) : (
+                        gt({ context: "name of a camera-shutter sound" })`Click`
                       )}
                     </MenuTrigger>
                     <MenuPopup align="end">
                       <MenuRadioGroup
                         onValueChange={(value) =>
-                          // SAFETY: the radio group only offers SnapShotSoundSelection values.
                           void save(snapShotSoundPatch(value as SnapShotSoundSelection))
                         }
                         value={soundSelection}

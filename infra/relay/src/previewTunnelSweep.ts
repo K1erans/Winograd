@@ -2,6 +2,7 @@ import { Resource } from "alchemy";
 import * as Provider from "alchemy/Provider";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -47,9 +48,7 @@ const TunnelPage = Schema.Struct({
     Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
   ),
 });
-
 const ZonePage = Schema.Struct({ result: Schema.Array(Schema.Struct({ id: Schema.String })) });
-
 const DnsRecordPage = Schema.Struct({
   result: Schema.Array(
     Schema.Struct({
@@ -64,11 +63,9 @@ const collectPages = Effect.fn("PreviewTunnelSweep.collectPages")(function* <T, 
   fetchPage: (page: number) => Effect.Effect<ReadonlyArray<T>, E, R>,
 ) {
   const items: Array<T> = [];
-
   for (let page = 1; ; page += 1) {
     const batch = yield* fetchPage(page);
     items.push(...batch);
-
     if (batch.length < PAGE_SIZE) return items;
   }
 });
@@ -81,19 +78,16 @@ export const sweepPreviewStage = Effect.fn("PreviewTunnelSweep.sweep")(function*
   readonly token: Redacted.Redacted<string>;
 }) {
   const client = yield* HttpClient.HttpClient;
-
   const send = (request: HttpClientRequest.HttpClientRequest) =>
     request.pipe(
       HttpClientRequest.bearerToken(Redacted.value(input.token)),
       client.execute,
       Effect.flatMap(HttpClientResponse.filterStatusOk),
     );
-
   const getJson = <A, I>(url: string, params: Record<string, string>, schema: Schema.Codec<A, I>) =>
     send(HttpClientRequest.get(url, { urlParams: params })).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
     );
-
   // A 404 means the object is already gone, which is the outcome teardown wants.
   // Any other failure, including 429, fails the step so the next run retries it.
   const remove = (url: string) =>
@@ -125,7 +119,6 @@ export const sweepPreviewStage = Effect.fn("PreviewTunnelSweep.sweep")(function*
 
   const zone = yield* getJson(`${API}/zones`, { name: input.tunnelZoneName }, ZonePage);
   const zoneId = zone.result[0]?.id;
-
   // Without the zone there are no CNAMEs to remove, but the tunnels still must go.
   const listedRecords =
     zoneId === undefined
@@ -151,7 +144,6 @@ export const sweepPreviewStage = Effect.fn("PreviewTunnelSweep.sweep")(function*
       yield* remove(`${API}/zones/${zoneId}/dns_records/${record.id}`);
     }
   }
-
   // Cloudflare refuses to delete a tunnel that still has connectors attached.
   for (const tunnel of targets.tunnels) {
     yield* remove(`${API}/accounts/${input.accountId}/cfd_tunnel/${tunnel.id}/connections`);
@@ -159,7 +151,9 @@ export const sweepPreviewStage = Effect.fn("PreviewTunnelSweep.sweep")(function*
   }
 });
 
-export const PreviewTunnelSweepProvider = () =>
+export const PreviewTunnelSweepProvider = (
+  httpClientLayer: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
+) =>
   Provider.succeed(
     PreviewTunnelSweep,
     PreviewTunnelSweep.Provider.of({
@@ -177,7 +171,6 @@ export const PreviewTunnelSweepProvider = () =>
         if (!isPreviewStage(output.stage)) {
           return yield* Effect.die(`Refusing to sweep non-preview stage '${output.stage}'`);
         }
-
         // Read from the environment, not the Cloudflare service, so the provider
         // needs no extra service in its layer. CI sets both for the destroy step.
         const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID");
@@ -187,7 +180,7 @@ export const PreviewTunnelSweepProvider = () =>
           tunnelZoneName: output.tunnelZoneName,
           accountId,
           token,
-        }).pipe(Effect.provide(FetchHttpClient.layer));
+        }).pipe(Effect.provide(httpClientLayer));
       }),
     }),
   );

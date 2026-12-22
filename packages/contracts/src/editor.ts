@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line-column"]);
-
 export type EditorLaunchStyle = typeof EditorLaunchStyle.Type;
 
 type EditorDefinition = {
@@ -151,11 +150,9 @@ export const EDITORS = [
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
-
 export type EditorId = typeof EditorId.Type;
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
-
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 
 export const LaunchEditorInput = Schema.Struct({
@@ -174,7 +171,6 @@ export const LaunchEditorInput = Schema.Struct({
   /** Only for file-manager; requires the server's shellRevealInFileManager capability. */
   reveal: Schema.optional(Schema.Boolean),
 });
-
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
 const remoteSchemeOf = (editor: EditorDefinition): string | undefined =>
@@ -186,7 +182,6 @@ export const REMOTE_CAPABLE_EDITOR_IDS: ReadonlyArray<EditorId> = EDITORS.flatMa
 
 export const remoteSchemeForEditor = (id: EditorId): string | undefined => {
   const editor = EDITORS.find((candidate) => candidate.id === id);
-
   return editor === undefined ? undefined : remoteSchemeOf(editor);
 };
 
@@ -211,13 +206,10 @@ export const buildRemoteOpenUrl = (input: {
   readonly isFile?: boolean;
 }): string | undefined => {
   const scheme = remoteSchemeForEditor(input.editor);
-
   if (scheme === undefined) {
     return undefined;
   }
-
   const editor = EDITORS.find((candidate) => candidate.id === input.editor);
-
   if (editor !== undefined && "jetbrainsProductCode" in editor) {
     const params = new URLSearchParams({
       h: input.host,
@@ -225,38 +217,29 @@ export const buildRemoteOpenUrl = (input: {
       ideHint: editor.jetbrainsProductCode,
       projectHint: input.absolutePath.replaceAll("\\", "/"),
     });
-
     if (input.username !== undefined) {
       params.set("u", input.username);
     }
-
     return `${scheme}://gateway/ssh/environment?${params.toString()}`;
   }
-
   // Windows server paths (`C:\...`) appear as `/C:/...` in vscode-remote URIs.
   const posixPath = input.absolutePath.replaceAll("\\", "/");
   const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   const encodedHost = encodeURIComponent(input.host);
-
   if (input.editor === "zed") {
     // Zed roots paths on the system drive, so omit the Windows drive prefix.
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");
-
     // Zed reads this segment as ssh URL userinfo, so the `@` stays literal.
     const zedDestination =
       input.username === undefined
         ? encodedHost
         : `${encodeURIComponent(input.username)}@${encodedHost}`;
-
     return `${scheme}://ssh/${zedDestination}${encodedZedPath}`;
   }
-
   const encodedPath = rootedPath.split("/").map(encodeURIComponent).join("/");
-
   const plainDestination =
     input.username === undefined ? input.host : `${input.username}@${input.host}`;
-
   // Remote-SSH splits the decoded authority on "+", so a destination containing one must use its
   // hex-encoded JSON form instead.
   const destination = plainDestination.includes("+")
@@ -265,14 +248,12 @@ export const buildRemoteOpenUrl = (input: {
         (byte) => byte.toString(16).padStart(2, "0"),
       ).join("")
     : plainDestination;
-
   // VS Code opens a bare vscode-remote path as a folder; a trailing position makes it open the file.
   // Without windowId=_blank, a folder link replaces the user's last active window.
   return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;
 };
 
 export const RemoteOpenTargetKind = Schema.Literals(["tailscale", "mdns"]);
-
 export type RemoteOpenTargetKind = typeof RemoteOpenTargetKind.Type;
 
 export const RemoteOpenTarget = Schema.Struct({
@@ -280,7 +261,6 @@ export const RemoteOpenTarget = Schema.Struct({
   host: TrimmedNonEmptyString,
   username: Schema.optionalKey(TrimmedNonEmptyString),
 });
-
 export type RemoteOpenTarget = typeof RemoteOpenTarget.Type;
 
 export class ExternalLauncherUnknownEditorError extends Schema.TaggedError<ExternalLauncherUnknownEditorError>()(
@@ -340,6 +320,18 @@ export class ExternalLauncherRevealTargetMissingError extends Schema.TaggedError
   }
 }
 
+export class ExternalLauncherNoDesktopSessionError extends Schema.TaggedError<ExternalLauncherNoDesktopSessionError>()(
+  "ExternalLauncherNoDesktopSessionError",
+  {
+    editor: EditorId,
+    target: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "File Explorer cannot open because the Winograd server runs outside the Windows desktop session";
+  }
+}
+
 const ExternalLauncherSpawnFields = {
   command: Schema.String,
   args: Schema.Array(Schema.String),
@@ -377,8 +369,8 @@ export const ExternalLauncherError = Schema.Union([
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherUnsupportedTargetError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
 ]);
-
 export type ExternalLauncherError = typeof ExternalLauncherError.Type;

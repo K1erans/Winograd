@@ -1,28 +1,21 @@
-import type { PromptLinkRepository } from "@t3tools/shared/promptLinks";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
 export const PROMPT_LINK_PARAM_KEYS = ["prompt", "repo", "pr", "provider", "model"] as const;
 
-type RouteParamValue = string | ReadonlyArray<string> | undefined;
-
-type RouteParams = Readonly<Record<string, RouteParamValue>> | undefined;
+type RouteParams = Readonly<Record<string, unknown>> | undefined;
 
 export function promptLinkSearchFromParams(
   params: RouteParams,
   keys: ReadonlyArray<string> = PROMPT_LINK_PARAM_KEYS,
 ): string | null {
   const search = new URLSearchParams();
-
   for (const key of keys) {
     const raw = params?.[key];
     const value = Array.isArray(raw) ? raw[0] : raw;
-
-    if (Predicate.isString(value)) search.set(key, value);
+    if (typeof value === "string") search.set(key, value);
   }
-
   return search.size > 0 ? search.toString() : null;
 }
 
@@ -31,22 +24,17 @@ export function promptLinkSearchFromQuery(
   keys: ReadonlyArray<string> = PROMPT_LINK_PARAM_KEYS,
 ): string | null {
   const search = new URLSearchParams();
-
   for (const key of keys) {
     const value = query.get(key);
-
     if (value !== null) search.set(key, value);
   }
-
   return search.size > 0 ? search.toString() : null;
 }
 
-export function withoutPromptLinkParams<Value>(
-  params: Readonly<Record<string, Value>> | undefined,
-): Record<string, Value> {
+export function withoutPromptLinkParams(params: object | undefined): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries<Value>(params ?? {}).filter(
-      ([key]) => !PROMPT_LINK_PARAM_KEYS.some((paramKey) => paramKey === key),
+    Object.entries(params ?? {}).filter(
+      ([key]) => !(PROMPT_LINK_PARAM_KEYS as ReadonlyArray<string>).includes(key),
     ),
   );
 }
@@ -80,9 +68,13 @@ export function promptLinkNotice(
     .join("\n\n");
 }
 
-export function linkedThreadDraftAction(currentText: string, prompt: string) {
+export function linkedThreadDraftAction(
+  currentText: string,
+  prompt: string,
+  hasAttachments: boolean,
+) {
+  if (hasAttachments) return "ask" as const;
   if (currentText.trim().length === 0) return "fill" as const;
-
   return currentText === prompt ? ("keep" as const) : ("ask" as const);
 }
 
@@ -101,20 +93,15 @@ export function latestThreadEnvironmentIds<Id extends string>(
   threads: ReadonlyArray<{ readonly environmentId: Id; readonly updatedAt: string }>,
 ): ReadonlyArray<Id> {
   const latest = new Map<Id, string>();
-
   for (const thread of threads) {
     if (thread.updatedAt > (latest.get(thread.environmentId) ?? "")) {
       latest.set(thread.environmentId, thread.updatedAt);
     }
   }
-
   return Array.from(latest.keys()).sort((left, right) =>
     (latest.get(right) ?? "").localeCompare(latest.get(left) ?? ""),
   );
 }
-
-export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
-  `${repository.owner}/${repository.name}`;
 
 /**
  * Advances a parsed link at each navigation state; `resolve` is the link to apply. The first
@@ -124,10 +111,8 @@ export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
 export function stepPendingPromptLink<Link>(
   link: Link,
   input: { readonly screenOnStack: boolean; readonly ready: boolean },
-) {
+): { readonly pending: Link | null; readonly resolve: Link | null } {
   if (!input.screenOnStack) return { pending: null, resolve: null };
-
   if (input.ready) return { pending: null, resolve: link };
-
   return { pending: link, resolve: null };
 }

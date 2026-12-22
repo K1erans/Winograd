@@ -40,12 +40,10 @@ test(
     await browser.emulateMedia({ colorScheme: "dark" });
     const project = await t3.project("demo", { "cursor-probe.mjs": PROBE });
     const thread = await t3.thread({ project, title: "Shared terminal", messages: ["hello"] });
-
     const read = (name: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-
           return yield* fs.readFileString(`${project}/${name}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
@@ -65,10 +63,8 @@ test(
           window.addEventListener("release-terminal-write", () => send.call(socket, data), {
             once: true,
           });
-
           return;
         }
-
         return send.call(this, data);
       };
     });
@@ -83,23 +79,19 @@ test(
       frame.style.cssText =
         "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647";
       document.body.append(frame);
-
       return null;
     });
     const second = browser.frameLocator("#second-viewer");
     const secondInput = second.getByLabel("Terminal input");
     const secondToggle = second.getByRole("button", "Toggle terminal drawer");
     await secondToggle.waitFor();
-
     const showSecond = (show: boolean) =>
       browser.evaluate((visible) => {
         document.querySelector<HTMLIFrameElement>("#second-viewer")!.style.display = visible
           ? ""
           : "none";
-
         return null;
       }, show);
-
     await showSecond(false);
     await toggle.tap();
     await expect
@@ -108,7 +100,6 @@ test(
           await first.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
-
           return read("shell-ready");
         },
         { timeout: 20_000 },
@@ -125,7 +116,6 @@ test(
       .poll(async () => {
         await secondInput.focus();
         await browser.keyboard.type("s");
-
         return read("second-ready");
       })
       .toBe("ready");
@@ -134,7 +124,6 @@ test(
     await first.focus();
     await browser.evaluate(() => {
       document.body.dataset.holdTerminalWrite = "true";
-
       return null;
     });
     await browser.keyboard.type("x");
@@ -152,7 +141,6 @@ test(
           yield* fs.writeFileString(`${project}/ask-again`, "");
         }),
       );
-
       try {
         await expect.poll(() => read("answer")).toBe("reply received");
       } finally {
@@ -161,7 +149,6 @@ test(
     } finally {
       await browser.evaluate(() => {
         window.dispatchEvent(new Event("release-terminal-write"));
-
         return null;
       });
     }

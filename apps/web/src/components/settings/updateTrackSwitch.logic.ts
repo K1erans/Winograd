@@ -1,9 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { DesktopBridge, DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
 import { acceptsTrackSwitchRelease } from "@t3tools/shared/cliRelease";
-import { msg } from "gt-react";
+import { mSource, getMessages, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 type TrackSwitchBridge = Pick<DesktopBridge, "setUpdateChannel">;
 
@@ -22,8 +22,8 @@ export async function prepareLocalTrackSwitch(
   | { readonly ok: true; readonly local: DesktopUpdateState | null }
   | { readonly ok: false; readonly message: string }
 > {
+  const m = await getMessages();
   let local: DesktopUpdateState;
-
   try {
     // A build on another track re-checks the feed, older releases allowed down to the checked one.
     local = await bridge.setUpdateChannel(
@@ -39,10 +39,8 @@ export async function prepareLocalTrackSwitch(
           : m(msg("The update track did not change.")),
     };
   }
-
   if (!input.reinstall) return { ok: true, local: null };
   const found = local.downloadedVersion ?? local.availableVersion;
-
   if (
     (local.status === "available" || local.status === "downloaded") &&
     found !== null &&
@@ -50,7 +48,6 @@ export async function prepareLocalTrackSwitch(
   ) {
     return { ok: true, local };
   }
-
   return {
     ok: false,
     message:
@@ -61,11 +58,6 @@ export async function prepareLocalTrackSwitch(
         : (local.message ??
           m(msg`This app found no build of ${{ version: input.version }} to install.`)),
   };
-}
-
-interface NothingToMove {
-  readonly note: string | null;
-  readonly disabledReason: string | null;
 }
 
 /** When no machine moves, confirming only saves the track; when that track is already saved too,
@@ -81,15 +73,13 @@ export function nothingToMove(
     readonly rows: ReadonlyArray<{ readonly skipped: string | null }>;
     readonly hasTargets: boolean;
   },
-  resolve: MessageResolver = m,
-): NothingToMove {
+  resolve: MessageResolver = mSource,
+): { readonly note: string | null; readonly disabledReason: string | null } {
   if (input.switchesLocal || input.rows.some((row) => row.skipped === null)) {
     return { note: null, disabledReason: null };
   }
-
   const label = input.label;
   const allOnTrack = input.rows.length === 0 && !input.crossesLocal;
-
   if (!input.hasTargets && input.savedChannel === input.channel) {
     return {
       note: null,
@@ -98,7 +88,6 @@ export function nothingToMove(
         : resolve(msg`No machine can switch to ${{ label }} now.`),
     };
   }
-
   return {
     note: allOnTrack
       ? resolve(msg`Every connected machine is already on ${{ label }}. This only saves the track.`)

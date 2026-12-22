@@ -1,32 +1,14 @@
 import * as NodeOS from "node:os";
-import * as Schema from "effect/Schema";
-
-const JsonRpcId = Schema.Union([Schema.Number, Schema.String]);
-
-const MockPeerMessage = Schema.Struct({
-  id: Schema.optional(JsonRpcId),
-  method: Schema.optional(Schema.String),
-  params: Schema.optional(Schema.Json),
-});
-
-type MockPeerMessage = typeof MockPeerMessage.Type;
-
-const NotifyThenRespondParams = Schema.Struct({
-  notification: Schema.Json,
-});
-
-const decodeMockPeerMessage = Schema.decodeUnknownSync(Schema.fromJsonString(MockPeerMessage));
-const decodeNotifyThenRespondParams = Schema.decodeUnknownSync(NotifyThenRespondParams);
 
 let nextServerRequestId = 10_000;
 let pendingSkillsListRequestId: number | string | null = null;
 let pendingUserInputRequestId: number | null = null;
 
-const writeMessage = (message: Schema.Json) => {
+const writeMessage = (message: unknown) => {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 };
 
-const respond = (id: number | string, result: Schema.Json) => {
+const respond = (id: number | string, result: unknown) => {
   writeMessage({ id, result });
 };
 
@@ -40,53 +22,42 @@ const respondError = (id: number | string, code: number, message: string) => {
   });
 };
 
-const sendRequest = (method: string, params: Schema.Json) => {
+const sendRequest = (method: string, params: unknown) => {
   const id = nextServerRequestId++;
   writeMessage({ id, method, params });
-
   return id;
 };
 
-const handleMethod = (message: MockPeerMessage) => {
-  const { id, method } = message;
-
-  if (method === undefined) {
+const handleMethod = (message: Record<string, unknown>) => {
+  const method = message.method;
+  if (typeof method !== "string") {
     return;
   }
 
   switch (method) {
     case "initialize": {
-      if (id === undefined) {
-        return;
-      }
-
       // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone mock peer process has no Effect runtime.
       const platform = NodeOS.platform();
       const stderrBytes = Number(process.env.CODEX_APP_SERVER_TEST_STDERR_BYTES ?? 0);
-
       if (Number.isFinite(stderrBytes) && stderrBytes > 0) {
         process.stderr.write("x".repeat(stderrBytes), () => {
-          respond(id, {
+          respond(message.id as number | string, {
             userAgent: "mock-codex-app-server",
             codexHome: process.cwd(),
             platformFamily: platform === "win32" ? "windows" : "unix",
             platformOs: platform === "darwin" ? "macos" : platform,
           });
         });
-
         return;
       }
-
-      respond(id, {
+      respond(message.id as number | string, {
         userAgent: "mock-codex-app-server",
         codexHome: process.cwd(),
         platformFamily: platform === "win32" ? "windows" : "unix",
         platformOs: platform === "darwin" ? "macos" : platform,
       });
-
       return;
     }
-
     case "initialized": {
       writeMessage({
         method: "item/agentMessage/delta",
@@ -97,16 +68,10 @@ const handleMethod = (message: MockPeerMessage) => {
           turnId: "turn-1",
         },
       });
-
       return;
     }
-
     case "account/read": {
-      if (id === undefined) {
-        return;
-      }
-
-      respond(id, {
+      respond(message.id as number | string, {
         account: {
           type: "chatgpt",
           email: "mock@example.com",
@@ -114,16 +79,10 @@ const handleMethod = (message: MockPeerMessage) => {
         },
         requiresOpenaiAuth: false,
       });
-
       return;
     }
-
     case "skills/list": {
-      if (id === undefined) {
-        return;
-      }
-
-      pendingSkillsListRequestId = id;
+      pendingSkillsListRequestId = message.id as number | string;
       pendingUserInputRequestId = sendRequest("item/tool/requestUserInput", {
         isBlocking: true,
         itemId: "item-approval-1",
@@ -143,31 +102,23 @@ const handleMethod = (message: MockPeerMessage) => {
           },
         ],
       });
-
       return;
     }
-
     case "mock/notifyThenRespond": {
-      if (id === undefined) {
-        return;
-      }
-
-      const params = decodeNotifyThenRespondParams(message.params);
+      const params = message.params as { readonly notification: unknown };
       writeMessage(params.notification);
-      respond(id, { answered: true });
-
+      respond(message.id as number | string, { answered: true });
       return;
     }
-
     default: {
-      if (id !== undefined) {
-        respondError(id, -32601, `Unhandled request: ${method}`);
+      if (message.id !== undefined) {
+        respondError(message.id as number | string, -32601, `Unhandled request: ${method}`);
       }
     }
   }
 };
 
-const handleResponse = (message: MockPeerMessage) => {
+const handleResponse = (message: Record<string, unknown>) => {
   if (message.id !== pendingUserInputRequestId) {
     return;
   }
@@ -189,7 +140,6 @@ const handleResponse = (message: MockPeerMessage) => {
 let remainder = "";
 
 process.stdin.setEncoding("utf8");
-
 process.stdin.on("data", (chunk) => {
   remainder += chunk;
   const lines = remainder.split("\n");
@@ -197,19 +147,16 @@ process.stdin.on("data", (chunk) => {
 
   for (const line of lines) {
     const trimmed = line.trim();
-
     if (trimmed.length === 0) {
       continue;
     }
 
-    const message = decodeMockPeerMessage(trimmed);
-
-    if (message.method !== undefined) {
+    const message = JSON.parse(trimmed) as Record<string, unknown>;
+    if ("method" in message) {
       handleMethod(message);
       continue;
     }
-
-    if (message.id !== undefined) {
+    if ("id" in message) {
       handleResponse(message);
     }
   }

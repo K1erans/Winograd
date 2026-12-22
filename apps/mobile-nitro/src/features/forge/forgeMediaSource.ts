@@ -1,10 +1,10 @@
+import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 
 import type { AssetUrlState } from "../../state/assets.ts";
 
@@ -23,47 +23,44 @@ export function forgeMediaSource(
   url: string,
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
-  const fetchUrl = sourceControlClients.mediaUrl(url)?.fetchUrl;
-
-  if (!location || !fetchUrl) return { url };
-
-  const resource: AssetResource = location.repository
+  const direct = withHttpsScheme(url);
+  const fetchUrl = sourceControlClients.mediaUrl(direct)?.fetchUrl;
+  return location && fetchUrl
     ? {
-        _tag: SOURCE_CONTROL_MEDIA_ASSET,
-        cwd: location.cwd,
-        url: fetchUrl,
-        repository: location.repository,
+        environmentId: location.environmentId,
+        resource: {
+          _tag: SOURCE_CONTROL_MEDIA_ASSET,
+          cwd: location.cwd,
+          url: fetchUrl,
+          ...(location.repository ? { repository: location.repository } : {}),
+        },
       }
-    : {
-        _tag: SOURCE_CONTROL_MEDIA_ASSET,
-        cwd: location.cwd,
-        url: fetchUrl,
-      };
-
-  return { environmentId: location.environmentId, resource };
-}
-
-export interface ForgeMediaUri {
-  readonly uri: string | null;
-  readonly proxied: boolean;
-  readonly unavailable: boolean;
+    : { url: direct };
 }
 
 /**
  * A connected server that refuses to sign the URL cannot fetch that host (an older release, or a
  * host turned off), so load it directly as the web does: public media still shows.
  */
-export function forgeMediaUri(url: string, proxied: boolean, asset: AssetUrlState): ForgeMediaUri {
-  if (
-    !proxied ||
-    (Predicate.isTagged(asset, "Failure") && asset.reason !== "missing-file-access")
-  ) {
-    return { uri: url, proxied: false, unavailable: false };
+export function forgeMediaUri(
+  url: string,
+  proxied: boolean,
+  asset: AssetUrlState,
+): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
+  if (!proxied || (asset._tag === "Failure" && asset.reason !== "missing-file-access")) {
+    return { uri: withHttpsScheme(url), proxied: false, unavailable: false };
   }
-
   return {
-    uri: Predicate.isTagged(asset, "Success") ? asset.url : null,
+    uri: asset._tag === "Success" ? asset.url : null,
     proxied: true,
-    unavailable: Predicate.isTagged(asset, "Failure"),
+    unavailable: asset._tag === "Failure",
   };
+}
+
+/** The page of `gallery` that tapping `url` opens, or undefined to open the image on its own. */
+export function forgeGalleryIndex(
+  gallery: { items: ReadonlyArray<unknown>; indexByUrl: ReadonlyMap<string, number> },
+  url: string,
+) {
+  return gallery.items.length > 1 ? gallery.indexByUrl.get(url) : undefined;
 }

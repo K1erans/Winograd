@@ -45,7 +45,6 @@ const NO_BLOBS = { readBlobs: () => Effect.succeed(new Map()) };
 
 function side(prefix: string, lines: number, width: number): string {
   const pad = "z".repeat(width);
-
   return `${Array.from({ length: lines }, (_, line) => `${prefix} ${line} ${pad}`).join("\n")}\n`;
 }
 
@@ -84,10 +83,8 @@ const readSlice = (input: {
               peakInFlight = Math.max(peakInFlight, inFlight);
               // Yield like a subprocess to exercise concurrency.
               const answersAfter = input.paths.length - input.paths.indexOf(item.path);
-
               for (let turn = 0; turn < answersAfter; turn += 1) yield* Effect.yieldNow;
               inFlight -= 1;
-
               if (refused.has(item.path)) {
                 return yield* new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
                   command: "az",
@@ -96,11 +93,8 @@ const readSlice = (input: {
                   cause: "refused",
                 });
               }
-
               const isOldSide = item.commit !== ITERATION.headCommit;
-
               if (isOldSide && created.has(item.path)) return { contents: "", isBinary: false };
-
               return {
                 contents: side(isOldSide ? "old" : "new", input.lines, input.width),
                 isBinary: false,
@@ -110,18 +104,13 @@ const readSlice = (input: {
       ),
     );
 
-    const slice = yield* provider.getDiff(
-      input.cursor === undefined
-        ? { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 }
-        : {
-            cwd: "/w",
-            repository: "acme/web",
-            host: "dev.azure.com",
-            number: 7,
-            cursor: input.cursor,
-          },
-    );
-
+    const slice = yield* provider.getDiff({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "dev.azure.com",
+      number: 7,
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+    });
     return { slice, reads, peakInFlight };
   });
 
@@ -138,7 +127,6 @@ describe("getChangeRequest", () => {
       Effect.gen(function* () {
         let reads = 0;
         const release = yield* Deferred.make<void>();
-
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
@@ -158,18 +146,15 @@ describe("getChangeRequest", () => {
             }),
           ),
         );
-
         const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
 
         // Clients request detail and conversation together; both start before the read returns.
         const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
           startImmediately: true,
         });
-
         const activity = yield* Effect.forkChild(provider.getChangeRequestActivity(input), {
           startImmediately: true,
         });
-
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(detail);
         yield* Fiber.join(activity);
@@ -177,6 +162,66 @@ describe("getChangeRequest", () => {
 
         expect(reads).toBe(1);
       }),
+  );
+
+  it.effect("fetches iterations, policy checks, and labels concurrently after reading the PR", () =>
+    Effect.gen(function* () {
+      const iterationsStarted = yield* Deferred.make<void>();
+      const checksStarted = yield* Deferred.make<void>();
+      const labelsStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const check: PullRequestCheck = {
+        name: "PR validation",
+        status: "success",
+        description: null,
+        url: null,
+        required: true,
+      };
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () =>
+              Deferred.succeed(iterationsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([ITERATION]),
+              ),
+            listIterationChanges: () =>
+              Effect.succeed({ changes: [change("a.ts")], truncated: false }),
+            listPolicyChecks: () =>
+              Deferred.succeed(checksStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([check]),
+              ),
+            listLabels: () =>
+              Deferred.succeed(labelsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([{ name: "backend", color: null }]),
+              ),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+      const detailFiber = yield* Effect.forkChild(provider.getChangeRequest(input), {
+        startImmediately: true,
+      });
+
+      yield* Effect.all(
+        [
+          Deferred.await(iterationsStarted),
+          Deferred.await(checksStarted),
+          Deferred.await(labelsStarted),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      const detail = yield* Fiber.join(detailFiber);
+      expect(detail.headSha).toBe(ITERATION.headCommit);
+      expect(detail.changedFiles).toBe(1);
+      expect(detail.checks).toEqual([check]);
+      expect(detail.labels).toEqual([{ name: "backend", color: null }]);
+    }),
   );
 });
 
@@ -187,7 +232,6 @@ describe("policy checks", () => {
     host: "dev.azure.com",
     number: 7,
   };
-
   const check = (status: PullRequestCheckStatus): PullRequestCheck => ({
     name: "PR validation",
     status,
@@ -195,7 +239,6 @@ describe("policy checks", () => {
     url: null,
     required: true,
   });
-
   const readFailure = new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
     command: "az",
     cwd: "/w",
@@ -261,7 +304,6 @@ describe("getDiff reads", () => {
                 yield* Effect.yieldNow;
                 yield* Effect.yieldNow;
                 inFlight -= 1;
-
                 return { contents: side("new", 2, 4), isBinary: false };
               }),
           }),
@@ -280,7 +322,6 @@ describe("getDiff reads", () => {
   it.effect("reads a slice's files in one blob batch, and per file only what it missed", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "gone.ts", "added.ts"];
-
       const changes = [
         ...["a.ts", "b.ts", "c.ts"].map((path) => ({
           ...change(path),
@@ -290,7 +331,6 @@ describe("getDiff reads", () => {
         { ...change("gone.ts", "deleted"), objectId: null, originalObjectId: "GONE-OLD" },
         { ...change("added.ts", "new"), objectId: "ADDED-NEW", originalObjectId: null },
       ];
-
       const batches: ReadonlyArray<string>[] = [];
       const reads: string[] = [];
 
@@ -303,7 +343,6 @@ describe("getDiff reads", () => {
             readBlobs: (input) =>
               Effect.sync(() => {
                 batches.push(input.objectIds);
-
                 // Azure left one side of b.ts out, as it does for a file only it can decode.
                 return new Map(
                   input.objectIds
@@ -320,7 +359,6 @@ describe("getDiff reads", () => {
             readItemContent: (item) =>
               Effect.sync(() => {
                 reads.push(`${item.commit}:${item.path}`);
-
                 return {
                   contents: side(item.commit === ITERATION.headCommit ? "new" : "old", 2, 4),
                   isBinary: false,
@@ -355,6 +393,55 @@ describe("getDiff reads", () => {
     }),
   );
 
+  it.effect("keeps a byte-identical binary rename complete without reading it", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () =>
+              Effect.succeed({
+                changes: [
+                  {
+                    path: "new.png",
+                    oldPath: "old.png",
+                    changeKind: "rename-pure",
+                    objectId: "5a1e",
+                    originalObjectId: "5a1e",
+                  },
+                ],
+                truncated: false,
+              }),
+            readBlobs: (input) =>
+              Effect.sync(() => {
+                reads.push(...input.objectIds);
+                return new Map(input.objectIds.map((id) => [id, { contents: "", isBinary: true }]));
+              }),
+            readItemContent: (item) =>
+              Effect.sync(() => {
+                reads.push(item.path);
+                return { contents: "", isBinary: true };
+              }),
+          }),
+        ),
+      );
+
+      const slice = yield* provider.getDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
+      });
+
+      expect(reads).toEqual([]);
+      expect(slice.truncated).toBe(false);
+      expect(slice.patch).toContain("similarity index 100%");
+      expect(slice.patch).not.toContain("Binary files");
+    }),
+  );
+
   it.effect("serves a later slice from the iteration and change list the first one read", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
@@ -370,7 +457,6 @@ describe("getDiff reads", () => {
             listIterationChanges: () =>
               Effect.sync(() => {
                 changeReads += 1;
-
                 return { changes: paths.map((path) => change(path)), truncated: false };
               }),
             readItemContent: (item) =>
@@ -381,13 +467,14 @@ describe("getDiff reads", () => {
           }),
         ),
       );
-
       const readDiff = (cursor?: string) =>
-        provider.getDiff(
-          cursor === undefined
-            ? { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 }
-            : { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7, cursor },
-        );
+        provider.getDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "dev.azure.com",
+          number: 7,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
 
       const first = yield* readDiff();
       const second = yield* readDiff(first.nextCursor ?? undefined);

@@ -2,9 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createCdpRelayConnection,
-  type CdpParams,
   type CdpRelayConnection,
-  type CdpValue,
   type CdpRelayTarget,
 } from "./CdpRelay.ts";
 
@@ -32,7 +30,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("CDP relay", () => {
   it("announces only the tab's page, under its real target id", async () => {
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(JSON.stringify({ id: 2, method: "Target.createTarget", params: {} }));
@@ -56,13 +54,11 @@ describe("CDP relay", () => {
 
   it("forwards page commands to the tab and lets a slow one finish last", async () => {
     const pending: Array<() => void> = [];
-
     const send = vi.fn(
       (method: string) =>
-        new Promise<CdpValue>((resolve) => pending.push(() => resolve({ method }))),
+        new Promise<unknown>((resolve) => pending.push(() => resolve({ method }))),
     );
-
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
       JSON.stringify({ id: 5, method: "Page.captureScreenshot", sessionId: "t3-preview-page" }),
@@ -108,7 +104,7 @@ describe("CDP relay", () => {
   });
 
   it("routes tab events to the page session once the page is announced", async () => {
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
     relay.event("Page.loadEventFired", {}, undefined);
     expect(written).toEqual([]);
@@ -125,10 +121,8 @@ describe("CDP relay", () => {
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
     let answerFrameTree = () => {};
     let relay: CdpRelayConnection | undefined;
-
     const send = vi.fn<CdpRelayTarget["send"]>((method, _params, _sessionId, _owner, received) => {
       if (method !== "Page.getFrameTree") return Promise.resolve({ method });
-
       return new Promise((resolve) => {
         answerFrameTree = () => {
           received?.();
@@ -137,15 +131,12 @@ describe("CDP relay", () => {
         };
       });
     });
-
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     await settle();
-
     const page = (id: number, method: string) =>
       relay!.receive(JSON.stringify({ id, method, sessionId: "t3-preview-page" }));
-
     page(2, "Page.getFrameTree");
     page(3, "Runtime.enable");
     page(4, "Inspector.enable");
@@ -173,22 +164,17 @@ describe("CDP relay", () => {
 describe("CDP relay extra sessions", () => {
   it("gives a second page session the page's commands and events", async () => {
     const send = vi.fn<CdpRelayTarget["send"]>(async () => ({}));
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     const nativeAcks: Array<number> = [];
-
     const relay = makeRelay(
       makeTarget(send, undefined, (frameId) => nativeAcks.push(frameId)),
       (raw) => written.push(JSON.parse(raw)),
     );
-
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(JSON.stringify({ id: 2, method: "Target.attachToBrowserTarget" }));
     await settle();
-
-    // SAFETY: Target.attachToBrowserTarget replies with the new browser session.
     const browserSession = (written.find((m) => m["id"] === 2)!["result"] as { sessionId: string })
       .sessionId;
-
     relay.receive(
       JSON.stringify({
         id: 3,
@@ -206,20 +192,15 @@ describe("CDP relay extra sessions", () => {
       }),
     );
     await settle();
-
-    // SAFETY: Target.attachToTarget replies with the new page session.
     const extra = (written.find((m) => m["id"] === 3)!["result"] as { sessionId: string })
       .sessionId;
-
     expect(written.find((m) => m["id"] === 4)).toHaveProperty("error");
     relay.receive(JSON.stringify({ id: 5, method: "Page.startScreencast", sessionId: extra }));
     await settle();
     expect(send).toHaveBeenLastCalledWith("Page.startScreencast", {}, undefined, extra);
     written.length = 0;
-
     const frame = (frameId: number) =>
       relay.event("Page.screencastFrame", { data: "x", sessionId: frameId }, undefined);
-
     const ack = (sessionId: string, frameId: number) =>
       relay.receive(
         JSON.stringify({
@@ -229,24 +210,18 @@ describe("CDP relay extra sessions", () => {
           sessionId,
         }),
       );
-
     const delivered = () => {
-      // SAFETY: the relay's only events here are screencast frames, which carry a frame id.
-      const frames = written.flatMap((m) =>
-        m["method"] ? [[m["sessionId"], (m["params"] as { sessionId?: number }).sessionId]] : [],
-      );
-
+      const frames = written
+        .filter((m) => m["method"])
+        .map((m) => [m["sessionId"], (m["params"] as { sessionId?: number }).sessionId]);
       written.length = 0;
-
       return frames;
     };
-
     frame(1);
     expect(delivered()).toEqual([
       ["t3-preview-page", 1],
       [extra, 1],
     ]);
-
     // A session that has not acknowledged its frame gets only the newest one, on its ack.
     for (let i = 2; i < 100; i++) frame(i);
     expect(delivered()).toEqual([]);
@@ -288,13 +263,11 @@ describe("CDP relay downloads", () => {
   it("captures preview downloads without changing the default browser context", async () => {
     const send = vi.fn(async () => ({}));
     const directories: Array<string | null> = [];
-    const written: Array<CdpParams> = [];
-
+    const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(
       makeTarget(send, (directory) => directories.push(directory)),
       (raw) => written.push(JSON.parse(raw)),
     );
-
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(
       JSON.stringify({
@@ -329,12 +302,10 @@ describe("CDP relay payload budget", () => {
 
   it("fails only an oversized reply and still returns a large screenshot", async () => {
     const screenshot = "A".repeat(16 * 1024 * 1024);
-
     const send = vi.fn(async (method: string) =>
       method === "DOM.getDocument" ? { nodes: oversized } : { data: screenshot },
     );
-
-    const written: Array<CdpParams> = [];
+    const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
       JSON.stringify({ id: 1, method: "DOM.getDocument", sessionId: "t3-preview-page" }),
@@ -344,13 +315,11 @@ describe("CDP relay payload budget", () => {
     );
     await settle();
 
-    // SAFETY: a screenshot result carries its image `data`.
     const replies = written.map(({ id, error, result }) => ({
       id,
       error,
       size: (result as { data?: string } | undefined)?.data?.length,
     }));
-
     expect(replies).toEqual([
       { id: 1, error: { code: -32000, message: "CDP payload too large" }, size: undefined },
       { id: 2, error: undefined, size: screenshot.length },
@@ -360,15 +329,13 @@ describe("CDP relay payload budget", () => {
   it.each([{ args: oversized }])(
     "closes instead of dropping an oversized event (%#)",
     async ({ args }) => {
-      const written: Array<CdpParams> = [];
+      const written: Array<Record<string, unknown>> = [];
       const close = vi.fn();
-
       const relay = createCdpRelayConnection(
         makeTarget(vi.fn()),
         (raw) => written.push(JSON.parse(raw)),
         close,
       );
-
       relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
       await settle();
       written.length = 0;
@@ -389,24 +356,19 @@ describe("CDP relay reconnects", () => {
     // and the native Runtime.enable announces contexts again only after Runtime.disable.
     let runtimeEnabled = false;
     let current: CdpRelayConnection | undefined;
-
     const context = {
       context: { id: 1, origin: "null", name: "", auxData: { isDefault: true, frameId: "F" } },
     };
-
     const send = vi.fn(async (method: string) => {
       if (method === "Runtime.disable") runtimeEnabled = false;
-
       if (method === "Runtime.enable" && !runtimeEnabled) {
         runtimeEnabled = true;
         current!.event("Runtime.executionContextCreated", context, "");
       }
-
       return {};
     });
-
     const connect = async () => {
-      const written: Array<CdpParams> = [];
+      const written: Array<Record<string, unknown>> = [];
       current = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
       current.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
       await settle();
@@ -414,10 +376,8 @@ describe("CDP relay reconnects", () => {
         JSON.stringify({ id: 2, method: "Runtime.enable", sessionId: "t3-preview-page" }),
       );
       await settle();
-
       return written.filter((m) => m["method"] === "Runtime.executionContextCreated");
     };
-
     const expected = [
       {
         method: "Runtime.executionContextCreated",
@@ -425,8 +385,81 @@ describe("CDP relay reconnects", () => {
         sessionId: "t3-preview-page",
       },
     ];
+    expect(await connect()).toEqual(expected);
+    expect(await connect()).toEqual(expected);
+  });
 
-    expect(await connect()).toEqual(expected);
-    expect(await connect()).toEqual(expected);
+  it("skips Network and Runtime events for extra page sessions that never enabled those domains", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const send = vi.fn(async () => ({}));
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    relay.receive(
+      JSON.stringify({
+        id: 3,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extraA = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
+    const extraB = written.find((m) => m["id"] === 3)?.["result"] as { sessionId: string };
+    relay.receive(JSON.stringify({ id: 4, method: "Network.enable", sessionId: extraA.sessionId }));
+    await settle();
+    written.length = 0;
+
+    relay.event("Network.requestWillBeSent", { requestId: "r1" }, "");
+    relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+
+    const bySession = (method: string) =>
+      written.filter((m) => m["method"] === method).map((m) => m["sessionId"]);
+    expect(bySession("Network.requestWillBeSent")).toEqual(["t3-preview-page", extraA.sessionId]);
+    expect(bySession("Runtime.consoleAPICalled")).toEqual(["t3-preview-page"]);
+    expect(bySession("Page.loadEventFired")).toEqual([
+      "t3-preview-page",
+      extraA.sessionId,
+      extraB.sessionId,
+    ]);
+  });
+
+  it("sends a binding's calls only to the page sessions that added it", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const send = vi.fn(async () => ({}));
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extra = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
+    const addBinding = (id: number, name: string, sessionId: string) =>
+      relay.receive(
+        JSON.stringify({ id, method: "Runtime.addBinding", params: { name }, sessionId }),
+      );
+    addBinding(3, "pageBinding", "t3-preview-page");
+    addBinding(4, "extraBinding", extra.sessionId);
+    await settle();
+    written.length = 0;
+
+    relay.event("Runtime.bindingCalled", { name: "extraBinding", payload: "" }, "");
+    relay.event("Runtime.bindingCalled", { name: "pageBinding", payload: "" }, "");
+    relay.event("Runtime.bindingCalled", { name: "unknown", payload: "" }, "");
+
+    expect(written.map((m) => [(m["params"] as { name: string }).name, m["sessionId"]])).toEqual([
+      ["extraBinding", extra.sessionId],
+      ["pageBinding", "t3-preview-page"],
+    ]);
   });
 });

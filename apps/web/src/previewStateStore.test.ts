@@ -1,8 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  EnvironmentId,
-  PreviewNavStatus,
-  PreviewViewportSetting,
+  type EnvironmentId,
   type PreviewEvent,
   type PreviewSessionSnapshot,
   ThreadId,
@@ -23,16 +21,13 @@ import {
 } from "./previewStateStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
-const [, LoadingNavStatus, SuccessNavStatus] = PreviewNavStatus.members;
-const [, , PresetViewport] = PreviewViewportSetting.members;
-
-const environmentId = EnvironmentId.make("env-1");
+const environmentId = "env-1" as EnvironmentId;
 const ref = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
 
 const makeSnapshot = (overrides: Partial<PreviewSessionSnapshot> = {}): PreviewSessionSnapshot => ({
   threadId: "thread-1",
   tabId: "tab_a",
-  navStatus: LoadingNavStatus.make({ url: "http://localhost:5173/", title: "" }),
+  navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -47,10 +42,8 @@ type PreviewEventDraft = PreviewEvent extends infer Event
 
 const serverEpoch = "server-a";
 let nextServerRevision = 0;
-
 const applyPreviewServerEvent = (eventRef: typeof ref, event: PreviewEventDraft): void => {
   nextServerRevision += 1;
-  // SAFETY: re-adding the two omitted envelope fields restores the PreviewEvent variant the draft came from.
   applyPreviewServerEventImpl(eventRef, {
     ...event,
     serverEpoch,
@@ -77,26 +70,54 @@ describe("previewStateStore (single-tab)", () => {
       createdAt: "2026-01-01T00:00:01.000Z",
       snapshot: {
         ...background,
-        viewport: PresetViewport.make({ presetId: "pixel-8", width: 412, height: 915 }),
+        viewport: { _tag: "preset", presetId: "pixel-8", width: 412, height: 915 },
         updatedAt: "2026-01-01T00:00:01.000Z",
       },
     });
 
     const state = readThreadPreviewState(ref);
     expect(state.activeTabId).toBe(active.tabId);
-    expect(state.sessions[background.tabId]?.viewport).toEqual(
-      PresetViewport.make({ presetId: "pixel-8", width: 412, height: 915 }),
-    );
+    expect(state.sessions[background.tabId]?.viewport).toEqual({
+      _tag: "preset",
+      presetId: "pixel-8",
+      width: 412,
+      height: 915,
+    });
+  });
+
+  it("failed events update Back/Forward, keeping them when an older server omits them", () => {
+    applyPreviewServerSnapshot(ref, makeSnapshot({ canGoBack: true }));
+    const failure = {
+      type: "failed",
+      threadId: "thread-1",
+      tabId: "tab_a",
+      url: "http://localhost:5173/",
+      title: "",
+      code: -2,
+      description: "Page crashed",
+    } as const;
+
+    applyPreviewServerEvent(ref, { ...failure, createdAt: "2026-01-01T00:00:01.000Z" });
+    expect(readThreadPreviewState(ref).sessions.tab_a?.canGoBack).toBe(true);
+
+    applyPreviewServerEvent(ref, {
+      ...failure,
+      createdAt: "2026-01-01T00:00:02.000Z",
+      canGoBack: false,
+      canGoForward: true,
+    });
+    expect(readThreadPreviewState(ref).sessions.tab_a).toMatchObject({
+      canGoBack: false,
+      canGoForward: true,
+    });
   });
 
   it("optimistically removes a session before the server close event arrives", () => {
     const first = makeSnapshot({ tabId: "tab_a" });
-
     const second = makeSnapshot({
       tabId: "tab_b",
       updatedAt: "2026-01-01T00:00:01.000Z",
     });
-
     applyPreviewServerSnapshot(ref, first);
     applyPreviewServerSnapshot(ref, second);
 
@@ -123,7 +144,6 @@ describe("previewStateStore (single-tab)", () => {
   it("does not publish duplicate desktop browser state", () => {
     const snapshot = makeSnapshot();
     applyPreviewServerSnapshot(ref, snapshot);
-
     const overlay = {
       hasWebContents: true,
       navStatus: { _tag: "Idle" as const },
@@ -143,9 +163,7 @@ describe("previewStateStore (single-tab)", () => {
         capturedAt: 1,
       },
     };
-
     let updateCount = 0;
-
     const unsubscribe = appAtomRegistry.subscribe(previewStateAtom(scopedThreadKey(ref)), () => {
       updateCount += 1;
     });
@@ -160,12 +178,10 @@ describe("previewStateStore (single-tab)", () => {
       ...overlay,
       viewerSize: { width: 1200, height: 900 },
     });
-
     const loaded = {
       ...overlay,
       navStatus: { _tag: "Success" as const, url: "https://example.com/", title: "Example" },
     };
-
     applyPreviewDesktopState(ref, snapshot.tabId, loaded);
     applyPreviewDesktopState(ref, snapshot.tabId, {
       ...loaded,
@@ -210,12 +226,10 @@ describe("previewStateStore (single-tab)", () => {
 
   it("reconciles an authoritative session list without focusing a background tab", () => {
     const active = makeSnapshot({ tabId: "tab_a" });
-
     const stale = makeSnapshot({
       tabId: "tab_stale",
       updatedAt: "2026-01-01T00:00:01.000Z",
     });
-
     applyPreviewServerSnapshot(ref, stale);
     applyPreviewServerSnapshot(ref, active);
     applyPreviewDesktopState(ref, stale.tabId, {
@@ -299,21 +313,23 @@ describe("previewStateStore (single-tab)", () => {
     applyPreviewServerSnapshot(
       ref,
       makeSnapshot({
-        navStatus: SuccessNavStatus.make({ url: "http://localhost:5173/new", title: "New" }),
+        navStatus: { _tag: "Success", url: "http://localhost:5173/new", title: "New" },
         updatedAt: "2026-01-01T00:00:02.000Z",
       }),
     );
     applyPreviewServerSnapshot(
       ref,
       makeSnapshot({
-        navStatus: SuccessNavStatus.make({ url: "http://localhost:5173/old", title: "Old" }),
+        navStatus: { _tag: "Success", url: "http://localhost:5173/old", title: "Old" },
         updatedAt: "2026-01-01T00:00:01.000Z",
       }),
     );
 
     const state = readThreadPreviewState(ref);
-    expect(state.snapshot?.navStatus).toEqual(
-      SuccessNavStatus.make({ url: "http://localhost:5173/new", title: "New" }),
-    );
+    expect(state.snapshot?.navStatus).toEqual({
+      _tag: "Success",
+      url: "http://localhost:5173/new",
+      title: "New",
+    });
   });
 });

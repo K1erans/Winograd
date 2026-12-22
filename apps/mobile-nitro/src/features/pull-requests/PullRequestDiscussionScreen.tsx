@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -14,11 +13,12 @@ import { commandError, formatQueryError, pullRequests } from "../../state/forge.
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
@@ -36,23 +36,21 @@ const discussionRenderers: ListRenderers<DiscussionRows> = {
 export function PullRequestDiscussionScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestDiscussion detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestDiscussion"];
   const target = pullRequestTarget(params);
   const activityResult = useAtomValue(pullRequests.activity(target));
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
-
   const thread =
     activity === null
       ? undefined
       : pullRequestConversationThreads(activity).find(
           (candidate) => candidate.id === params.discussionId,
         );
-
   const [extra, setExtra] = useState<ReadonlyArray<PullRequestThreadComment>>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [busy, setBusy] = useState(false);
@@ -72,11 +70,9 @@ export function PullRequestDiscussionScreen() {
     setBusy(false);
     setError(failure);
   };
-
   const toggleResolved = () =>
     operation(async () => {
       if (!thread || !permissions.canResolve) return null;
-
       const result = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setThreadResolution,
@@ -86,50 +82,38 @@ export function PullRequestDiscussionScreen() {
         },
         { reportFailure: false },
       );
-
-      if (Predicate.isTagged(result, "Success")) refresh();
-
+      if (result._tag === "Success") refresh();
       return commandError(result);
     });
-
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
-
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return null;
-
       const result = await runAtomCommand(
         appAtomRegistry,
         pullRequests.threadComments,
         { ...target, input: { ...target.input, threadId: thread.id, cursor: nextCursor } },
         { reportFailure: false },
       );
-
-      if (Predicate.isTagged(result, "Success")) {
+      if (result._tag === "Success") {
         setExtra((comments) => [...comments, ...result.value.comments]);
         setCursor(result.value.nextCursor);
       }
-
       return commandError(result);
     });
-
   const reply = async (body: string) => {
     if (!thread || !permissions.canReply) return mNow(msg("You can't reply to this discussion."));
-
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.replyToThread,
       { ...target, input: { ...target.input, threadId: thread.id, body } },
       { reportFailure: false },
     );
-
     const failure = commandError(result);
-
     if (failure === null) {
       setNotice(mNow(msg("Reply posted.")));
       refresh();
     }
-
     return failure;
   };
 
@@ -138,34 +122,30 @@ export function PullRequestDiscussionScreen() {
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
-
   const canReply = permissions.canReply && thread !== undefined;
   const [nowMs] = useState(() => Date.now());
-
   const loadError =
-    Predicate.isTagged(activityResult, "Failure") && activity === null
+    activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
-
   const resolveLabel = thread?.isResolved
     ? m(msg({ context: "review thread" })`Unresolve`)
     : m(msg({ context: "review thread" })`Resolve`);
 
-  const [rows] = useState(() =>
-    createListDataSource<DiscussionRows>({
-      isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<DiscussionRows>({
+        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+      }),
   );
 
   const blocks: Array<{ readonly key: string; readonly node: ReactNode }> = [];
-
   if (activity === null && loadError === null) {
     blocks.push({
       key: "loading",
       node: <ListMessage icon="ellipsis" title={m(msg("Loading discussion"))} />,
     });
   }
-
   if (thread) {
     blocks.push({
       key: "header",
@@ -186,6 +166,7 @@ export function PullRequestDiscussionScreen() {
           {thread.path === null ? null : (
             <PrimaryButton
               label={m(msg("View file diff"))}
+              tone="secondary"
               enabled
               onPress={() =>
                 navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })
@@ -205,7 +186,6 @@ export function PullRequestDiscussionScreen() {
       ),
     });
   }
-
   for (const comment of comments) {
     blocks.push({
       key: comment.id,
@@ -218,12 +198,13 @@ export function PullRequestDiscussionScreen() {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
+              iosRenderer="label"
               layout={{ flex: 1 }}
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
             <Text fontSize={11} color={theme.secondary}>
-              {relativeTime(comment.createdAt, nowMs)}
+              {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
             </Text>
           </View>
           <ForgeMarkdown text={comment.body} />
@@ -238,7 +219,6 @@ export function PullRequestDiscussionScreen() {
       ),
     });
   }
-
   if (nextCursor) {
     blocks.push({
       key: "more",
@@ -247,7 +227,6 @@ export function PullRequestDiscussionScreen() {
       ),
     });
   }
-
   blocks.push({
     key: "status",
     node: (
@@ -285,39 +264,41 @@ export function PullRequestDiscussionScreen() {
   );
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: m(msg("Discussion")), subtitle: `#${params.number}` }}
-        {...(permissions.canResolve && thread
-          ? {
-              actions: {
-                items: [
-                  {
-                    id: "resolve",
-                    title: resolveLabel,
-                    systemImage: thread.isResolved ? "arrow.uturn.backward" : "checkmark",
+    <ForgeChangeRequest changeRequest={pr}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{ text: m(msg("Discussion")), subtitle: `#${params.number}` }}
+          {...(permissions.canResolve && thread
+            ? {
+                actions: {
+                  items: [
+                    {
+                      id: "resolve",
+                      title: resolveLabel,
+                      systemImage: thread.isResolved ? "arrow.uturn.backward" : "checkmark",
+                    },
+                  ],
+                  onSelect: () => {
+                    if (!busy) void toggleResolved();
                   },
-                ],
-                onSelect: () => {
-                  if (!busy) void toggleResolved();
                 },
-              },
-            }
-          : {})}
-      />
-      {canReply ? (
-        // Native keyboard avoidance: the composer (last child) rides the keyboard.
-        <KeyboardInset layout={{ flex: 1 }}>
-          {list}
-          <CommentComposer
-            placeholder={m(msg("Reply…"))}
-            bottomInset={insets.bottom}
-            onSend={reply}
-          />
-        </KeyboardInset>
-      ) : (
-        list
-      )}
-    </View>
+              }
+            : {})}
+        />
+        {canReply ? (
+          // Native keyboard avoidance: the composer (last child) rides the keyboard.
+          <KeyboardInset layout={{ flex: 1 }}>
+            {list}
+            <CommentComposer
+              placeholder={m(msg("Reply…"))}
+              bottomInset={bottomInset}
+              onSend={reply}
+            />
+          </KeyboardInset>
+        ) : (
+          list
+        )}
+      </View>
+    </ForgeChangeRequest>
   );
 }

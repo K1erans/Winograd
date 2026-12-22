@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated helper installation fixtures, never the user's data directory.
-import type * as NodeChildProcess from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated helper installation fixtures, never the user's data directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,25 +6,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const execute = vi.hoisted(() => vi.fn());
 const startEffects = vi.hoisted(() => vi.fn());
-
 vi.mock("node:child_process", () => ({ execFile: execute }));
-
 vi.mock("./NativeCaptureFeedback.ts", () => ({ startNativeCaptureFeedback: startEffects }));
-
 vi.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 2, height: 1 }) }),
   },
 }));
-
-import { KdeCaptureSetup, captureKdeWindow, type KdeCapturePaths } from "./KdeSnapShot.ts";
+import { KdeCaptureSetup, captureKdeWindow } from "./KdeSnapShot.ts";
 
 let directory: string;
-let paths: KdeCapturePaths;
+let paths: { bundle: string; dataHome: string };
 let setup: KdeCaptureSetup;
 let denial = false;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
-
 const window = {
   title: "Document",
   appName: "Kate",
@@ -51,7 +45,7 @@ beforeEach(async () => {
     (
       executable: string,
       args: string[],
-      _options: NodeChildProcess.ExecFileOptions,
+      _options: unknown,
       callback: (error: Error | null, stdout: string, stderr: string) => void,
     ) => {
       if (args[0] === "capture") {
@@ -69,7 +63,6 @@ beforeEach(async () => {
     },
   );
 });
-
 afterEach(async () => {
   await NodeFSP.rm(directory, { recursive: true, force: true });
 });

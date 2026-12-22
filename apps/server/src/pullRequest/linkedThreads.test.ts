@@ -12,10 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  listLinkedPullRequestThreads,
-  createLinkedThreadsChangeDetector,
-} from "./linkedThreads.ts";
+import { listLinkedPullRequestThreads, makeLinkedThreadsChangeDetector } from "./linkedThreads.ts";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -26,7 +23,6 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const createdAt = "2026-09-01T00:00:00.000Z";
       const archivedAt = "2026-09-03T00:00:00.000Z";
-
       const fixtures = [
         {
           id: "forgejo-old",
@@ -111,19 +107,19 @@ it.effect(
           source: "manual",
         },
       ];
-
       for (const fixture of fixtures) {
-        const fields = {
+        const link = { ...fixture, linkedAt: createdAt, snapshot: null, stack: null };
+        const payload = yield* encodePayload({
           linkedPullRequest: null,
           settledOverride: ["settled", "archived"].includes(fixture.id) ? "settled" : null,
           settledAt: fixture.id === "auto-settled" ? archivedAt : null,
-          pullRequests: [{ ...fixture, linkedAt: createdAt, snapshot: null, stack: null }],
-        };
-
-        const payload = yield* encodePayload(
-          fixture.id === "side-chat" ? { ...fields, lineage: { sideChat: true } } : fields,
-        );
-
+          ...(fixture.id === "side-chat" ? { lineage: { sideChat: true } } : {}),
+          // Older threads can hold the same PR under two spellings of its key.
+          pullRequests:
+            fixture.id === "active"
+              ? [link, { ...link, host: "GitHub.com", repository: "Acme/Web" }]
+              : [link],
+        });
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -136,7 +132,6 @@ it.effect(
         )
       `;
       }
-
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -186,13 +181,11 @@ it.effect(
           number: 7,
         })).threads.map((thread) => thread.id),
       ).toEqual(["azure"]);
-
       const result = yield* listLinkedPullRequestThreads({
         host: "GitHub.Com",
         repository: "ACME/WEB",
         number: 7,
       });
-
       expect(result).toEqual({
         threads: [
           { id: "archived", projectId: "project-1", title: "archived", archivedAt, settled: true },
@@ -233,7 +226,6 @@ it.effect(
 it("signals linked-thread changes only when a linked answer could change", () => {
   const now = DateTime.makeUnsafe("2026-11-12T00:00:00.000Z");
   const threadId = ThreadId.make("thread-a");
-
   const link: ThreadPullRequestLink = {
     host: "github.com",
     repository: "acme/web",
@@ -244,8 +236,6 @@ it("signals linked-thread changes only when a linked answer could change", () =>
     snapshot: null,
     stack: null,
   };
-
-  // SAFETY: the change detector reads only these thread fields.
   const base = {
     id: threadId,
     projectId: ProjectId.make("project-a"),
@@ -256,27 +246,22 @@ it("signals linked-thread changes only when a linked answer could change", () =>
     settledAt: null,
     deletedAt: null,
     updatedAt: now,
-  } as OrchestrationV2AppThread;
-
-  // SAFETY: every event built here carries a thread payload, which is all the detector reads.
+  } as unknown as OrchestrationV2AppThread;
   const event = (
     type: OrchestrationV2DomainEvent["type"],
     payload: Partial<OrchestrationV2AppThread>,
   ) => ({ type, threadId, payload: { ...base, ...payload } }) as OrchestrationV2DomainEvent;
-
-  const changed = createLinkedThreadsChangeDetector();
+  const changed = makeLinkedThreadsChangeDetector();
 
   expect(
     [
       event("thread.metadata-updated", { title: "Unlinked rename" }),
       event("thread.pull-request-synced", { pullRequests: [link] }),
-      // SAFETY: the detector ignores watch contents; only their presence matters here.
       event("thread.pull-request-synced", {
         pullRequests: [{ ...link, watch: { since: "2026-11-12T00:00:00.000Z" } as never }],
       }),
       event("thread.visited", { pullRequests: [link] }),
       event("thread.pinned", { pullRequests: [link], settledAt: now }),
-      // SAFETY: the detector reads only the type, thread id, and link of this event.
       { type: "thread.pull-request-link-updated", threadId, payload: link } as never,
       event("thread.metadata-updated", { pullRequests: [link], title: "Renamed" }),
       event("thread.archived", { pullRequests: [link], title: "Renamed", archivedAt: now }),
@@ -301,22 +286,20 @@ it("signals linked-thread changes only when a linked answer could change", () =>
   ]);
 
   const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" };
-  const issueLinks = createLinkedThreadsChangeDetector();
+  const issueLinks = makeLinkedThreadsChangeDetector();
   expect(
     [
       event("thread.created", {}),
-      // SAFETY: the detector compares issue keys only.
       event("thread.issue-synced", { issues: [issue as never] }),
-      // SAFETY: the detector compares issue keys only.
       event("thread.issue-synced", { issues: [issue as never] }),
       event("thread.issue-synced", { issues: [] }),
     ].map(issueLinks),
   ).toEqual([null, "changed", null, "changed"]);
 
-  const afterRestart = createLinkedThreadsChangeDetector();
+  const afterRestart = makeLinkedThreadsChangeDetector();
   expect(afterRestart(event("thread.created", { title: "New" }))).toBe(null);
   expect(
-    createLinkedThreadsChangeDetector()(
+    makeLinkedThreadsChangeDetector()(
       event("thread.deleted", { pullRequests: [], deletedAt: now }),
     ),
   ).toBe("changed");

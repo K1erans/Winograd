@@ -23,7 +23,6 @@ import type {
 } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
-import { Predicate } from "effect";
 
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
 export const PAGE_SIZE = 100;
@@ -79,6 +78,13 @@ const RawLabelEventSchema = Schema.Struct({
   label: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.String) }))),
 });
 
+const RawStateEventSchema = Schema.Struct({
+  id: Schema.Int,
+  state: Schema.String,
+  created_at: Schema.String,
+  user: Schema.optional(Schema.NullOr(RawUserSchema)),
+});
+
 const RawLinkedMergeRequestSchema = Schema.Struct({
   iid: Schema.Int,
   title: Schema.String,
@@ -112,6 +118,7 @@ const decodeIssueList = decodeJsonResult(Schema.Array(RawIssueSchema));
 const decodeIssueEntry = Schema.decodeUnknownExit(RawIssueSchema);
 const decodeNoteEntry = Schema.decodeUnknownExit(RawNoteSchema);
 const decodeLabelEventEntry = Schema.decodeUnknownExit(RawLabelEventSchema);
+const decodeStateEventEntry = Schema.decodeUnknownExit(RawStateEventSchema);
 const decodeLinkedMergeRequestEntry = Schema.decodeUnknownExit(RawLinkedMergeRequestSchema);
 const decodeProjectLabelEntry = Schema.decodeUnknownExit(RawProjectLabelSchema);
 const decodeUserEntry = Schema.decodeUnknownExit(RawUserSchema);
@@ -123,13 +130,11 @@ type DecodeFailure =
 
 function trimmed(value: string | null | undefined): string | null {
   const text = value?.trim() ?? "";
-
   return text.length > 0 ? text : null;
 }
 
 function toActor(raw: typeof RawUserSchema.Type | null | undefined): IssueActor | null {
   const login = trimmed(raw?.username);
-
   return login === null
     ? null
     : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatar_url) };
@@ -139,14 +144,11 @@ function toLabels(
   raw: ReadonlyArray<typeof RawLabelRefSchema.Type> | null | undefined,
 ): ReadonlyArray<IssueLabel> {
   return (raw ?? []).flatMap((label): ReadonlyArray<IssueLabel> => {
-    if (Predicate.isString(label)) {
+    if (typeof label === "string") {
       const name = trimmed(label);
-
       return name === null ? [] : [{ name, color: null }];
     }
-
     const name = trimmed(label.name);
-
     return name === null
       ? []
       : [{ name, color: trimmed(label.color), description: trimmed(label.description) }];
@@ -187,7 +189,6 @@ export function decodeIssueListJson(raw: string): Result.Result<GitLabIssueList,
   return Result.map(decodeUnknownList(raw), (rows) => ({
     items: rows.flatMap((entry) => {
       const issue = decodeIssueEntry(entry);
-
       return Exit.isSuccess(issue) ? [toSummary(issue.value)] : [];
     }),
     rawCount: rows.length,
@@ -214,7 +215,6 @@ export function decodeUserIdsJson(
   return Result.map(decodeUnknownList(raw), (rows) =>
     rows.flatMap((entry) => {
       const user = decodeUserEntry(entry);
-
       return Exit.isSuccess(user) && user.value.id !== undefined ? [user.value.id] : [];
     }),
   );
@@ -226,13 +226,7 @@ export function decodeCreatedIssueJson(
   return Result.map(decodeIssue(raw), (issue) => ({ number: issue.iid, url: issue.web_url }));
 }
 
-const ENTITY = new Map<string, string>([
-  ["amp", "&"],
-  ["lt", "<"],
-  ["gt", ">"],
-  ["quot", '"'],
-  ["#39", "'"],
-]);
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 
 /**
  * The events GitLab records as notes of its own. A label note names its labels by id ("added ~7
@@ -242,46 +236,31 @@ function toSystemEvent(
   body: string,
 ): { readonly kind: IssueEventKind; readonly detail: string | null } | null {
   const text = body.trim();
-
   if (text === "closed") return { kind: "closed", detail: null };
-
   if (text === "reopened") return { kind: "reopened", detail: null };
-
-  if (text.startsWith("assigned to ")) {
+  const assigned = text.startsWith("assigned to ");
+  if (assigned || text.startsWith("unassigned ")) {
+    const list = text.slice(assigned ? "assigned to ".length : "unassigned ".length);
     return {
-      kind: "assigned",
-      detail: trimmed(text.slice("assigned to ".length).replace(/^@/, "")),
+      kind: assigned ? "assigned" : "unassigned",
+      detail: trimmed(list.replace(/(^|\s)@/g, "$1")),
     };
   }
-
-  if (text.startsWith("unassigned ")) {
-    return {
-      kind: "unassigned",
-      detail: trimmed(text.slice("unassigned ".length).replace(/^@/, "")),
-    };
-  }
-
   if (text.startsWith("mentioned in ")) {
     return { kind: "referenced", detail: trimmed(text.slice("mentioned in ".length)) };
   }
-
   // GitLab 17.11+ uses HTML <code class="idiff"> diffs; older notes used **…** with {-…-}/{+…+}.
   if (/^<(?:p|div)>changed title\b/.test(text)) {
     const html = / to <code class="idiff">(.*?)<\/code><\/(?:p|div)>$/s.exec(text)?.[1];
-
     const detail = html
       ?.replace(/<[^<>]*>/g, "")
-      .replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITY.get(m.slice(1, -1)) ?? m);
-
+      .replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITY[m.slice(1, -1)] ?? m);
     return { kind: "renamed", detail: trimmed(detail) };
   }
-
   if (text.startsWith("changed title")) {
     const raw = legacyNewTitle(text);
-
     return { kind: "renamed", detail: trimmed(raw?.replace(/\{\+(.*?)\+\}/g, "$1")) };
   }
-
   return null;
 }
 
@@ -293,29 +272,22 @@ function toSystemEvent(
 function legacyNewTitle(text: string): string | null {
   const prefix = "changed title from **";
   const boundary = "** to **";
-
   if (!text.startsWith(prefix) || !text.endsWith("**")) return null;
   let index = prefix.length;
   let deletionsClose = true;
-
   while (index < text.length && !text.startsWith(boundary, index)) {
     if (deletionsClose && text.startsWith("{-", index)) {
       const end = text.indexOf("-}", index + 2);
-
       if (end !== -1) {
         index = end + 2;
         continue;
       }
-
       // No later "{-" can close either; stop searching so the scan stays linear.
       deletionsClose = false;
     }
-
     index += 1;
   }
-
   const start = index + boundary.length;
-
   return start <= text.length - 2 ? text.slice(start, -2) : null;
 }
 
@@ -333,21 +305,16 @@ export function withMentionReference(
 ): IssueEvent {
   const match = event.kind === "referenced" ? MENTION.exec(event.detail ?? "") : null;
   const projectUrl = issueUrl.split("/-/")[0]!;
-
   if (match === null || !projectUrl.toLowerCase().endsWith(`/${scope.toLowerCase()}`)) {
     return event;
   }
-
   const [, mergeRequestPath, issuePath, digits] = match;
   const isMergeRequest = mergeRequestPath !== undefined;
   const path = mergeRequestPath ?? issuePath ?? "";
-
   // A project in the same namespace is named by its path alone.
   const repository =
     path === "" ? scope : path.includes("/") ? path : `${scope.replace(/[^/]*$/, "")}${path}`;
-
   const base = projectUrl.slice(0, projectUrl.length - scope.length);
-
   return {
     ...event,
     reference: {
@@ -370,17 +337,13 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
   return Result.map(decodeUnknownList(raw), (rows) => {
     const comments: IssueComment[] = [];
     const events: IssueEvent[] = [];
-
     for (const entry of rows) {
       const note = decodeNoteEntry(entry);
-
       if (Exit.isFailure(note)) continue;
       const value = note.value;
       const body = value.body ?? "";
-
       if (value.system === true) {
         const event = toSystemEvent(body);
-
         if (event === null) continue;
         events.push({
           // Notes and label events are numbered separately, so each carries where it came from.
@@ -392,7 +355,6 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
         });
         continue;
       }
-
       comments.push({
         id: String(value.id),
         author: toActor(value.author),
@@ -401,34 +363,43 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
         url: null,
       });
     }
-
     return { comments, events, rawCount: rows.length };
   });
 }
 
-export function decodeLabelEventsJson(
-  raw: string,
-): Result.Result<ReadonlyArray<IssueEvent>, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), (rows) =>
-    rows.flatMap((entry) => {
+export function decodeLabelEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
       const event = decodeLabelEventEntry(entry);
-
       if (Exit.isFailure(event)) return [];
       const action = event.value.action.trim().toLowerCase();
-
       if (action !== "add" && action !== "remove") return [];
-
       return [
         {
           id: `label-${event.value.id}`,
-          kind: action === "add" ? ("labeled" as const) : ("unlabeled" as const),
+          kind: action === "add" ? "labeled" : "unlabeled",
           actor: toActor(event.value.user),
           createdAt: event.value.created_at,
           detail: trimmed(event.value.label?.name),
         },
       ];
     }),
-  );
+    rawCount: rows.length,
+  }));
+}
+
+/** Closes and reopens. Only GitLab before 13.2 recorded these as system notes. */
+export function decodeStateEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
+      const event = decodeStateEventEntry(entry);
+      if (Exit.isFailure(event)) return [];
+      const { id, state, user, created_at: createdAt } = event.value;
+      if (state !== "closed" && state !== "reopened") return [];
+      return [{ id: `state-${id}`, kind: state, actor: toActor(user), createdAt, detail: null }];
+    }),
+    rawCount: rows.length,
+  }));
 }
 
 function toPullRequestState(value: string | null | undefined): PullRequestState {
@@ -450,15 +421,12 @@ export function decodeLinkedMergeRequestsJson(
   return Result.map(decodeUnknownList(raw), (rows) =>
     rows.flatMap((entry) => {
       const mergeRequest = decodeLinkedMergeRequestEntry(entry);
-
       if (Exit.isFailure(mergeRequest)) return [];
       const value = mergeRequest.value;
       const repository = trimmed(value.references?.full?.split("!")[0]);
       const title = trimmed(value.title);
       const url = trimmed(value.web_url);
-
       if (repository === null || title === null || url === null || value.iid <= 0) return [];
-
       return [
         {
           repository,
@@ -480,10 +448,8 @@ export function decodeProjectLabelsJson(
   return Result.map(decodeUnknownList(raw), (rows) =>
     rows.flatMap((entry) => {
       const label = decodeProjectLabelEntry(entry);
-
       if (Exit.isFailure(label)) return [];
       const name = trimmed(label.value.name);
-
       return name === null
         ? []
         : [
@@ -508,10 +474,8 @@ export function decodeProjectMembersJson(
   return Result.map(decodeUnknownList(raw), (rows) =>
     rows.flatMap((entry) => {
       const user = decodeUserEntry(entry);
-
       if (Exit.isFailure(user) || user.value.id === undefined) return [];
       const actor = toActor(user.value);
-
       return actor === null ? [] : [{ ...actor, id: String(user.value.id) }];
     }),
   );
@@ -528,10 +492,8 @@ export function decodeTemplateEntriesJson(
   return Result.map(decodeUnknownList(raw), (rows) =>
     rows.flatMap((entry) => {
       const template = decodeTemplateEntry(entry);
-
       if (Exit.isFailure(template)) return [];
       const key = trimmed(template.value.key);
-
       return key === null ? [] : [{ key, name: trimmed(template.value.name) ?? key }];
     }),
   );
@@ -556,14 +518,15 @@ export function decodeTemplateJson(
 /**
  * Awards on every note of the issue, shaped like the merge request query so its decoder answers
  * for both: `mergeRequest` is an alias for the issue field. GitLab's `Issue` type has no
- * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead.
+ * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead. Notes page
+ * backwards, like REST's newest-first pages, with `pageInfo` aliased to read as a forward page.
  */
 export const ISSUE_AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest: issue(iid: $iid) {
-      notes(first: ${PAGE_SIZE}, after: $cursor) {
-        pageInfo { hasNextPage endCursor }
+      notes(filter: ONLY_COMMENTS, last: ${PAGE_SIZE}, before: $cursor) {
+        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
         nodes { id awardEmoji { nodes { name user { username } } } }
       }
     }

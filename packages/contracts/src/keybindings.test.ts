@@ -4,7 +4,15 @@ import * as Effect from "effect/Effect";
 
 import { ResolvedKeybindingsConfig } from "./keybindings.ts";
 
-const decodeUnknownResolvedKeybindings = Schema.decodeUnknownEffect(ResolvedKeybindingsConfig);
+const decode = <S extends Schema.Top>(
+  schema: S,
+  input: unknown,
+): Effect.Effect<Schema.Schema.Type<S>, Schema.SchemaError, never> =>
+  Schema.decodeUnknownEffect(schema as never)(input) as Effect.Effect<
+    Schema.Schema.Type<S>,
+    Schema.SchemaError,
+    never
+  >;
 
 const shortcut = {
   key: "p",
@@ -17,12 +25,11 @@ const shortcut = {
 
 it.effect("drops resolved rules with commands this build does not know", () =>
   Effect.gen(function* () {
-    const parsed = yield* decodeUnknownResolvedKeybindings([
+    const parsed = yield* decode(ResolvedKeybindingsConfig, [
       { command: "terminal.toggle", shortcut },
       { command: "someFuture.toggle", shortcut },
       { command: "filePicker.toggle", shortcut },
     ]);
-
     assert.deepEqual(
       parsed.map((rule) => rule.command),
       ["terminal.toggle", "filePicker.toggle"],

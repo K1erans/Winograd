@@ -4,7 +4,6 @@ export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 export const NIGHTLY_RELEASES_URL = `${RELEASES_URL}?q=nightly&expanded=true`;
 
 const LATEST_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
-
 // GitHub's latest endpoint excludes prereleases; the newest nightly comes from the ordered release list.
 const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
 
@@ -12,10 +11,8 @@ export type ReleaseChannel = "stable" | "nightly";
 
 export function withChannel(href: string, channel: ReleaseChannel): string {
   const url = new URL(href, "https://t3.codes");
-
   if (channel === "nightly") url.searchParams.set("channel", "nightly");
   else url.searchParams.delete("channel");
-
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -37,9 +34,7 @@ function cacheKey(channel: ReleaseChannel) {
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
-
   if (!response.ok) throw new Error(`GitHub API responded ${response.status}`);
-
   return response.json();
 }
 
@@ -49,24 +44,19 @@ async function fetchStable(): Promise<Release> {
 
 async function fetchNightly(): Promise<Release> {
   const list = await fetchJson<Release[]>(LIST_API_URL);
-
   const nightly = Array.isArray(list)
     ? list.find((release) => release.tag_name?.includes("-nightly."))
     : undefined;
-
   if (!nightly) throw new Error("No nightly release in the latest page");
-
   return nightly;
 }
 
 export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
   const key = cacheKey(channel);
   let cached: string | null = null;
-
   try {
     cached = sessionStorage.getItem(key);
   } catch {}
-
   if (cached) return JSON.parse(cached);
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
@@ -83,13 +73,10 @@ export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Pr
 // A load superseded by a newer one resolves undefined, even for the same channel.
 export function createLatestReleaseLoader() {
   let latest = 0;
-
   return async (channel: ReleaseChannel): Promise<Release | undefined> => {
     const load = ++latest;
-
     try {
       const release = await fetchLatestRelease(channel);
-
       return load === latest ? release : undefined;
     } catch (error) {
       if (load === latest) throw error;

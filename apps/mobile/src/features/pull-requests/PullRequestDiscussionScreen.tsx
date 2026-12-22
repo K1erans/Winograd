@@ -23,7 +23,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { compareTimestamps, relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
@@ -35,7 +36,6 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
-import { m } from "../../i18n/messages";
 
 export function PullRequestDiscussionScreen({
   route,
@@ -61,22 +61,17 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const permissions = usePullRequestPermissions(params, detail.data);
   const refresh = useAtomRefresh(composerPullRequests.activity(target));
   const reply = useAtomCommand(composerPullRequests.replyToThread, { reportFailure: false });
-
   const resolve = useAtomCommand(composerPullRequests.setThreadResolution, {
     reportFailure: false,
   });
-
   const loadMore = useAtomCommand(composerPullRequests.threadComments, { reportFailure: false });
-
   const thread =
     activity.data &&
     pullRequestConversationThreads(activity.data).find(
       (thread) => thread.id === params.discussionId,
     );
-
   const filePath = thread?.path ?? null;
   const [body, setBody] = useState("");
-
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -84,7 +79,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     onChangeValue: setBody,
     support: detail.data?.capabilities ?? null,
   });
-
   const [extra, setExtra] = useState<readonly PullRequestThreadComment[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [busy, setBusy] = useState(false);
@@ -101,7 +95,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     setExtra([]);
     setCursor(undefined);
   });
-
   const operation = async (run: () => Promise<AtomCommandResult<unknown, unknown> | undefined>) => {
     if (pending.current) return;
     pending.current = true;
@@ -111,89 +104,69 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     const result = await run();
     pending.current = false;
     setBusy(false);
-
     if (result && AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`The provider could not complete this action.`,
       );
     }
   };
-
   const post = () =>
     operation(async () => {
       if (!permissions.canReply || !body.trim() || !thread) return undefined;
       const submitted = body;
-
       const response = await reply({
         ...target,
         input: { ...target.input, threadId: thread.id, body: submitted },
       });
-
       if (AsyncResult.isFailure(response)) return response;
       setBody((current) => (current === submitted ? "" : current));
       setNotice(gt`Reply posted.`);
       refresh();
-
       return response;
     });
-
   const toggleResolved = () =>
     operation(async () => {
       if (!thread || !permissions.canResolve) return undefined;
-
       const response = await resolve({
         ...target,
         input: { ...target.input, threadId: thread.id, resolved: !thread.isResolved },
       });
-
       if (AsyncResult.isSuccess(response)) refresh();
-
       return response;
     });
-
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
-
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return undefined;
-
       const response = await loadMore({
         ...target,
         input: { ...target.input, threadId: thread.id, cursor: nextCursor },
       });
-
       if (AsyncResult.isFailure(response)) return response;
       setExtra((comments) => [...comments, ...response.value.comments]);
       setCursor(response.value.nextCursor);
-
       return response;
     });
-
   const comments = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
-
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);
   const location = parsePullRequestAnchor(params.navigationUrl);
-
   const anchor =
     location?.kind === "timeline"
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
-
   const canReply = permissions.canReply && Boolean(thread);
-
   const resolveLabel = thread?.isResolved
     ? gt({ context: "review thread" })`Unresolve`
     : gt({ context: "review thread" })`Resolve`;
-
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={detail.data}>
       <KeyboardAvoidingView
@@ -295,7 +268,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {relativeTime(comment.createdAt, undefined, messages)}
+                    {formatCompactRelativeTime(comment.createdAt, messages)}
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

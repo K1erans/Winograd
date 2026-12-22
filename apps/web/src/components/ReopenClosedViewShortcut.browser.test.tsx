@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  PreviewNavStatus,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   createMemoryHistory,
@@ -14,13 +10,11 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import * as Match from "effect/Match";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
-// SAFETY: the empty fixtures are valid values of the types tests fill in later.
 const state = vi.hoisted(() => ({
   keybindings: [] as ResolvedKeybindingsConfig,
   params: {} as Record<string, string>,
@@ -33,152 +27,117 @@ const state = vi.hoisted(() => ({
   shellLive: true,
 }));
 
-// The server mock serves this one writable atom for every environment's workflow runs.
-interface WorkflowsAtomRef {
-  current: Atom.Writable<unknown> | null;
-}
-
-const workflowsAtom = vi.hoisted(() => {
-  const ref: WorkflowsAtomRef = { current: null };
-
-  return ref;
-});
-
 vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
   readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
 }));
-
 vi.mock(import("./preview/openPreviewSession"), async (original) => ({
   ...(await original()),
   openPreviewSession: state.openPreview,
 }));
-
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
-  // SAFETY: the shortcut reads only the keybindings atom through useAtomValue.
   useAtomValue: (() => state.keybindings) as never,
 }));
-
-// SAFETY: the shortcut calls navigate and reads route params, which these fakes provide.
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
   useParams: (() => state.params) as never,
 }));
-
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  // SAFETY: the commands under test are vi.fn fakes, so the command itself is the runner.
-  useAtomCommand: (<C,>(command: C) => command) as never,
+  useAtomCommand: ((command: unknown) => command) as never,
 }));
-
 vi.mock(import("../state/preview"), async (original) => {
   const actual = await original();
-
   return {
     ...actual,
-    // SAFETY: openPreview is a vi.fn standing in for the preview open command.
     previewEnvironment: { ...actual.previewEnvironment, open: state.openPreview as never },
   };
 });
-
 vi.mock(import("../connection/catalog"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-
   return {
     ...actual,
     environmentCatalog: {
       ...actual.environmentCatalog,
-      // SAFETY: the shortcut reads only isReady and whether an environment has an entry.
       catalogValueAtom: Atom.make({
         isReady: true,
-        entries: new Map([["remote", {}]]),
+        entries: new Map([["remote", { target: { _tag: "DirectConnectionTarget" } }]]),
       }) as never,
     },
   };
 });
-
 vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const live = Atom.make({ status: "live" });
   const connecting = Atom.make({ status: "connecting" });
-
   return {
     ...actual,
-    // SAFETY: the shortcut reads only the shell status.
     environmentShell: {
       ...actual.environmentShell,
       stateValueAtom: (() => (state.shellLive ? live : connecting)) as never,
     },
   };
 });
-
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const workflows = Atom.keepAlive(Atom.make<unknown>(null));
-  workflowsAtom.current = workflows;
-
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      // SAFETY: the shortcut reads only the workflow runs atom, and this returns the writable atom that `setWorkflowRuns` fills.
       workflowsLive: (() => workflows) as never,
     },
   };
 });
-
-// SAFETY: the shortcut reads only these thread and project fields.
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
   readProject: (() =>
     state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
 }));
-
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
-
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 
 import { useClosedViewStore } from "../closedViewStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
-// SAFETY: the branded ids are plain strings at runtime.
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
-
 const snapshot = {
   threadId: ref.threadId,
   tabId: "closed-tab",
-  navStatus: PreviewNavStatus.members[2].make({ url: "https://example.com", title: "Example" }),
+  navStatus: { _tag: "Success", url: "https://example.com", title: "Example" },
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-09-22T12:00:00.000Z",
 } as const;
-
 /** Sets what every environment's workflow run list currently reports. */
 function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
   appAtomRegistry.set(
-    workflowsAtom.current!,
-    Match.value(result).pipe(
-      Match.when("pending", () => AsyncResult.initial(true)),
-      Match.when("failed", () => AsyncResult.failure(Cause.fail(new Error("offline")))),
-      Match.orElse((runIds) =>
-        AsyncResult.success({
-          runs: runIds.map((runId) => ({ runId })),
-          workflows: [],
-          questions: [],
-        }),
-      ),
-    ),
+    // The mock serves one writable atom for every environment.
+    serverEnvironment.workflowsLive({
+      environmentId: EnvironmentId.make("remote"),
+      input: {},
+    }) as unknown as Atom.Writable<unknown>,
+    result === "pending"
+      ? AsyncResult.initial(true)
+      : result === "failed"
+        ? AsyncResult.failure(Cause.fail(new Error("offline")))
+        : AsyncResult.success({
+            runs: result.map((runId) => ({ runId })),
+            workflows: [],
+            questions: [],
+          }),
   );
 }
 
@@ -205,24 +164,21 @@ function setup() {
 async function renderShortcut() {
   await using stack = new AsyncDisposableStack();
   stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
-  // SAFETY: the shortcut uses only these desktop bridge members.
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
     onMenuAction: () => () => {},
-  } as never;
+  } as unknown as NonNullable<typeof window.desktopBridge>;
   stack.defer(() => {
     delete window.desktopBridge;
   });
   const screen = stack.use(await render(<ReopenClosedViewShortcut />));
   const environment = stack.move();
-
   return {
     router: screen.router!,
     /** Attaches an element to the document until the test ends. */
     append(element: HTMLElement) {
       document.body.append(element);
       environment.defer(() => element.remove());
-
       return element;
     },
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
@@ -237,9 +193,7 @@ function press(target: Element = document.body) {
     bubbles: true,
     cancelable: true,
   });
-
   target.dispatchEvent(event);
-
   return event;
 }
 
@@ -273,11 +227,9 @@ describe("root reopen shortcut", () => {
   it("reopens a closed pull request tab from another route with saved list preferences and no foreign search params", async () => {
     setup();
     window.localStorage.removeItem("t3.pullRequests.preferences");
-
     using _cleanup = {
       [Symbol.dispose]: () => window.localStorage.removeItem("t3.pullRequests.preferences"),
     };
-
     writePullRequestListPreferences({ involvement: "reviewing", state: "merged" });
     useClosedViewStore.getState().remember({
       kind: "panel-tab",
@@ -298,7 +250,6 @@ describe("root reopen shortcut", () => {
         "/issues?who=assigned&status=closed&q=login&host=linear.app&tracker=linear&scope=ENG&key=ENG-12",
       ],
     });
-
     const root = createRootRoute({
       component: () => (
         <>
@@ -307,7 +258,6 @@ describe("root reopen shortcut", () => {
         </>
       ),
     });
-
     const router = createRouter({
       history,
       routeTree: root.addChildren([
@@ -315,7 +265,6 @@ describe("root reopen shortcut", () => {
         createRoute({ getParentRoute: () => root, path: "pull-requests" }),
       ]),
     });
-
     state.navigate.mockImplementation(router.navigate);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using _view = await render(<RouterProvider router={router} />, { router: false });
@@ -334,5 +283,14 @@ describe("root reopen shortcut", () => {
       selectedHost: "github.com",
       selectedEnvironmentId: "remote",
     });
+  });
+
+  it("forwards thread.copyReference to the desktop preview bridge", async () => {
+    setup();
+    await using _view = await renderShortcut();
+
+    expect(state.setShortcuts).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ command: "thread.copyReference" })]),
+    );
   });
 });

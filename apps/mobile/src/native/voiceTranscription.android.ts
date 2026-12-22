@@ -1,16 +1,15 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
 import { msg, type Msg } from "gt-react-native";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
-import { m } from "../i18n/messages";
 
 import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import { Predicate } from "effect";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
 
@@ -25,25 +24,21 @@ type GoogleTranscriptionModule = {
 
 const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T3VoiceTranscription");
 
-const nativeErrorMessages = new Map<string, string | Msg>(
-  Object.entries({
-    unavailable: msg("On-device voice transcription is not available for this device language."),
-    storage: msg("Not enough storage for on-device dictation. Free device storage and retry."),
-    quota: msg("On-device speech quota reached. Let the device rest or charge it, then retry."),
-    "no-speech": msg("No speech was detected. Speak again and retry dictation."),
-    busy: msg("On-device speech is busy. Wait for it to finish, then retry dictation."),
-    "needs-update": msg`Update ${{ platform: "Android" }} and its on-device speech services, then retry dictation.`,
-    "download-failed": msg(
-      "Speech model download failed. Check your network connection and retry.",
-    ),
-    "audio-overflow": msg(
-      "The speech engine could not process the complete recording. No text was added. Retry dictation.",
-    ),
-    "incomplete-audio": msg(
-      "Speech recognition could not process the complete recording. No text was added. Retry dictation.",
-    ),
-  }),
-);
+const nativeErrorMessages: Readonly<Record<string, string | Msg>> = {
+  unavailable: msg("On-device voice transcription is not available for this device language."),
+  storage: msg("Not enough storage for on-device dictation. Free device storage and retry."),
+  quota: msg("On-device speech quota reached. Let the device rest or charge it, then retry."),
+  "no-speech": msg("No speech was detected. Speak again and retry dictation."),
+  busy: msg("On-device speech is busy. Wait for it to finish, then retry dictation."),
+  "needs-update": msg`Update ${{ platform: "Android" }} and its on-device speech services, then retry dictation.`,
+  "download-failed": msg("Speech model download failed. Check your network connection and retry."),
+  "audio-overflow": msg(
+    "The speech engine could not process the complete recording. No text was added. Retry dictation.",
+  ),
+  "incomplete-audio": msg(
+    "Speech recognition could not process the complete recording. No text was added. Retry dictation.",
+  ),
+};
 
 let nextOperationId = 0;
 
@@ -56,34 +51,27 @@ export function createLiveVoiceRecorder() {
 export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
   if (!native || !(await native.checkAvailability())) return null;
   const module = native;
-
   return {
     prepare: async ({ signal }) => {
       const prepared = await runOperation(module, signal, "preparation-failed", (id) =>
         module.prepare(id),
       );
-
       const startLive = module.startLive?.bind(module);
-
-      return module.LiveVoiceRecorder && startLive
-        ? {
-            locale: prepared.locale,
-            start: (uri: string, { signal }: { signal: AbortSignal }) =>
-              runOperation(module, signal, "transcription-failed", (id) =>
-                startLive(id, uri, prepared.locale, prepared.mode),
-              ),
-            transcribe: (uri, { signal }) =>
-              runOperation(module, signal, "transcription-failed", (id) =>
-                module.transcribe(id, uri, prepared.locale, prepared.mode),
-              ),
-          }
-        : {
-            locale: prepared.locale,
-            transcribe: (uri, { signal }) =>
-              runOperation(module, signal, "transcription-failed", (id) =>
-                module.transcribe(id, uri, prepared.locale, prepared.mode),
-              ),
-          };
+      return {
+        locale: prepared.locale,
+        ...(module.LiveVoiceRecorder && startLive
+          ? {
+              start: (uri: string, { signal }: { signal: AbortSignal }) =>
+                runOperation(module, signal, "transcription-failed", (id) =>
+                  startLive(id, uri, prepared.locale, prepared.mode),
+                ),
+            }
+          : {}),
+        transcribe: (uri, { signal }) =>
+          runOperation(module, signal, "transcription-failed", (id) =>
+            module.transcribe(id, uri, prepared.locale, prepared.mode),
+          ),
+      };
     },
   };
 }
@@ -97,32 +85,26 @@ async function runOperation<T>(
   throwIfVoiceTranscriptionAborted(signal);
   const id = ++nextOperationId;
   let cancellation: Promise<void> | undefined;
-
   const abort = () => {
     cancellation = module.cancel(id).catch(() => {});
   };
-
   signal.addEventListener("abort", abort, { once: true });
-
   try {
     const result = await operation(id);
     throwIfVoiceTranscriptionAborted(signal);
-
     return result;
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
-
-    const code = Predicate.isObjectOrArray(error) && "code" in error ? error.code : undefined;
-
+    const code =
+      typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
     throw new VoiceTranscriptionError({
       code: code === "unavailable" || code === "unsupported-locale" ? code : fallbackCode,
-      message:
-        m(Predicate.isString(code) ? nativeErrorMessages.get(code) : undefined) ??
-        (fallbackCode === "preparation-failed"
-          ? m(
-              msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`,
-            )
-          : m(msg("Voice transcription failed."))),
+      ...translatableMessage(
+        (typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
+          (fallbackCode === "preparation-failed"
+            ? msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`
+            : msg("Voice transcription failed.")),
+      ),
       cause: error,
     });
   } finally {

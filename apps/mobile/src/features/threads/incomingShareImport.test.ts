@@ -5,7 +5,7 @@ import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
 import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
 import {
-  createIncomingShareImports,
+  makeIncomingShareImports,
   type ShareImportDeps,
   type ShareImportPhase,
   type ShareImportTarget,
@@ -22,7 +22,6 @@ function undoInto(
 ): void {
   const next = undoComposerDraftMergeState(Object.fromEntries(drafts), draftKey, snapshot, merged);
   drafts.clear();
-
   for (const [key, draft] of Object.entries(next)) drafts.set(key, draft);
 }
 
@@ -79,7 +78,6 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
   const inbox = new Map<string, IncomingShareDraft>([["share-1", share()]]);
   const calls: Array<string> = [];
   const registry = overrides.registry ?? AtomRegistry.make();
-
   const deps: ShareImportDeps = {
     registry,
     getShare: (shareId) => inbox.get(shareId) ?? null,
@@ -100,7 +98,6 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
     mergeIntoDraft: vi.fn(async (draftKey, content) => {
       calls.push("merge");
       mergeInto(drafts, draftKey, content);
-
       return { skippedAttachmentCount: 0 };
     }),
     selectAttachments: (incoming) => ({
@@ -115,17 +112,13 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
     leave: vi.fn(),
     ...overrides,
   };
-
-  const imports = createIncomingShareImports(deps);
-
+  const imports = makeIncomingShareImports(deps);
   const watch = (target: ShareImportTarget) => {
     const atom = imports.phaseAtom(target);
     const unmount = registry.mount(atom);
     registry.get(atom);
-
     return { phase: (): ShareImportPhase => registry.get(atom), unmount };
   };
-
   return { imports, deps, drafts, inbox, calls, watch, registry };
 }
 
@@ -133,11 +126,9 @@ describe("incoming share imports", () => {
   it("reserves, attaches and consumes once, releasing files the draft did not keep", async () => {
     const kept = fileAttachment("kept");
     const skipped = fileAttachment("skipped");
-
     const { deps, calls, drafts, inbox, imports, watch } = setup({
       selectAttachments: () => ({ status: "ready", attachments: [kept], warnings: ["too big"] }),
     });
-
     inbox.set("share-1", share([kept, skipped]));
     const target = importTarget();
     const watched = watch(target);
@@ -155,15 +146,12 @@ describe("incoming share imports", () => {
   it("runs once when its atom node is removed and rebuilt", async () => {
     const { imports, deps } = setup();
     const tasks: Array<() => void> = [];
-
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         tasks.push(task);
-
         return () => undefined;
       },
     });
-
     const atom = imports.phaseAtom(importTarget());
 
     registry.get(atom);
@@ -184,7 +172,6 @@ describe("incoming share imports", () => {
         throw new Error("disk full");
       }),
     });
-
     const target = importTarget();
     const watched = watch(target);
     await imports.settled(target);
@@ -204,15 +191,12 @@ describe("incoming share imports", () => {
   it("stops before consuming once its route leaves the stack", async () => {
     const mergeStarted = Promise.withResolvers<void>();
     const merged = Promise.withResolvers<{ readonly skippedAttachmentCount: number }>();
-
     const { deps, imports, watch } = setup({
       mergeIntoDraft: () => {
         mergeStarted.resolve();
-
         return merged.promise;
       },
     });
-
     const watched = watch(importTarget());
     await mergeStarted.promise;
     expect(watched.phase()).toBe("attaching");

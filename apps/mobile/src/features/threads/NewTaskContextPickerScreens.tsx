@@ -20,7 +20,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { m } from "../../i18n/messages";
+
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -53,17 +53,18 @@ import {
   useConnectionDiagnosis,
 } from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
-import { Predicate } from "effect";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;
 
 function EnvironmentPickerRow(props: {
   environmentId: EnvironmentId;
   title: string;
+  pinned: boolean;
   selected: boolean;
   disabled: boolean;
   isLast: boolean;
   onPress: () => void;
+  onTogglePinned: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -72,11 +73,9 @@ function EnvironmentPickerRow(props: {
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
-
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
-
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -107,6 +106,21 @@ function EnvironmentPickerRow(props: {
           {props.selected ? (
             <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
           ) : null}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            props.pinned ? gt`Unpin ${{ title: props.title }}` : gt`Pin ${{ title: props.title }}`
+          }
+          accessibilityState={{ selected: props.pinned }}
+          onPress={props.onTogglePinned}
+          className="min-h-11 min-w-10 items-center justify-center active:opacity-65"
+        >
+          <SymbolView
+            name="pin"
+            size={14}
+            tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
+          />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -194,9 +208,36 @@ function PickerSurface(props: { readonly children: ReactNode }) {
 export function NewTaskEnvironmentPickerRouteScreen() {
   const gt = useGT();
   const flow = useNewTaskFlow();
+  const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-
+  const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
+  const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
+  const renderRows = (environments: typeof flow.environments) => (
+    <PickerSurface>
+      {environments.map((environment, index) => (
+        <EnvironmentPickerRow
+          key={String(environment.environmentId)}
+          environmentId={environment.environmentId}
+          pinned={environment.isPinned}
+          isLast={index === environments.length - 1}
+          disabled={flow.switchingToEnvironmentId !== null}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            void flow.switchEnvironment(environment.environmentId).then((switched) => {
+              if (switched) navigation.goBack();
+            });
+          }}
+          onTogglePinned={() => {
+            void Haptics.selectionAsync();
+            void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
+          }}
+          selected={flow.selectedEnvironmentId === environment.environmentId}
+          title={environment.environmentLabel}
+        />
+      ))}
+    </PickerSurface>
+  );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
@@ -207,27 +248,30 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             paddingBottom: Math.max(insets.bottom, 16) + 16,
             paddingHorizontal: 16,
             paddingTop: 16,
+            gap: 20,
           }}
           showsVerticalScrollIndicator={false}
         >
-          <PickerSurface>
-            {flow.environments.map((environment, index) => (
-              <EnvironmentPickerRow
-                key={String(environment.environmentId)}
-                environmentId={environment.environmentId}
-                isLast={index === flow.environments.length - 1}
-                disabled={flow.switchingToEnvironmentId !== null}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  void flow.switchEnvironment(environment.environmentId).then((switched) => {
-                    if (switched) navigation.goBack();
-                  });
-                }}
-                selected={flow.selectedEnvironmentId === environment.environmentId}
-                title={environment.environmentLabel}
-              />
-            ))}
-          </PickerSurface>
+          {pinnedEnvironments.length > 0 ? (
+            <>
+              <View className="gap-2">
+                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                  <T context="section heading for pinned environments">Pinned</T>
+                </Text>
+                {renderRows(pinnedEnvironments)}
+              </View>
+              {otherEnvironments.length > 0 ? (
+                <View className="gap-2">
+                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                    <T context="section heading for unpinned environments">Other environments</T>
+                  </Text>
+                  {renderRows(otherEnvironments)}
+                </View>
+              ) : null}
+            </>
+          ) : (
+            renderRows(flow.environments)
+          )}
         </ScrollView>
       </ScreenContent>
     </View>
@@ -235,14 +279,13 @@ export function NewTaskEnvironmentPickerRouteScreen() {
 }
 
 export function NewTaskBranchPickerRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const flow = useNewTaskFlow();
-
   const canWriteSourceControl = useEnvironmentScope(
     flow.selectedProject?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
-
   const navigation = useNavigation();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
@@ -251,17 +294,14 @@ export function NewTaskBranchPickerRouteScreen() {
   const [branchQuery, setBranchQuery] = useState("");
   const branchSearchQuery = sanitizeNewRefName(branchQuery);
   const debouncedBranchQuery = useDebouncedValue(branchSearchQuery, BRANCH_SEARCH_DEBOUNCE_MS);
-
   const branchState = usePaginatedBranches({
     environmentId: flow.selectedProject?.environmentId ?? null,
     cwd: flow.selectedProject?.workspaceRoot || null,
     query: debouncedBranchQuery,
   });
-
   const branchesLoading =
     branchSearchQuery !== debouncedBranchQuery ||
     (branchState.isPending && branchState.data === null);
-
   const refreshBranches = () => {
     if (!flow.selectedProject) return;
     setPendingConnectionError(null);
@@ -274,30 +314,23 @@ export function NewTaskBranchPickerRouteScreen() {
       branchWorktreePath: branch.worktreePath,
       workspaceMode: flow.workspaceMode,
     });
-
     if (selectingBranchNameRef.current !== null || (needsCheckout && !canWriteSourceControl)) {
       return;
     }
-
     selectingBranchNameRef.current = branch.name;
     void Haptics.selectionAsync();
 
     const project = flow.selectedProject;
-
     if (!project) {
       selectingBranchNameRef.current = null;
-
       return;
     }
-
     setSwitchingBranchName(branch.name);
-
     // The guard belongs to this checkout: back actions are refused while it is
     // in flight, and our own goBack runs after it is lifted.
     const releaseRemovalGuard = navigation.addListener("beforeRemove", (event) => {
       event.preventDefault();
     });
-
     const result = await checkoutNewTaskBranch({
       branch,
       project,
@@ -305,12 +338,9 @@ export function NewTaskBranchPickerRouteScreen() {
       readRefs,
       switchRef,
     }).finally(releaseRemovalGuard);
-
     setSwitchingBranchName(null);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       selectingBranchNameRef.current = null;
-
       if (navigation.isFocused() && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
@@ -318,19 +348,15 @@ export function NewTaskBranchPickerRouteScreen() {
           errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
         );
       }
-
       return;
     }
 
     // Checkout already changed Git; persist the draft selection even if the sheet dismissed mid-command.
     flow.selectBranch(result.value);
-
     if (!navigation.isFocused()) {
       selectingBranchNameRef.current = null;
-
       return;
     }
-
     navigation.goBack();
     selectingBranchNameRef.current = null;
   };
@@ -376,7 +402,6 @@ export function NewTaskRepositoriesPickerRouteScreen() {
   const choices = flow.worktreeRepositoryChoices;
   const selection = flow.worktreeRepositorySelection;
   const selected = new Set(selection.selected);
-
   const toggle = (repositoryPath: string) => {
     if (choices === null) return;
     void Haptics.selectionAsync();
@@ -388,7 +413,6 @@ export function NewTaskRepositoriesPickerRouteScreen() {
       ),
     );
   };
-
   const header =
     choices === null || choices.length === 0 ? null : (
       <View className="gap-3 pb-3">
@@ -415,7 +439,6 @@ export function NewTaskRepositoriesPickerRouteScreen() {
         </View>
       </View>
     );
-
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar title={gt`Repositories`} hideBottomBorder onBack={() => navigation.goBack()} />
@@ -494,7 +517,6 @@ export function BranchPickerScreen(props: {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   useRefreshBranchesOnFocus(props.project?.environmentId, props.project?.workspaceRoot);
-
   const search: AppBarSearch = {
     value: props.query,
     onChangeText: props.onQueryChange,
@@ -503,15 +525,12 @@ export function BranchPickerScreen(props: {
     mode: "inline",
     compactToolbar: true,
   };
-
   const searchToolbarInset = useSearchToolbarInset(search);
-
   const selectedBranchName =
     props.selectedBranchName ??
     props.branches.find((branch) => branch.current)?.name ??
     props.branches.find((branch) => branch.isDefault)?.name ??
     null;
-
   const branchListContentStyle = {
     paddingBottom: searchToolbarInset
       ? searchToolbarInset + 16
@@ -621,7 +640,7 @@ export function BranchPickerScreen(props: {
         onBack={() => navigation.goBack()}
         search={search}
       />
-      <ScreenContent>{branchContent}</ScreenContent>
+      <ScreenContent avoidsKeyboard>{branchContent}</ScreenContent>
     </View>
   );
 }

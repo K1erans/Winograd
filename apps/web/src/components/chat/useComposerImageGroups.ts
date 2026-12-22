@@ -21,16 +21,13 @@ export function useComposerImageGroups(
     getPendingSnapShotAnimations,
     getPendingSnapShotAnimations,
   );
-
   const pendingSnapShotIds = pendingSnapShotAnimationIdsForTarget(
     pendingSnapShotAnimations,
     composerDraftTarget,
   );
-
   const previewAnnotationIds = new Set(
     composerPreviewAnnotations.map((annotation) => annotation.id),
   );
-
   return {
     pendingSnapShotAnimations,
     pendingSnapShotIds,

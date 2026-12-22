@@ -8,7 +8,6 @@ import {
 } from "./sideThread.ts";
 
 const parentThreadId = ThreadId.make("parent");
-
 const lineage = (
   overrides: Partial<{
     parentThreadId: ThreadId | null;
@@ -36,7 +35,6 @@ describe("sideThreadKindOf", () => {
     ],
     ["a fork", lineage({ relationshipToParent: "fork" }), null],
   ])("classifies %s", (_name, thread, kind) => {
-    // SAFETY: each case builds the lineage fields sideThreadKindOf reads.
     expect(sideThreadKindOf(thread as Parameters<typeof sideThreadKindOf>[0])).toBe(kind);
   });
 });

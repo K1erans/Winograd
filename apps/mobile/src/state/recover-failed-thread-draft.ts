@@ -15,10 +15,8 @@ export async function recoverFailedThreadDraft(message: QueuedThreadMessage): Pr
   const sourceKey = scopedThreadKey(message.environmentId, message.threadId);
   const targetKey = restoredNewTaskDraftKey(message.messageId);
   const source = getComposerDraftSnapshot(sourceKey);
-
   if (source.text.length === 0 && source.attachments.length === 0) {
     abortComposerDraftOperations(sourceKey);
-
     return;
   }
 
@@ -55,6 +53,5 @@ function attachmentsMissingFrom(
   const existingIds = new Set(
     getComposerDraftSnapshot(draftKey).attachments.map((attachment) => attachment.id),
   );
-
   return attachments.filter((attachment) => !existingIds.has(attachment.id));
 }

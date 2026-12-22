@@ -24,14 +24,11 @@ export function ComposerModelControl(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,
   });
-
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
-
   const summary = props.provider
     ? buildTraitsTriggerDisplay(
         {
@@ -44,10 +41,8 @@ export function ComposerModelControl(props: {
         m,
       ).label
     : "";
-
   const badge = props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt`Choose model`;
-
   const providerNameLabel = badge
     ? providerInstanceNameLabel({
         provider: props.modelOption?.providerDriver,
@@ -56,9 +51,7 @@ export function ComposerModelControl(props: {
         showBadge: badge.showBadge,
       })
     : null;
-
   const shortLabel = props.modelOption?.shortName ?? label;
-
   return (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -79,6 +72,7 @@ export function ComposerModelControl(props: {
             provider={props.modelOption?.providerDriver}
             displayName={badge.displayName}
             accentColor={badge.accentColor}
+            badgeText={badge.initials}
             showBadge
             surfaceColor={props.surfaceColor}
             size={size}

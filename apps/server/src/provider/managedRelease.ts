@@ -19,12 +19,10 @@ export function selectManagedRelease<Release extends { readonly version: string 
 ): Release | null {
   if (installedVersion === null) return pinned;
   let selected: Release | null = null;
-
   for (const candidate of [pinned, upstream]) {
     if (candidate && isNewer(candidate.version, selected?.version ?? installedVersion)) {
       selected = candidate;
     }
   }
-
   return selected;
 }

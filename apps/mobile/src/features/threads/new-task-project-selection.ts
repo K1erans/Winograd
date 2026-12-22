@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
-import { fileBasename } from "@t3tools/shared/path";
+import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -26,25 +26,21 @@ function selectOpenProjectScopeMember(
   lastProject?: ProjectRef,
 ): EnvironmentProject | undefined {
   const open = scope.projects.filter(isPickableProjectMember);
-
   const remembered =
     lastProject &&
     open.find(
       (project) =>
         project.environmentId === lastProject.environmentId && project.id === lastProject.projectId,
     );
-
   if (remembered) return remembered;
 
   const rank = (project: EnvironmentProject) =>
     project.environmentId === preferredEnvironmentId ? 0 : project === scope.representative ? 1 : 2;
-
   open.sort(
     (left, right) =>
       rank(left) - rank(right) ||
       Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
   );
-
   return open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ?? open[0];
 }
 
@@ -62,9 +58,7 @@ export function getProjectScopeSelectionTarget(
     preferredEnvironmentId,
     connectedEnvironmentIds,
   );
-
   if (!project) throw new Error("A pickable project group must have an open workspace");
-
   return project;
 }
 
@@ -72,17 +66,15 @@ export function filterProjectScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   searchText: string,
 ): ReadonlyArray<HomeProjectScope> {
-  const query = searchText.trim().toLowerCase();
-
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const query = fold(searchText.trim());
   if (!query) return scopes;
-
   return scopes.filter(
     (scope) =>
-      scope.title.toLowerCase().includes(query) ||
+      fold(scope.title).includes(query) ||
       scope.projects.some(
         (project) =>
-          project.title.toLowerCase().includes(query) ||
-          project.workspaceRoot.toLowerCase().includes(query),
+          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
       ),
   );
 }
@@ -100,7 +92,6 @@ export function resolveNewTaskScratchOption(input: {
     (environment) =>
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
-
   const ready = offering.filter(
     (environment) =>
       availableScratchWorkspaceRoot(
@@ -108,13 +99,10 @@ export function resolveNewTaskScratchOption(input: {
         input.serverConfigs.get(environment.environmentId),
       ) !== null,
   );
-
   const candidates = ready.length > 0 ? ready : offering;
-
   const environment =
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
     candidates[0];
-
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }
 
@@ -130,20 +118,16 @@ export function resolveEnvironmentProjectMatch(
   const repositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
-
   const workspaceBasename = selectedProject
     ? workspaceFolderName(selectedProject.workspaceRoot)
     : null;
-
   // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
   const isKnownMismatch = (project: EnvironmentProject) => {
     const projectKey = project.repositoryIdentity
       ? repositoryGroupingKeyOf(project.repositoryIdentity)
       : null;
-
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
-
   return (
     (repositoryKey !== null
       ? projectsOnTarget.find(
@@ -200,11 +184,9 @@ export function resolveDraftProjectSelection(
     projects.some(
       (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
     );
-
   if (hasExplicitProjectSelection) {
     return { kind: "preserve" };
   }
-
   // A share draft holds content the user sent here, so cancelling the picker must not drop it.
   if (draft.pickerClosed && selectedProjectKey === null && draft.incomingShareId === undefined) {
     return { kind: "dismiss" };
@@ -213,7 +195,6 @@ export function resolveDraftProjectSelection(
   if (draft.incomingShareId === undefined) {
     return { kind: "pick" };
   }
-
   const last =
     draft.useLastProject === false
       ? undefined
@@ -223,13 +204,10 @@ export function resolveDraftProjectSelection(
             project.id === draft.lastProject.projectId &&
             project.archivedAt == null,
         );
-
   if (last) {
     return { kind: "select", project: last };
   }
-
   const onlyScope = projectScopes.length === 1 ? projectScopes[0] : null;
-
   return onlyScope ? { kind: "select", project: onlyScope.representative } : { kind: "pick" };
 }
 
@@ -246,7 +224,6 @@ export function newTaskFilteredProject(
     connectedEnvironmentIds,
     lastProject,
   );
-
   return project && { environmentId: project.environmentId, projectId: project.id };
 }
 
@@ -277,17 +254,14 @@ export function newTaskDestination(options: {
     options.projects.find(
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
     );
-
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
-
   const project =
     options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
         (last?.archivedAt == null ? last : undefined));
-
   return project
     ? {
         draft: {

@@ -2,7 +2,6 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { useState } from "react";
-import type { Types } from "effect";
 
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import type { EnvironmentPresentation } from "~/state/environments";
@@ -32,30 +31,23 @@ export function useAutoBalanceUpdateBanner(
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const m = useMessages();
-
   const updateStates = useAtomValue(
     environmentUpdateStatesAtom(
       environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
     ),
   );
-
   const states = environments.flatMap((environment, index) => {
     const state = updateStates[index];
-
     return state ? [{ environment, state }] : [];
   });
-
   const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<string | ServerUpdateState>>(
     () => new Set(),
   );
-
   const machines = states.flatMap(({ environment, state }) => {
     const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig, m);
-
     const dismissKey = mismatch
       ? buildVersionMismatchDismissalKey(environment.environmentId, mismatch)
       : null;
-
     if (
       state.status === "idle"
         ? !mismatch ||
@@ -66,7 +58,6 @@ export function useAutoBalanceUpdateBanner(
       return [];
     const selfUpdate = resolveServerSelfUpdateCapability(environment.serverConfig);
     const desktopAppUpdate = supportsDesktopAppUpdate(environment.serverConfig);
-
     return [
       {
         environmentId: environment.environmentId,
@@ -82,20 +73,16 @@ export function useAutoBalanceUpdateBanner(
       },
     ];
   });
-
   if (machines.length === 0) return null;
 
   const running = machines.filter((machine) => machine.state.status === "running").length;
   const failed = machines.filter((machine) => machine.state.status === "failed").length;
   const manual = machines.filter((machine) => !machine.remoteUpdate).length;
-
   const targets = machines.filter(
     (machine) => machine.connected && machine.remoteUpdate && machine.state.status !== "running",
   );
-
   const count = running || failed || machines.length;
   const status = running ? "running" : failed ? "failed" : "idle";
-
   const title = running
     ? gt`${plural(
         { count },
@@ -119,8 +106,7 @@ export function useAutoBalanceUpdateBanner(
             other: part`Update available for ${{ count }} machines`,
           },
         )}`;
-
-  const notice: Types.Mutable<ComposerBannerStackItem> = {
+  return {
     id: `auto-balance-server-updates-${dismissedNotices.size}`,
     variant: failed ? "error" : "default",
     group: "environment",
@@ -192,24 +178,19 @@ export function useAutoBalanceUpdateBanner(
         />
       ) : undefined,
     dismissLabel: gt`Dismiss update notice`,
+    ...(running
+      ? {}
+      : {
+          onDismiss: () => {
+            const next = new Set(dismissedNotices);
+            for (const { state, dismissKey } of machines) {
+              dismissServerUpdateFailure(state);
+              dismissVersionMismatch(dismissKey);
+              if (dismissKey) next.add(dismissKey);
+              if (state.status === "failed") next.add(state);
+            }
+            setDismissedNotices(next);
+          },
+        }),
   };
-
-  if (!running) {
-    notice.onDismiss = () => {
-      const next = new Set(dismissedNotices);
-
-      for (const { state, dismissKey } of machines) {
-        dismissServerUpdateFailure(state);
-        dismissVersionMismatch(dismissKey);
-
-        if (dismissKey) next.add(dismissKey);
-
-        if (state.status === "failed") next.add(state);
-      }
-
-      setDismissedNotices(next);
-    };
-  }
-
-  return notice;
 }

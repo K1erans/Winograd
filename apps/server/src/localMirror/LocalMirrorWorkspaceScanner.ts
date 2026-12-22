@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Shared fenced workspace walker and O_NOFOLLOW file I/O helpers.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared fenced workspace walker and O_NOFOLLOW file I/O helpers.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

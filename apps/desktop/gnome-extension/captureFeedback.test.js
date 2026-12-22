@@ -11,7 +11,6 @@ const shell = vi.hoisted(() => ({
   locked: false,
   activate: vi.fn(),
 }));
-
 vi.mock("gi://Clutter", () => ({
   default: {
     Actor: class {
@@ -30,7 +29,6 @@ vi.mock("gi://Clutter", () => ({
     AnimationMode: { EASE_OUT_QUAD: 1, EASE_OUT_CUBIC: 2 },
   },
 }));
-
 vi.mock("gi://Gio", () => ({
   default: {
     DBus: { session: {} },
@@ -38,13 +36,11 @@ vi.mock("gi://Gio", () => ({
     bus_watch_name_on_connection: (_bus, name, _flags, _appeared, vanished) => {
       const id = shell.next++;
       shell.watchers.set(id, { name, vanished });
-
       return id;
     },
     bus_unwatch_name: (id) => shell.watchers.delete(id),
   },
 }));
-
 vi.mock("gi://GLib", () => ({
   default: {
     PRIORITY_DEFAULT: 0,
@@ -52,19 +48,15 @@ vi.mock("gi://GLib", () => ({
     timeout_add: (_priority, _ms, callback) => {
       const id = shell.next++;
       shell.timers.set(id, callback);
-
       return id;
     },
     source_remove: (id) => shell.timers.delete(id),
   },
 }));
-
 vi.mock("gi://Meta", () => ({ default: { WindowType: { NORMAL: 0 } } }));
-
 vi.mock("gi://St", () => ({
   default: { Settings: { get: () => ({ enable_animations: shell.animations }) } },
 }));
-
 vi.mock("resource:///org/gnome/shell/ui/main.js", () => ({
   sessionMode: {
     get isLocked() {
@@ -94,7 +86,6 @@ beforeEach(() => {
       connect: (_signal, callback) => {
         const id = shell.next++;
         shell.mapped.set(id, callback);
-
         return id;
       },
       disconnect: (id) => shell.mapped.delete(id),
@@ -103,20 +94,16 @@ beforeEach(() => {
 });
 
 const bounds = { x: -1200, y: 20, width: 1000, height: 800 };
-
 function begin(animate = true) {
   const feedback = new CaptureFeedback();
-
   const started = feedback.begin(
     ":1.23",
     42,
     { content: "frozen pixels", bounds, bufferBounds: bounds },
     { flash: false, animate },
   );
-
   return { feedback, started };
 }
-
 function target(pid = 42) {
   return {
     get_pid: () => pid,
@@ -141,7 +128,6 @@ it("activates the caller, flies its frozen capture, and retains the landed image
   actor.transition.onStopped();
   await flight;
   expect(actor.destroyed).not.toBe(true);
-
   for (const { vanished } of shell.watchers.values()) vanished();
   expect(actor.destroyed).toBe(true);
   expect(shell.watchers.size).toBe(0);

@@ -75,12 +75,7 @@ const layerHelper = (input: {
                 getOutputFd: () => Stream.empty,
               }),
             ).pipe(
-              Effect.tap(() =>
-                Effect.sync(() =>
-                  // SAFETY: ChromiumKeys spawns only standard commands, which carry command, args and options.
-                  input.capture?.(command as CapturedCommand),
-                ),
-              ),
+              Effect.tap(() => Effect.sync(() => input.capture?.(command as CapturedCommand))),
             ),
       ),
     ),
@@ -89,17 +84,14 @@ const layerHelper = (input: {
 describe("Linux Chromium secrets", () => {
   it.effect("derives Vivaldi's Linux key while preserving whitespace in the stored secret", () => {
     let captured: CapturedCommand | undefined;
-
     return Effect.gen(function* () {
       const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === "vivaldi")!;
-
       const keys = yield* resolveChromiumKeys({
         platform: "linux",
         keychainService: source.keychainService,
         keychainAccount: source.keychainAccount,
         linuxSecretApplication: source.linuxSecretApplication,
       });
-
       expect(captured?.args).toEqual(["chrome"]);
       expect(keys.cbcV11?.toString("hex")).toBe("95aa769d6a5beca14d5d90ae655db112");
     }).pipe(
@@ -115,7 +107,6 @@ describe("Windows Chromium secrets", () => {
     let captured: CapturedCommand | undefined;
     const wrapped = Buffer.from("wrapped-key");
     const key = Buffer.from("0123456789abcdef0123456789abcdef");
-
     return Effect.gen(function* () {
       expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(key);
       expect(captured?.command).toBe(

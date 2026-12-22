@@ -1,27 +1,27 @@
 import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@t3tools/contracts";
-import type { Properties, Root } from "hast";
+import type { Root } from "hast";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
 import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplates.ts";
 import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
-import { Predicate } from "effect";
 
 type MarkdownImageHastNode = {
   type?: string;
   value?: string;
   tagName?: string;
-  properties?: Properties;
+  properties?: Record<string, unknown>;
   children?: MarkdownImageHastNode[];
 };
 
 function meaningfulHastChildren(node: MarkdownImageHastNode): MarkdownImageHastNode[] {
   return (node.children ?? []).filter(
-    (child) => !(child.type === "text" && child.value?.trim() === ""),
+    (child) => !(child.type === "text" && (child as { value?: string }).value?.trim() === ""),
   );
 }
 
@@ -38,14 +38,10 @@ const STANDALONE_IMAGE_BLOCKS = new Set([
 
 function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode | undefined {
   const children = meaningfulHastChildren(node);
-
   if (children.length !== 1) return undefined;
   const only = children[0];
-
   if (only?.type !== "element") return undefined;
-
   if (only.tagName === "img") return only;
-
   return only.tagName === "a" ||
     only.tagName === "strong" ||
     only.tagName === "em" ||
@@ -93,7 +89,6 @@ function markRootImageBlocks(root: MarkdownImageHastNode) {
   children.forEach((child, index) => {
     if (isBlockOrEdge(child)) return;
     const image = soleImageDescendant({ children: [child] });
-
     if (image && isBlockOrEdge(children[index - 1]) && isBlockOrEdge(children[index + 1])) {
       image.properties = { ...image.properties, dataStandalone: true };
     }
@@ -104,10 +99,8 @@ function markStandaloneImages(node: MarkdownImageHastNode) {
   if (node.type === "root") markRootImageBlocks(node);
   else if (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName)) {
     const image = soleImageDescendant(node);
-
     if (image) image.properties = { ...image.properties, dataStandalone: true };
   }
-
   node.children?.forEach((child) => {
     if (child.type === "element") markStandaloneImages(child);
   });
@@ -115,7 +108,6 @@ function markStandaloneImages(node: MarkdownImageHastNode) {
 
 const COLOR_SCHEME_MEDIA =
   /^[\t\n\f\r ]*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)[\t\n\f\r ]*$/i;
-
 const FIRST_SRCSET_URL = /^[\t\n\f\r ]*([^\t\n\f\r ]+)/;
 
 function normalizeUrlScheme(url: string): string {
@@ -130,21 +122,18 @@ function normalizeUrlScheme(url: string): string {
 function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
   if (!picture.children) return;
   const image = picture.children.find((child) => child.tagName === "img");
-
   for (const source of picture.children) {
     if (source.tagName !== "source" || !image) continue;
     const media = source.properties?.media;
-    const scheme = Predicate.isString(media) ? COLOR_SCHEME_MEDIA.exec(media)?.[1] : undefined;
+    const scheme = typeof media === "string" ? COLOR_SCHEME_MEDIA.exec(media)?.[1] : undefined;
     const srcSet = source.properties?.srcSet;
     const candidate = Array.isArray(srcSet) ? srcSet[0] : srcSet;
-
     // HTML srcset splits URLs on ASCII whitespace only, so U+00A0 in filenames stays intact.
-    const url = Predicate.isString(candidate)
-      ? (FIRST_SRCSET_URL.exec(candidate)?.[1]?.replace(/,+$/, "") ?? "")
-      : "";
-
+    const url =
+      typeof candidate === "string"
+        ? (FIRST_SRCSET_URL.exec(candidate)?.[1]?.replace(/,+$/, "") ?? "")
+        : "";
     const key = scheme?.toLowerCase() === "dark" ? "dataDarkSrc" : "dataLightSrc";
-
     // As in a browser, the first source that matches a scheme is the one shown.
     if (scheme && url && image.properties?.[key] === undefined) {
       // The sanitizer reads a drive letter as a protocol; as a file URL it resolves to the same path.
@@ -152,7 +141,6 @@ function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
       image.properties = { ...image.properties, [key]: value };
     }
   }
-
   picture.children = picture.children.filter((child) => child.tagName !== "source");
 }
 
@@ -161,31 +149,20 @@ export function rehypePreserveImageSourceMeta() {
     const visit = (node: MarkdownImageHastNode) => {
       const src = node.properties?.src;
       const title = node.properties?.title;
-
       if (node.type === "element" && node.tagName === "picture") {
         moveColorSchemeSourcesToImage(node);
       }
-
       if (node.type === "element" && node.tagName === "img") {
-        const nextProperties: Properties = { ...node.properties };
-
-        if (Predicate.isString(src) && isWindowsDrivePathHref(src)) {
-          nextProperties.dataLocalSrc = src;
-        }
-
-        if (Predicate.isString(title)) {
-          nextProperties.dataMarkdownTitle = title;
-        }
-
-        node.properties = nextProperties;
-
+        node.properties = {
+          ...node.properties,
+          ...(typeof src === "string" && isWindowsDrivePathHref(src) ? { dataLocalSrc: src } : {}),
+          ...(typeof title === "string" ? { dataMarkdownTitle: title } : {}),
+        };
         for (const key of ["src", "dataDarkSrc", "dataLightSrc"]) {
           const value = node.properties[key];
-
-          if (Predicate.isString(value)) node.properties[key] = normalizeUrlScheme(value);
+          if (typeof value === "string") node.properties[key] = normalizeUrlScheme(value);
         }
       }
-
       node.children?.forEach(visit);
     };
 
@@ -201,7 +178,6 @@ const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []
 function normalizeHrefScheme(href: string): string {
   return href.replace(/^([a-z][a-z0-9+.-]*):/i, (match, scheme: string) => {
     const lower = scheme.toLowerCase();
-
     return NORMALIZED_HREF_SCHEMES.has(lower) ? `${lower}:` : match;
   });
 }
@@ -210,10 +186,20 @@ function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
-
+  // Without a scheme the URL constructor only throws, which costs microseconds per relative link.
+  if (!href.includes(":")) return href;
+  // The sanitizer reads `.gitignore:3` or `README.md:3` as an unknown URL scheme and drops it;
+  // `file:2026/a.md` has an allowed scheme and keeps its target.
+  const prefix = /^([^/:]+):\d/.exec(href)?.[1];
+  const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
+  const file = !keepsHref && parseMarkdownFileLink(href);
+  if (file) {
+    // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
+    const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
+    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
+  }
   try {
     const url = new URL(href);
-
     return isLocalEditorFileUrl(url) ? url.href : href;
   } catch {
     // Not an absolute URL; the sanitizer decides.
@@ -225,13 +211,10 @@ export function rehypeNormalizeLocalFileLinks() {
   return (tree: MarkdownImageHastNode) => {
     const visit = (node: MarkdownImageHastNode) => {
       const href = node.properties?.href;
-
-      if (node.type === "element" && node.tagName === "a" && Predicate.isString(href)) {
+      if (node.type === "element" && node.tagName === "a" && typeof href === "string") {
         const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
-
         if (normalized !== href) node.properties = { ...node.properties, href: normalized };
       }
-
       node.children?.forEach(visit);
     };
 
@@ -254,7 +237,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     // Spaces typed at the start of a user's line (keepLeadingWhitespace).
     span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
-    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
+    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "dataDarkSrc",
@@ -284,7 +267,6 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 
 /** Sanitizes one tree with the chat's schema, as the last rehype plugin does. */
 export const sanitizeChatHast = (tree: Root): Root =>
-  // SAFETY: hast-util-sanitize preserves a Root node when given a Root input.
   sanitize(tree, CHAT_MARKDOWN_SANITIZE_SCHEMA) as Root;
 
 export type ChatMarkdownImageProperties = {
@@ -303,20 +285,17 @@ export function chatMarkdownImageSource(
     theme === undefined
       ? undefined
       : properties?.[theme === "dark" ? "dataDarkSrc" : "dataLightSrc"];
-
-  const localSrc = Predicate.isString(themeSrc) ? undefined : properties?.dataLocalSrc;
-
-  const source = Predicate.isString(themeSrc)
-    ? themeSrc
-    : Predicate.isString(localSrc)
-      ? localSrc
-      : properties?.src;
-
-  if (!Predicate.isString(source)) return null;
+  const localSrc = typeof themeSrc === "string" ? undefined : properties?.dataLocalSrc;
+  const source =
+    typeof themeSrc === "string"
+      ? themeSrc
+      : typeof localSrc === "string"
+        ? localSrc
+        : properties?.src;
+  if (typeof source !== "string") return null;
   const authoredSrc = normalizeMarkdownLinkDestination(source);
-
   return {
     authoredSrc,
-    classifiedSrc: Predicate.isString(localSrc) ? authoredSrc.replaceAll("\\", "/") : authoredSrc,
+    classifiedSrc: typeof localSrc === "string" ? authoredSrc.replaceAll("\\", "/") : authoredSrc,
   };
 }

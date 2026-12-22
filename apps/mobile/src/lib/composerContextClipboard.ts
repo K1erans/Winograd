@@ -1,6 +1,6 @@
 import { requireNativeModule } from "expo";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
@@ -28,20 +28,19 @@ import { environmentSession } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
+import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 import {
   persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "./composerImages";
 import { referencedComposerContext, reidentifyComposerContext } from "./composerContext";
-import { assetResource } from "./assetResource";
 import { uuidv4 } from "./uuid";
 import {
   findLocalComposerClipboardAttachment,
   waitForComposerDraftsLoaded,
 } from "../state/use-composer-drafts";
 import { loadLocalAttachmentPreview } from "./localAttachmentPreview";
-import { Predicate } from "effect";
 
 export interface NativeContextClipboard {
   readonly text: string;
@@ -67,13 +66,12 @@ export function writeComposerContextClipboard(
   text: string,
   fragment: ComposerContextClipboardFragment,
 ): Promise<void> {
+  notifyClipboardWriteStart();
   const encoded = encodeComposerContextFragment(fragment);
-
   if (!encoded)
     return Promise.reject(
-      new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
+      translatableError(msg("This context selection is too large to copy. Select fewer items.")),
     );
-
   return nativeClipboard().writeContextClipboard(text, encoded);
 }
 
@@ -83,18 +81,16 @@ export function attachComposerContextClipboard(
   fragment: ComposerContextClipboardFragment,
   expectedText?: string,
 ): Promise<void> {
+  notifyClipboardWriteStart();
   const encoded = encodeComposerContextFragment(fragment);
-
   if (!encoded)
     return Promise.reject(
-      new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
+      translatableError(msg("This context selection is too large to copy. Select fewer items.")),
     );
   const clipboard = nativeClipboard();
-
   if (clipboard.attachContextClipboard) {
     return clipboard.attachContextClipboard(text, encoded, expectedText ?? text);
   }
-
   return clipboard.writeContextClipboard(text, encoded);
 }
 
@@ -109,9 +105,9 @@ export async function importComposerContextClipboard(
   /** Server attachments the destination already sends, such as a queued edit's own files. */
   sentAttachmentIds: ReadonlySet<string> = new Set(),
 ) {
+  const m = await getMessages();
   const copied =
     decodeComposerContextFragment(input.fragment) ?? decodeComposerContextClipboardHtml(input.html);
-
   // A thread link becomes a chip only where this agent can read its machine; others stay links.
   const threads = threadLinkContextReferences(
     input.text,
@@ -124,13 +120,10 @@ export async function importComposerContextClipboard(
         ? record.contextId
         : undefined,
   );
-
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-
   if (!source) return null;
-
   const fragment = {
     source,
     records: [
@@ -140,14 +133,11 @@ export async function importComposerContextClipboard(
       ...threads.records,
     ],
   };
-
   const selected = referencedComposerContext(threads.text, {
     version: 1,
     records: fragment.records,
   });
-
   const imported = reidentifyComposerContext(threads.text, selected?.records ?? [], uuidv4);
-
   const skippedThreads =
     destinationEnvironmentId === undefined
       ? []
@@ -157,20 +147,16 @@ export async function importComposerContextClipboard(
           environmentId: destinationEnvironmentId,
           linkedEnvironments,
         });
-
   const skippedIds = new Set(skippedThreads.map((record) => record.contextId));
   const retained = imported.context.records.filter((record) => !skippedIds.has(record.contextId));
-
   if (existingContextCount + retained.length > COMPOSER_CONTEXT_MAX_RECORDS)
     throw new Error(m(msg("Remove some context items from the draft before pasting more.")));
   const attachments: DraftComposerAttachment[] = [];
   const records: ComposerContextRecord[] = [];
   const failures: string[] = [];
-
   try {
     for (const record of retained) {
       checkAborted(signal);
-
       if (
         !("attachmentId" in record) ||
         (fragment.source.environmentId === destinationEnvironmentId &&
@@ -179,7 +165,6 @@ export async function importComposerContextClipboard(
         records.push(record);
         continue;
       }
-
       try {
         if (existingCount + attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
           throw new Error(m(msg("Attachment limit reached")));
@@ -191,10 +176,8 @@ export async function importComposerContextClipboard(
         failures.push(record.name);
       }
     }
-
     // The last copy can be cancelled after its own check; a cancelled import must not return files nobody will release.
     checkAborted(signal);
-
     return {
       text: imported.text,
       context: { version: 1 as const, records },
@@ -219,9 +202,9 @@ async function importAttachment(
   environmentId: EnvironmentId,
   signal: AbortSignal,
 ): Promise<DraftComposerAttachment> {
+  const m = await getMessages();
   await waitForComposerDraftsLoaded();
   checkAborted(signal);
-
   const local = findLocalComposerClipboardAttachment(
     appAtomRegistry
       .get(workspaceConnections.environmentsAtom)
@@ -229,7 +212,6 @@ async function importAttachment(
     environmentId,
     record.attachmentId,
   );
-
   if (local) {
     if (!local.fileUri && local.type === "image" && local.dataUrl)
       return {
@@ -238,15 +220,12 @@ async function importAttachment(
         uploadedAttachmentId: undefined,
         uploadEnvironmentId: undefined,
       };
-
     if (local.fileUri) {
       const preview = await loadLocalAttachmentPreview(
         { ...local, fileUri: local.fileUri },
         signal,
       );
-
       if (!preview) throw new Error("Context import cancelled");
-
       try {
         return await persistImportedAttachment(record, preview.uri, signal);
       } finally {
@@ -254,41 +233,30 @@ async function importAttachment(
       }
     }
   }
-
   const connection = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),
   );
-
   if (Option.isNone(connection)) throw new Error(m(msg("Reconnect to the source environment")));
-
   const result = await executeAtomQuery(
     appAtomRegistry,
     assetEnvironment.createUrl({
       environmentId,
       input: {
-        resource: assetResource.attachment({
-          attachmentId: record.attachmentId,
-          fileName: record.name,
-        }),
+        resource: { _tag: "attachment", attachmentId: record.attachmentId, fileName: record.name },
       },
     }),
     { refresh: true, reportFailure: false },
   );
-
-  if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   checkAborted(signal);
   const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
-
   if (!url) throw new Error(m(msg("Attachment URL unavailable")));
-
   const temporary = await downloadAttachmentForPreview({
     attachment: { name: record.name, mimeType: record.mimeType },
     url,
     signal,
   });
-
   if (!temporary) throw new Error("Attachment import cancelled");
-
   try {
     return await persistImportedAttachment(record, temporary.uri, signal);
   } finally {
@@ -308,14 +276,11 @@ async function persistImportedAttachment(
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
-
   if (signal.aborted) {
     await removePersistedComposerAttachmentFile(fileUri);
     checkAborted(signal);
   }
-
   const { File } = await import("expo-file-system");
-
   const common = {
     id: uuidv4(),
     fileUri,
@@ -323,10 +288,12 @@ async function persistImportedAttachment(
     mimeType: record.mimeType,
     sizeBytes: new File(fileUri).size,
   };
-
   return record.kind === "image"
-    ? record.source
-      ? { ...common, type: "image", previewUri: fileUri, source: record.source }
-      : { ...common, type: "image", previewUri: fileUri }
+    ? {
+        ...common,
+        type: "image",
+        previewUri: fileUri,
+        ...(record.source ? { source: record.source } : {}),
+      }
     : { ...common, type: "file" };
 }

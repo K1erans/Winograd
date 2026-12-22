@@ -8,7 +8,6 @@ describe("userFacingDispatchErrorMessage", () => {
   it("keeps unknown SQL failures contextual without exposing driver text or parameters", () => {
     const cause = Object.assign(new Error("private-query-data"), { errcode: 1 });
     const error = new SqlError({ reason: classifySqliteError(cause) });
-
     const message = userFacingDispatchErrorMessage({
       cause: toPersistenceSqlError("OrchestrationEventStore.append:query")(error),
     });

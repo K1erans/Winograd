@@ -37,7 +37,6 @@ const agents = [
     artwork: "Blue and violet software box with a floating chrome triangle and metallic spheres.",
   },
 ];
-
 const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").split("");
 ---
 
@@ -166,7 +165,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
 
           <section class="order-section" id="order" aria-labelledby="order-title">
             <div class="order-pitch"><h2 id="order-title">For just <span>0 easy payments</span><br />of absolutely nothing.</h2><p>Get the app. Keep your subscriptions.</p><a class="retro-button primary-cta" href="/download"><RetroIcon name="disk" size={25} /><span>GET T3 CODE. IT'S FREE.</span><span aria-hidden="true">→</span></a><p class="offer-note">Winograd is free. Your AI provider may charge for use.</p></div>
-            <div class="run-window raised"><div class="window-title"><span>Run</span><RetroIcon name="computer" size={18} /></div><div class="run-body"><p>Too cool for an installer?</p><label for="run-command">Type this in your terminal.</label><div class="command-row"><input id="run-command" class="sunken" value="npx t3" readonly spellcheck="false" aria-label="Terminal command" /><button type="button" class="retro-button" id="copy-command">Copy</button></div><p class="command-feedback" id="command-feedback" role="status">Node.js required. Modem optional.</p><div class="run-divider"></div><b>System requirements</b><ul><li>A modern computer</li><li>A supported coding agent</li><li>A dream, ideally a small one</li></ul><p class="requirements-note">Does not actually run on Windows 95.</p></div></div>
+            <div class="run-window raised"><div class="window-title"><span>Run</span><RetroIcon name="computer" size={18} /></div><div class="run-body"><p>Too cool for an installer?</p><label for="run-command">Type this in your terminal.</label><div class="command-row"><input id="run-command" class="sunken" value="npx wino" readonly spellcheck="false" aria-label="Terminal command" /><button type="button" class="retro-button" id="copy-command">Copy</button></div><p class="command-feedback" id="command-feedback" role="status">Node.js required. Modem optional.</p><div class="run-divider"></div><b>System requirements</b><ul><li>A modern computer</li><li>A supported coding agent</li><li>A dream, ideally a small one</li></ul><p class="requirements-note">Does not actually run on Windows 95.</p></div></div>
           </section>
 
           <section class="faq-section" aria-labelledby="faq-title">
@@ -229,7 +228,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         const maximized = document.body.classList.toggle("maximized");
         maximizeButton.setAttribute("aria-pressed", String(maximized));
         maximizeButton.setAttribute("aria-label", maximized ? "Restore window size" : "Maximize window");
-
         if (!maximized) moveWindow(windowX, windowY);
       }
 
@@ -238,7 +236,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
 
         titleBar.addEventListener("pointerdown", (event) => {
           if (!event.isPrimary || event.button !== 0 || document.body.classList.contains("maximized")) return;
-
           if (event.target instanceof Element && event.target.closest("button")) return;
           drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: windowX, y: windowY };
           titleBar.focus({ preventScroll: true });
@@ -249,12 +246,10 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           if (!drag || event.pointerId !== drag.pointerId) return;
           moveWindow(drag.x + event.clientX - drag.startX, drag.y + event.clientY - drag.startY);
         });
-
         const stopDrag = () => {
           drag = undefined;
           titleBar.classList.remove("dragging");
         };
-
         titleBar.addEventListener("pointerup", stopDrag);
         titleBar.addEventListener("pointercancel", stopDrag);
         titleBar.addEventListener("lostpointercapture", stopDrag);
@@ -265,7 +260,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         titleBar.addEventListener("keydown", (event) => {
           if (event.target !== titleBar || event.altKey || event.ctrlKey || event.metaKey) return;
           const step = event.shiftKey ? 1 : 10;
-
           switch (event.key) {
             case "ArrowLeft": moveWindow(windowX - step, windowY); break;
             case "ArrowRight": moveWindow(windowX + step, windowY); break;
@@ -273,7 +267,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
             case "ArrowDown": moveWindow(windowX, windowY + step); break;
             default: return;
           }
-
           event.preventDefault();
         });
       }
@@ -294,7 +287,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           if (!salesWindow || !minimizedMessage) return;
           salesWindow.hidden = false;
           minimizedMessage.hidden = true;
-
           if (startMenu) startMenu.open = false;
           moveWindow(windowX, windowY);
           minimizeButton?.focus({ preventScroll: true });
@@ -308,7 +300,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         close: { title: "Close the future?", message: "You are about to return to a world with too many terminal windows. Are you sure? Our sales department would prefer that you download Winograd." },
         help: { title: "Windows Help", message: "It looks like you're trying to ship software. Have you tried putting all your coding agents in one app? Click Get Winograd. No paperclip will follow you home." },
       };
-
       const dialog = document.querySelector<HTMLDialogElement>("#sales-dialog");
       const dialogTitle = document.querySelector<HTMLElement>("#dialog-title");
       const dialogMessage = document.querySelector<HTMLElement>("#dialog-message");
@@ -316,16 +307,13 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
       document.querySelectorAll<HTMLButtonElement>("[data-dialog]").forEach((button) => {
         button.addEventListener("click", () => {
           const kind = button.dataset.dialog;
-
           if (!dialog || !dialogTitle || !dialogMessage) return;
-
           if (kind !== "recycle" && kind !== "close" && kind !== "help") return;
           dialogTitle.textContent = messages[kind].title;
           dialogMessage.textContent = messages[kind].message;
           dialog.showModal();
         });
       });
-
       document.querySelectorAll<HTMLButtonElement>("[data-dismiss]").forEach((button) => {
         button.addEventListener("click", () => dialog?.close());
       });
@@ -336,7 +324,6 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           startMenu.querySelector("summary")?.focus();
         }
       });
-
       document.addEventListener("click", (event) => {
         if (startMenu?.open && event.target instanceof Node && !startMenu.contains(event.target)) {
           startMenu.open = false;
@@ -346,10 +333,8 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
       const copyButton = document.querySelector<HTMLButtonElement>("#copy-command");
       const command = document.querySelector<HTMLInputElement>("#run-command");
       const feedback = document.querySelector<HTMLElement>("#command-feedback");
-
       copyButton?.addEventListener("click", async () => {
         if (!command || !feedback) return;
-
         try {
           await navigator.clipboard.writeText(command.value);
           feedback.textContent = "Copied! Paste it in your terminal. Welcome to the future.";

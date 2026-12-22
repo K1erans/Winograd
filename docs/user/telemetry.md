@@ -18,11 +18,11 @@ Prompts, responses, file contents, and credentials are never included. [Agent fe
 
 ## Agent feedback
 
-Optional tool for agents to report Winograd bugs or missing capabilities. Reports are written to this machine only and are never sent anywhere. Configure in **Settings → Labs → Agent feedback**:
+Ask your agent to report a Winograd bug or missing capability. Reports are written to this machine only and are never sent anywhere. Choose the mode in **Settings → Maintenance → Agent feedback**.
 
-- **Off** (default): Feedback tools and `t3 feedback` are disabled.
-- **When I ask**: Agents write a report only when you ask, shown as an interactive card first.
-- **Automatic**: Also writes minimal automated reports (problem kind + tool/command name only, no text or conversation) when an agent hits a Winograd tool failure; enables `t3 feedback` CLI reporting (up to 10/hour).
+- **When I ask** (default) shows you a report as an interactive card when you ask for one.
+- **Off** disables feedback tools and `t3 feedback`.
+- **Automatic** also lets agents write reports about Winograd tool failures on their own. These reports can include the problem kind, tool or command name, error code, provider, and model. They exclude report and conversation text. This mode enables `t3 feedback` CLI reporting (up to 10 reports per hour).
 
 File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. List the reports on this machine with `t3 feedback list [--json]`.
 

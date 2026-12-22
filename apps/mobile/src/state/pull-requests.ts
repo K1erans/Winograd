@@ -4,6 +4,7 @@ import {
   createPullRequestStackAtomFamily,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
+  withObservedPullRequestMergeability,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -19,7 +20,6 @@ import {
   type PullRequestListPages,
   type PullRequestStatsCache,
 } from "../features/pull-requests/pullRequestList";
-import { Predicate } from "effect";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -31,12 +31,10 @@ const pullRequestListPagesTargets = new WeakMap<
   object,
   readonly [EnvironmentId, PullRequestListInput]
 >();
-
 /** The pages loaded past each listing's head, keyed by {@link pullRequestListPagesKey}. */
 export const pullRequestListPagesFamily = Atom.family((key: string) => {
   const atom = Atom.make<PullRequestListPages | null>(null).pipe(Atom.setIdleTTL(5 * 60_000));
   pullRequestListPagesTargets.set(atom, JSON.parse(key));
-
   return atom;
 });
 
@@ -50,7 +48,15 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
 export const filesViewedReadsKey = (target: {
   readonly environmentId: EnvironmentId;
   readonly input: PullRequestRef;
-}) => JSON.stringify([target.environmentId, target.input]);
+}) =>
+  // Field by field: the query hands its answer handler a normalized reference, not the caller's.
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Completed server reads of each viewed-files query; unchanged answers are structurally shared. */
 export const filesViewedReadsFamily = Atom.family((_key: string) =>
@@ -62,15 +68,11 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
       for (const atom of registry.getNodes().keys()) {
-        const listing = Predicate.isString(atom)
-          ? undefined
-          : pullRequestListPagesTargets.get(atom);
-
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
         if (listing === undefined || listing[0] !== target.environmentId) continue;
-        // SAFETY: only writable list-pages atoms are registered in pullRequestListPagesTargets.
         registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
           if (pages === null) return pages;
-
           const entries = patchPullRequestListEntries(
             listing[1],
             pages.entries,
@@ -78,7 +80,6 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
             reply,
             registry.get(pullRequestPendingEditsAtom(target.environmentId)),
           );
-
           return entries === "refresh" || entries === pages.entries ? pages : { ...pages, entries };
         });
       }
@@ -86,22 +87,17 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   acceptedEdit: (target, edit, registry) =>
     Effect.sync(() => {
       for (const atom of registry.getNodes().keys()) {
-        const listing = Predicate.isString(atom)
-          ? undefined
-          : pullRequestListPagesTargets.get(atom);
-
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
         if (listing === undefined || listing[0] !== target.environmentId) continue;
-        // SAFETY: only writable list-pages atoms are registered in pullRequestListPagesTargets.
         registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
           if (pages === null) return pages;
-
           const entries = editHeldPullRequestListEntries(
             listing[1],
             pages.entries,
             () => [edit],
             registry.get(pullRequestPendingEditsAtom(target.environmentId)),
           );
-
           return entries === pages.entries ? pages : { ...pages, entries };
         });
       }
@@ -111,8 +107,18 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   detail: (target, value, registry) =>
     Effect.sync(() => {
       observePullRequestSummary(registry, target.environmentId, value);
+      // The head is reconciled where it is cached; pages past it hold their own rows.
+      for (const atom of registry.getNodes().keys()) {
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        if (listing === undefined || listing[0] !== target.environmentId) continue;
+        registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
+          if (pages === null) return pages;
+          const entries = withObservedPullRequestMergeability(pages.entries, target.input, value);
+          return entries === pages.entries ? pages : { ...pages, entries };
+        });
+      }
       const previous = AsyncResult.value(registry.get(composerPullRequests.detail(target)));
-
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha)
         registry.refresh(composerPullRequests.filesViewed(target));
     }),
@@ -125,12 +131,10 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
       const statsAtom = pullRequestListStatsFamily(target.environmentId);
       const { cache, refresh } = withListedPullRequests(registry.get(statsAtom), value.entries);
       registry.set(statsAtom, cache);
-
       for (const input of refresh)
         registry.refresh(
           composerPullRequests.listStats({ environmentId: target.environmentId, input }),
         );
-
       if (target.input.cursors === undefined)
         registry.update(pullRequestListPagesFamily(pullRequestListPagesKey(target)), (previous) =>
           pullRequestListHead(previous, value),
@@ -143,7 +147,6 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
       ),
     ),
 });
-
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   connectionAtomRuntime,
   composerPullRequests.refreshes,

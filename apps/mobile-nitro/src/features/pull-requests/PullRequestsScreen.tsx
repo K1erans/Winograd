@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
@@ -12,8 +13,8 @@ import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -27,7 +28,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListDataSourceConfig,
   type ListItem,
@@ -43,7 +44,8 @@ import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -60,11 +62,13 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
+  pullRequestListNotices,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
+  openPullRequestReference,
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
@@ -84,14 +88,6 @@ type Rows = {
   more: { readonly loading: boolean; readonly error: string | null };
 };
 
-const isSelectedPullRequestParams = Schema.is(
-  Schema.Struct({
-    environmentId: Schema.String,
-    repository: Schema.String,
-    number: Schema.Number,
-  }),
-);
-
 const FiltersBarContext = createContext<ReactNode>(null);
 
 function FiltersRow() {
@@ -103,14 +99,12 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
   const splitRole = useSplitRole();
   const { entry } = props;
   const m = useMessages();
-
   const menuItems = () =>
     pullRequestRowMenu(
       entry,
       appAtomRegistry.get(pullRequestRowsWritableAtom(entry.environmentId)),
       m,
     );
-
   return (
     <ContextMenu
       items={menuItems}
@@ -162,7 +156,6 @@ const LoadMoreContext = createContext<{
 
 function MoreRow(props: Rows["more"]) {
   const { loadMore, retry } = useContext(LoadMoreContext);
-
   return (
     <ForgeListMoreRow
       loading={props.loading}
@@ -189,31 +182,30 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
-
   const selectedPrKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "PullRequest" &&
-    isSelectedPullRequestParams(selectedSplitDetail.params)
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.repository === "string" &&
+    typeof selectedSplitDetail.params.number === "number"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
       : null;
-
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
   )
     ? listControls.environmentId
     : null;
-
   const controls = withoutScratchProjectScope(listControls.controlsFor(environmentId), allProjects);
-
   const serving = useMemo(
     () =>
       environments.filter(
@@ -225,22 +217,22 @@ export function PullRequestsScreen() {
       ),
     [controls.projectEnvironmentId, environmentId, environments],
   );
-
   const connectedIds = useMemo(
     () =>
       new Set(serving.filter((environment) => environment.connected).map((e) => e.environmentId)),
     [serving],
   );
-
   const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
-
   const targets = useMemo(
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
   );
-
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
+  const coveredRepositories = useMemo(
+    () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
+    [allProjects, connectedIds, list.answeredHeads],
+  );
 
   const entries = useMemo(
     () =>
@@ -253,15 +245,15 @@ export function PullRequestsScreen() {
             query,
             listing.localSearchHosts,
             connectedIds,
+            coveredRepositories,
           ),
-    [connectedIds, controls, listing, query],
+    [connectedIds, controls, coveredRepositories, listing, query],
   );
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
   // them filter away, like apps/mobile's known facets.
   const facets = useMemo(() => pullRequestListFacets(listing?.entries ?? []), [listing]);
   const [known, setKnown] = useState({ environmentId, source: listing, ...facets });
-
   if (known.environmentId !== environmentId || known.source !== listing) {
     const same = known.environmentId === environmentId;
     setKnown({
@@ -269,12 +261,9 @@ export function PullRequestsScreen() {
       source: listing,
       authors: distinctIgnoringCase([...(same ? known.authors : []), ...facets.authors]).sort(),
       labels: distinctIgnoringCase([...(same ? known.labels : []), ...facets.labels]).sort(),
-      labelColors: same
-        ? { ...facets.labelColors, ...known.labelColors }
-        : { ...facets.labelColors },
+      labelColors: { ...facets.labelColors, ...(same ? known.labelColors : {}) },
     });
   }
-
   const shownFacets = known.environmentId === environmentId ? known : facets;
 
   const projects = pullRequestProjectChoices(allProjects, {
@@ -284,7 +273,6 @@ export function PullRequestsScreen() {
     servesPullRequests: (id) =>
       environments.find((environment) => environment.environmentId === id)?.pullRequests === true,
   });
-
   const filters = usePullRequestListFilters({
     environments: environments
       .filter((environment) => environment.pullRequests)
@@ -297,10 +285,10 @@ export function PullRequestsScreen() {
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(query).filters, controls.filters),
     },
-    onChange: (next) => {
-      const update = applyPullRequestFilterChange(query, controls.filters, next.filters);
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(query).filters),
+    onChange: (next, reset) => {
+      const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
-
       // The native search field keeps its text; the list follows the rewritten query.
       if (update.query !== query) setQuery(update.query);
     },
@@ -316,7 +304,6 @@ export function PullRequestsScreen() {
         labelColors: shownFacets.labelColors,
       }),
   });
-
   const filtersNode = (
     <PullRequestListFilters
       filters={filters}
@@ -380,21 +367,20 @@ export function PullRequestsScreen() {
       serving.length,
     ],
   );
-
   const notices = useMemo(
-    () => [
-      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
-      ...(listing?.errors.map((error) => error.message) ?? []),
-    ],
+    () =>
+      pullRequestListNotices(
+        list.loadMoreError === null && listing !== null ? list.failures : [],
+        listing?.errors ?? [],
+      ),
     [list.failures, list.loadMoreError, listing],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
-
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -416,35 +402,31 @@ export function PullRequestsScreen() {
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
           }))),
-      ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
+      // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
+      ...((list.hasMore || list.loadMoreError !== null) && listing !== null
         ? [
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${entries.length}:${list.loadMoreError === null ? "" : "error"}`,
+              key: `more:${listing.entries.length}:${list.loadMoreError === null ? "" : "error"}`,
               data: { loading: list.loadingMore, error: list.loadMoreError },
             },
           ]
         : []),
     ];
-
     const changed =
       rows.itemCount !== next.length ||
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
-
     if (!changed) return;
-
     if (rows.itemCount > 0 && isListScrolling()) {
       let cancelled = false;
       void waitForScrollIdle().then(() => {
         if (!cancelled) rows.replaceData(next);
       });
-
       return () => {
         cancelled = true;
       };
     }
-
     rows.replaceData(next);
   }, [
     emptyMessage,
@@ -452,13 +434,13 @@ export function PullRequestsScreen() {
     list.hasMore,
     list.loadMoreError,
     list.loadingMore,
+    listing,
     notices,
     rows,
     selectedPrKey,
   ]);
 
   const { loadMore, onRefresh, refreshing } = list;
-
   const loadMoreContext = useMemo(
     () => ({
       loadMore: () => loadMore(false),
@@ -466,9 +448,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
-
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -491,18 +471,23 @@ export function PullRequestsScreen() {
   const forgeTitle = useForgeListTitle("pulls");
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
-
   return (
     <FiltersBarContext.Provider value={filtersNode}>
       <LoadMoreContext.Provider value={loadMoreContext}>
         <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
           <NavigationBar
             title={forgeTitle}
+            railCompose
             search={{
               debounceMs: 180,
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
                 setQuery(text.trim());
+              },
+              field: searchField,
+              onSubmit: (text) => {
+                // Clearing the field reports the empty text, which resets the list.
+                if (openPullRequestReference(navigation, text, splitRole)) searchField.setText("");
               },
             }}
             {...(Platform.OS === "android"

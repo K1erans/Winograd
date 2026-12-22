@@ -16,7 +16,6 @@ const threadRuntimeSettings = Effect.gen(function* () {
   const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
-
   return {
     supervise: fs.writeFileString(
       settingsPath,
@@ -31,13 +30,11 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const settings = await runPromise(threadRuntimeSettings);
-
     try {
       // Supervised mode makes the approval recording wait for an answer, which holds its turn open.
       await runPromise(settings.supervise);
       const project = await t3.project("scheduled-hold");
       await t3.thread({ project, title: "Earlier work", messages: ["Start"] });
-
       const thread = await t3.thread({
         project,
         title: "Waiting scheduled thread",

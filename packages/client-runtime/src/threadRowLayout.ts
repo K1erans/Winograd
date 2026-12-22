@@ -1,10 +1,25 @@
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_ITEM_FORMS,
+  SIDEBAR_ROW_LINES,
+  type DefaultStoredSidebarRowLayout,
+  type SidebarRowCollapsibleLine,
+  type SidebarRowItemForm,
+  type SidebarRowItemId,
+  type SidebarRowLine,
+  type StoredSidebarRowLayout,
+} from "@t3tools/shared/sidebarRowLayout";
+import type { ServerSettings } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
-const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
+export type {
+  SidebarRowCollapsibleLine,
+  SidebarRowItemForm,
+  SidebarRowItemId,
+  SidebarRowLine,
+  StoredSidebarRowLayout,
+};
 
-export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
-
-// Ids are stored in client settings, so never rename one.
 export const SIDEBAR_ROW_ITEMS = [
   { id: "title", label: msg("Thread title") },
   { id: "projectIcon", label: msg("Project icon") },
@@ -14,7 +29,6 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "terminals", label: msg("Running terminals") },
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
-  // Stored as "agents" from before it was named; it is the provider running the thread.
   {
     id: "agents",
     label: msg({ context: "the AI provider running a thread, shown as its logo" })`Provider`,
@@ -28,23 +42,7 @@ export const SIDEBAR_ROW_ITEMS = [
     })`Time and status`,
   },
   { id: "spacer", label: msg({ context: "flexible empty space in a layout" })`Spacer` },
-] as const;
-
-export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
-
-export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
-
-/**
- * Items with more than one look; the first form is the default. Environment and branch show as
- * icon and name ("wide") or icon only ("compact"); the title stays on one line ("truncate") or
- * wraps onto a second ("wrap").
- */
-const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
-  {
-    environment: ["wide", "compact"],
-    branch: ["wide", "compact"],
-    title: ["truncate", "wrap"],
-  };
+] as const satisfies ReadonlyArray<{ readonly id: SidebarRowItemId; readonly label: unknown }>;
 
 /** The forms an item can take, in their default-first order; empty for items with one look. */
 export function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<SidebarRowItemForm> {
@@ -58,9 +56,6 @@ export interface SidebarRowToken {
   readonly key: string;
 }
 
-/** Lines that may collapse when a thread has nothing for them; the top line always shows. */
-export type SidebarRowCollapsibleLine = "middle" | "bottom";
-
 export type SidebarRowLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<SidebarRowToken>>> & {
   /** Lines kept even when empty, so every card has the same height. */
   readonly keepLines: ReadonlyArray<SidebarRowCollapsibleLine>;
@@ -70,50 +65,20 @@ type MutableLayout = Record<SidebarRowLine, SidebarRowToken[]> & {
   keepLines: ReadonlyArray<SidebarRowCollapsibleLine>;
 };
 
-export type StoredSidebarRowLayout = Readonly<Record<string, ReadonlyArray<string>>>;
-
-type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
-  readonly keep?: ReadonlyArray<SidebarRowCollapsibleLine>;
-};
-
-// Stored as "id" or "id:form". Spacers may repeat; every other item appears once.
-// The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
-// it. Running subagents is new; it only shows while a thread runs some.
-const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
-  bottom: [
-    "environment:wide",
-    "spacer",
-    "terminals",
-    "subagents",
-    "pullRequest",
-    "issues",
-    "agents",
-  ],
-  hidden: ["branch:wide"],
-};
-
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
-
-function isSidebarRowItemId(id: string): id is SidebarRowItemId {
-  return ITEM_IDS.has(id);
-}
 
 function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   const [id, form] = stored.split(":");
-
-  if (id === undefined || !isSidebarRowItemId(id)) return null;
-  const forms = SIDEBAR_ROW_ITEM_FORMS[id];
-
+  if (id === undefined || !ITEM_IDS.has(id)) return null;
+  const forms = SIDEBAR_ROW_ITEM_FORMS[id as SidebarRowItemId];
   return {
-    id,
+    id: id as SidebarRowItemId,
     form: forms ? (forms.find((candidate) => candidate === form) ?? forms[0] ?? null) : null,
   };
 }
 
 /** Mobile's thread list keeps its two-line look until someone edits the layout. */
-export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
+export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredSidebarRowLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
@@ -123,11 +88,10 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
 
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): SidebarRowLayout {
   const placed = new Set<string>();
   let spacers = 0;
-
   const layout: MutableLayout = {
     top: [],
     middle: [],
@@ -135,14 +99,11 @@ export function resolveSidebarRowLayout(
     hidden: [],
     keepLines: [],
   };
-
   const place = (line: SidebarRowLine, token: Omit<SidebarRowToken, "key">) => {
     if (token.id === "spacer") {
       if (line !== "hidden") layout[line].push({ ...token, key: `spacer-${spacers++}` });
-
       return;
     }
-
     if (placed.has(token.id)) return;
     placed.add(token.id);
     // Every row needs its title, so a hidden title goes back to the middle line.
@@ -151,7 +112,6 @@ export function resolveSidebarRowLayout(
       key: token.id,
     });
   };
-
   const hasStored = SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
   // Stored under "keep" next to the lines.
   const keep = hasStored ? stored.keep : defaults.keep;
@@ -159,31 +119,25 @@ export function resolveSidebarRowLayout(
   layout.keepLines = keep?.some((line) => line === "middle" || line === "bottom")
     ? ["middle", "bottom"]
     : [];
-
   for (const line of SIDEBAR_ROW_LINES) {
     for (const value of (hasStored ? stored[line] : defaults[line]) ?? []) {
       const token = parseToken(value);
-
       if (token) place(line, token);
     }
   }
-
   // Items a saved layout never mentions, such as ones added later, take their default line.
   for (const line of SIDEBAR_ROW_LINES) {
     for (const value of defaults[line]) {
       const token = parseToken(value);
-
       if (token && token.id !== "spacer") place(line, token);
     }
   }
-
   return layout;
 }
 
 export const DEFAULT_SIDEBAR_ROW_LAYOUT = resolveSidebarRowLayout({});
 
 function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", string[]> {
-  // SAFETY: the entries are built from SIDEBAR_ROW_LINES, which lists every SidebarRowLine once, each mapped to a string array.
   return {
     ...(Object.fromEntries(
       SIDEBAR_ROW_LINES.map((line) => [
@@ -197,12 +151,11 @@ function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", 
 
 export function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ) {
   // Compared resolved, so a default written without its form ("title") equals "title:truncate".
   const stored = storedLines(layout);
   const expected = storedLines(resolveSidebarRowLayout({}, defaults));
-
   return (
     stored.keep.join() === expected.keep.join() &&
     SIDEBAR_ROW_LINES.every((line) => stored[line].join() === expected[line].join())
@@ -212,7 +165,7 @@ export function isDefaultSidebarRowLayout(
 /** A layout equal to the default saves as `{}`, so later default changes still reach it. */
 export function storedSidebarRowLayout(
   layout: SidebarRowLayout,
-  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+  defaults: DefaultStoredSidebarRowLayout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
 ): StoredSidebarRowLayout {
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
 }
@@ -221,10 +174,8 @@ export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {
   for (const line of SIDEBAR_ROW_LINES) {
     const index = layout[line].findIndex((token) => token.key === key);
     const token = layout[line][index];
-
     if (token) return { line, index, token };
   }
-
   return null;
 }
 
@@ -232,7 +183,6 @@ function mapLines(
   layout: SidebarRowLayout,
   map: (tokens: ReadonlyArray<SidebarRowToken>) => SidebarRowToken[],
 ): MutableLayout {
-  // SAFETY: the entries are built from SIDEBAR_ROW_LINES, which lists every SidebarRowLine once, each mapped to a token array.
   return {
     ...(Object.fromEntries(SIDEBAR_ROW_LINES.map((line) => [line, map(layout[line])])) as Record<
       SidebarRowLine,
@@ -257,13 +207,10 @@ export function moveSidebarRowToken(
   index: number,
 ): SidebarRowLayout {
   const found = findSidebarRowToken(layout, key);
-
   if (!found || (found.token.id === "title" && line === "hidden")) return layout;
   const next = withoutToken(layout, key);
-
   if (found.token.id === "spacer" && line === "hidden") return next;
   next[line].splice(Math.max(0, Math.min(index, next[line].length)), 0, found.token);
-
   return next;
 }
 
@@ -287,23 +234,16 @@ export function setSidebarRowLineKept(
   kept: boolean,
 ): SidebarRowLayout {
   const others = layout.keepLines.filter((candidate) => candidate !== line);
-
   return { ...layout, keepLines: kept ? [...others, line] : others };
-}
-
-interface SidebarRowSpacerInsertion {
-  readonly layout: SidebarRowLayout;
-  readonly key: string;
 }
 
 export function insertSidebarRowSpacer(
   layout: SidebarRowLayout,
   line: Exclude<SidebarRowLine, "hidden">,
   index: number,
-): SidebarRowSpacerInsertion {
+): { layout: SidebarRowLayout; key: string } {
   const used = new Set(SIDEBAR_ROW_LINES.flatMap((name) => layout[name].map((t) => t.key)));
   let n = 0;
-
   while (used.has(`spacer-${n}`)) n++;
   const key = `spacer-${n}`;
   const next = withoutToken(layout, key);
@@ -312,7 +252,6 @@ export function insertSidebarRowSpacer(
     form: null,
     key,
   });
-
   return { layout: next, key };
 }
 
@@ -342,7 +281,6 @@ export function resolveSidebarRowLines(input: {
   const folds = (line: SidebarRowVisibleLine) => {
     const tokens = input.lines[line];
     const kept = line !== "top" && input.keepLines.includes(line) && tokens.length > 0;
-
     return (
       line !== "top" &&
       line !== input.titleLine &&
@@ -352,19 +290,46 @@ export function resolveSidebarRowLines(input: {
       )
     );
   };
-
   const folded = (["middle", "bottom"] as const).filter(folds);
-
   const foldedAgents = folded.flatMap((line) =>
     input.lines[line].filter((token) => token.id === "agents"),
   );
-
   const resolve = (line: SidebarRowVisibleLine) =>
-    line !== "top" && folded.includes(line)
+    folded.includes(line as SidebarRowCollapsibleLine)
       ? null
       : line === input.titleLine
         ? [...input.lines[line], ...foldedAgents]
         : input.lines[line];
-
   return { top: resolve("top"), middle: resolve("middle"), bottom: resolve("bottom") };
+}
+
+/**
+ * The newest layout an agent set on any connected server after `localSetAt`, when this device's
+ * layout last changed. Each client applies it once, so later edits in Settings win.
+ */
+export function newestAgentSidebarRowLayout(
+  configs: Iterable<{
+    readonly settings: Pick<
+      ServerSettings,
+      "defaultSidebarRowLayout" | "defaultSidebarRowLayoutSetAt"
+    >;
+  }>,
+  localSetAt: string,
+) {
+  let newest: { layout: StoredSidebarRowLayout; setAt: string } | null = null;
+  for (const { settings } of configs) {
+    const setAt = settings.defaultSidebarRowLayoutSetAt;
+    if (setAt > (newest?.setAt ?? localSetAt)) {
+      newest = { layout: settings.defaultSidebarRowLayout, setAt };
+    }
+  }
+  return newest;
+}
+
+/**
+ * When a local edit happened, never older than the last set time, so an agent set already applied
+ * cannot replay over the edit when a server's clock runs ahead of this device's.
+ */
+export function sidebarRowLayoutEditedAt(localSetAt: string, now: string): string {
+  return localSetAt > now ? localSetAt : now;
 }

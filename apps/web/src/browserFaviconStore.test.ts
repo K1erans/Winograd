@@ -1,27 +1,20 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-interface MockMetadata {
-  projectId: string | null;
-  httpBaseUrl: string | null;
-}
-
-const metadata = vi.hoisted<MockMetadata>(() => ({ projectId: null, httpBaseUrl: null }));
-
-vi.mock("~/state/entities", () => ({
-  useQuietThreadShell: () => null,
-  readThreadShell: () => (metadata.projectId ? { projectId: metadata.projectId } : null),
+const metadata = vi.hoisted(() => ({
+  projectId: null as string | null,
+  httpBaseUrl: null as string | null,
 }));
 
-vi.mock("~/state/session", async () => {
-  const { Option } = await import("effect");
-
-  return {
-    usePreparedConnection: () => Option.none(),
-    readPreparedConnection: () =>
-      metadata.httpBaseUrl ? { httpBaseUrl: metadata.httpBaseUrl } : null,
-  };
-});
+vi.mock("~/state/entities", () => ({
+  useThreadWorkspace: () => null,
+  readThreadShell: () => (metadata.projectId ? { projectId: metadata.projectId } : null),
+}));
+vi.mock("~/state/session", () => ({
+  usePreparedConnection: () => ({ _tag: "None" }),
+  readPreparedConnection: () =>
+    metadata.httpBaseUrl ? { httpBaseUrl: metadata.httpBaseUrl } : null,
+}));
 
 import { useComposerDraftStore } from "./composerDraftStore";
 import {
@@ -33,7 +26,6 @@ import {
 const environmentId = EnvironmentId.make("env-1");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };
 const PNG = "data:image/png;base64,AAAA";
-
 const favicon = (pageUrl: string, capturedAt: number, dataUrl = PNG) => ({
   pageUrl,
   capturedAt,

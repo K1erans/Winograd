@@ -10,10 +10,10 @@
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "thread-topics": "node --env-file-if-exists=../.env thread-topics/run.ts",
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
+    "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {

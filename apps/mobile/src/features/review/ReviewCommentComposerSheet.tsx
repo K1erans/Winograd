@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -13,8 +13,10 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { cn } from "../../lib/cn";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
+import { loadResizeImageAttachments } from "../../state/preferences";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
@@ -42,6 +44,7 @@ type ReviewCommentComposerSheetProps = StaticScreenProps<{
 }>;
 
 export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProps) {
+  const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const { width } = useWindowDimensions();
@@ -50,20 +53,18 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const { codeSurface } = useAppearanceCodeSurface();
   const { environmentId, threadId } = props.route.params;
   const [commentText, setCommentText] = useState("");
+  const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   const attachmentsRef = useRef(attachments);
   const isMountedRef = useRef(true);
-
   // Store file references before React commits, so closing the sheet can release them.
   const replaceAttachments = (next: ReadonlyArray<DraftComposerImageAttachment>) => {
     attachmentsRef.current = next;
     setAttachments(next);
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases owned image files when the sheet unmounts
   useEffect(() => {
     isMountedRef.current = true;
-
     return () => {
       isMountedRef.current = false;
       scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
@@ -73,21 +74,17 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   function appendImages(images: ReadonlyArray<DraftComposerImageAttachment>): void {
     if (!isMountedRef.current) {
       scheduleUnusedComposerAttachmentCleanup(images);
-
       return;
     }
-
     if (images.length > 0) {
       replaceAttachments([...attachmentsRef.current, ...images]);
     }
   }
-
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
 
   const { selectedLines, highlightedLinesById } = useMemo(() => {
     if (!target) return { selectedLines: NO_LINES, highlightedLinesById: NO_HIGHLIGHTS };
     const lines = getSelectedReviewCommentLines(target);
-
     return {
       selectedLines: lines,
       highlightedLinesById: highlightReviewSelectedLines({
@@ -97,15 +94,12 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       }),
     };
   }, [selectedTheme, target]);
-
   const firstLine = selectedLines[0] ?? null;
   const lastLine = selectedLines[selectedLines.length - 1] ?? null;
   const firstNumber = firstLine ? getReviewUnifiedLineNumber(firstLine) : null;
   const lastNumber = lastLine ? getReviewUnifiedLineNumber(lastLine) : null;
-
-  const canSubmit =
-    commentText.trim().length > 0 && target !== null && !!environmentId && !!threadId;
-
+  const canQuote = !pickingImages && target !== null && !!environmentId && !!threadId;
+  const canSubmit = commentText.trim().length > 0 && canQuote;
   const selectionLabel =
     selectedLines.length === 1
       ? firstNumber !== null
@@ -120,62 +114,84 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
               other: part`${{ count: selectedLines.length }} lines selected`,
             },
           )}`;
-
   const previewHeight = Math.max(
     Math.min(selectedLines.length, REVIEW_COMMENT_PREVIEW_MAX_LINES) * codeSurface.rowHeight,
     codeSurface.rowHeight,
   );
-
   const previewViewportWidth = Math.max(width - 40, 280);
-
   const dismissComposer = () => {
     clearReviewCommentTarget();
     navigation.goBack();
   };
-
   const handleNativePaste = useNativePaste((uris) => {
     void (async () => {
       const result = await convertPastedImagesToAttachments({
         uris,
         existingCount: attachmentsRef.current.length,
-      }).catch((cause: unknown) => {
-        console.error("[review comment] error converting pasted images", cause);
-
+        resizeImages: await loadResizeImageAttachments(),
+      }).catch((error: unknown) => {
+        console.error("[review comment] error converting pasted images", error);
         return null;
       });
-
       if (result === null) return;
       appendImages(result.attachments);
-
       if (result.error && isMountedRef.current) {
         Dialog.alert(gt`Could not paste image`, result.error);
       }
     })();
   });
 
-  async function handlePickImages(): Promise<void> {
-    const result = await pickComposerImages({ existingCount: attachmentsRef.current.length });
-    appendImages(result.images);
-
-    if (result.error && isMountedRef.current) {
-      setPendingConnectionError(result.error);
-    }
+  function handlePickImages(source: ComposerMediaSource): Promise<void> {
+    setPickingImages(true);
+    return loadResizeImageAttachments()
+      .then((resizeImages) =>
+        pickComposerImages({
+          source,
+          existingCount: attachmentsRef.current.length,
+          resizeImages,
+        }),
+      )
+      .then((result) => {
+        appendImages(result.images);
+        if (result.error && isMountedRef.current) {
+          setPendingConnectionError(result.error);
+        }
+      })
+      .finally(() => setPickingImages(false));
   }
 
-  const handleSubmit = () => {
-    if (!target || !environmentId || !threadId || commentText.trim().length === 0) {
+  const commitReviewComment = (text: string) => {
+    if (!canQuote) {
       return;
     }
 
-    appendReviewCommentToDraft({
-      environmentId,
-      threadId,
-      draft: reviewCommentComposerDraft(target, commentText),
-      attachments: attachmentsRef.current,
-    });
+    if (
+      !appendReviewCommentToDraft(
+        {
+          environmentId,
+          threadId,
+          draft: reviewCommentComposerDraft(target, text),
+          attachments: attachmentsRef.current,
+        },
+        m,
+      )
+    ) {
+      return;
+    }
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
     replaceAttachments([]);
     dismissComposer();
+  };
+
+  const handleQuote = () => {
+    commitReviewComment(commentText);
+  };
+
+  const handleSubmit = () => {
+    if (commentText.trim().length === 0) {
+      return;
+    }
+    commitReviewComment(commentText);
   };
 
   return (
@@ -185,12 +201,23 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
-              <ControlPill
-                accessibilityLabel={gt`Add image`}
-                icon="plus"
-                onPress={() => void handlePickImages()}
-              />
+              <ComposerAttachmentButton disabled={pickingImages} onPickMedia={handlePickImages}>
+                <ControlPill
+                  disabled={pickingImages}
+                  accessibilityLabel={gt`Add image`}
+                  icon="plus"
+                />
+              </ComposerAttachmentButton>
               <View className="flex-1" />
+              <ControlPill
+                accessibilityLabel={gt({
+                  context: "verb, quotes selected code into the prompt",
+                })`Quote`}
+                icon="quote.bubble"
+                label={gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
+                disabled={!canQuote}
+                onPress={handleQuote}
+              />
               <ControlPill
                 accessibilityLabel={gt({ context: "verb, submit button" })`Comment`}
                 icon="arrow.up"
@@ -306,7 +333,6 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                         const current = attachmentsRef.current;
                         const removed = current.find((image) => image.id === imageId);
                         replaceAttachments(current.filter((image) => image.id !== imageId));
-
                         if (removed) {
                           scheduleUnusedComposerAttachmentCleanup([removed]);
                         }

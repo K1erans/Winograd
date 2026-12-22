@@ -35,15 +35,12 @@ export function MicrophoneOrderList(props: {
   // Device ids stay hidden until microphone permission, so connection is unknown before it.
   const devicesKnown = devices.some((device) => device.deviceId);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-
   const move = (key: string, steps: number) =>
     updateMicrophoneOrder((current) => moveMicrophone(current, key, steps));
-
   const handleDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
     const from = keys.indexOf(String(event.active.id));
     const to = keys.indexOf(String(event.over.id));
-
     if (from !== -1 && to !== -1) move(String(event.active.id), to - from);
   };
 
@@ -61,12 +58,10 @@ export function MicrophoneOrderList(props: {
         >
           {order.map((entry, index) => {
             const key = microphoneEntryKey(entry);
-
             const device =
               entry.kind === "device"
                 ? devices.find((candidate) => candidate.deviceId === entry.deviceId)
                 : undefined;
-
             return (
               <MicrophoneRow
                 key={key}
@@ -107,10 +102,8 @@ function MicrophoneRow(props: {
 }) {
   const gt = useGT();
   const { name } = props;
-
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: props.id });
-
   return (
     <li
       ref={setNodeRef}

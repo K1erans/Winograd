@@ -12,32 +12,31 @@ const sideChatRef = scopeThreadRef(environmentId, ThreadId.make("side-chat"));
 
 it("routes a side chat to its parent with the side chat tab active", () => {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
-
-  // SAFETY: resolveThreadOpenRoute reads only `sideChat` and `parentThreadId` from the lineage.
-  const route = resolveThreadOpenRoute(sideChatRef, {
-    lineage: { sideChat: true, parentThreadId: mainRef.threadId } as never,
-  });
+  const route = resolveThreadOpenRoute(
+    sideChatRef,
+    { lineage: { sideChat: true, parentThreadId: mainRef.threadId } as never },
+    false,
+  );
 
   expect(route).toEqual(mainRef);
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, mainRef)?.id,
   ).toBe("thread:side-chat");
-  // SAFETY: resolveThreadOpenRoute reads only `sideChat` and `parentThreadId` from the lineage.
   expect(
-    resolveThreadOpenRoute(mainRef, {
-      lineage: { sideChat: false, parentThreadId: null } as never,
-    }),
+    resolveThreadOpenRoute(
+      mainRef,
+      { lineage: { sideChat: false, parentThreadId: null } as never },
+      false,
+    ),
   ).toBe(mainRef);
 });
 
 it("opens a side thread beside the thread the click was in, or in its place", () => {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   const navigated: unknown[] = [];
-
   const open = (
     input: Pick<Parameters<typeof openSideThread>[0], "threadRef" | "panelRef" | "intent">,
   ) => openSideThread({ ...input, navigate: (ref) => void navigated.push(ref) });
-
   const surfaces = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, mainRef).surfaces;
 

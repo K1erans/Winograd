@@ -1,25 +1,17 @@
 import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
-
-interface McpMessage {
-  readonly id?: number;
-  readonly method: string;
-  readonly params?: Schema.Json;
-}
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   baseUrl: string,
   threadId: string,
 ) {
-  const { cli } = createState(T3_HOME);
-
+  const { cli } = makeState(T3_HOME);
   const { stdout } = yield* cli([
     "auth",
     "session",
@@ -30,35 +22,26 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
     "orchestration:read",
     "--token-only",
   ]);
-
   const client = yield* HttpClient.HttpClient;
   let sessionId: string | null = null;
-
-  const send = Effect.fnUntraced(function* (message: McpMessage) {
-    const request = HttpClientRequest.post(`${baseUrl}/mcp`).pipe(
-      HttpClientRequest.setHeaders({
-        accept: "application/json, text/event-stream",
-        authorization: `Bearer ${stdout.trim()}`,
-      }),
-      HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
-    );
-
+  const send = Effect.fnUntraced(function* (message: object) {
     const response = yield* client.execute(
-      sessionId === null
-        ? request
-        : request.pipe(HttpClientRequest.setHeader("mcp-session-id", sessionId)),
+      HttpClientRequest.post(`${baseUrl}/mcp`).pipe(
+        HttpClientRequest.setHeaders({
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${stdout.trim()}`,
+          ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
+        }),
+        HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
+      ),
     );
-
     sessionId = response.headers["mcp-session-id"] ?? sessionId;
     const body = yield* response.text;
-
     if (response.status >= 300) {
       return yield* new ScenarioError({ message: `MCP ${response.status}: ${body}` });
     }
-
     return body;
   });
-
   yield* send({
     id: 1,
     method: "initialize",
@@ -69,7 +52,6 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
     },
   });
   yield* send({ method: "notifications/initialized" });
-
   return yield* send({
     id: 2,
     method: "tools/call",
@@ -80,17 +62,14 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
 test("MCP reads a delegated thread copied with raw colons", WEB, async ({ t3, app }) => {
   const project = await t3.project("delegated-read");
   const raw = "thread:delegated-task:command:mcp:scenario:delegate-task:1";
-
   const encoded = ThreadId.make(
     `thread:delegated-task:${encodeURIComponent("command:mcp:scenario:delegate-task:1")}`,
   );
-
   await runPromise(
     Effect.flatMap(rpcClient(T3_HOME, app.baseUrl ?? ""), (client) =>
       Effect.gen(function* () {
         const { projects } = yield* client["orchestration.getArchivedShellSnapshot"]({});
         const projectId = projects.find((entry) => entry.workspaceRoot === project)?.id;
-
         if (!projectId) throw new Error("The scenario project was not found.");
         yield* client["orchestration.dispatchCommand"]({
           type: "thread.create",

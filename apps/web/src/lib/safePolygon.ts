@@ -347,6 +347,7 @@ export function isPointInSafePolygon(input: {
 
 export function trackSafePolygon(options: {
   readonly reference: HTMLElement;
+  readonly referenceRect?: SafePolygonRect | undefined;
   readonly floating: HTMLElement;
   readonly side: SafePolygonSide;
   readonly origin: SafePolygonPoint;
@@ -446,7 +447,7 @@ export function trackSafePolygon(options: {
 
     if (hasOpenChild?.()) return;
 
-    const refRect = reference.getBoundingClientRect();
+    const refRect = options.referenceRect ?? reference.getBoundingClientRect();
     const floatingRect = floating.getBoundingClientRect();
 
     const region = isPointInSafePolygon({

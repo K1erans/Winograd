@@ -19,7 +19,6 @@ describe("discoverFxSkills", () => {
       const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-skills-home-" });
       const parent = path.join(home, "projects");
       const workspace = path.join(parent, "app");
-
       const writeSkill = (root: string, name: string) =>
         fileSystem
           .makeDirectory(path.join(root, name), { recursive: true })
@@ -31,7 +30,6 @@ describe("discoverFxSkills", () => {
               ),
             ),
           );
-
       yield* writeSkill(path.join(workspace, ".claude/skills"), "workspace-claude");
       yield* writeSkill(path.join(workspace, ".fx/skills"), "workspace-fx");
       yield* writeSkill(path.join(parent, ".agents/skills"), "parent-agents");

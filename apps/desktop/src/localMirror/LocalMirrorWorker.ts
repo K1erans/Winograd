@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off -- Electron UtilityProcess worker entry point (zero loopback listener).
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-timers -- Electron UtilityProcess worker entry point (zero loopback listener).
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import Electron from "electron";

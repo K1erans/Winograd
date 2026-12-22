@@ -14,6 +14,7 @@ import {
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {
@@ -56,34 +57,33 @@ export interface WorkflowInboxFilter {
 
 const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   const subject = run?.subject;
-
   if (subject === undefined) return "other";
-
   if (subject.kind === "pullRequest") return "pr";
-
   if (subject.kind === "issue") return "issue";
-  const path = subject.url === null ? "" : (URL.parse(subject.url)?.pathname ?? "");
-
+  const path = subject.url === null ? "" : (parseUrl(subject.url)?.pathname ?? "");
   if (/\/pulls?\/\d+/.test(path)) return "pr";
-
   if (/\/issues\/\d+/.test(path)) return "issue";
-
   return "other";
 };
 
 export function workflowInboxRows(snapshot: WorkflowRunsSnapshot): ReadonlyArray<WorkflowInboxRow> {
   const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
-
   return snapshot.questions.map((question) => {
     const run = runs.get(question.runId) ?? null;
     const ask = workflowInboxAsk(question);
-
     return { key: ask.key, runId: question.runId, run, ask, item: itemOf(run) };
   });
 }
 
-const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
-  node.questions[0] ?? node.children.map(firstQuestion).find((question) => question !== undefined);
+const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined => {
+  const own = node.questions[0];
+  if (own !== undefined) return own;
+  for (const child of node.children) {
+    const question = firstQuestion(child);
+    if (question !== undefined) return question;
+  }
+  return undefined;
+};
 
 /** All runs as rows: one per piece of work, with the first question open in it, if any. */
 export function workflowInboxRunRows(
@@ -91,7 +91,6 @@ export function workflowInboxRunRows(
 ): ReadonlyArray<WorkflowInboxRow> {
   return nodes.map((node) => {
     const question = firstQuestion(node);
-
     return {
       key: `run:${node.run.runId}`,
       runId: node.run.runId,
@@ -104,9 +103,7 @@ export function workflowInboxRunRows(
 
 const matchesText = (row: WorkflowInboxRow, text: string) => {
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
-
   if (words.length === 0) return true;
-
   const haystack = [
     row.ask?.view.title ?? "",
     row.run?.title ?? "",
@@ -115,7 +112,6 @@ const matchesText = (row: WorkflowInboxRow, text: string) => {
   ]
     .join(" ")
     .toLowerCase();
-
   return words.every((word) => haystack.includes(word));
 };
 
@@ -138,12 +134,9 @@ export function workflowInboxQueue(
 ): ReadonlyArray<WorkflowInboxRow> {
   const openKeys = new Set(open.map((row) => row.key));
   const rows = [...open, ...answered.filter((row) => !openKeys.has(row.key))];
-
   const matches = (row: WorkflowInboxRow) =>
     (filter.kind === null || row.ask?.kind === filter.kind) && matchesText(row, filter.text);
-
   const direction = filter.sort === "oldest" ? 1 : -1;
-
   return rows
     .filter(matches)
     .toSorted(
@@ -164,12 +157,9 @@ export function workflowInboxNext(
   isOpen: (key: string) => boolean,
 ): string | null {
   const at = queue.findIndex((row) => row.key === from);
-
   if (at === -1) return queue.find((row) => isOpen(row.key))?.key ?? null;
   const after = queue.slice(at + 1).find((row) => isOpen(row.key));
-
   if (after !== undefined) return after.key;
-
   return queue.slice(0, at).findLast((row) => isOpen(row.key))?.key ?? null;
 }
 
@@ -181,13 +171,10 @@ export function workflowInboxStep(
   isOpen: (key: string) => boolean,
 ): string | null {
   const openRows = queue.filter((row) => isOpen(row.key) || row.key === from);
-
   if (openRows.length === 0) return null;
   const at = from === null ? -1 : openRows.findIndex((row) => row.key === from);
-
   if (at === -1) return (step === 1 ? openRows[0] : openRows.at(-1))?.key ?? null;
   const next = Math.min(openRows.length - 1, Math.max(0, at + step));
-
   return openRows[next]?.key ?? null;
 }
 
@@ -206,7 +193,6 @@ const opensInApp = (reference: WorkflowRunSubject) =>
 /** The subject, when the app can open it beside the queue: what a moved selection follows. */
 export function workflowInboxPrimaryLink(row: WorkflowInboxRow): WorkflowRunSubject | null {
   const subject = row.run?.subject;
-
   return subject !== undefined && opensInApp(subject) ? subject : null;
 }
 
@@ -215,39 +201,29 @@ export function workflowInboxLinks(
   references: ReadonlyArray<WorkflowRunSubject>,
 ): WorkflowInboxLinks {
   const seen = new Set<string>();
-
   const all = [...(row.run?.subject === undefined ? [] : [row.run.subject]), ...references].filter(
     (reference) => {
       const key = `${reference.kind}:${reference.key}`;
-
       if (seen.has(key)) return false;
       seen.add(key);
-
       return true;
     },
   );
-
   const inApp = all.filter(opensInApp);
-
   const covered = new Set(
     inApp.flatMap((reference) => (reference.url === null ? [] : [reference.url])),
   );
-
   const external: Array<{ readonly label: string; readonly url: string }> = [];
-
   const addExternal = (label: string, url: string) => {
     if (covered.has(url)) return;
     covered.add(url);
     external.push({ label, url });
   };
-
   for (const reference of all) {
     if (!opensInApp(reference) && reference.url !== null) {
       addExternal(workflowReferenceLabel(reference), reference.url);
     }
   }
-
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
-
   return { inApp, external };
 }

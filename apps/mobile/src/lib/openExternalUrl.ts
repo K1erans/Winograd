@@ -27,15 +27,9 @@ export class ExternalUrlOpenError extends Schema.TaggedError<ExternalUrlOpenErro
   }
 }
 
-interface ExternalUrlMetadata {
-  readonly scheme: string;
-  readonly host?: string;
-}
-
-function externalUrlMetadata(url: string): ExternalUrlMetadata {
+function externalUrlMetadata(url: string): { readonly scheme: string; readonly host?: string } {
   try {
     const parsed = new URL(url);
-
     return {
       scheme: parsed.protocol.replace(/:$/, "") || "unknown",
       host: parsed.hostname || undefined,
@@ -53,7 +47,6 @@ export async function tryOpenExternalUrl(
 ): Promise<boolean> {
   try {
     await Linking.openURL(url);
-
     return true;
   } catch (cause) {
     const error = new ExternalUrlOpenError({ target, ...externalUrlMetadata(url), cause });
@@ -64,7 +57,6 @@ export async function tryOpenExternalUrl(
       host: error.host,
       stack: error.stack,
     });
-
     return false;
   }
 }

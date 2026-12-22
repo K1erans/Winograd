@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - fj storage paths use explicit Windows and POSIX layouts, independently of this process's platform.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- fj storage paths use explicit Windows and POSIX layouts, independently of this process's platform.
 import * as NodePath from "node:path";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -20,7 +20,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
-import { Match } from "effect";
 
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -35,41 +34,29 @@ const UNTRUSTED_CERTIFICATE_CODES = new Set([
 // Node's fetch wraps TLS and socket error codes inside generic TypeErrors.
 function nodeErrorCode(cause: unknown): string | undefined {
   let current = cause;
-
   for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
     if (
       Predicate.hasProperty(current, "code") &&
-      Predicate.isString(current.code) &&
+      typeof current.code === "string" &&
       /^[A-Z0-9_]{1,64}$/.test(current.code)
     ) {
       return current.code;
     }
-
     current = Predicate.hasProperty(current, "cause") ? current.cause : undefined;
   }
-
   return undefined;
 }
 
 // Keep fj transport details bounded to failure kind or Node code so tokens never leak.
-function describeFjRequestFailure(
-  error: Cause.TimeoutError | HttpClientError.HttpClientError,
-): string {
+function describeFjRequestFailure(error: unknown): string {
   if (Cause.isTimeoutError(error)) return "Forgejo API request timed out.";
-
-  if (
-    HttpClientError.isHttpClientError(error) &&
-    Predicate.isTagged(error.reason, "TransportError")
-  ) {
+  if (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError") {
     const code = nodeErrorCode(error.reason.cause);
-
     if (code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)) {
       return `Forgejo TLS certificate is not trusted (${code}). If this server uses a private CA, add that CA to NODE_EXTRA_CA_CERTS.`;
     }
-
     if (code !== undefined) return `Forgejo API request failed (${code}).`;
   }
-
   return "Forgejo API request failed.";
 }
 
@@ -121,7 +108,6 @@ const GtAccountsSchema = Schema.Array(
 /** Undefined for anything but gt's JSON; signed out, gt prints an empty list. */
 export function parseGtAccounts(raw: string) {
   const decoded = decodeJsonResult(GtAccountsSchema)(raw);
-
   return Result.isSuccess(decoded) ? decoded.success : undefined;
 }
 
@@ -147,23 +133,12 @@ export const ForgejoKeysSchema = Schema.Struct({
 
 const parseForgejoKeys = decodeJsonResult(ForgejoKeysSchema);
 
-interface ForgejoKeysPathsInput {
+function forgejoKeysPaths(input: {
   readonly platform: string;
   readonly home: string;
-  dataHome?: string;
-  appData?: string;
-}
-
-interface FjRequestInput {
-  readonly cwd: string;
-  readonly baseUrl: string;
-  readonly token: string;
-  readonly path: string;
-  method?: ForgejoApiInput["method"];
-  body?: string;
-}
-
-function forgejoKeysPaths(input: ForgejoKeysPathsInput) {
+  readonly dataHome?: string;
+  readonly appData?: string;
+}) {
   if (input.platform === "darwin")
     return ["forgejo-cli", "Cyborus"].map((organization) =>
       NodePath.join(
@@ -174,7 +149,6 @@ function forgejoKeysPaths(input: ForgejoKeysPathsInput) {
         "keys.json",
       ),
     );
-
   if (input.platform === "win32")
     return ["forgejo-cli", "Cyborus"].map((organization) =>
       NodePath.win32.join(
@@ -185,7 +159,6 @@ function forgejoKeysPaths(input: ForgejoKeysPathsInput) {
         "keys.json",
       ),
     );
-
   return [
     NodePath.join(
       input.dataHome && NodePath.isAbsolute(input.dataHome)
@@ -262,7 +235,6 @@ export function defaultGtLogin(
   const server = (url: string) => url.replace(/\/+$/, "").toLowerCase();
   const onDefault = logins.filter((login) => server(login.url) === server(defaultHost));
   const candidates = onDefault.length > 0 ? onDefault : logins;
-
   return new Set(candidates.map((login) => server(login.url))).size === 1
     ? (candidates.find((login) => login.default === "true") ?? candidates[0])
     : undefined;
@@ -279,7 +251,6 @@ export function parseForgejoRemote(value: string) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {
     try {
       const url = new URL(value);
-
       return {
         host: url.host.toLowerCase(),
         hostname: url.hostname.toLowerCase(),
@@ -290,10 +261,8 @@ export function parseForgejoRemote(value: string) {
       return null;
     }
   }
-
   // SCP remotes may omit the username; URL treats these as a custom scheme.
   const ssh = /^(?:[^@/]+@)?([^:/]+):([^/].*)$/.exec(value);
-
   return ssh?.[1] && ssh[2]
     ? {
         host: ssh[1].toLowerCase(),
@@ -315,11 +284,8 @@ export function matchForgejoLogin(
       logins
         .filter((login) => {
           const url = parseForgejoRemote(login.url);
-
           if (!url) return false;
-
           if (requestedHost !== undefined && url.host !== requestedHost.toLowerCase()) return false;
-
           return remote.ssh
             ? login.ssh_host?.toLowerCase() === remote.host ||
                 login.ssh_host?.toLowerCase() === remote.hostname ||
@@ -333,16 +299,13 @@ export function matchForgejoLogin(
         .map((login) => [`${login.url}\n${login.name}`, login]),
     ).values(),
   ];
-
   if (!remote.ssh && remote.path) {
     // A root login matches every path on its host; the instance mounted deepest owns the remote.
     const depth = (login: (typeof matches)[number]) =>
       parseForgejoRemote(login.url)?.path.length ?? 0;
-
     const deepest = Math.max(...matches.map(depth));
     matches = matches.filter((login) => depth(login) === deepest);
   }
-
   return matches.length === 1
     ? matches[0]
     : new Set(matches.map((login) => login.url)).size === 1
@@ -363,7 +326,6 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
-
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
       .run({
@@ -375,84 +337,58 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           (cause) =>
-            new ForgejoCliError(
-              input.command === "fj"
-                ? {
-                    command: input.command ?? "gt",
-                    cwd: input.cwd,
-                    ...(Predicate.isTagged(cause, "VcsProcessSpawnError")
-                      ? { reason: "missing-cli" as const }
-                      : Predicate.isTagged(cause, "VcsProcessExitError") &&
-                          cause.failureKind === "authentication"
-                        ? { reason: "authentication" as const }
-                        : {}),
-                    detail: Predicate.isTagged(cause, "VcsProcessSpawnError")
-                      ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
-                      : Predicate.isTagged(cause, "VcsProcessExitError") &&
-                          cause.failureKind === "authentication"
-                        ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                        : "Forgejo CLI command failed.",
-                  }
-                : {
-                    command: input.command ?? "gt",
-                    cwd: input.cwd,
-                    cause,
-                    ...(Predicate.isTagged(cause, "VcsProcessSpawnError")
-                      ? { reason: "missing-cli" as const }
-                      : Predicate.isTagged(cause, "VcsProcessExitError") &&
-                          cause.failureKind === "authentication"
-                        ? { reason: "authentication" as const }
-                        : {}),
-                    detail: Predicate.isTagged(cause, "VcsProcessSpawnError")
-                      ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
-                      : Predicate.isTagged(cause, "VcsProcessExitError") &&
-                          cause.failureKind === "authentication"
-                        ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                        : "Forgejo CLI command failed.",
-                  },
-            ),
+            new ForgejoCliError({
+              command: input.command ?? "gt",
+              cwd: input.cwd,
+              ...(input.command === "fj" ? {} : { cause }),
+              ...(cause._tag === "VcsProcessSpawnError"
+                ? { reason: "missing-cli" as const }
+                : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
+                  ? { reason: "authentication" as const }
+                  : {}),
+              detail:
+                cause._tag === "VcsProcessSpawnError"
+                  ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
+                  : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
+                    ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
+                    : "Forgejo CLI command failed.",
+            }),
         ),
       );
 
   const readKeys = Effect.fn("ForgejoCli.readKeys")(function* (cwd: string) {
-    const keysPathsInput: ForgejoKeysPathsInput = {
+    for (const path of forgejoKeysPaths({
       platform: yield* HostProcess.Platform,
       home: yield* HostProcess.HomeDirectory,
-    };
-
-    if (Option.isSome(dataHome)) keysPathsInput.dataHome = dataHome.value;
-
-    if (Option.isSome(appData)) keysPathsInput.appData = appData.value;
-
-    for (const path of forgejoKeysPaths(keysPathsInput)) {
+      ...(Option.isSome(dataHome) ? { dataHome: dataHome.value } : {}),
+      ...(Option.isSome(appData) ? { appData: appData.value } : {}),
+    })) {
       const exists = yield* fileSystem.exists(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );
-
       if (!exists) continue;
-
       const raw = yield* fileSystem.readFileString(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );
-
       const decoded = parseForgejoKeys(raw);
-
       if (Result.isFailure(decoded))
         return yield* new ForgejoCliError({
           command: "fj",
@@ -460,12 +396,9 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "fj authentication storage is invalid. Authenticate again with fj.",
         });
-
       return decoded.success;
     }
-
     const empty: typeof ForgejoKeysSchema.Type = { hosts: {}, aliases: {} };
-
     return empty;
   });
 
@@ -474,25 +407,19 @@ export const make = Effect.gen(function* () {
     remoteUrl?: string,
   ): ReturnType<typeof parseForgejoLogins> => {
     const remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
-
     return Object.keys(keys.hosts).flatMap((host) => {
       const url = parseForgejoRemote(`https://${host}`);
-
       // fj drops URL mounts during whoami and OAuth renewal; gt supports them.
       if (!url || url.path) return [];
-
       // fj omits the scheme in storage. Only an explicit matching HTTP remote opts into HTTP.
       const scheme =
         remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? "")
           ? "http"
           : "https";
-
       const login = { name: host, url: `${scheme}://${host}`, user: "", default: "false" };
-
       const aliases = Object.entries(keys.aliases ?? {})
         .filter(([, target]) => target === host)
         .map(([alias]) => ({ ...login, ssh_host: alias }));
-
       return aliases.length ? aliases : [login];
     });
   };
@@ -502,42 +429,33 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     if (input.command === "fj") {
       const keys = yield* readKeys(input.cwd).pipe(Effect.result);
-
       if (Result.isFailure(keys)) {
         // Stale credentials from an uninstalled fj must not disable an available gt login.
         const available = yield* execute({ command: "fj", cwd: input.cwd, args: ["version"] }).pipe(
           Effect.result,
         );
-
         if (Result.isFailure(available) && available.failure.reason === "missing-cli") return [];
-
         return yield* keys.failure;
       }
-
       return publicLogins(keys.success, input.remoteUrl);
     }
-
     const accounts = yield* execute({
       cwd: input.cwd,
       args: ["auth", "status", "--json", GT_ACCOUNT_FIELDS],
       allowNonZeroExit: true,
     });
-
     if (Number(accounts.exitCode) !== 0) {
       // With --json gt exits 0 even signed out. One that also rejects `version` is another
       // program of that name, such as Graphite's CLI; a Gitea CLI that answers it is broken.
       const version = yield* execute({ cwd: input.cwd, args: ["version"] }).pipe(Effect.result);
-
       if (Result.isSuccess(version))
         return yield* new ForgejoCliError({
           command: "gt",
           cwd: input.cwd,
           detail: "`gt auth status` failed. Run it on the Winograd server to see what gt reports.",
         });
-
       // Only a rejected command says so; a gt that could not be asked fails as it did.
       if (!isVcsProcessExitError(version.failure.cause)) return yield* version.failure;
-
       return yield* new ForgejoCliError({
         command: "gt",
         cwd: input.cwd,
@@ -546,12 +464,9 @@ export const make = Effect.gen(function* () {
           "The `gt` on this server's PATH is not the Gitea CLI. Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry.",
       });
     }
-
     const logins = parseForgejoLogins(accounts.stdout);
     const remote = input.remoteUrl ? parseForgejoRemote(input.remoteUrl) : null;
-
     if (!remote?.ssh) return logins;
-
     // Only an instance's `ssh_host` setting maps an SSH alias to it. One named after the
     // remote matches without it; every other instance is asked.
     const sshHosts = new Map(
@@ -574,21 +489,24 @@ export const make = Effect.gen(function* () {
         { concurrency: 4 },
       ),
     );
-
     return logins.map((login) => {
       const ssh_host = sshHosts.get(login.url);
-
       return ssh_host ? { ...login, ssh_host } : login;
     });
   });
 
   const requestFj = Effect.fn("ForgejoCli.requestFj")(
-    function* (input: FjRequestInput) {
+    function* (input: {
+      readonly cwd: string;
+      readonly baseUrl: string;
+      readonly token: string;
+      readonly path: string;
+      readonly method?: ForgejoApiInput["method"];
+      readonly body?: string;
+    }) {
       const base = new URL(`${input.baseUrl}/api/v1/`);
-
       const apiUrl = (path: string, from: string) => {
         const url = URL.parse(path, from);
-
         return url &&
           url.origin === base.origin &&
           url.pathname.startsWith(base.pathname) &&
@@ -597,9 +515,7 @@ export const make = Effect.gen(function* () {
           ? url
           : undefined;
       };
-
       const requested = apiUrl(input.path, base.href);
-
       if (!requested)
         return yield* new ForgejoCliError({
           command: "fj",
@@ -607,39 +523,30 @@ export const make = Effect.gen(function* () {
           detail: "Invalid Forgejo API path.",
         });
       let url = requested;
-
       const send = (target: URL) => {
         let request = HttpClientRequest.make(input.method ?? "GET")(target.toString()).pipe(
           HttpClientRequest.setHeader("Authorization", `token ${input.token}`),
         );
-
         if (input.body !== undefined)
           request = request.pipe(HttpClientRequest.bodyText(input.body, "application/json"));
-
         return httpClient
           .execute(request)
           .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
       };
-
       let response = yield* send(url);
-
       // Forgejo redirects a renamed repository's API paths before running the handler,
       // so the same method and body are re-sent. The token never leaves the API base.
       for (let hops = 0; hops < 5; hops++) {
         const location = response.headers.location;
-
         const next =
           location && [301, 302, 307, 308].includes(response.status)
             ? apiUrl(location, url.href)
             : undefined;
-
         if (!next) break;
         url = next;
         response = yield* send(url);
       }
-
       const status = response.status;
-
       const body =
         status === 204 || status === 205
           ? { text: "", truncated: false, invalidUtf8: false }
@@ -647,7 +554,6 @@ export const make = Effect.gen(function* () {
               stream: response.stream,
               maxBytes: 8 * 1024 * 1024,
             });
-
       if (body.truncated || body.invalidUtf8)
         return yield* new ForgejoCliError({
           command: "fj",
@@ -655,7 +561,6 @@ export const make = Effect.gen(function* () {
           reason: "invalid-response",
           detail: "Forgejo returned an oversized or invalid response.",
         });
-
       if (status < 200 || status >= 300) {
         const detail =
           status === 404
@@ -663,22 +568,22 @@ export const make = Effect.gen(function* () {
             : body.text
               ? `Forgejo API request failed (HTTP ${status}): ${body.text}`
               : `Forgejo API request failed (HTTP ${status}). Check this server's fj credentials and permissions.`;
-
         return yield* new ForgejoCliError({
           command: "fj",
           cwd: input.cwd,
           httpStatus: status,
-          ...Match.value(status).pipe(
-            Match.when(401, () => ({ reason: "authentication" as const })),
-            Match.when(403, () => ({ reason: "forbidden" as const })),
-            Match.when(404, () => ({ reason: "not-found" as const })),
-            Match.when(429, () => ({ reason: "rate-limit" as const })),
-            Match.orElse(() => ({})),
-          ),
+          ...(status === 401
+            ? { reason: "authentication" as const }
+            : status === 403
+              ? { reason: "forbidden" as const }
+              : status === 404
+                ? { reason: "not-found" as const }
+                : status === 429
+                  ? { reason: "rate-limit" as const }
+                  : {}),
           detail,
         });
       }
-
       return {
         exitCode: ChildProcessSpawner.ExitCode(0),
         stdout: body.text,
@@ -691,7 +596,7 @@ export const make = Effect.gen(function* () {
       effect.pipe(
         Effect.timeout(30_000),
         Effect.mapError((error) =>
-          Predicate.isTagged(error, "ForgejoCliError")
+          error._tag === "ForgejoCliError"
             ? error
             : new ForgejoCliError({
                 command: "fj",
@@ -710,7 +615,6 @@ export const make = Effect.gen(function* () {
     const token = keys.hosts[login.name]?.token;
     const now = yield* Clock.currentTimeMillis;
     const cached = authenticated.get(login.url);
-
     if (token && cached?.token === token && now - cached.time < 30_000) return token;
     // fj reads the cwd repository even with --host and fails on an unborn branch.
     yield* execute({
@@ -720,7 +624,6 @@ export const make = Effect.gen(function* () {
     });
     // fj owns OAuth renewal. Re-read the file after it has refreshed an expired token.
     const refreshed = (yield* readKeys(cwd)).hosts[login.name]?.token;
-
     if (!refreshed)
       return yield* new ForgejoCliError({
         command: "fj",
@@ -729,7 +632,6 @@ export const make = Effect.gen(function* () {
         detail: "fj has no credentials for this server. Authenticate again with fj.",
       });
     authenticated.set(login.url, { token: refreshed, time: now });
-
     return refreshed;
   }, authLock.withPermits(1));
 
@@ -737,11 +639,9 @@ export const make = Effect.gen(function* () {
     "ForgejoCli.getAccount",
   )(function* (input) {
     const logins = yield* listLogins({ cwd: input.cwd, command: "fj", remoteUrl: input.baseUrl });
-
     const login = logins.find(
       (item) => item.url.replace(/\/+$/, "") === input.baseUrl.replace(/\/+$/, ""),
     );
-
     if (!login)
       return yield* new ForgejoCliError({
         command: "fj",
@@ -750,16 +650,13 @@ export const make = Effect.gen(function* () {
         detail: "fj has no credentials for this server.",
       });
     const token = yield* authenticateFj(input.cwd, login);
-
     const currentUser = yield* requestFj({
       cwd: input.cwd,
       baseUrl: login.url.replace(/\/+$/, ""),
       token,
       path: "user",
     });
-
     const user = decodeJsonResult(Schema.Struct({ login: Schema.String }))(currentUser.stdout);
-
     if (Result.isFailure(user) || !user.success.login.trim())
       return yield* new ForgejoCliError({
         command: "fj",
@@ -767,7 +664,6 @@ export const make = Effect.gen(function* () {
         reason: "invalid-response",
         detail: "Forgejo returned an invalid account response.",
       });
-
     return user.success.login;
   });
 
@@ -776,16 +672,13 @@ export const make = Effect.gen(function* () {
     hostOnly = false,
   ) {
     const referenceRemote = input.reference ? parseForgejoRemote(input.reference) : null;
-
     let remoteUrl = [input.reference, input.repository, input.context?.remoteUrl].find(
       (value) => value && parseForgejoRemote(value),
     );
-
     let remote =
       referenceRemote ??
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
-
     if (!remote && (!input.repository || input.host)) {
       const result = yield* process
         .run({
@@ -806,7 +699,6 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-
       if (input.host) {
         const matchingUrls = [
           ...new Set(
@@ -815,14 +707,12 @@ export const make = Effect.gen(function* () {
               const url = /^\S+\s+(https?:\/\/\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(
                 line.trim(),
               )?.[1];
-
               return url && parseForgejoRemote(url)?.host === input.host?.toLowerCase()
                 ? [url]
                 : [];
             }),
           ),
         ];
-
         const origins = [...new Set(matchingUrls.map((url) => new URL(url).origin))];
         remoteUrl =
           matchingUrls.length === 1
@@ -833,10 +723,8 @@ export const make = Effect.gen(function* () {
       } else {
         remoteUrl = result.stdout.trim();
       }
-
       remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
     }
-
     if (
       input.host &&
       !remote?.ssh &&
@@ -849,37 +737,29 @@ export const make = Effect.gen(function* () {
         ssh: false,
         path: remote?.path ?? "",
       };
-
     // A reference or repository URL names the host; the project's own remote decides the scheme.
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
-
     const schemeSource = callerNamedRemote ? input.context?.remoteUrl : remoteUrl;
-
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
         ? input.context?.provider.baseUrl
         : schemeSource;
-
-    const fjLogins = yield* listLogins(
-      schemeRemoteUrl
-        ? { cwd: input.cwd, command: "fj", remoteUrl: schemeRemoteUrl }
-        : { cwd: input.cwd, command: "fj" },
-    );
-
+    const fjLogins = yield* listLogins({
+      cwd: input.cwd,
+      command: "fj",
+      ...(schemeRemoteUrl ? { remoteUrl: schemeRemoteUrl } : {}),
+    });
     const requestedHost = input.host ?? input.context?.requestedHost;
     const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
-
     const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
       remote
         ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
         : new Set(logins.map((item) => item.url)).size === 1
           ? (logins.find((item) => item.default === "true") ?? logins[0])
           : undefined;
-
     let login = selectLogin(fjLogins);
     let command: "fj" | "gt" = "fj";
-
     if (
       !login &&
       fjLogins.some(
@@ -891,7 +771,6 @@ export const make = Effect.gen(function* () {
       const available = yield* execute({ command: "fj", cwd: input.cwd, args: ["version"] }).pipe(
         Effect.result,
       );
-
       if (Result.isSuccess(available))
         return yield* new ForgejoCliError({
           command: "fj",
@@ -899,30 +778,23 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "Multiple fj logins match this repository. Specify its full server URL.",
         });
-
       if (available.failure.reason !== "missing-cli") return yield* available.failure;
     }
-
     if (login) {
       const auth = yield* authenticateFj(input.cwd, login).pipe(Effect.result);
-
       if (Result.isFailure(auth)) {
         if (auth.failure.reason === "missing-cli") login = undefined;
         else return yield* auth.failure;
       }
     }
-
     if (!login) {
       command = "gt";
-
-      const gtLogins = yield* listLogins(
-        remote?.ssh && remoteUrl
-          ? { cwd: input.cwd, command: "gt", remoteUrl }
-          : { cwd: input.cwd, command: "gt" },
-      );
-
+      const gtLogins = yield* listLogins({
+        cwd: input.cwd,
+        command: "gt",
+        ...(remote?.ssh && remoteUrl ? { remoteUrl } : {}),
+      });
       login = selectLogin(gtLogins);
-
       // Publishing a new repository names no server. One server answers for itself above;
       // with several, gt's default instance decides.
       if (!login && !remote && gtLogins.length > 0) {
@@ -931,9 +803,7 @@ export const make = Effect.gen(function* () {
           args: ["config", "get", "default_host"],
           allowNonZeroExit: true,
         });
-
         login = defaultGtLogin(gtLogins, Number(answer.exitCode) === 0 ? answer.stdout.trim() : "");
-
         if (!login)
           return yield* new ForgejoCliError({
             command: "gt",
@@ -943,7 +813,6 @@ export const make = Effect.gen(function* () {
           });
       }
     }
-
     if (!login)
       return yield* new ForgejoCliError({
         command: "gt",
@@ -952,52 +821,40 @@ export const make = Effect.gen(function* () {
         detail:
           "No matching Forgejo login. Use `fj auth login`, `fj auth add-token`, or `gt auth login` for this server. For a server under a URL subpath, use `gt auth login`. When several servers match, specify the repository's full server URL.",
       });
-
     if (hostOnly)
       return { command, login: login.name, repository: "", baseUrl: login.url.replace(/\/+$/, "") };
-
     const path =
       referenceRemote?.path ??
       (input.repository && !parseForgejoRemote(input.repository)
         ? input.repository
         : remote?.path) ??
       "";
-
     const basePath = new URL(login.url).pathname.replace(/^\/+|\/+$/g, "");
-
     const relativePath =
       basePath && path.split("/").length > 2 && path.startsWith(`${basePath}/`)
         ? path.slice(basePath.length + 1)
         : path;
-
     const repositoryPath = relativePath.replace(/\/pulls\/\d+.*$/, "").replace(/\.git$/, "");
-
     if (command === "fj" && !repositoryPath.includes("/")) {
       login = { ...login, user: yield* getAccount({ cwd: input.cwd, baseUrl: login.url }) };
     }
-
     const repository = repositoryPath.includes("/")
       ? repositoryPath
       : `${login.user}/${repositoryPath}`;
-
     if (!/^[^/\s]+\/[^/\s]+$/.test(repository))
       return yield* new ForgejoCliError({
         command,
         cwd: input.cwd,
         detail: "Specify a Forgejo repository as owner/repository or its full server URL.",
       });
-
     return { command, login: login.name, repository, baseUrl: login.url.replace(/\/+$/, "") };
   });
-
   const resolveRepository = (input: ForgejoRepositoryInput) => resolveTarget(input);
-
   const api = Effect.fn("ForgejoCli.api")(function* (input: ForgejoApiInput) {
     const repository = yield* resolveTarget(
       input,
       input.path.replace(/^\/+/, "") === "user" && (!input.method || input.method === "GET"),
     );
-
     const stdin =
       input.body === undefined
         ? undefined
@@ -1012,21 +869,16 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-
     let path = input.path.replace(/^\/+/, "");
-
     if (input.repository && input.repository !== repository.repository) {
       // Repository identities retain the server mount path; API routes do not.
       const prefix = `repos/${input.repository.split("/").map(encodeURIComponent).join("/")}`;
-
       if (path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`)) {
         path = `repos/${repository.repository.split("/").map(encodeURIComponent).join("/")}${path.slice(prefix.length)}`;
       }
     }
-
     if (repository.command === "fj") {
       const token = (yield* readKeys(input.cwd)).hosts[repository.login]?.token;
-
       if (!token)
         return yield* new ForgejoCliError({
           command: "fj",
@@ -1034,124 +886,67 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "fj has no credentials for this server.",
         });
-
-      const fjRequest: FjRequestInput = {
+      return yield* requestFj({
         cwd: input.cwd,
         baseUrl: repository.baseUrl,
         token,
         path,
-      };
-
-      if (input.method !== undefined) fjRequest.method = input.method;
-
-      if (stdin !== undefined) fjRequest.body = stdin;
-
-      return yield* requestFj(fjRequest);
+        ...(input.method === undefined ? {} : { method: input.method }),
+        ...(stdin === undefined ? {} : { body: stdin }),
+      });
     }
-
-    const result = yield* execute(
-      stdin === undefined
-        ? {
-            cwd: input.cwd,
-            args: [
-              "api",
-              "--include",
-              ...gtAccountArgs(repository),
-              "--method",
-              input.method ?? "GET",
-              ...(input.body === undefined ? [] : ["--input", "-"]),
-              `${repository.baseUrl}/api/v1/${path}`,
-            ],
-            allowNonZeroExit: true,
-            maxOutputBytes: API_MAX_OUTPUT_BYTES,
-          }
-        : {
-            cwd: input.cwd,
-            args: [
-              "api",
-              "--include",
-              ...gtAccountArgs(repository),
-              "--method",
-              input.method ?? "GET",
-              ...(input.body === undefined ? [] : ["--input", "-"]),
-              `${repository.baseUrl}/api/v1/${path}`,
-            ],
-            stdin,
-            allowNonZeroExit: true,
-            maxOutputBytes: API_MAX_OUTPUT_BYTES,
-          },
-    );
-
+    const result = yield* execute({
+      cwd: input.cwd,
+      args: [
+        "api",
+        "--include",
+        ...gtAccountArgs(repository),
+        "--method",
+        input.method ?? "GET",
+        ...(input.body === undefined ? [] : ["--input", "-"]),
+        `${repository.baseUrl}/api/v1/${path}`,
+      ],
+      ...(stdin === undefined ? {} : { stdin }),
+      allowNonZeroExit: true,
+      maxOutputBytes: API_MAX_OUTPUT_BYTES,
+    });
     // gt exits non-zero on an HTTP failure; the response status it printed says which.
     const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
     // Exit code 4 without a response: gt holds no usable credential for this server.
     const signedOut = !status && Number(result.exitCode) === 4;
-
     // gt follows a read's redirect itself, so any status outside 2xx is the final answer, and a
     // failed exit after a 2xx means the response did not arrive whole.
     if (!status || status < 200 || status >= 300 || Number(result.exitCode) !== 0) {
       const body = result.stdout.trim();
-
-      return yield* new ForgejoCliError(
-        status
-          ? {
-              command: "gt",
-              cwd: input.cwd,
-              httpStatus: status,
-              ...(status === 401 || signedOut
-                ? { reason: "authentication" as const }
-                : status === 403
-                  ? { reason: "forbidden" as const }
-                  : status === 404
-                    ? { reason: "not-found" as const }
-                    : status === 429
-                      ? { reason: "rate-limit" as const }
-                      : {}),
-              detail:
-                status === 401 || status === 403 || signedOut
-                  ? "Forgejo denied access. Check this server's `gt auth status` credentials and permissions."
-                  : status === 404
-                    ? "Forgejo repository or pull request was not found."
-                    : status === 429
-                      ? "Forgejo API rate limit exceeded."
-                      : !status
-                        ? "Forgejo API request failed without an HTTP status."
-                        : status < 300
-                          ? `Forgejo CLI failed after the server answered (HTTP ${status}).`
-                          : body
-                            ? `Forgejo API request failed (HTTP ${status}): ${body}`
-                            : `Forgejo API request failed (HTTP ${status}).`,
-            }
-          : {
-              command: "gt",
-              cwd: input.cwd,
-              ...(status === 401 || signedOut
-                ? { reason: "authentication" as const }
-                : status === 403
-                  ? { reason: "forbidden" as const }
-                  : status === 404
-                    ? { reason: "not-found" as const }
-                    : status === 429
-                      ? { reason: "rate-limit" as const }
-                      : {}),
-              detail:
-                status === 401 || status === 403 || signedOut
-                  ? "Forgejo denied access. Check this server's `gt auth status` credentials and permissions."
-                  : status === 404
-                    ? "Forgejo repository or pull request was not found."
-                    : status === 429
-                      ? "Forgejo API rate limit exceeded."
-                      : !status
-                        ? "Forgejo API request failed without an HTTP status."
-                        : status < 300
-                          ? `Forgejo CLI failed after the server answered (HTTP ${status}).`
-                          : body
-                            ? `Forgejo API request failed (HTTP ${status}): ${body}`
-                            : `Forgejo API request failed (HTTP ${status}).`,
-            },
-      );
+      return yield* new ForgejoCliError({
+        command: "gt",
+        cwd: input.cwd,
+        ...(status ? { httpStatus: status } : {}),
+        ...(status === 401 || signedOut
+          ? { reason: "authentication" as const }
+          : status === 403
+            ? { reason: "forbidden" as const }
+            : status === 404
+              ? { reason: "not-found" as const }
+              : status === 429
+                ? { reason: "rate-limit" as const }
+                : {}),
+        detail:
+          status === 401 || status === 403 || signedOut
+            ? "Forgejo denied access. Check this server's `gt auth status` credentials and permissions."
+            : status === 404
+              ? "Forgejo repository or pull request was not found."
+              : status === 429
+                ? "Forgejo API rate limit exceeded."
+                : !status
+                  ? "Forgejo API request failed without an HTTP status."
+                  : status < 300
+                    ? `Forgejo CLI failed after the server answered (HTTP ${status}).`
+                    : body
+                      ? `Forgejo API request failed (HTTP ${status}): ${body}`
+                      : `Forgejo API request failed (HTTP ${status}).`,
+      });
     }
-
     if (result.stdoutTruncated)
       return yield* new ForgejoCliError({
         command: "gt",
@@ -1159,10 +954,8 @@ export const make = Effect.gen(function* () {
         reason: "invalid-response",
         detail: "Forgejo API response exceeded the output size limit.",
       });
-
     return result;
   });
-
   return ForgejoCli.of({ execute, listLogins, getAccount, resolveRepository, api });
 });
 

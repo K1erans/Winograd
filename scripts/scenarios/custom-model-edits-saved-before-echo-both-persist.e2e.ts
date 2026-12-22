@@ -9,36 +9,12 @@ import * as Schema from "effect/Schema";
 import { T3_HOME } from "../e2e.config.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
-const CustomModelSchema = Schema.Struct({
-  slug: Schema.String,
-  name: Schema.String,
-});
-
-const CodexConfigSchema = Schema.StructWithRest(
-  Schema.Struct({
-    customModels: Schema.optionalKey(Schema.Array(CustomModelSchema)),
-  }),
-  [Schema.Record(Schema.String, Schema.Json)],
-);
-
-const ProviderInstanceSchema = Schema.StructWithRest(
-  Schema.Struct({
-    config: Schema.optionalKey(CodexConfigSchema),
-  }),
-  [Schema.Record(Schema.String, Schema.Json)],
-);
-
-const SettingsJson = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      providerInstances: Schema.Record(Schema.String, ProviderInstanceSchema),
-    }),
-    [Schema.Record(Schema.String, Schema.Json)],
-  ),
-);
-
+const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
 const encodeSettings = Schema.encodeEffect(SettingsJson);
+interface CodexInstance {
+  readonly config?: Readonly<Record<string, unknown>>;
+}
 
 interface ConfigHold {
   active: boolean;
@@ -57,14 +33,12 @@ const settingsFile = Effect.gen(function* () {
   const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
-  const instances = settings.providerInstances;
+  const instances = settings.providerInstances as Record<string, CodexInstance>;
   const codex = instances.codex!;
-
   const customModels = [
     { slug: "model-a", name: "Original A" },
     { slug: "model-b", name: "Original B" },
   ];
-
   return {
     seed: fs.writeFileString(
       settingsPath,
@@ -79,8 +53,8 @@ const settingsFile = Effect.gen(function* () {
     savedNames: fs.readFileString(settingsPath).pipe(
       Effect.flatMap(decodeSettings),
       Effect.map((saved) => {
-        const models = saved.providerInstances.codex?.config?.customModels ?? [];
-
+        const config = (saved.providerInstances as Record<string, CodexInstance>).codex?.config;
+        const models = (config?.customModels ?? []) as ReadonlyArray<{ readonly name: string }>;
         return models.map((model) => model.name);
       }),
     ),
@@ -105,12 +79,9 @@ test(
             if (message?._tag === "Request") tags.set(String(message.id), message.tag);
           }
         }
-
         return send.call(this, data);
       };
-
       const addEventListener = WebSocket.prototype.addEventListener;
-      // SAFETY: Overloaded DOM method signature cannot be implemented directly without narrowing.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -120,18 +91,13 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return addEventListener.call(this, type, listener, options);
         }
-
         const wrapped = (event: Event) => {
-          if (!(event instanceof MessageEvent)) return listener.call(this, event);
-          const { data } = event;
-
+          const data = (event as MessageEvent).data;
           if (typeof data !== "string") return listener.call(this, event);
           const parsed = JSON.parse(data);
           const messages = [parsed].flat();
-
           const isConfig = (message: { requestId?: unknown }) =>
             tags.get(String(message.requestId)) === "subscribeServerConfig";
-
           for (const message of messages) {
             if (
               message?._tag === "Exit" &&
@@ -140,7 +106,6 @@ test(
               hold.saveReplies.add(String(message.requestId));
             }
           }
-
           const deliver = (part: ReadonlyArray<unknown>) =>
             listener.call(
               this,
@@ -148,31 +113,22 @@ test(
                 data: JSON.stringify(Array.isArray(parsed) ? part : part[0]),
               }),
             );
-
           const held = hold.active ? messages.filter(isConfig) : [];
           const passed = messages.filter((message) => !held.includes(message));
-
           if (held.length > 0) hold.held.push(() => deliver(held));
-
           if (passed.length > 0) deliver(passed);
         };
-
         return addEventListener.call(this, type, wrapped, options);
       } as typeof WebSocket.prototype.addEventListener;
     });
-
     const hold = (active: boolean) =>
       browser.evaluate((active) => {
         const hold = window.configHold!;
         hold.active = active;
-
         if (!active) for (const deliver of hold.held.splice(0)) deliver();
-
         return null;
       }, active);
-
     const saveReplies = () => browser.evaluate(() => window.configHold!.saveReplies.size);
-
     const rename = async (slug: string, name: string) => {
       await screen.getByRole("button", `Edit ${slug}`, { exact: true }).tap();
       await screen.getByRole("textbox", "Display name", { exact: true }).fill(name);
@@ -180,7 +136,6 @@ test(
     };
 
     const settings = await runPromise(settingsFile);
-
     try {
       await runPromise(settings.seed);
       await t3.open("/settings/providers?instanceId=codex");

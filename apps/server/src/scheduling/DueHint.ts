@@ -11,7 +11,6 @@ const DUE_HINT_MAX_AGE_MS = 10 * 60 * 1_000;
 export const make = () => {
   let version = 0;
   let hint: { readonly dueAtMs: number; readonly checkedAtMs: number } | null = null;
-
   return {
     invalidate: Effect.sync(() => {
       version++;

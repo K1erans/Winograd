@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A queued message starts after checkpoint storage gives up",
@@ -31,7 +31,7 @@ test(
       });
 
       await runPromise(
-        createState(T3_HOME).cli(["thread", "send", thread.threadId, "Review the change"]),
+        makeState(T3_HOME).cli(["thread", "send", thread.threadId, "Review the change"]),
       );
       await t3.open(thread);
       const queued = screen.getByRole("button", "Edit queued message");

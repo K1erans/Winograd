@@ -1,17 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon } from "./FaviconCapture.ts";
-import { Predicate } from "effect";
 
 const PNG = "data:image/png;base64,cG5n";
 const SOURCE_PNG = Buffer.alloc(24);
-
 Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(SOURCE_PNG);
-
 SOURCE_PNG.writeUInt32BE(1, 16);
-
 SOURCE_PNG.writeUInt32BE(1, 20);
-
 const SOURCE_PNG_URL = `data:image/png;base64,${SOURCE_PNG.toString("base64")}`;
 
 function sourceGif(
@@ -32,7 +27,6 @@ function sourceGif(
   buffer.writeUInt16LE(width, 6);
   buffer.writeUInt16LE(height, 8);
   let offset = 13;
-
   for (const frame of frames) {
     buffer[offset] = 0x2c;
     buffer.writeUInt16LE(frame.left ?? 0, offset + 1);
@@ -44,9 +38,7 @@ function sourceGif(
     buffer[offset + 1] = 0;
     offset += 2;
   }
-
   buffer[offset] = 0x3b;
-
   return buffer;
 }
 
@@ -68,11 +60,9 @@ function sourceJpeg(
     width >>> 8,
     width & 0xff,
   ]);
-
-  const app1Segments = (Predicate.isNumber(orientations) ? [orientations] : orientations).map(
+  const app1Segments = (typeof orientations === "number" ? [orientations] : orientations).map(
     (orientation) => sourceJpegExifSegment([orientation]),
   );
-
   return Buffer.concat([frame.subarray(0, 2), ...app1Segments, frame.subarray(2)]);
 }
 
@@ -82,7 +72,6 @@ function sourceJpegApp1Segment(payload: Buffer): Buffer {
   app1[1] = 0xe1;
   app1.writeUInt16BE(payload.byteLength + 2, 2);
   payload.copy(app1, 4);
-
   return app1;
 }
 
@@ -99,13 +88,10 @@ function sourceJpegExifSegment(
   exif[5] = options?.padding ?? 0;
   const littleEndian = options?.byteOrder !== "MM";
   exif.write(littleEndian ? "II" : "MM", 6, "ascii");
-
   const writeUInt16 = (value: number, offset: number) =>
     littleEndian ? exif.writeUInt16LE(value, offset) : exif.writeUInt16BE(value, offset);
-
   const writeUInt32 = (value: number, offset: number) =>
     littleEndian ? exif.writeUInt32LE(value, offset) : exif.writeUInt32BE(value, offset);
-
   writeUInt16(options?.magic ?? 42, 8);
   writeUInt32(8, 10);
   writeUInt16(orientations.length, 14);
@@ -116,7 +102,6 @@ function sourceJpegExifSegment(
     writeUInt32(1, entryOffset + 4);
     writeUInt16(orientation, entryOffset + 8);
   });
-
   return sourceJpegApp1Segment(exif);
 }
 
@@ -127,7 +112,6 @@ function sourceIco(embedded: Buffer): Buffer {
   buffer.writeUInt32LE(embedded.byteLength, 14);
   buffer.writeUInt32LE(22, 18);
   embedded.copy(buffer, 22);
-
   return buffer;
 }
 
@@ -135,13 +119,12 @@ function makeUnsafePng(): Buffer {
   const buffer = Buffer.from(SOURCE_PNG);
   buffer.writeUInt32BE(4096, 16);
   buffer.writeUInt32BE(4096, 20);
-
   return buffer;
 }
 
 function makeWebContents(options?: {
   readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-  readonly rasterize?: (code: string) => Promise<string | null>;
+  readonly rasterize?: (code: string) => Promise<unknown>;
 }) {
   const fetch = vi.fn(
     options?.fetch ??
@@ -150,23 +133,15 @@ function makeWebContents(options?: {
           headers: { "content-type": "image/png" },
         })),
   );
-
   const executeJavaScriptInIsolatedWorld = vi.fn(
     async (_worldId: number, scripts: ReadonlyArray<{ readonly code: string }>) =>
       options?.rasterize ? options.rasterize(scripts[0]?.code ?? "") : PNG,
   );
-
-  const fakeSession: Partial<Electron.Session> = { fetch };
-
-  const fakeWebContents: Partial<Electron.WebContents> = {
-    // SAFETY: captureFavicon only calls session.fetch on the guest session.
-    session: fakeSession as Electron.Session,
-    executeJavaScriptInIsolatedWorld,
-  };
-
   return {
-    // SAFETY: captureFavicon only uses session.fetch and executeJavaScriptInIsolatedWorld.
-    webContents: fakeWebContents as Electron.WebContents,
+    webContents: {
+      session: { fetch },
+      executeJavaScriptInIsolatedWorld,
+    } as never,
     executeJavaScriptInIsolatedWorld,
     fetch,
   };
@@ -188,7 +163,6 @@ describe("captureFavicon", () => {
     },
   ])("uses the explicit credential policy for $label requests", async (testCase) => {
     const { webContents, fetch } = makeWebContents();
-
     const result = await captureFavicon({
       webContents,
       pageUrl: testCase.pageUrl,
@@ -205,7 +179,6 @@ describe("captureFavicon", () => {
 
   it("decodes base64 and percent-encoded inline images without fetching", async () => {
     const { webContents, fetch, executeJavaScriptInIsolatedWorld } = makeWebContents();
-
     const percentEncodedPng = [...SOURCE_PNG]
       .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
       .join("");
@@ -225,9 +198,40 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(2);
   });
 
+  it("matches Chromium handling of wrapped base64, parameter spaces, fragments, and padding", async () => {
+    const { webContents, fetch, executeJavaScriptInIsolatedWorld } = makeWebContents();
+    const run = (candidate: string) =>
+      captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [candidate],
+        signal: new AbortController().signal,
+      });
+    const twoPadBase64 = Buffer.concat([SOURCE_PNG, Buffer.from([0])]).toString("base64");
+    const accepted = [
+      `data:image/png;base64,%0A      ${twoPadBase64.slice(0, 12)}\r\n\t\f ${twoPadBase64.slice(12)}`,
+      `data:image/png; base64 ,${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64}#icon`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}= =`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}`,
+    ];
+    for (const candidate of accepted) {
+      expect(await run(candidate)).toEqual({ kind: "captured", dataUrl: PNG });
+    }
+    for (const candidate of [
+      `data:image/png;base64,\v${twoPadBase64}`,
+      `data:image/png;base64,%ZZ${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -1)}`,
+      "data:image/png;base64,AQ=",
+    ]) {
+      expect(await run(candidate)).toEqual({ kind: "none" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(accepted.length);
+  });
+
   it("rejects and cancels an oversized streamed response", async () => {
     const cancel = vi.fn();
-
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(MAX_FAVICON_RESPONSE_BYTES));
@@ -235,7 +239,6 @@ describe("captureFavicon", () => {
       },
       cancel,
     });
-
     const { webContents, executeJavaScriptInIsolatedWorld } = makeWebContents({
       fetch: async () => new Response(body, { headers: { "content-type": "image/png" } }),
     });

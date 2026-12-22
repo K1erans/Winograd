@@ -1,5 +1,4 @@
 import {
-  FILL_PREVIEW_VIEWPORT,
   PREVIEW_VIEWPORT_MAX_AREA,
   PREVIEW_VIEWPORT_MAX_DIMENSION,
   PREVIEW_VIEWPORT_MIN_DIMENSION,
@@ -23,18 +22,12 @@ import {
 } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 
-import {
-  BROWSER_DEVICE_TOOLBAR_HEIGHT,
-  PreviewViewport,
-  resizeFreeformViewport,
-} from "./browserViewportLayout";
+import { BROWSER_DEVICE_TOOLBAR_HEIGHT, resizeFreeformViewport } from "./browserViewportLayout";
 import { commitViewportAndAspectRatio } from "./browserDeviceToolbarState";
 import { ScreenRotationIcon } from "./ScreenRotationIcon";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { Predicate } from "effect";
 
 const RESPONSIVE_VALUE = "responsive";
-
 const SELECT_ITEMS = [
   {
     value: RESPONSIVE_VALUE,
@@ -61,27 +54,22 @@ export function BrowserDeviceToolbar({
   const gt = useGT();
   const m = useMessages();
   const [pending, setPending] = useState(false);
-
   const [customSize, setCustomSize] = useState<{
     readonly width: string;
     readonly height: string;
     readonly axis?: "width" | "height";
   } | null>(null);
-
   const presentedSize = customSize ?? {
     width: String(setting.width),
     height: String(setting.height),
   };
-
   const selectedValue =
-    Predicate.isTagged(setting, "preset") &&
+    setting._tag === "preset" &&
     PREVIEW_VIEWPORT_PRESETS.some((preset) => preset.id === setting.presetId)
       ? setting.presetId
       : RESPONSIVE_VALUE;
-
   const typedWidth = Number(presentedSize.width);
   const typedHeight = Number(presentedSize.height);
-
   const { width: customWidth, height: customHeight } =
     aspectRatio === null || customSize?.axis === undefined
       ? { width: typedWidth, height: typedHeight }
@@ -92,7 +80,6 @@ export function BrowserDeviceToolbar({
           customSize?.axis === "height" ? "south" : "east",
           aspectRatio,
         );
-
   const customValid =
     Number.isInteger(typedWidth) &&
     Number.isInteger(typedHeight) &&
@@ -116,11 +103,9 @@ export function BrowserDeviceToolbar({
   const applyCustomSize = () => {
     if (!customValid || (customWidth === setting.width && customHeight === setting.height)) {
       setCustomSize(null);
-
       return;
     }
-
-    apply(PreviewViewport.freeform({ width: customWidth, height: customHeight }));
+    apply({ _tag: "freeform", width: customWidth, height: customHeight });
   };
 
   const updateCustomDimension = (axis: "width" | "height", value: string) => {
@@ -130,9 +115,7 @@ export function BrowserDeviceToolbar({
         height: axis === "height" ? value : (current?.height ?? String(setting.height)),
         axis,
       };
-
       const numeric = Number(value);
-
       if (
         aspectRatio === null ||
         !Number.isInteger(numeric) ||
@@ -141,7 +124,6 @@ export function BrowserDeviceToolbar({
       ) {
         return next;
       }
-
       const resized = resizeFreeformViewport(
         setting,
         axis === "width"
@@ -151,7 +133,6 @@ export function BrowserDeviceToolbar({
         axis === "width" ? "east" : "south",
         aspectRatio,
       );
-
       return {
         ...next,
         width: axis === "width" ? value : String(resized.width),
@@ -162,16 +143,12 @@ export function BrowserDeviceToolbar({
 
   const selectViewport = (value: string | null) => {
     if (!value) return;
-
     if (value === RESPONSIVE_VALUE) {
-      if (Predicate.isTagged(setting, "freeform")) return;
-      apply(PreviewViewport.freeform({ width: setting.width, height: setting.height }));
-
+      if (setting._tag === "freeform") return;
+      apply({ _tag: "freeform", width: setting.width, height: setting.height });
       return;
     }
-
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
-
     if (!preset) return;
     apply(
       resolvePreviewViewport({ mode: "preset", preset: preset.id }),
@@ -182,11 +159,9 @@ export function BrowserDeviceToolbar({
   const rotate = () => {
     const hasCustomSize =
       customValid && (customWidth !== setting.width || customHeight !== setting.height);
-
     const source = hasCustomSize
-      ? PreviewViewport.freeform({ width: customWidth, height: customHeight })
+      ? ({ _tag: "freeform", width: customWidth, height: customHeight } as const)
       : setting;
-
     apply(
       { ...source, width: source.height, height: source.width },
       aspectRatio === null ? null : 1 / aspectRatio,
@@ -206,10 +181,8 @@ export function BrowserDeviceToolbar({
       data-browser-device-toolbar
       onBlur={(event) => {
         const nextTarget = event.relatedTarget;
-
         if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
         const eventTarget = event.target;
-
         if (
           (nextTarget instanceof HTMLElement &&
             nextTarget.closest('[data-slot="select-positioner"]')) ||
@@ -218,7 +191,6 @@ export function BrowserDeviceToolbar({
         ) {
           return;
         }
-
         applyCustomSize();
       }}
     >
@@ -280,15 +252,6 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
           disabled={pending}
-          onFocus={() =>
-            setCustomSize(
-              (current) =>
-                current ?? {
-                  width: String(setting.width),
-                  height: String(setting.height),
-                },
-            )
-          }
           onChange={(event) => updateCustomDimension("width", event.target.value)}
           aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
@@ -305,20 +268,12 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
           disabled={pending}
-          onFocus={() =>
-            setCustomSize(
-              (current) =>
-                current ?? {
-                  width: String(setting.width),
-                  height: String(setting.height),
-                },
-            )
-          }
           onChange={(event) => updateCustomDimension("height", event.target.value)}
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
         />
+        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
       <SharedTooltipTrigger
@@ -364,7 +319,7 @@ export function BrowserDeviceToolbar({
           aria-label={gt`Close device toolbar`}
           disabled={pending}
           onClick={() => {
-            apply(FILL_PREVIEW_VIEWPORT, null);
+            apply({ _tag: "fill" }, null);
           }}
         >
           <X />

@@ -15,7 +15,6 @@ export function NativeAppBar(props: {
 }) {
   const { colors } = useControlTheme();
   const layout = useToolbarLayout();
-
   return (
     // The bar's height is fixed, so React Native lays out the screen below it from the first frame
     // instead of at zero height until Compose has measured and reported the bar.

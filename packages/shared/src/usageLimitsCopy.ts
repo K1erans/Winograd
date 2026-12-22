@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -22,42 +22,28 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-interface CursorUsageWindowCopy {
-  readonly label: string | Msg;
-  readonly description: string;
-}
-
-const CURSOR_USAGE_WINDOW_COPY: ReadonlyMap<string, CursorUsageWindowCopy> = new Map([
-  [
-    "totalPercentUsed",
-    {
-      label: msg({ context: "usage limit covering the whole plan" })`Overall`,
-      description: msg("All usage on your plan this billing cycle."),
-    },
-  ],
-  [
-    "autoPercentUsed",
-    {
-      label: msg("Cursor Models"),
-      description: msg("Grok, Composer, and Auto use this allowance."),
-    },
-  ],
-  [
-    "apiPercentUsed",
-    {
-      label: msg("Other Models"),
-      description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
-    },
-  ],
-]);
+const CURSOR_USAGE_WINDOW_COPY: Readonly<
+  Record<string, { readonly label: string | Msg; readonly description: string }>
+> = {
+  totalPercentUsed: {
+    label: msg({ context: "usage limit covering the whole plan" })`Overall`,
+    description: msg("All usage on your plan this billing cycle."),
+  },
+  autoPercentUsed: {
+    label: msg("Cursor Models"),
+    description: msg("Grok, Composer, and Auto use this allowance."),
+  },
+  apiPercentUsed: {
+    label: msg("Other Models"),
+    description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
+  },
+};
 
 /** @public */
-export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M = mFallback) {
+export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M = mSource) {
   const details = cursorUsageWindowDetailsBase(id, pool);
-  const copy = CURSOR_USAGE_WINDOW_COPY.get(id);
-
+  const copy = CURSOR_USAGE_WINDOW_COPY[id];
   if (!details || !copy) return details;
-
   return {
     ...details,
     label: details.label === null ? null : resolve(copy.label),
@@ -66,10 +52,7 @@ export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M
 }
 
 /** @public */
-export function collectExternalUsageLinks(
-  presentations: LimitPresentations,
-  resolve: M = mFallback,
-) {
+export function collectExternalUsageLinks(presentations: LimitPresentations, resolve: M = mSource) {
   return collectExternalUsageLinksWith(presentations, (provider, environment) =>
     resolve(msg`${{ provider }} on ${{ environment }}`),
   );
@@ -78,41 +61,34 @@ export function collectExternalUsageLinks(
 /** @public */
 export function limitsNotice(
   limits: ServerProviderUsageLimits,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (limits.needsUsageAccess) {
     return resolve(msg("Allow usage access to show this agent's limits."));
   }
-
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
   }
-
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
-
   return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
 }
 
 /** @public */
 export function collectLimitNotices(
   presentations: LimitPresentations,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
-
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
-
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
-
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
-
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
@@ -120,13 +96,10 @@ export function collectLimitNotices(
       ) {
         continue;
       }
-
       const notice = limits ? limitsNotice(limits, resolve) : null;
       const name = provider.displayName?.trim() || String(provider.driver);
-
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
-
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
@@ -144,32 +117,27 @@ export function collectLimitNotices(
           resolve(msg`${{ source: label(environmentLabel, source.label) }}: No accounts reported.`),
         );
       }
-
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
-
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, resolve);
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
     }
   }
-
   return [...notices];
 }
 
 /** @public */
-export function formatDuration(ms: number, resolve: M = mFallback): string {
+export function formatDuration(ms: number, resolve: M = mSource): string {
   const remaining = Math.max(0, ms);
   const days = Math.floor(remaining / DAY);
   const hours = Math.floor((remaining % DAY) / HOUR);
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
-
   if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
-
   if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
-
-  return resolve(msg`${{ minutes }}m`);
+  // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
+  return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
 }
 
 /** @public */
@@ -178,16 +146,14 @@ export function resetCreditChoices(
   input: ProviderConsumeResetCreditInput,
   now: number,
   compact = false,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ResetCreditChoice> {
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
-
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
       const expires = expiresIn(option.expiresAt);
       const values = { label: option.label, count: option.availableCount };
-
       return {
         key: option.creditId,
         summary: expires
@@ -204,10 +170,8 @@ export function resetCreditChoices(
       };
     });
   }
-
   const count = credits.availableCount;
   const expires = expiresIn(credits.nextExpiresAt);
-
   return [
     {
       key: "next",
@@ -256,23 +220,17 @@ export function resetCreditChoices(
 export function formatResetsIn(
   window: ServerProviderUsageWindow,
   now: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   style: "full" | "in" | "refill" = "full",
 ): string | null {
   const countdown = resetCountdown(window, now);
-
   if (countdown === null) return null;
-
   if (countdown.kind === "now") return resolve(msg("resets now"));
-
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
   const duration = formatDuration(countdown.ms, resolve);
-
   if (style === "in") {
     return resolve(msg({ context: "time until a usage window resets" })`in ${{ duration }}`);
   }
-
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
-
   return resolve(msg`resets in ${{ duration }}`);
 }

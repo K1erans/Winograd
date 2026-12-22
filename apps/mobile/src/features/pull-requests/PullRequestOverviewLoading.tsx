@@ -9,7 +9,6 @@ import type { PullRequestParams } from "./usePullRequestDiff";
 import type { PullRequestStackState } from "./usePullRequestStack";
 import { pullRequestListReviewStatus } from "./pullRequestList";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
-import { Match } from "effect";
 
 export function PullRequestOverviewLoading({
   summary,
@@ -22,7 +21,6 @@ export function PullRequestOverviewLoading({
 }) {
   const gt = useGT();
   const m = useMessages();
-
   const review = pullRequestListReviewStatus(
     {
       reviewDecision: summary.reviewDecision ?? undefined,
@@ -30,10 +28,8 @@ export function PullRequestOverviewLoading({
     },
     m,
   );
-
   const conflicting = summary.mergeability === "conflicting";
   const clean = summary.mergeability === "mergeable";
-
   return (
     <View
       className="gap-5"
@@ -44,22 +40,29 @@ export function PullRequestOverviewLoading({
       <PullRequestCardGroup>
         <PullRequestCardRow
           compact
-          title={Match.value(summary.checksState).pipe(
-            Match.when("passing", () => gt`Checks completed`),
-            Match.when("failing", () => gt`Checks failing`),
-            Match.when("pending", () => gt`Checks running`),
-            Match.orElse(() => gt({ context: "CI checks row" })`Checks`),
-          )}
-          icon={Match.value(summary.checksState).pipe(
-            Match.when("passing", () => "checkmark.circle" as const),
-            Match.when("failing", () => "exclamationmark.circle" as const),
-            Match.orElse(() => "clock" as const),
-          )}
-          tint={Match.value(summary.checksState).pipe(
-            Match.when("passing", () => "accent-adaptive-emerald-600-400" as const),
-            Match.when("failing", () => "accent-danger-foreground" as const),
-            Match.orElse(() => "accent-icon-muted" as const),
-          )}
+          title={
+            summary.checksState === "passing"
+              ? gt`Checks completed`
+              : summary.checksState === "failing"
+                ? gt`Checks failing`
+                : summary.checksState === "pending"
+                  ? gt`Checks running`
+                  : gt({ context: "CI checks row" })`Checks`
+          }
+          icon={
+            summary.checksState === "passing"
+              ? "checkmark.circle"
+              : summary.checksState === "failing"
+                ? "exclamationmark.circle"
+                : "clock"
+          }
+          tint={
+            summary.checksState === "passing"
+              ? "accent-adaptive-emerald-600-400"
+              : summary.checksState === "failing"
+                ? "accent-danger-foreground"
+                : "accent-icon-muted"
+          }
         >
           <View className="h-3 w-16 rounded bg-subtle-strong" />
         </PullRequestCardRow>

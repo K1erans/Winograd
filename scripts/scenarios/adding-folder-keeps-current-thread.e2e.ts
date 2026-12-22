@@ -9,13 +9,11 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "next/README.md": "" });
     const thread = await t3.thread({ project, title: "Current work", messages: ["Start"] });
-
     const other = await t3.thread({
       project,
       title: "Other work",
       messages: ["Keep this thread open"],
     });
-
     await browser.addInitScript(() => {
       const starts = new WeakMap<WebSocket, string>();
       const send = WebSocket.prototype.send;
@@ -32,12 +30,9 @@ test(
             }
           }
         }
-
         return send.call(this, data);
       };
-
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: the wrapper implements the generic (string, listener, options) overload and forwards every call to the original (wrapping only function listeners for "message"); only the keyed-event overloads cannot be spelled by one function expression.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -47,15 +42,12 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            // SAFETY: this listener is registered only for the "message" type (other types return early above), and WebSocket dispatches those events as MessageEvent.
             const { data } = event as MessageEvent;
             const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             if (
               wire.some(
                 (message) =>
@@ -104,15 +96,12 @@ test(
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
-
       return null;
     });
     await app.screenshot("thread-after-folder-add-reply");
-
     const openThread = await browser.evaluate(() =>
       decodeURIComponent(location.pathname.split("/").at(-1) ?? ""),
     );
-
     expect(openThread === other.threadId).toBe(true);
   },
 );

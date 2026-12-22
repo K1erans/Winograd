@@ -55,7 +55,6 @@ export function PullRequestGuideContent({
   const navigation = useNavigation();
   const state = useReviewGuide(params, visible);
   const { guide, stale } = reviewGuideState(state.data);
-
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="w-full max-w-[760px] self-center">
       {!state.enabled ? (
@@ -105,26 +104,20 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   const state = useReviewGuide(route.params);
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(route.params)));
   const permissions = usePullRequestPermissions(route.params, detail.data);
-
   const canReview =
     permissions.verdicts.length > 0 && detail.data?.headSha === route.params.guideHeadSha;
-
   const { guide, stale } = reviewGuideState(state.data);
   const position = Math.max(0, Math.min(route.params.position, (guide?.stops.length ?? 1) - 1));
   const stop = guide?.stops[Math.max(0, position)];
-
   const diff = usePullRequestDiff(
     route.params,
     sourceControlClients.get((detail.data ?? route.params.initialSummary)?.provider).changeRequest,
   );
-
   const excerptFiles = diffFilesByPath(diff.patch);
   const wanted = stop ? stopFilePaths(stop) : [];
-
   const loadedPaths = new Set(
     diff.parsed.kind === "files" ? diff.parsed.files.map((file) => file.path) : [],
   );
-
   const missing = wanted.some((path) => !loadedPaths.has(path));
   const { error: diffError, loadMore } = diff;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the stop's files have loaded
@@ -132,15 +125,12 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
     if (state.enabled && missing && !diffError) loadMore();
   }, [state.enabled, missing, diffError, loadMore]);
   const insets = useSafeAreaInsets();
-
   const changedGuide =
     guide !== null &&
     (guide.headSha !== route.params.guideHeadSha ||
       guide.generatedAt !== route.params.guideGeneratedAt);
-
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const notes = stop ? letterStopNotes(stop).lettered : [];
-
   return (
     <View className="flex-1 bg-screen">
       <AppBar
@@ -330,16 +320,13 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
 
 function diffFilesByPath(patchText: string): Map<string, FileDiffMetadata> {
   const files = new Map<string, FileDiffMetadata>();
-
   try {
     for (const patch of parsePatchFiles(patchText)) {
       for (const file of patch.files) {
         files.set(file.name, file);
-
         if (file.prevName) files.set(file.prevName, file);
       }
     }
   } catch {}
-
   return files;
 }

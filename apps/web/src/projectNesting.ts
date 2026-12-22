@@ -2,11 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import { Predicate } from "effect";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "./components/ui/toast";
 import { checkProjectAccess, reportProjectFailure } from "./hooks/useProjectGroupUpdate";
-import { m } from "./i18n/messages";
 import type { ProjectDragPayload } from "./projectNesting.logic";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { useServerConfigs } from "./state/entities";
@@ -21,6 +20,7 @@ export function useProjectNestingSupported(environmentId: EnvironmentId) {
 
 /** Moves a project into another one, or to the top level with null. Resolves true once moved. */
 export function useMoveProject() {
+  const m = useMessages();
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
@@ -37,6 +37,7 @@ export function useMoveProject() {
         },
       ],
       failureTitle,
+      m,
     );
 
     if (denied) return false;
@@ -46,7 +47,7 @@ export function useMoveProject() {
       input: { projectId: projectRef.projectId, parentProjectId },
     });
 
-    reportProjectFailure(failureTitle, result);
+    reportProjectFailure(failureTitle, result, m);
 
     return !Predicate.isTagged(result, "Failure");
   };
@@ -54,6 +55,7 @@ export function useMoveProject() {
 
 /** Creates a project in a folder inside its parent's. Resolves its id, or null on failure. */
 export function useCreateSubProject() {
+  const m = useMessages();
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
 
   return async (environmentId: EnvironmentId, parentProjectId: ProjectId, name: string) => {
@@ -63,7 +65,7 @@ export function useCreateSubProject() {
     });
 
     if (Predicate.isTagged(result, "Failure")) {
-      reportProjectFailure(m(msg("Could not create the sub-project")), result);
+      reportProjectFailure(m(msg("Could not create the sub-project")), result, m);
 
       return null;
     }

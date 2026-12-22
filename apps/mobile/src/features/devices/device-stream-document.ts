@@ -2,7 +2,6 @@ import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access"
 import { isMarked } from "@t3tools/client-runtime/errors";
 import type { DevicePlatform } from "@t3tools/contracts";
 import type { PlatformOSType } from "react-native";
-import { Predicate } from "effect";
 
 export interface DeviceStreamConfiguration {
   readonly access: DeviceHubAccess;
@@ -31,12 +30,10 @@ export function deviceStreamBaseUrl(
   httpBase: string,
 ) {
   if (viewerPlatform !== "android") return "file:///";
-
   // Android targets stream through WebCodecs, which needs a secure context. iOS targets
   // stream an MJPEG image from the environment, which a synthetic https document blocks as
   // mixed content on plain-http environments even with mixedContentMode="always".
   if (devicePlatform === "android") return "https://localhost/";
-
   return `${new URL(httpBase).origin}/`;
 }
 
@@ -49,28 +46,23 @@ export function deviceStreamDocument(
   const safeScript = script.replace(/<\/script/gi, "<\\/script");
   const safeStoppedDetail = JSON.stringify(stoppedDetail).replace(/</g, "\\u003c");
   const failure = `window.ReactNativeWebView.postMessage(JSON.stringify({type:"status",status:"error",detail:${safeStoppedDetail}}));`;
-
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"></head><body><script>window.addEventListener("error",function(){${failure}});window.addEventListener("unhandledrejection",function(){${failure}});\n${safeScript}\ntry{T3DeviceStream.start(${safeConfiguration});}catch{${failure}}</script></body></html>`;
 }
 
 export function deviceStreamMessage(data: string) {
   try {
     const message: unknown = JSON.parse(data);
-
-    if (!Predicate.isObjectOrArray(message) || !("type" in message)) return null;
-
+    if (typeof message !== "object" || message === null || !("type" in message)) return null;
     if (message.type === "unauthorized" || message.type === "retry") {
       return { type: message.type } as const;
     }
-
     if (
       message.type === "input" &&
       "connected" in message &&
-      Predicate.isBoolean(message.connected)
+      typeof message.connected === "boolean"
     ) {
       return { type: message.type, connected: message.connected } as const;
     }
-
     if (
       message.type === "status" &&
       "status" in message &&
@@ -86,6 +78,5 @@ export function deviceStreamMessage(data: string) {
       } as const;
     }
   } catch {}
-
   return null;
 }

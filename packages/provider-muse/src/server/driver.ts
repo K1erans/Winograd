@@ -13,19 +13,22 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { createMuseTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { createMuseAdapterV2 } from "./adapter.ts";
+import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { checkMuseProviderStatus, createPendingMuseProvider } from "./status.ts";
+import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
-import { createMuseEnvironment } from "./sdk.ts";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
 import {
@@ -87,24 +90,20 @@ export const MuseDriver: ProviderDriver<
     const { cwd } = host.paths;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const hostEnvironment = yield* HostProcess.Environment;
-
     // Drop an inherited META_API_KEY so Muse uses its login; an instance value still wins.
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
-      createMuseEnvironment(hostEnvironment),
+      makeMuseEnvironment(hostEnvironment),
     );
-
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies MuseSettings;
-
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
-
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -112,37 +111,27 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
-
     const withLatestUsage = (provider: ServerProvider) =>
       Ref.get(latestUsage).pipe(
         Effect.map((report): ServerProvider =>
           report
-            ? report.authLabel
-              ? {
-                  ...provider,
-                  auth: { ...provider.auth, label: report.authLabel },
-                  usageLimits: makeUsageLimits({
-                    checkedAt: report.checkedAt,
-                    windows: report.windows,
-                  }),
-                }
-              : {
-                  ...provider,
-                  usageLimits: makeUsageLimits({
-                    checkedAt: report.checkedAt,
-                    windows: report.windows,
-                  }),
-                }
+            ? {
+                ...provider,
+                ...(report.authLabel
+                  ? { auth: { ...provider.auth, label: report.authLabel } }
+                  : {}),
+                usageLimits: makeUsageLimits({
+                  checkedAt: report.checkedAt,
+                  windows: report.windows,
+                }),
+              }
             : provider,
         ),
       );
-
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(museMaintenance, {
         binaryPath: effectiveConfig.binaryPath,
@@ -154,12 +143,10 @@ export const MuseDriver: ProviderDriver<
         Effect.provideService(Path.Path, path),
       ),
     );
-
     const resolveMaintenance = Effect.fn("MuseDriver.resolveMaintenance")(function* (options?: {
       readonly fresh?: boolean;
     }) {
       const capabilities = yield* resolveInstallation(options);
-
       // The maintenance runner requests fresh capabilities around an explicit update
       // and needs the native target version to verify that the command actually upgraded.
       const latestVersion =
@@ -169,10 +156,8 @@ export const MuseDriver: ProviderDriver<
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
             )
           : undefined;
-
       return latestVersion !== undefined ? { ...capabilities, latestVersion } : capabilities;
     });
-
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<MuseSettings>>({
       // Status refresh respects update checks; explicit updates use the resolver below.
       resolveMaintenance: (options) =>
@@ -188,7 +173,7 @@ export const MuseDriver: ProviderDriver<
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
-        createPendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
+        makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
         Effect.map(stampIdentity),
         Effect.flatMap(withLatestUsage),
@@ -222,55 +207,44 @@ export const MuseDriver: ProviderDriver<
           }),
       ),
     );
-
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
-
-    const orchestrationAdapter = yield* createMuseAdapterV2(
-      eventLoggers.native
-        ? {
-            instanceId,
-            settings: effectiveConfig,
-            environment: processEnvironment,
-            modelCatalog,
-            nativeEventLogger: eventLoggers.native,
-            continuationRequests,
-            onUsageLimits: (report) =>
-              usagePermit.withPermits(1)(
-                Effect.gen(function* () {
-                  const previous = yield* Ref.get(latestUsage);
-
-                  if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
-                    return;
-                  yield* Ref.set(latestUsage, report);
-                  yield* snapshot.applyUsageLimits({ ...report, complete: true });
-                }),
-              ),
-          }
-        : {
-            instanceId,
-            settings: effectiveConfig,
-            environment: processEnvironment,
-            modelCatalog,
-            continuationRequests,
-            onUsageLimits: (report) =>
-              usagePermit.withPermits(1)(
-                Effect.gen(function* () {
-                  const previous = yield* Ref.get(latestUsage);
-
-                  if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
-                    return;
-                  yield* Ref.set(latestUsage, report);
-                  yield* snapshot.applyUsageLimits({ ...report, complete: true });
-                }),
-              ),
-          },
-    );
-
-    const textGeneration = yield* createMuseTextGeneration(effectiveConfig, {
-      environment: processEnvironment,
-      modelCatalog,
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(MuseProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeMuseAdapter }) =>
+        makeMuseAdapter({
+          instanceId,
+          settings: effectiveConfig,
+          environment: processEnvironment,
+          modelCatalog,
+          ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
+          continuationRequests,
+          onUsageLimits: (report) =>
+            usagePermit.withPermits(1)(
+              Effect.gen(function* () {
+                const previous = yield* Ref.get(latestUsage);
+                if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
+                  return;
+                yield* Ref.set(latestUsage, report);
+                yield* snapshot.applyUsageLimits({ ...report, complete: true });
+              }),
+            ),
+        }),
     });
-
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER_KIND,
+      load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+        Effect.flatMap(({ makeMuseTextGeneration }) =>
+          makeMuseTextGeneration(effectiveConfig, {
+            environment: processEnvironment,
+            modelCatalog,
+          }),
+        ),
+      ),
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -278,7 +252,7 @@ export const MuseDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: Effect.void },
+      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

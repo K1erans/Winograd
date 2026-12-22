@@ -18,7 +18,6 @@ it.effect("failed installation cleans staging and exposes only a safe failure me
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-install-" });
-
     const result = {
       code: ChildProcessSpawner.ExitCode(1),
       stdout: "",
@@ -29,14 +28,12 @@ it.effect("failed installation cleans staging and exposes only a safe failure me
       stdoutInvalidUtf8: false,
       stderrInvalidUtf8: false,
     };
-
     const error = yield* ensureDeviceHub(baseDir).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: () => Effect.succeed(result),
       }),
       Effect.flip,
     );
-
     expect(error.message).toBe(
       "Installing expo-device-hub failed while running npm install (exit code 1).",
     );
@@ -51,7 +48,6 @@ it.effect("inventory reports only completed versions without installing the requ
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const base = yield* fs.makeTempDirectoryScoped();
-
     for (const [version, sentinel] of [
       ["0.9.0", "0.9.0"],
       [DEVICE_HUB_VERSION, "wrong"],
@@ -67,7 +63,6 @@ it.effect("inventory reports only completed versions without installing the requ
       );
       yield* fs.writeFileString(path.join(dir, ".install-complete"), sentinel!);
     }
-
     const tools = yield* deviceToolVersions(base);
     expect(tools?.hub).toEqual({
       requiredVersion: DEVICE_HUB_VERSION,

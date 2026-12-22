@@ -19,7 +19,6 @@ test(
     await screen.getByRole("option", "notes.rtf", { exact: false }).tap();
 
     const document = browser.frameLocator('iframe[title^="notes.rtf"]');
-
     try {
       // The first document preview loads its worker, which a cold Vite cache optimizes on demand.
       // List form treats a missing iframe as 0 matches (ASSERTION_FAILED) rather than LOCATOR_NOT_FOUND.

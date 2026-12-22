@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Encrypts fixtures with the same
+// oxlint-disable effecttsgo/node-builtin-import -- Encrypts fixtures with the same
 // OSCrypt primitives the module under test decrypts.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -16,7 +16,6 @@ const encryptChromium = (
   key: Buffer,
 ): Uint8Array => {
   const cipher = NodeCrypto.createCipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
-
   return Buffer.concat([Buffer.from(prefix), cipher.update(value), cipher.final()]);
 };
 
@@ -27,7 +26,6 @@ const encryptWindowsV10 = (value: string | Buffer, key: Buffer): Uint8Array => {
   const nonce = Buffer.from("0123456789ab");
   const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, nonce);
   const encrypted = Buffer.concat([cipher.update(value), cipher.final()]);
-
   return Buffer.concat([Buffer.from("v10"), nonce, encrypted, cipher.getAuthTag()]);
 };
 
@@ -35,7 +33,6 @@ describe("readChromiumCookieDatabase", () => {
   it("decrypts Windows v10 AES-GCM records and rejects app-bound v20 records", () => {
     const key = Buffer.from("0123456789abcdef0123456789abcdef");
     const host = ".example.test";
-
     const bound = Buffer.concat([
       NodeCrypto.createHash("sha256").update(host).digest(),
       Buffer.from("windows value"),
@@ -61,14 +58,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("enforces domain binding only for schema 24 and newer", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
-
       const filename = `${directory}/Cookies`;
       const key = Buffer.from("0123456789abcdef");
-
       const boundValue = (host: string, value: string) =>
         Buffer.concat([NodeCrypto.createHash("sha256").update(host).digest(), Buffer.from(value)]);
 
@@ -105,15 +99,12 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("decrypts mixed v10 and v11 cookies with their respective keys", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
-
       const filename = `${directory}/Cookies`;
       const cbcV10 = Buffer.from("0123456789abcdef");
       const cbcV11 = Buffer.from("fedcba9876543210");
-
       const boundValue = (host: string, value: string) =>
         Buffer.concat([NodeCrypto.createHash("sha256").update(host).digest(), Buffer.from(value)]);
 
@@ -154,11 +145,9 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("skips partitioned cookies without breaking pre-CHIPS schemas", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
-
       const legacyFilename = `${directory}/LegacyCookies`;
       const chipsFilename = `${directory}/ChipsCookies`;
       const key = Buffer.from("0123456789abcdef");

@@ -3,31 +3,24 @@ import * as React from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { NavigationAction, NavigationState } from "@react-navigation/native";
 import { expect, it, vi } from "vite-plus/test";
 
-type HarnessRoute = NavigationState["routes"][number];
-
 const harness = vi.hoisted(() => ({
-  dispatch: (_action: NavigationAction) => {},
-  getState: (): NavigationState | undefined => undefined,
-  getRoute: (): HarnessRoute | undefined => undefined,
+  dispatch: (_action: unknown) => {},
+  getState: (): unknown => undefined,
+  getRoute: (): unknown => undefined,
   inspectorSupported: true,
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
 }));
-
 vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
-
   const requireNavigation = createRequire(
     createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   );
-
   return {
     StackActions: requireNavigation("@react-navigation/routers").StackActions,
     useNavigation: () => ({ dispatch: harness.dispatch, getState: harness.getState }),
@@ -35,14 +28,16 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
-import { useOpenThreadInspector, useReturnToThread } from "./thread-inspector-navigation";
+import {
+  fileReturnToThread,
+  useOpenThreadInspector,
+  useReturnToThread,
+} from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
-
-// SAFETY: @react-navigation/native re-exports these from the same routers package resolved here.
 const { StackRouter, StackActions } = requireNavigation("@react-navigation/routers") as {
   StackRouter: typeof import("@react-navigation/native").StackRouter;
   StackActions: typeof import("@react-navigation/native").StackActions;
@@ -50,14 +45,13 @@ const { StackRouter, StackActions } = requireNavigation("@react-navigation/route
 
 function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = true) {
   harness.inspectorSupported = inspectorSupported;
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const router = StackRouter({});
-
   const options = {
     routeNames: [
       "Home",
       "Thread",
+      "ThreadFile",
       "ThreadAgents",
       "ThreadInspectorFullscreen",
       "LinkedThread",
@@ -67,28 +61,20 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
     routeParamList: {},
     routeGetIdList: {},
   };
-
   let state = router.getInitialState(options);
-
   const dispatch = (action: Parameters<typeof router.getStateForAction>[1]) => {
     const next = router.getStateForAction(state, action, options);
-
     if (!next) throw new Error(`Rejected ${action.type}`);
     state = router.getRehydratedState(next, options);
   };
-
-  harness.dispatch = (action) =>
-    // SAFETY: the screens under test only dispatch common and stack actions.
-    dispatch(action as Parameters<typeof dispatch>[0]);
+  harness.dispatch = (action) => dispatch(action as Parameters<typeof dispatch>[0]);
   harness.getState = () => state;
   harness.getRoute = () => state.routes.at(-1);
   const source = { environmentId: "remote-environment", threadId: "parent" };
   dispatch(StackActions.push("Thread", { ...source, prompt: "retained prompt" }));
   const parentKey = state.routes.at(-1)!.key;
-
   if (fullscreen)
     dispatch(StackActions.push("ThreadInspectorFullscreen", { ...source, threadId: "child" }));
-
   if (fromAgents)
     dispatch(
       StackActions.push("ThreadAgents", fullscreen ? { ...source, threadId: "child" } : source),
@@ -97,7 +83,6 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
   let openLinkedThread: ReturnType<typeof useOpenLinkedThread>;
   let openLinkedThreadRead: ReturnType<typeof useOpenLinkedThreadRead>;
   let returnToThread: ReturnType<typeof useReturnToThread>;
-
   function Probe() {
     const open = useOpenThreadInspector();
     const openLinked = useOpenLinkedThread();
@@ -109,13 +94,10 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
       openLinkedThreadRead = openLinkedRead;
       returnToThread = returnTo;
     });
-
     return null;
   }
-
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Probe />));
-
   return {
     source,
     parentKey,
@@ -128,7 +110,6 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
       act(() => {
         opened = openInspector(from, target);
       });
-
       return opened;
     },
     openLinked(threadId: string) {
@@ -148,13 +129,11 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
 
 it("opens a subagent from the Agents sheet without replacing the parent thread", () => {
   using screen = setup(true);
-
   const inspector = {
     type: "thread",
     environmentId: screen.source.environmentId,
     threadId: "child",
   } as const;
-
   screen.open(inspector);
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
   expect(screen.state.routes.at(-1)).toMatchObject({
@@ -169,6 +148,46 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
   });
 });
 
+it.each(["main chat", "parent chat", "delegate"])(
+  "returns from a file opened in the %s to the original chat in one action",
+  (origin) => {
+    using screen = setup(false);
+    const child = { ...screen.source, threadId: "child" };
+    if (origin !== "main chat") expect(screen.open({ type: "thread", ...child })).toBe(true);
+    const thread = origin === "delegate" ? child : screen.source;
+    const before = screen.state;
+    const paths = origin === "delegate" ? [["docs"], ["docs", "README.md"]] : [["README.md"]];
+    for (const path of paths) {
+      screen.dispatch(StackActions.push("ThreadFile", { ...thread, path }));
+    }
+    const { action, revealInspector } = fileReturnToThread(screen.state, thread);
+    expect(revealInspector).toBe(origin === "delegate");
+    // The text-selection guard swallows POP, so Return to chat must not be one.
+    expect(action.type).toBe("POP_TO");
+    screen.dispatch(action);
+    expect(screen.state.routes).toEqual(before.routes);
+    expect(screen.state.index).toBe(before.index);
+  },
+);
+
+it.each(["other environment", "maximized delegate"])(
+  "keeps the existing return-to-chat behavior for a file from the %s",
+  (origin) => {
+    using screen = setup(false);
+    const child = { ...screen.source, threadId: "child" };
+    expect(screen.open({ type: "thread", ...child })).toBe(true);
+    if (origin === "maximized delegate") {
+      screen.dispatch(StackActions.push("ThreadInspectorFullscreen", child));
+    }
+    const thread = origin === "other environment" ? { ...child, environmentId: "other" } : child;
+    const before = screen.state.routes;
+    screen.dispatch(StackActions.push("ThreadFile", { ...thread, path: ["README.md"] }));
+    screen.dispatch(fileReturnToThread(screen.state, thread).action);
+    expect(screen.state.routes.slice(0, -1)).toEqual(before);
+    expect(screen.state.routes.at(-1)).toMatchObject({ name: "Thread", params: thread });
+  },
+);
+
 it.each([
   { inspectorSupported: true, fromAgents: false },
   { inspectorSupported: false, fromAgents: false },
@@ -176,18 +195,15 @@ it.each([
   "opens a linked environment's thread in the inspector where there is one ($inspectorSupported, from Agents $fromAgents)",
   ({ inspectorSupported, fromAgents }) => {
     using screen = setup(fromAgents, false, inspectorSupported);
-
     const thread = {
       environmentId: EnvironmentId.make("linked-vm"),
       threadId: ThreadId.make("there"),
     };
-
     const linked = { viaEnvironmentId: EnvironmentId.make("remote-environment"), label: "fs-17" };
     screen.openLinkedRead(thread, linked, "Fix the build", {
       source: screen.source,
       replace: fromAgents,
     });
-
     if (inspectorSupported) {
       // Beside the parent, like a subagent or a side chat; the Agents sheet gives way.
       expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
@@ -201,10 +217,8 @@ it.each([
           },
         },
       });
-
       return;
     }
-
     // A phone has no inspector: the read-only thread takes the screen, replacing the sheet.
     expect(screen.state.routes.map((route) => route.name)).toEqual([
       "Home",
@@ -226,7 +240,6 @@ it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
     const inspector = { type: "device", ...screen.source } as const;
     screen.open(inspector);
     const thread = { ...screen.source, threadId: confirmFrom };
-
     if (confirmFrom !== "parent") screen.dispatch(StackActions.push("ThreadReview", thread));
     screen.dispatch(StackActions.push("GitConfirm", thread));
     screen.returnTo(thread);

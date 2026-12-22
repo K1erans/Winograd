@@ -4,7 +4,6 @@ import { createRecordingCompositor } from "./recordingCompositor";
 
 const paintSource = (canvas: HTMLCanvasElement, color: string) => {
   const context = canvas.getContext("2d");
-
   if (!context) throw new Error("Source canvas is unavailable.");
   context.fillStyle = color;
   context.fillRect(0, 0, canvas.width, canvas.height);
@@ -15,10 +14,8 @@ const samplePixel = (video: HTMLVideoElement, x: number, y: number) => {
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-
   if (!context) throw new Error("Sample canvas is unavailable.");
   context.drawImage(video, 0, 0);
-
   return Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3));
 };
 
@@ -29,17 +26,14 @@ describe("recording compositor", () => {
     source.height = 180;
     paintSource(source, "#f00");
     const sourceStream = source.captureStream(30);
-
     const compositor = await createRecordingCompositor(
       sourceStream,
       { showKeyPresses: false, showMousePresses: false, frameRate: 30 },
       () => () => {},
     );
-
     const output = document.createElement("video");
     output.muted = true;
     output.srcObject = compositor.stream;
-
     try {
       await output.play();
       await vi.waitFor(() => {
@@ -60,7 +54,6 @@ describe("recording compositor", () => {
     } finally {
       output.srcObject = null;
       compositor.dispose();
-
       for (const track of sourceStream.getTracks()) track.stop();
     }
   });

@@ -19,15 +19,6 @@ const Credentials = Schema.fromJsonString(
   }),
 );
 
-type MutableCredentialsPayload = {
-  version: 1;
-  backendUrl: string;
-  apiKey: string;
-  createdAtMs: number;
-  apiKeyExpiresAtMs?: number;
-  email?: string;
-};
-
 const decodeCredentials = Schema.decodeUnknownEffect(Credentials);
 const encodeCredentials = Schema.encodeEffect(Credentials);
 
@@ -36,28 +27,23 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
   legacyFile?: string,
 ) {
   const credentials = yield* (yield* ProviderHost.ProviderHost).credentials("cursor", instanceId);
-
   if (legacyFile !== undefined) {
     const fileSystem = yield* FileSystem.FileSystem;
     yield* Effect.gen(function* () {
       const legacy = yield* fileSystem.readFileString(legacyFile).pipe(Effect.option);
-
       if (Option.isNone(legacy)) return;
       const stored = yield* credentials.get;
-
       const storedIsValid =
         Option.isSome(stored) &&
         Option.isSome(
           yield* decodeCredentials(new TextDecoder().decode(stored.value)).pipe(Effect.option),
         );
-
       if (
         !storedIsValid &&
         Option.isSome(yield* decodeCredentials(legacy.value).pipe(Effect.option))
       ) {
         yield* credentials.set(new TextEncoder().encode(legacy.value));
       }
-
       yield* fileSystem.remove(legacyFile);
     }).pipe(
       Effect.catch((error) =>
@@ -65,9 +51,7 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
       ),
     );
   }
-
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-
   const store: SdkCredentialStore = {
     load: () =>
       runPromise(
@@ -84,17 +68,16 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
         ),
       ),
     // The SDK can supply undefined optional fields despite its exact optional types.
-    save: ({ email, apiKeyExpiresAtMs, ...requiredFields }) => {
-      const payload: MutableCredentialsPayload = { ...requiredFields };
-
-      if (email !== undefined) payload.email = email;
-
-      if (apiKeyExpiresAtMs !== undefined) payload.apiKeyExpiresAtMs = apiKeyExpiresAtMs;
-
-      return runPromise(
-        encodeCredentials(payload).pipe(
+    save: ({ email, apiKeyExpiresAtMs, ...requiredFields }) =>
+      runPromise(
+        encodeCredentials({
+          ...requiredFields,
+          ...(email === undefined ? {} : { email }),
+          ...(apiKeyExpiresAtMs === undefined ? {} : { apiKeyExpiresAtMs }),
+        }).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- wire error; the encode failure can quote the credentials it rejected
               new ProviderSetupError({
                 instanceId,
                 operation: "credentials",
@@ -103,11 +86,9 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
           ),
           Effect.flatMap((encoded) => credentials.set(new TextEncoder().encode(encoded))),
         ),
-      );
-    },
+      ),
     clear: () => runPromise(credentials.remove),
   };
-
   return { store, binding: credentials.binding };
 });
 
@@ -119,16 +100,12 @@ export const readStoredCursorApiKey = Effect.fn("readStoredCursorApiKey")(functi
     "cursor",
     instanceId,
   )).get;
-
   if (Option.isNone(stored)) return undefined;
-
   const credentials = yield* decodeCredentials(new TextDecoder().decode(stored.value)).pipe(
     Effect.option,
   );
-
   if (Option.isNone(credentials)) return undefined;
   const { apiKey, apiKeyExpiresAtMs } = credentials.value;
-
   return apiKeyExpiresAtMs === undefined || apiKeyExpiresAtMs > (yield* Clock.currentTimeMillis)
     ? apiKey
     : undefined;

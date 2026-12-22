@@ -12,13 +12,10 @@ import { expect, it, vi } from "vite-plus/test";
 type ListOverride = (
   input: PullRequestListInput,
 ) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
-
-// SAFETY: `onList` starts unset; tests that need a page override assign a ListOverride, so the assertion only widens null to the override type.
 const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
 vi.mock("../../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     environmentCatalog: {
       sessionGenerationAtom: Atom.family((_environmentId: string) => Atom.make(0)),
@@ -30,12 +27,10 @@ vi.mock("../../state/pull-requests", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
   const Schema = await import("effect/Schema");
-
   class PullRequestListTestError extends Schema.TaggedError<PullRequestListTestError>()(
     "PullRequestListTestError",
     { message: Schema.String },
   ) {}
-
   const page = (nextCursors: PullRequestListResult["nextCursors"]): PullRequestListResult => ({
     entries: [],
     nextCursors,
@@ -44,42 +39,35 @@ vi.mock("../../state/pull-requests", async () => {
     providers: [],
     errors: [],
   });
-
   const list = Atom.family((key: string) => {
     const target: { environmentId: string; input: PullRequestListInput } = JSON.parse(key);
     const response = page(target.input.cursors ? {} : { "github.com org/repo": "next" });
-
     return Atom.make(
       Effect.suspend(() => {
         if (target.environmentId === "offline")
           return Effect.fail(
             new PullRequestListTestError({ message: "Environment is not connected." }),
           );
-
         if (target.input.cursors && mocks.failPage)
           return Effect.fail(new PullRequestListTestError({ message: "Page failed." }));
         const answer = mocks.onList?.(target.input);
         const merge = (patch: Partial<PullRequestListResult>) => ({ ...page({}), ...patch });
-
         return answer instanceof Promise
           ? Effect.promise(() => answer.then(merge))
           : Effect.succeed(answer ? merge(answer) : response);
       }),
     );
   });
-
   const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = await import("./pullRequestList");
-
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
-
   return {
-    pullRequestListPagesKey: <Target,>(target: Target) => JSON.stringify(target),
+    pullRequestListPagesKey: (target: unknown) => JSON.stringify(target),
     pullRequestListPagesFamily: pages,
     pullRequestListStatsFamily: Atom.family(() => Atom.make(EMPTY_PULL_REQUEST_STATS_CACHE)),
     composerPullRequests: {
-      list: <Target,>(target: Target) => list(JSON.stringify(target)),
+      list: (target: unknown) => list(JSON.stringify(target)),
       listStats: Atom.family(() => Atom.make(AsyncResult.success({ stats: [] }))),
       invalidate: {
         run: async () => AsyncResult.success({}),
@@ -94,26 +82,20 @@ import { usePullRequestList } from "./usePullRequestList";
 function setup(ids: readonly string[], onList: ListOverride | null = null) {
   mocks.failPage = false;
   mocks.onList = onList;
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
-
   const targets = ids.map((id) => ({
     environmentId: EnvironmentId.make(id),
     input: { state: "open" as const },
   }));
-
   let latest: ReturnType<typeof usePullRequestList>;
-
   function Probe() {
     const result = usePullRequestList(targets);
     useLayoutEffect(() => {
       latest = result;
     });
-
     return null;
   }
-
   const root = createRoot(document.createElement("div"));
   act(() => {
     root.render(
@@ -122,7 +104,6 @@ function setup(ids: readonly string[], onList: ListOverride | null = null) {
       </RegistryContext.Provider>,
     );
   });
-
   return {
     refreshHead: () => registry.refresh(composerPullRequests.list(targets[0]!)),
     get latest() {

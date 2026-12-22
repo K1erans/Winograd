@@ -10,7 +10,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -26,7 +25,6 @@ const encodeExitError = Schema.encodeEffect(Schema.fromJsonString(VcsProcessExit
 const run = (input: VcsProcess.VcsProcessInput) =>
   Effect.gen(function* () {
     const process = yield* VcsProcess.VcsProcess;
-
     return yield* process.run(input);
   });
 
@@ -60,10 +58,8 @@ describe("VcsProcess.run", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-index-lock-" });
-
       const git = (args: readonly string[]) =>
         run({ operation: "test.checkpoint.restore", command: "git", cwd, args });
-
       yield* git(["init"]);
       const file = path.join(cwd, "README.md");
       yield* fs.writeFileString(file, "before\n");
@@ -145,7 +141,6 @@ describe("VcsProcess.run", () => {
             stderrInvalidUtf8: false,
           }),
         );
-
         assert.instanceOf(error, VcsProcessExitError);
         expect(error.retryable === true).toBe(retryable);
         expect(error.detail).toBe(detail);
@@ -154,11 +149,37 @@ describe("VcsProcess.run", () => {
       }),
   );
 
+  it("stops Git discovery at the T3 home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.t3", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.t3",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\t3", "win32"),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
+  });
+
+  it("appends server Git config after inherited entries and updates every count spelling", () => {
+    expect(
+      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
+    ).toEqual({
+      GIT_CONFIG_COUNT: "5",
+      Git_Config_Count: "5",
+      GIT_CONFIG_KEY_1: "safe.bareRepository",
+      GIT_CONFIG_VALUE_1: "explicit",
+      GIT_CONFIG_KEY_2: "maintenance.auto",
+      GIT_CONFIG_VALUE_2: "false",
+      GIT_CONFIG_KEY_3: "gc.auto",
+      GIT_CONFIG_VALUE_3: "0",
+      GIT_CONFIG_KEY_4: "fetch.hideRefs",
+      GIT_CONFIG_VALUE_4: "worktrees",
+    });
+    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+  });
+
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
       let attempts = 0;
-
       const service = yield* VcsProcess.make.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
@@ -166,7 +187,6 @@ describe("VcsProcess.run", () => {
             run: (input) =>
               Effect.sync(() => {
                 attempts += 1;
-
                 return {
                   stdout: "",
                   stderr:
@@ -194,7 +214,6 @@ describe("VcsProcess.run", () => {
           args: ["add", "--all"],
         })
         .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-
       yield* TestClock.adjust("1 second");
       expect(Exit.isSuccess(yield* Fiber.join(capture))).toBe(true);
       expect(attempts).toBe(2);
@@ -251,7 +270,6 @@ describe("VcsProcess.run", () => {
     ({ stderr, fsyncMethods, ...scenario }) =>
       Effect.gen(function* () {
         const seen: Array<ReadonlyArray<string>> = [];
-
         const service = yield* VcsProcess.make.pipe(
           Effect.provideService(
             HostProcess.Platform,
@@ -261,11 +279,9 @@ describe("VcsProcess.run", () => {
             run: (input) =>
               Effect.sync(() => {
                 seen.push(input.args);
-
                 const failed =
                   input.args.includes(`core.fsyncMethod=${fsyncMethods[0]}`) ||
                   ("fallbackFails" in scenario && scenario.fallbackFails);
-
                 return {
                   stdout: "",
                   stderr: failed ? stderr : "",
@@ -279,7 +295,6 @@ describe("VcsProcess.run", () => {
               }),
           }),
         );
-
         const exit = yield* service
           .run({
             ...baseInput,
@@ -297,7 +312,6 @@ describe("VcsProcess.run", () => {
             ],
           })
           .pipe(Effect.exit);
-
         expect(seen).toEqual(
           fsyncMethods.map((method) => [
             "-c",
@@ -313,11 +327,11 @@ describe("VcsProcess.run", () => {
         expect(Exit.isSuccess(exit)).toBe(
           fsyncMethods.length === 2 && !("fallbackFails" in scenario && scenario.fallbackFails),
         );
-
         if (Exit.isFailure(exit)) {
-          const error = Cause.findErrorOption(exit.cause);
-          assert(Option.isSome(error) && Predicate.isTagged(error.value, "VcsProcessExitError"));
-          expect(error.value).toMatchObject({ exitCode: 128 });
+          expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+            _tag: "Some",
+            value: { _tag: "VcsProcessExitError", exitCode: 128 },
+          });
         }
       }),
   );
@@ -329,7 +343,6 @@ describe("VcsProcess.run", () => {
       const active = yield* Ref.make(0);
       const peak = yield* Ref.make(0);
       const total = yield* Ref.make(0);
-
       const service = yield* VcsProcess.make.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
@@ -341,7 +354,6 @@ describe("VcsProcess.run", () => {
                 yield* Ref.update(total, (held) => held + 1);
                 yield* Queue.offer(starts, count);
                 yield* Deferred.await(gate);
-
                 return {
                   stdout: "",
                   stderr: "",
@@ -385,7 +397,6 @@ describe("VcsProcess.run", () => {
   it.effect("leaves git a slot while slow forge CLI processes are running", () =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();
-
       const service = yield* VcsProcess.make.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
@@ -393,7 +404,6 @@ describe("VcsProcess.run", () => {
             run: (input) =>
               Effect.gen(function* () {
                 if (input.command !== "git") yield* Deferred.await(gate);
-
                 return {
                   stdout: "",
                   stderr: "",
@@ -419,7 +429,6 @@ describe("VcsProcess.run", () => {
           })
           .pipe(Effect.forkChild({ startImmediately: true })),
       );
-
       const checkpoint = yield* service
         .run({
           ...baseInput,
@@ -427,7 +436,6 @@ describe("VcsProcess.run", () => {
           args: ["rev-parse", "HEAD"],
         })
         .pipe(Effect.timeoutOption("1 second"), Effect.forkChild({ startImmediately: true }));
-
       yield* TestClock.adjust("1 second");
 
       const gitResult = yield* Fiber.join(checkpoint);
@@ -469,7 +477,6 @@ describe("VcsProcess.run", () => {
   it.effect("classifies authentication failures without retaining stderr", () =>
     Effect.gen(function* () {
       const secretStderr = "authentication failed for token super-secret-token";
-
       const error = yield* run({
         operation: "test.authentication",
         command: "node",
@@ -496,7 +503,6 @@ describe("VcsProcess.run", () => {
     Effect.gen(function* () {
       const providerStderr =
         "GraphQL: API rate limit already exceeded for user ID 51714798 and token secret-value.";
-
       const error = yield* run({
         operation: "test.rate-limit",
         command: "node",
@@ -521,7 +527,6 @@ describe("VcsProcess.run", () => {
   it.effect("retains spawn causes without exposing process arguments in the error message", () =>
     Effect.gen(function* () {
       const secretArgument = "--token=super-secret-token";
-
       const error = yield* run({
         operation: "test.spawn",
         command: "definitely-not-a-t3code-executable",
@@ -543,7 +548,6 @@ describe("VcsProcess.run", () => {
   it.effect("streams all stdout bytes beyond the buffered output cap", () =>
     Effect.gen(function* () {
       const chunks: Uint8Array[] = [];
-
       const result = yield* run({
         operation: "test.stream-output",
         command: "node",

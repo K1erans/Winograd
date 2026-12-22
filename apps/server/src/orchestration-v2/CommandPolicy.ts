@@ -5,24 +5,30 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type ModelSelection,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
+export const CanRememberProjectApproval = Context.Reference<boolean>(
+  "t3/orchestration-v2/CanRememberProjectApproval",
+  { defaultValue: () => false },
+);
 
+export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
 
 export const ForkExecutionPolicyV2 = Schema.Literals(["native_fork", "portable_context"]);
-
 export type ForkExecutionPolicyV2 = typeof ForkExecutionPolicyV2.Type;
 
 export const CommandPolicyCapability = Schema.Literals([
@@ -37,7 +43,6 @@ export const CommandPolicyCapability = Schema.Literals([
   "context_handoff",
   "strong_terminal_status",
 ]);
-
 export type CommandPolicyCapability = typeof CommandPolicyCapability.Type;
 
 export class CommandPolicyCapabilityUnsupportedError extends Schema.TaggedError<CommandPolicyCapabilityUnsupportedError>()(
@@ -56,7 +61,6 @@ export class CommandPolicyCapabilityUnsupportedError extends Schema.TaggedError<
 }
 
 export const CommandPolicyV2Error = Schema.Union([CommandPolicyCapabilityUnsupportedError]);
-
 export type CommandPolicyV2Error = typeof CommandPolicyV2Error.Type;
 
 type MessageDispatchMode = Extract<
@@ -118,7 +122,6 @@ export function resolveMessageDispatch(
     message.dispatchMode,
     message.deliveryIntent,
   );
-
   // A provider runs a steered command in place of the turn's task, so commands wait.
   return mode.type === "steer_active" && isSlashCommand(message)
     ? { type: "queue_after_active" }
@@ -132,22 +135,18 @@ export function resolveMessageDispatchIntent(
   deliveryIntent?: "auto" | "steer" | "restart",
 ): MessageDispatchMode {
   const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
-
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
   const targetMessage = projection.messages.find((message) => message.id === target?.userMessageId);
-
   if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
     return { type: "queue_after_active" };
   }
-
   // A provider that can neither steer nor restart its turn takes the message after the turn.
   const turns =
     target === undefined || !isActiveRun(target)
       ? undefined
       : providerTurnCapabilities(projection, target);
-
   return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
     ? { type: "queue_after_active" }
     : mode;
@@ -197,21 +196,58 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(
     (candidate) => candidate.id === run.providerThreadId,
   );
-
   const providerSession =
     providerThread?.providerSessionId == null
       ? undefined
       : projection.providerSessions.find(
           (candidate) => candidate.id === providerThread.providerSessionId,
         );
-
   return providerSession?.capabilities.turns;
+}
+
+/**
+ * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
+ * turn that takes it as is: never one that waits on a request, compacts, would restart or
+ * interrupt tools for it (attachments included), would switch model, or runs while the user
+ * holds the queue.
+ */
+export function unattendedSteerAllowed(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    | "runs"
+    | "messages"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
+    | "runtimeRequests"
+  >,
+  targetRunId: RunId,
+  modelSelection: ModelSelection,
+  hasAttachments: boolean,
+): boolean {
+  const target = projection.runs.find((run) => run.id === targetRunId);
+  if (target?.status !== "running") return false;
+  const targetMessage = projection.messages.find((message) => message.id === target.userMessageId);
+  const turns = providerTurnCapabilities(projection, target);
+  return (
+    targetMessage !== undefined &&
+    !isNativeMaintenanceCommand(targetMessage) &&
+    projection.providerTurns.some(
+      (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
+    ) &&
+    !projection.runtimeRequests.some((request) => request.status === "pending") &&
+    !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+    turns?.supportsActiveSteering === true &&
+    turns.activeSteeringInterruptsTools !== true &&
+    !(hasAttachments && turns.activeSteeringAcceptsAttachments === false) &&
+    modelSelectionsEqual(target.modelSelection, modelSelection)
+  );
 }
 
 function resolveDeliveryIntent(
@@ -222,17 +258,13 @@ function resolveDeliveryIntent(
   if (deliveryIntent === undefined) return requestedMode;
 
   const activeRun = projection.runs.findLast(isActiveRun);
-
   if (activeRun === undefined) return { type: "start_immediately" };
-
   if (deliveryIntent === "steer") {
     return { type: "steer_active", targetRunId: activeRun.id };
   }
-
   if (deliveryIntent === "restart") {
     return { type: "restart_active", targetRunId: activeRun.id };
   }
-
   // A run can be active before its provider turn starts or after it finishes.
   // Queue automatic input in those gaps so steering cannot reject the message.
   if (
@@ -246,19 +278,15 @@ function resolveDeliveryIntent(
   }
 
   const capabilities = providerTurnCapabilities(projection, activeRun);
-
   if (capabilities?.supportsActiveSteering === true) {
     return { type: "steer_active", targetRunId: activeRun.id };
   }
-
   if (capabilities?.supportsQueuedMessages === true) {
     return { type: "queue_after_active" };
   }
-
   if (capabilities?.supportsSteeringByInterruptRestart === true) {
     return { type: "restart_active", targetRunId: activeRun.id };
   }
-
   return { type: "queue_after_active" };
 }
 
@@ -269,46 +297,47 @@ interface CapabilityCheckInput {
   readonly capabilities: OrchestrationV2ProviderCapabilities;
 }
 
-export class CommandPolicyV2 extends Context.Service<
-  CommandPolicyV2,
-  {
-    readonly ensureQueuedMessages: (
-      input: CapabilityCheckInput,
-    ) => Effect.Effect<void, CommandPolicyV2Error>;
-    readonly decideSteeringExecution: (
-      input: CapabilityCheckInput & {
-        readonly forceRestart?: boolean;
-      },
-    ) => Effect.Effect<SteeringExecutionPolicyV2, CommandPolicyV2Error>;
-    readonly ensureInterrupt: (
-      input: CapabilityCheckInput,
-    ) => Effect.Effect<void, CommandPolicyV2Error>;
-    readonly ensureNativeFork: (
-      input: CapabilityCheckInput & {
-        readonly fromSpecificTurn: boolean;
-      },
-    ) => Effect.Effect<void, CommandPolicyV2Error>;
-    readonly decideForkExecution: (
-      input: CapabilityCheckInput & {
-        readonly sameProvider: boolean;
-        readonly hasStrongNativeSource: boolean;
-        readonly hasNativeTurnBoundary: boolean;
-        readonly sourceRunStatus: OrchestrationV2Run["status"];
-        readonly fromSpecificTurn: boolean;
-        /** Later source runs are still active. */
-        readonly sourceBusy: boolean;
-      },
-    ) => Effect.Effect<ForkExecutionPolicyV2, CommandPolicyV2Error>;
-    readonly ensureRollback: (
-      input: CapabilityCheckInput,
-    ) => Effect.Effect<void, CommandPolicyV2Error>;
-    readonly ensureContextHandoff: (
-      input: CapabilityCheckInput & {
-        readonly strategy: "fork_delta_context" | "delta_context" | "full_thread_summary";
-      },
-    ) => Effect.Effect<void, CommandPolicyV2Error>;
-  }
->()("wino/orchestration-v2/CommandPolicy/CommandPolicyV2") {}
+export interface CommandPolicyV2Shape {
+  readonly ensureQueuedMessages: (
+    input: CapabilityCheckInput,
+  ) => Effect.Effect<void, CommandPolicyV2Error>;
+  readonly decideSteeringExecution: (
+    input: CapabilityCheckInput & {
+      readonly forceRestart?: boolean;
+    },
+  ) => Effect.Effect<SteeringExecutionPolicyV2, CommandPolicyV2Error>;
+  readonly ensureInterrupt: (
+    input: CapabilityCheckInput,
+  ) => Effect.Effect<void, CommandPolicyV2Error>;
+  readonly ensureNativeFork: (
+    input: CapabilityCheckInput & {
+      readonly fromSpecificTurn: boolean;
+    },
+  ) => Effect.Effect<void, CommandPolicyV2Error>;
+  readonly decideForkExecution: (
+    input: CapabilityCheckInput & {
+      readonly sameProvider: boolean;
+      readonly hasStrongNativeSource: boolean;
+      readonly hasNativeTurnBoundary: boolean;
+      readonly sourceRunStatus: OrchestrationV2Run["status"];
+      readonly fromSpecificTurn: boolean;
+      /** Later source runs are still active. */
+      readonly sourceBusy: boolean;
+    },
+  ) => Effect.Effect<ForkExecutionPolicyV2, CommandPolicyV2Error>;
+  readonly ensureRollback: (
+    input: CapabilityCheckInput,
+  ) => Effect.Effect<void, CommandPolicyV2Error>;
+  readonly ensureContextHandoff: (
+    input: CapabilityCheckInput & {
+      readonly strategy: "fork_delta_context" | "delta_context" | "full_thread_summary";
+    },
+  ) => Effect.Effect<void, CommandPolicyV2Error>;
+}
+
+export class CommandPolicyV2 extends Context.Service<CommandPolicyV2, CommandPolicyV2Shape>()(
+  "wino/orchestration-v2/CommandPolicy/CommandPolicyV2",
+) {}
 
 function unsupported(
   input: CapabilityCheckInput,
@@ -324,7 +353,7 @@ function unsupported(
   });
 }
 
-const ensureQueuedMessages: CommandPolicyV2["Service"]["ensureQueuedMessages"] = (input) =>
+const ensureQueuedMessages: CommandPolicyV2Shape["ensureQueuedMessages"] = (input) =>
   input.capabilities.turns.supportsQueuedMessages
     ? Effect.void
     : Effect.fail(
@@ -335,18 +364,16 @@ const ensureQueuedMessages: CommandPolicyV2["Service"]["ensureQueuedMessages"] =
         ),
       );
 
-const decideSteeringExecution: CommandPolicyV2["Service"]["decideSteeringExecution"] = (input) => {
+const decideSteeringExecution: CommandPolicyV2Shape["decideSteeringExecution"] = (input) => {
   if (!input.forceRestart && input.capabilities.turns.supportsActiveSteering) {
     return Effect.succeed("active_steering");
   }
-
   if (
     input.capabilities.turns.supportsInterrupt &&
     input.capabilities.turns.supportsSteeringByInterruptRestart
   ) {
     return Effect.succeed("interrupt_restart");
   }
-
   return Effect.fail(
     unsupported(
       input,
@@ -360,20 +387,19 @@ const decideSteeringExecution: CommandPolicyV2["Service"]["decideSteeringExecuti
   );
 };
 
-const ensureInterrupt: CommandPolicyV2["Service"]["ensureInterrupt"] = (input) =>
+const ensureInterrupt: CommandPolicyV2Shape["ensureInterrupt"] = (input) =>
   input.capabilities.turns.supportsInterrupt
     ? Effect.void
     : Effect.fail(
         unsupported(input, "interrupt", "providerInstanceId does not support turn interrupts"),
       );
 
-const ensureNativeFork: CommandPolicyV2["Service"]["ensureNativeFork"] = (input) => {
+const ensureNativeFork: CommandPolicyV2Shape["ensureNativeFork"] = (input) => {
   if (!input.capabilities.threads.canForkThread) {
     return Effect.fail(
       unsupported(input, "native_fork", "providerInstanceId does not support native thread forks"),
     );
   }
-
   if (input.fromSpecificTurn && !input.capabilities.threads.canForkFromTurn) {
     return Effect.fail(
       unsupported(
@@ -383,7 +409,6 @@ const ensureNativeFork: CommandPolicyV2["Service"]["ensureNativeFork"] = (input)
       ),
     );
   }
-
   if (input.capabilities.identity.nativeThreadIds !== "strong") {
     return Effect.fail(
       unsupported(
@@ -393,11 +418,10 @@ const ensureNativeFork: CommandPolicyV2["Service"]["ensureNativeFork"] = (input)
       ),
     );
   }
-
   return Effect.void;
 };
 
-const ensureRollback: CommandPolicyV2["Service"]["ensureRollback"] = (input) => {
+const ensureRollback: CommandPolicyV2Shape["ensureRollback"] = (input) => {
   // Without native truncation, the next turn replays the kept conversation as a handoff.
   if (
     !input.capabilities.threads.canRollbackThread ||
@@ -408,7 +432,6 @@ const ensureRollback: CommandPolicyV2["Service"]["ensureRollback"] = (input) => 
       unsupported(input, "rollback", "providerInstanceId conversation rollback is unavailable"),
     );
   }
-
   if (!input.capabilities.checkpointing.providerRollbackReturnsSnapshot) {
     return Effect.fail(
       unsupported(
@@ -418,17 +441,15 @@ const ensureRollback: CommandPolicyV2["Service"]["ensureRollback"] = (input) => 
       ),
     );
   }
-
   return Effect.void;
 };
 
-const ensureContextHandoff: CommandPolicyV2["Service"]["ensureContextHandoff"] = (input) => {
+const ensureContextHandoff: CommandPolicyV2Shape["ensureContextHandoff"] = (input) => {
   if (!input.capabilities.context.canConsumeHandoffSummaries) {
     return Effect.fail(
       unsupported(input, "context_handoff", "providerInstanceId cannot consume handoff summaries"),
     );
   }
-
   if (!input.capabilities.context.acceptsSyntheticUserContext) {
     return Effect.fail(
       unsupported(
@@ -438,7 +459,6 @@ const ensureContextHandoff: CommandPolicyV2["Service"]["ensureContextHandoff"] =
       ),
     );
   }
-
   if (
     (input.strategy === "fork_delta_context" || input.strategy === "delta_context") &&
     !input.capabilities.context.supportsDeltaHandoff
@@ -447,7 +467,6 @@ const ensureContextHandoff: CommandPolicyV2["Service"]["ensureContextHandoff"] =
       unsupported(input, "context_handoff", "providerInstanceId does not support delta handoff"),
     );
   }
-
   if (
     input.strategy === "full_thread_summary" &&
     !input.capabilities.context.supportsFullThreadHandoff
@@ -460,11 +479,10 @@ const ensureContextHandoff: CommandPolicyV2["Service"]["ensureContextHandoff"] =
       ),
     );
   }
-
   return Effect.void;
 };
 
-const decideForkExecution: CommandPolicyV2["Service"]["decideForkExecution"] = (input) => {
+const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input) => {
   // Unsuccessful runs may lack native cursors; fork bounded transcripts to exclude later turns.
   const canForkNatively =
     (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&

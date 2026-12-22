@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // Native device connections share a host helper and private, atomically replaced permissions.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

@@ -1,21 +1,19 @@
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { assetImageCacheKey, assetImageSource } from "./assetImageSource";
-import { assetResource } from "./assetResource";
+import { assetImageSource } from "./assetImageSource";
 
 const environmentId = EnvironmentId.make("environment-1");
 
 describe("assetImageSource", () => {
   it("caches an attachment under one key across re-signed URLs", () => {
-    const resource = assetResource.attachment({ attachmentId: "thread-1-photo.jpg" });
-
+    const resource = { _tag: "attachment", attachmentId: "thread-1-photo.jpg" } as const;
     const first = assetImageSource(
       environmentId,
       resource,
       "https://host/api/assets/token-a/p.jpg",
     );
-
     const second = assetImageSource(
       environmentId,
       resource,
@@ -34,11 +32,11 @@ describe("assetImageSource", () => {
   });
 
   it("keys host files by the revision the server read, and by URL without one", () => {
-    const resource = assetResource["media-file"]({
+    const resource = {
+      _tag: "media-file",
       threadId: ThreadId.make("thread-1"),
       path: "docs/shot.png",
-    });
-
+    } as const;
     const first = assetImageSource(
       environmentId,
       resource,
@@ -65,7 +63,7 @@ describe("assetImageSource", () => {
     expect(
       assetImageSource(
         environmentId,
-        assetResource["draft-workspace-file"]({ cwd: "/repo", path: "logo.png" }),
+        { _tag: "draft-workspace-file", cwd: "/repo", path: "logo.png" },
         "https://host/api/assets/token-a/logo.png",
       ),
     ).toStrictEqual({ uri: "https://host/api/assets/token-a/logo.png" });

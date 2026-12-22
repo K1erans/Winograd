@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react-native";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
@@ -50,7 +51,6 @@ vi.mock("expo-file-system", () => {
 
     moveSync(file: File) {
       const contents = outboxFiles.get(this.name);
-
       if (contents === undefined) throw new Error("Missing file");
       outboxFiles.set(file.name, contents);
       outboxFiles.delete(this.name);
@@ -62,11 +62,8 @@ vi.mock("expo-file-system", () => {
 
     async text(): Promise<string> {
       const contents = outboxFiles.get(this.name);
-
       if (contents instanceof Error) throw contents;
-
       if (contents === undefined) throw new Error("Missing file");
-
       return contents;
     }
   }
@@ -84,13 +81,13 @@ import {
   isQueuedThreadCreationSendable,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
+  resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { createThreadOutboxManager, ThreadOutboxManagerError } from "./thread-outbox-manager";
 import { expoThreadOutboxStorage, type ThreadOutboxStorage } from "./thread-outbox-storage";
-import { Predicate, Match } from "effect";
 
 function queuedMessage(input: {
   readonly environmentId?: string;
@@ -114,25 +111,22 @@ describe("thread outbox", () => {
     "recovers usable messages without permitting cleanup after a record %s failure",
     async (failure) => {
       onTestFinished(() => outboxFiles.clear());
-
       const first = queuedMessage({
         messageId: "message-1",
         createdAt: "2026-06-08T10:00:01.000Z",
       });
-
       const second = queuedMessage({
         environmentId: "environment-2",
         messageId: "message-2",
         createdAt: "2026-06-08T10:00:02.000Z",
       });
-
       outboxFiles.set(
         "message-2.json",
-        Match.value(failure).pipe(
-          Match.when("read", () => new Error("storage unavailable")),
-          Match.when("json", () => "{"),
-          Match.orElse(() => JSON.stringify({ ...second, schemaVersion: 999 })),
-        ),
+        failure === "read"
+          ? new Error("storage unavailable")
+          : failure === "json"
+            ? "{"
+            : JSON.stringify({ ...second, schemaVersion: 999 }),
       );
       outboxFiles.set("message-1.json", JSON.stringify(encodeQueuedThreadMessage(first)));
       const unreadable = outboxFiles.get("message-2.json");
@@ -144,19 +138,15 @@ describe("thread outbox", () => {
 
       const registry = AtomRegistry.make();
       onTestFinished(() => registry.dispose());
-
       const manager = createThreadOutboxManager({
         registry,
         storage: expoThreadOutboxStorage,
         warn: () => {},
       });
-
       await expect(manager.load()).resolves.toBe(false);
-
       const recovered = registry.get(manager.queuedMessagesByThreadKeyAtom)[
         "environment-1:thread-1"
       ]![0]!;
-
       expect(recovered).toEqual(first);
       await expect(manager.confirmQueued(recovered)).resolves.toBe(true);
       const edited = { ...recovered, text: "Edited after recovery" };
@@ -188,7 +178,6 @@ describe("thread outbox", () => {
   // regression: #29729 Cursor runs its own Fast default when the turn carries no fastMode
   it("sends the Fast off the picker shows for a model without a Fast selection", () => {
     const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
-
     const providers = [
       {
         instanceId: cursor.instanceId,
@@ -205,13 +194,11 @@ describe("thread outbox", () => {
         ],
       },
     ];
-
     const thread = {
       modelSelection: cursor,
       runtimeMode: "full-access",
       interactionMode: "default",
     } as const;
-
     const message = queuedMessage({ messageId: "fast", createdAt: "2026-11-03T10:00:00.000Z" });
     const fastOn = { ...cursor, options: [{ id: "fastMode", value: true }] };
 
@@ -229,7 +216,6 @@ describe("thread outbox", () => {
     const stored = new Map<MessageId, QueuedThreadMessage>();
     const removalCause = new Error("remove failed");
     let failRemoval = true;
-
     const storage: ThreadOutboxStorage = {
       load: async () => ({ messages: [...stored.values()], errors: [] }),
       write: async (message) => {
@@ -239,13 +225,10 @@ describe("thread outbox", () => {
         if (failRemoval) {
           throw removalCause;
         }
-
         stored.delete(message.messageId);
       },
     };
-
     const manager = createThreadOutboxManager({ registry, storage });
-
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -278,7 +261,6 @@ describe("thread outbox", () => {
   it("rolls an enqueued message back out when the durable write fails", async () => {
     const registry = AtomRegistry.make();
     const writeCause = new Error("disk full");
-
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -289,7 +271,6 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
-
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -311,7 +292,6 @@ describe("thread outbox", () => {
   it("updates a queued message in place but never resurrects a removed one", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
-
     const storage: ThreadOutboxStorage = {
       load: async () => ({ messages: [...stored.values()], errors: [] }),
       write: async (message) => {
@@ -321,9 +301,7 @@ describe("thread outbox", () => {
         stored.delete(message.messageId);
       },
     };
-
     const manager = createThreadOutboxManager({ registry, storage });
-
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -347,7 +325,6 @@ describe("thread outbox", () => {
   it("composes concurrent modifications of one message instead of rejecting the later one", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
-
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -358,12 +335,10 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
-
     const message = queuedMessage({
       messageId: "message-two-uploads",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
-
     await manager.enqueue(message);
 
     // Two attachments finishing together each record their upload on the same message.
@@ -386,7 +361,6 @@ describe("thread outbox", () => {
   it("rejects a stale revision before its payload reaches durable storage", async () => {
     const registry = AtomRegistry.make();
     const writes: string[] = [];
-
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -397,12 +371,10 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
-
     const original = queuedMessage({
       messageId: "message-edit-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
-
     const edited = { ...original, text: "keep my changes" };
 
     await manager.enqueue(original);
@@ -422,7 +394,6 @@ describe("thread outbox", () => {
   it("refuses to remove a message that was rewritten after the removal decision", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
-
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -435,12 +406,10 @@ describe("thread outbox", () => {
         },
       },
     });
-
     const original = queuedMessage({
       messageId: "message-remove-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
-
     const edited = { ...original, text: "edited while restoring" };
 
     await manager.enqueue(original);
@@ -471,20 +440,22 @@ describe("thread outbox", () => {
   });
 
   it("gates a sending file message on the server's file support and limit", () => {
-    expect(
-      resolveThreadOutboxDispatchStep({
-        deliveryAction: "send",
-        fileAttachments: [{ name: "report.pdf", sizeBytes: 42 }],
-        serverConfig: { maxFileUploadBytes: undefined },
-      }),
-    ).toEqual({ step: "restore", reason: "This server does not support file attachments." });
-    expect(
-      resolveThreadOutboxDispatchStep({
-        deliveryAction: "send",
-        fileAttachments: [{ name: "big.zip", sizeBytes: 2 * 1024 * 1024 }],
-        serverConfig: { maxFileUploadBytes: 1024 * 1024 },
-      }),
-    ).toEqual({ step: "restore", reason: "'big.zip' exceeds the 1 MB attachment limit." });
+    const unsupported = resolveThreadOutboxDispatchStep({
+      deliveryAction: "send",
+      fileAttachments: [{ name: "report.pdf", sizeBytes: 42 }],
+      serverConfig: { maxFileUploadBytes: undefined },
+    });
+    expect(unsupported.step === "restore" && unsupported.reason(mSource)).toBe(
+      "This server does not support file attachments.",
+    );
+    const oversized = resolveThreadOutboxDispatchStep({
+      deliveryAction: "send",
+      fileAttachments: [{ name: "big.zip", sizeBytes: 2 * 1024 * 1024 }],
+      serverConfig: { maxFileUploadBytes: 1024 * 1024 },
+    });
+    expect(oversized.step === "restore" && oversized.reason(mSource)).toBe(
+      "'big.zip' exceeds the 1 MB attachment limit.",
+    );
     expect(
       resolveThreadOutboxDispatchStep({
         deliveryAction: "send",
@@ -528,7 +499,6 @@ describe("thread outbox", () => {
       shellStatus: "live",
       environmentConnected: true,
     } as const;
-
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "pending" })).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "failed" })).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "settled" })).toBe("remove");
@@ -593,7 +563,6 @@ describe("thread outbox", () => {
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
-
     const creationMessage = {
       ...base,
       modelSelection: {
@@ -626,7 +595,6 @@ describe("thread outbox", () => {
         creation: { ...creationMessage.creation, branch: "" },
       }),
     ).toBe(false);
-
     const plainFolderCreation = {
       ...creationMessage,
       creation: {
@@ -636,7 +604,6 @@ describe("thread outbox", () => {
         startsFromRepositoryDefaults: true,
       },
     } satisfies QueuedThreadMessage;
-
     expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(plainFolderCreation))).toEqual(
       plainFolderCreation,
     );
@@ -691,6 +658,21 @@ describe("thread outbox", () => {
     ).toBe(false);
   });
 
+  it("does not resend a settings change the server already rejected", () => {
+    // A rejected command ID is answered from its receipt forever, so retrying it never succeeds.
+    const rejected = new OrchestrationDispatchCommandError({
+      message:
+        "Command message-1:runtime-mode was previously rejected: Failed to dispatch orchestration command thread.runtime-mode.set (message-1:runtime-mode).",
+    });
+    expect(
+      resolveThreadOutboxFailureAction({
+        stage: "settings-sync",
+        error: rejected,
+        interrupted: false,
+      }),
+    ).toBe("restore");
+  });
+
   it("retries every in-flight transport failure by tag, not by message text", () => {
     const socketReasons = [
       new Socket.SocketReadError({ cause: new Error("The network connection was lost.") }),
@@ -698,16 +680,13 @@ describe("thread outbox", () => {
       new Socket.SocketCloseError({ code: 1006 }),
       new Socket.SocketOpenError({ kind: "Timeout", cause: new Error("timeout") }),
     ];
-
     for (const reason of socketReasons) {
       const error = new RpcClientError.RpcClientError({ reason });
       expect(isTransportConnectionErrorMessage(error.message)).toBe(
-        Predicate.isTagged(reason, "SocketCloseError") ||
-          Predicate.isTagged(reason, "SocketOpenError"),
+        reason._tag === "SocketCloseError" || reason._tag === "SocketOpenError",
       );
       expect(shouldRetryThreadOutboxDelivery(error)).toBe(true);
     }
-
     expect(
       shouldRetryThreadOutboxDelivery(
         new RpcClientError.RpcClientError({

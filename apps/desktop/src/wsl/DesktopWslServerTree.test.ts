@@ -42,11 +42,9 @@ const layerEnvironment = (input: {
 const withTempDir = <A, E, R>(run: (tempDir: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     const tempDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-wsl-server-tree-test-",
     });
-
     return yield* run(tempDir);
   });
 
@@ -58,7 +56,6 @@ const ensureWith = (input: {
 }) =>
   Effect.gen(function* () {
     const tree = yield* DesktopWslServerTree.DesktopWslServerTree;
-
     return yield* tree.ensure;
   }).pipe(
     Effect.provide(DesktopWslServerTree.layer.pipe(Layer.provideMerge(layerEnvironment(input)))),
@@ -98,11 +95,9 @@ describe("DesktopWslServerTree", () => {
         assert.equal(entry, "server-entry");
         const dep = yield* fileSystem.exists(path.join(root, "node_modules/effect/package.json"));
         assert.isTrue(dep);
-
         const marker = yield* fileSystem.readFileString(
           path.join(root, "t3code-wsl-server-tree.json"),
         );
-
         assert.include(marker, '"version":"1.2.3"');
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -124,17 +119,14 @@ describe("DesktopWslServerTree", () => {
           resourcesPath: path.join(tempDir, "resources"),
           appVersion: "1.2.3",
         });
-
         assert.isTrue(first.ok);
 
         yield* fileSystem.writeFileString(path.join(serverRoot, "apps/server/dist/bin.mjs"), "new");
-
         const second = yield* ensureWith({
           baseDir: tempDir,
           resourcesPath: path.join(tempDir, "resources"),
           appVersion: "1.2.4",
         });
-
         assert.isTrue(second.ok);
         const root = second.ok ? second.root : "";
         assert.include(root, "1.2.4");

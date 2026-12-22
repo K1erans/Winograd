@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -10,7 +10,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { EnvironmentUsageStatus } from "../../state/usage";
+import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -31,6 +31,7 @@ import {
   isEmptyUsagePriceDraft,
   usageAliasCell,
   usagePriceCell,
+  usagePriceIssueMessage,
   usagePriceTableChanges,
   usagePriceTableErrors,
   type UsagePriceDraft,
@@ -41,24 +42,22 @@ import {
   type UsagePriceTarget,
   type UsagePriceWriteResult,
 } from "./usagePriceTargets";
-import { Match, Predicate } from "effect";
 
 const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, environment]) => {
     const settings = get(serverEnvironment.settingsValueAtom(environmentId));
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const sessionData = AsyncResult.getOrElse(session, () => null);
-
-    const access = Predicate.isTagged(session, "Failure")
-      ? "denied"
-      : sessionData === null
-        ? session.waiting
-          ? "pending"
-          : "denied"
-        : sessionGrantsScope(sessionData, AuthSettingsWriteScope)
-          ? "granted"
-          : "denied";
-
+    const access =
+      session._tag === "Failure"
+        ? "denied"
+        : sessionData === null
+          ? session.waiting
+            ? "pending"
+            : "denied"
+          : sessionGrantsScope(sessionData, AuthSettingsWriteScope)
+            ? "granted"
+            : "denied";
     return {
       environmentId,
       label: environment.entry.target.label,
@@ -80,6 +79,18 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
     };
   }),
 );
+
+const hasCustomRow = (targets: readonly UsagePriceTarget[], model: string) =>
+  targets.some(
+    (target) =>
+      Object.hasOwn(target.prices ?? {}, model) || Object.hasOwn(target.aliases ?? {}, model),
+  );
+
+// A new row holding only a model ID (as Set price opens it) is not yet tied to a destination.
+const isModelOnlyDraft = (draft: UsagePriceDraft) =>
+  draft.isNew &&
+  (draft.alias ?? "").trim() === "" &&
+  Object.values(draft.values).every((value) => value.trim() === "");
 
 type SaveAttempt = {
   readonly drafts: readonly UsagePriceDraft[];
@@ -106,34 +117,25 @@ export function UsagePriceOverrides({
 }) {
   const gt = useGT();
   const messages = useMessages();
-
+  const locale = useLocale();
   const environments = useAtomValue(priceTargetsAtom).map((target) =>
     target.unavailable === null ? target : { ...target, unavailable: messages(target.unavailable) },
   );
-
   const [selectedIds, setSelectedIds] = useState(initialSelectedEnvironmentIds);
-
   const selected = environments.filter(
     (environment) => selectedIds === null || selectedIds.has(environment.environmentId),
   );
-
   const [drafts, setDrafts] = useState<readonly UsagePriceDraft[]>(() =>
-    initialModel === undefined ||
-    selected.some(
-      (environment) =>
-        Object.hasOwn(environment.prices ?? {}, initialModel) ||
-        Object.hasOwn(environment.aliases ?? {}, initialModel),
-    )
+    initialModel === undefined || hasCustomRow(selected, initialModel)
       ? []
       : [{ id: "new:initial", model: initialModel, isNew: true, values: {} }],
   );
-
   const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState<SaveAttempt | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const focusRowRef = useRef<string | null>(null);
   const nextRowId = useRef(0);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-
   const customModels = [
     ...new Set(
       selected.flatMap((environment) => [
@@ -142,7 +144,6 @@ export function UsagePriceOverrides({
       ]),
     ),
   ].sort();
-
   const models = [
     ...new Set([
       ...customModels,
@@ -153,11 +154,9 @@ export function UsagePriceOverrides({
         .flatMap((environment) => environment.summary?.buckets.map((bucket) => bucket.model) ?? []),
     ]),
   ].sort();
-
   const newModels = new Set(
     drafts.filter((draft) => draft.isNew).map((draft) => draft.model.trim()),
   );
-
   const rows: readonly UsagePriceDraft[] = [
     ...customModels
       .filter((model) => attempt === null || !newModels.has(model))
@@ -172,37 +171,32 @@ export function UsagePriceOverrides({
       ),
     ...drafts.filter((draft) => draft.isNew),
   ];
-
   const stagedDrafts = drafts.filter((draft) => !isEmptyUsagePriceDraft(draft));
-  const errors = usagePriceTableErrors(selected, stagedDrafts, messages);
+  const errors = usagePriceTableErrors(selected, stagedDrafts, locale, messages);
   // New rows still block Save, but show a price error only once a price or mapping is typed.
   const awaitingPrice = new Set<string>();
-
   for (const draft of stagedDrafts) {
     if (!draft.isNew) continue;
-
-    if (draft.model.trim() === "") errors.set(draft.id, gt`Enter a model ID.`);
+    if (draft.model.trim() === "")
+      errors.set(draft.id, { message: gt`Enter a model ID.`, incomplete: false });
     else if (
       attempt === null &&
       (customModels.includes(draft.model.trim()) ||
         drafts.some((other) => other.id !== draft.id && other.model.trim() === draft.model.trim()))
     )
-      errors.set(draft.id, gt`This model already has a row. Edit its prices there.`);
-    else if (
-      (draft.alias ?? "").trim() === "" &&
-      Object.values(draft.values).every((value) => value.trim() === "")
-    )
-      awaitingPrice.add(draft.id);
+      errors.set(draft.id, {
+        message: gt`This model already has a row. Edit its prices there.`,
+        incomplete: false,
+      });
+    else if (isModelOnlyDraft(draft)) awaitingPrice.add(draft.id);
   }
-
   const failedDestinations =
     attempt?.destinations.filter(
       (destination) => attempt.results.get(destination.environmentId)?.status === "failed",
     ) ?? [];
-
   const locked = pending || failedDestinations.length > 0;
   const hasChanges = stagedDrafts.length > 0;
-
+  const destinationLocked = stagedDrafts.some((draft) => !isModelOnlyDraft(draft));
   const destinationLabel =
     selected.length === 1
       ? selected[0]!.label
@@ -213,19 +207,21 @@ export function UsagePriceOverrides({
             other: part`${{ count: selected.length }} environments`,
           },
         )}`;
-
   const selectionLabel = selectedIds === null ? gt`All environments` : destinationLabel;
-
   const discard = () => {
     setDrafts([]);
     setAttempt(null);
   };
-
   const selectEnvironments = (ids: ReadonlySet<EnvironmentId> | null) => {
+    const next = environments.filter((target) => ids === null || ids.has(target.environmentId));
     setSelectedIds(ids);
+    setDrafts((previous) =>
+      previous.filter(
+        (draft) => !isModelOnlyDraft(draft) || !hasCustomRow(next, draft.model.trim()),
+      ),
+    );
     setAttempt(null);
   };
-
   const updateDraft = (draft: UsagePriceDraft) => {
     setDrafts((previous) =>
       previous.some((entry) => entry.id === draft.id)
@@ -234,7 +230,6 @@ export function UsagePriceOverrides({
     );
     setAttempt(null);
   };
-
   const matchesSaved = (
     row: UsagePriceDraft,
     cell: { value: string; placeholder: string },
@@ -244,21 +239,17 @@ export function UsagePriceOverrides({
     cell.placeholder !== gt`Mixed` &&
     cell.placeholder !== gt`Unavailable` &&
     value === cell.value;
-
   const updateOrDropDraft = (draft: UsagePriceDraft) => {
     if (!draft.isNew && Object.keys(draft.values).length === 0 && draft.alias === undefined)
       setDrafts((previous) => previous.filter((entry) => entry.id !== draft.id));
     else updateDraft(draft);
   };
-
   const editCell = (row: UsagePriceDraft, field: UsagePriceField, value: string) => {
     const values = { ...row.values, [field]: value };
     const original = usagePriceCell(selected, row.model, field, messages);
-
     if (matchesSaved(row, original, value)) delete values[field];
     updateOrDropDraft({ ...row, values });
   };
-
   const editAlias = (row: UsagePriceDraft, value: string) => {
     const { alias: _alias, ...rest } = row;
     const original = usageAliasCell(selected, row.model, messages);
@@ -269,14 +260,11 @@ export function UsagePriceOverrides({
         : { ...rest, alias: value },
     );
   };
-
   const save = async (retry = false) => {
     if (pending) return;
     const destinations = retry ? failedDestinations : selected;
     const edits = retry && attempt ? attempt.drafts : stagedDrafts;
-
     if (destinations.length === 0 || edits.length === 0) return;
-
     const targets = destinations.map(
       (destination) =>
         environments.find(
@@ -288,14 +276,9 @@ export function UsagePriceOverrides({
           unavailable: gt`Environment removed`,
         },
     );
-
     const changes = new Map(
-      targets.map((target) => [
-        target.environmentId,
-        usagePriceTableChanges(target, edits, messages),
-      ]),
+      targets.map((target) => [target.environmentId, usagePriceTableChanges(target, edits)]),
     );
-
     setPending(true);
     setAttempt((previous) => ({
       drafts: edits,
@@ -307,16 +290,20 @@ export function UsagePriceOverrides({
     }));
     let failed = false;
     await writeUsagePrices({
-      targets: targets.map((target) => ({
-        ...target,
-        unavailable:
-          target.unavailable ?? [...changes.get(target.environmentId)!.errors.values()][0] ?? null,
-      })),
+      targets: targets.map((target) => {
+        const [issue] = changes.get(target.environmentId)!.errors.values();
+        return {
+          ...target,
+          unavailable:
+            target.unavailable ??
+            (issue ? usagePriceIssueMessage(issue, [target.label], locale, messages) : null),
+        };
+      }),
       changes: new Map([...changes].map(([id, plan]) => [id, plan.changes])),
       write: async (input) =>
         readEnvironmentScope(input.environmentId, AuthSettingsWriteScope)
           ? updateSettings(input)
-          : AsyncResult.fail("Missing settings write access"),
+          : { _tag: "Failure" },
       onResult: (environmentId, result) => {
         if (result.status === "failed") failed = true;
         setAttempt((previous) =>
@@ -327,7 +314,6 @@ export function UsagePriceOverrides({
       },
     });
     setPending(false);
-
     if (!failed) setDrafts([]);
   };
 
@@ -359,7 +345,7 @@ export function UsagePriceOverrides({
                 <MenuTrigger
                   render={<Button variant="outline" size="sm" className="min-w-0" />}
                   aria-labelledby="usage-prices-apply-label usage-prices-selection"
-                  disabled={pending || hasChanges}
+                  disabled={pending || destinationLocked}
                 >
                   <span id="usage-prices-selection" className="truncate">
                     {selectionLabel}
@@ -382,7 +368,6 @@ export function UsagePriceOverrides({
                       closeOnClick={false}
                       onCheckedChange={(checked) => {
                         const next = new Set(selected.map((target) => target.environmentId));
-
                         if (checked) next.add(environment.environmentId);
                         else next.delete(environment.environmentId);
                         selectEnvironments(next.size === environments.length ? null : next);
@@ -466,10 +451,23 @@ export function UsagePriceOverrides({
                       rows.map((row) => {
                         const aliasCell = usageAliasCell(selected, row.model, messages);
                         const alias = (row.alias ?? aliasCell.value).trim();
-                        const error = awaitingPrice.has(row.id) ? undefined : errors.get(row.id);
-
+                        const rowError = errors.get(row.id);
+                        // A missing price waits until focus leaves the row, so Input → Output is not flagged.
+                        const error =
+                          awaitingPrice.has(row.id) ||
+                          (rowError?.incomplete && editingRowId === row.id)
+                            ? undefined
+                            : rowError?.message;
                         return (
-                          <TableRow key={row.id} data-row-id={row.id}>
+                          <TableRow
+                            key={row.id}
+                            data-row-id={row.id}
+                            onFocus={() => setEditingRowId(row.id)}
+                            onBlur={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget))
+                                setEditingRowId(null);
+                            }}
+                          >
                             <TableCell className="whitespace-normal">
                               {row.isNew ? (
                                 <Input
@@ -545,10 +543,8 @@ export function UsagePriceOverrides({
                                   field.key,
                                   messages,
                                 );
-
                                 const value =
                                   row.values[field.key] ?? (row.isNew ? "" : cell.value);
-
                                 return (
                                   <TableCell key={field.key}>
                                     <Input
@@ -649,7 +645,6 @@ export function UsagePriceOverrides({
             <div role="status" className="grid gap-1 text-xs">
               {attempt.destinations.map((destination) => {
                 const result = attempt.results.get(destination.environmentId);
-
                 return (
                   <div key={destination.environmentId} className="flex justify-between gap-3">
                     <span className="truncate text-muted-foreground">{destination.label}</span>
@@ -660,14 +655,11 @@ export function UsagePriceOverrides({
                           : "text-muted-foreground"
                       }
                     >
-                      {Match.value(result).pipe(
-                        Match.when(
-                          { status: "failed" },
-                          (failed) => gt`Not saved · ${{ error: failed.error }}`,
-                        ),
-                        Match.when({ status: "saved" }, () => gt`Saved`),
-                        Match.orElse(() => gt`Saving…`),
-                      )}
+                      {result?.status === "failed"
+                        ? gt`Not saved · ${{ error: result.error }}`
+                        : result?.status === "saved"
+                          ? gt`Saved`
+                          : gt`Saving…`}
                     </span>
                   </div>
                 );

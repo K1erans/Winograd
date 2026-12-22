@@ -13,10 +13,7 @@ import type {
 import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
-import { Predicate } from "effect";
+import { getMessages, msg } from "gt-react-native";
 
 const VCS_REF_QUERY_MAX_LENGTH = 256;
 
@@ -33,6 +30,7 @@ export async function checkoutNewTaskBranch<E>(input: {
     readonly input: VcsSwitchRefInput;
   }) => Promise<AtomCommandResult<VcsSwitchRefResult, E>>;
 }): Promise<AtomCommandResult<VcsRef, E | Error>> {
+  const m = await getMessages();
   if (!input.project) {
     return AsyncResult.failure(
       Cause.fail(
@@ -40,14 +38,12 @@ export async function checkoutNewTaskBranch<E>(input: {
       ),
     );
   }
-
   if (input.workspaceMode === "worktree") return AsyncResult.success(input.branch);
 
   // The picked ref's current flag, remote refs' missing worktrees and historical
   // thread metadata can all be stale, so Git is asked again before choosing.
   const localName = localBranchName(input.branch);
   let cursor: number | undefined;
-
   for (;;) {
     const refs = await input.readRefs({
       environmentId: input.project.environmentId,
@@ -59,17 +55,14 @@ export async function checkoutNewTaskBranch<E>(input: {
         ...(cursor === undefined ? { refresh: true } : { cursor }),
       },
     });
-
-    if (Predicate.isTagged(refs, "Failure")) return AsyncResult.failure(refs.cause);
+    if (refs._tag === "Failure") return AsyncResult.failure(refs.cause);
     const local = refs.value.refs.find((ref) => ref.name === localName);
-
     if (
       local &&
       (!input.branch.isRemote || local.upstreamRef === `refs/remotes/${input.branch.name}`) &&
       (local.current || local.worktreePath)
     ) {
       if (local.current) return AsyncResult.success({ ...local, worktreePath: null });
-
       if (refs.value.isAtRepositoryRoot === undefined) {
         return AsyncResult.failure(
           Cause.fail(
@@ -83,7 +76,6 @@ export async function checkoutNewTaskBranch<E>(input: {
           ),
         );
       }
-
       if (!refs.value.isAtRepositoryRoot) {
         return AsyncResult.failure(
           Cause.fail(
@@ -97,10 +89,8 @@ export async function checkoutNewTaskBranch<E>(input: {
           ),
         );
       }
-
       return AsyncResult.success(local);
     }
-
     if (local || refs.value.nextCursor === null) break;
     cursor = refs.value.nextCursor;
   }
@@ -109,7 +99,6 @@ export async function checkoutNewTaskBranch<E>(input: {
     environmentId: input.project.environmentId,
     input: { cwd: input.project.workspaceRoot, refName: input.branch.name },
   });
-
   return mapAtomCommandResult(result, (value) => ({
     ...input.branch,
     current: true,

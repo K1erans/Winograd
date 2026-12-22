@@ -1,6 +1,6 @@
 import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ThreadActivityStatus = "working" | "approval" | "input" | "idle";
@@ -51,7 +51,7 @@ const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new 
 
 export function runOutcomeText(
   status: OrchestrationV2RunStatus | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status) {
     case "completed":
@@ -94,14 +94,8 @@ export function announcedRun(
 ): RunState | null {
   if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
   const run = latestExecutedRun(runs);
-
   return run === null ? null : { runId: run.id, status: run.status };
 }
-
-export type ThreadAnnouncementStep = {
-  readonly memory: ThreadAnnouncementMemory;
-  readonly announcement: string | null;
-};
 
 /**
  * Decides what a screen reader hears when the open thread's turn changes state.
@@ -111,15 +105,13 @@ export type ThreadAnnouncementStep = {
 export function nextThreadAnnouncement(
   previous: ThreadAnnouncementMemory | null,
   next: ThreadActivitySnapshot,
-  resolve: M = mFallback,
-): ThreadAnnouncementStep {
+  resolve: M = mSource,
+): { readonly memory: ThreadAnnouncementMemory; readonly announcement: string | null } {
   const idle = next.status === "idle";
-
   // A run still starting up while the thread looks idle (a queued message,
   // a resume) is the next turn's, not a leftover from the last one.
   const idleRunId =
     idle && !STARTING_RUN_STATUSES.has(next.runStatus) ? next.runId : (previous?.idleRunId ?? null);
-
   // A run doing new work; the run left over from the last turn doesn't count.
   const newRunId =
     !idle && ACTIVE_RUN_STATUSES.has(next.runStatus) && next.runId !== idleRunId
@@ -137,7 +129,6 @@ export function nextThreadAnnouncement(
       announcement: null,
     };
   }
-
   const memory = { ...previous, snapshot: next, idleRunId };
   const { turnRunId } = previous;
 
@@ -148,10 +139,8 @@ export function nextThreadAnnouncement(
     const turnStarted =
       turnRunId === null ||
       (newRunId !== null && turnRunId !== "unknown" && newRunId !== turnRunId);
-
     const nextTurnRunId =
       turnStarted || turnRunId === "unknown" ? (newRunId ?? "unknown") : turnRunId;
-
     const announcement =
       next.status === "approval"
         ? previous.snapshot.status === "approval" && previous.snapshot.requestId === next.requestId
@@ -164,38 +153,63 @@ export function nextThreadAnnouncement(
           : turnStarted
             ? resolve(THREAD_STATUS_TEXT.working)
             : null;
-
     return { memory: { ...memory, turnRunId: nextTurnRunId }, announcement };
   }
 
   // Work can stop a moment before the run settles; the ending waits for the run.
   const outcome = runOutcomeText(next.runStatus, resolve);
-
   if (turnRunId === null) {
     // A run that settled unseen is history too, or the next failed send would claim it.
     const settledRunId = outcome === null ? previous.settledRunId : next.runId;
-
     return { memory: { ...memory, settledRunId }, announcement: null };
   }
-
   if (next.runStatus === "rolled_back") {
     return { memory: { ...memory, turnRunId: null, settledRunId: next.runId }, announcement: null };
   }
-
   if (outcome === null) return { memory, announcement: null };
-
   // Work stopped without a new run, e.g. a send that failed; the retry is a new turn.
   if (next.runId === previous.settledRunId) {
     return { memory: { ...memory, turnRunId: null }, announcement: null };
   }
-
   // The last turn's run settling while this turn waits for its own run is not this turn's ending.
   if (turnRunId === "unknown" && next.runId === previous.idleRunId) {
     return { memory: { ...memory, settledRunId: next.runId }, announcement: null };
   }
-
   return {
     memory: { ...memory, turnRunId: null, settledRunId: next.runId },
     announcement: outcome,
   };
+}
+
+/**
+ * The suggestion while its run is the thread's latest completed run. Steer leaves a never-started
+ * cancelled run and Edit from here leaves rolled-back runs as latest; both skip to the last kept
+ * run that ran, but only once detail (which can lag the shell) includes the skipped run.
+ */
+export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
+  suggestion: Suggestion | null | undefined,
+  latestRun: (RunState & { readonly startedAt: string | null }) | null | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): Suggestion | null {
+  const latestExecutedKeptRun = () => {
+    const run = latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"));
+    return run === null ? null : { runId: run.id, status: run.status };
+  };
+  const announced = announcedRun(latestRun ?? null, runs);
+  const run = announced?.status === "rolled_back" ? latestExecutedKeptRun() : announced;
+  const skippedUnseenRun =
+    latestRun != null &&
+    run?.runId !== latestRun.runId &&
+    !runs.some(
+      (candidate) =>
+        candidate.id === latestRun.runId &&
+        (candidate.status === "rolled_back" ||
+          (candidate.status === "cancelled" && candidate.startedAt === null)),
+    );
+  return suggestion &&
+    !skippedUnseenRun &&
+    run?.runId === suggestion.runId &&
+    run.status === "completed"
+    ? suggestion
+    : null;
 }

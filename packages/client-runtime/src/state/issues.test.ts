@@ -18,7 +18,7 @@ import {
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
-    tracker: IssueTrackerKind.make("github"),
+    tracker: "github" as IssueTrackerKind,
     host: "github.com",
     scope: "acme/app",
     displayKey: `#${overrides.key}`,
@@ -32,7 +32,7 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     assignees: [],
     labels: [],
     commentCount: 0,
-    projectId: ProjectId.make("project-1"),
+    projectId: "project-1" as ProjectId,
     projectTitle: "App",
     ...overrides,
   };
@@ -44,18 +44,15 @@ describe("mergeIssueListPage", () => {
       entry({ key: "1", updatedAt: "2026-10-03T00:00:00.000Z" }),
       entry({ key: "9", scope: "acme/other", updatedAt: "2026-10-02T00:00:00.000Z" }),
     ];
-
     const page = [entry({ key: "2", updatedAt: "2026-10-04T00:00:00.000Z" })];
     expect(mergeIssueListPage(held, page).map((row) => row.key)).toEqual(["2", "1", "9"]);
   });
 
   it("replaces a repeated row with the page's newer words", () => {
     const held = [entry({ key: "1", title: "Old title" })];
-
     const page = [
       entry({ key: "1", title: "New title", state: { category: "closed", name: "closed" } }),
     ];
-
     const merged = mergeIssueListPage(held, page);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.title).toBe("New title");
@@ -77,24 +74,19 @@ describe("createIssueCommentPager", () => {
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
     );
-
     const pager = createIssueCommentPager(detail);
     const registry = AtomRegistry.make();
     const unmount = registry.mount(pager.view);
     const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
     const cursors: string[] = [];
-
     const page = AsyncResult.success<IssueCommentsPage>({
       comments: [comment("older"), comment("newest")],
       nextCursor: "second-page",
     });
-
     const read = async (cursor: string) => {
       cursors.push(cursor);
-
       return page;
     };
-
     try {
       await pager.loadOlder(registry, read);
       expect(ids()).toEqual(["older", "newest"]);
@@ -102,7 +94,6 @@ describe("createIssueCommentPager", () => {
       const pending = Promise.withResolvers<typeof page>();
       const inFlight = pager.loadOlder(registry, () => pending.promise);
       const refreshed = Promise.withResolvers<void>();
-
       const refresh = pager.refresh(registry, async () => {
         await refreshed.promise;
         registry.set(
@@ -110,7 +101,6 @@ describe("createIssueCommentPager", () => {
           AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
         );
       });
-
       pending.resolve(page);
       await inFlight;
 
@@ -141,39 +131,29 @@ describe("createMergedIssueListAtoms", () => {
   it("refreshes the open listings of the environment written to", () => {
     const reads = new Map<string, number>();
     const lists = new Map<string, Atom.Atom<AsyncResult.AsyncResult<IssueListResult>>>();
-
     const list = (target: IssueListTarget) => {
       const key = `${target.environmentId}:${target.input.query}`;
       const existing = lists.get(key);
-
       if (existing !== undefined) return existing;
-
       const atom = Atom.make(() => {
         reads.set(key, (reads.get(key) ?? 0) + 1);
-
         return AsyncResult.success(answer);
       });
-
       lists.set(key, atom);
-
       return atom;
     };
-
-    const listings = createMergedIssueListAtoms(
-      { list, refreshList: (registry, target) => registry.refresh(list(target)) },
-      String,
-    );
-
+    const listings = createMergedIssueListAtoms({
+      list,
+      refreshList: (registry, target) => registry.refresh(list(target)),
+    });
     const registry = AtomRegistry.make();
     const written = EnvironmentId.make("written");
     const other = EnvironmentId.make("other");
-
     try {
       const listing = listings.atom([
         { environmentId: written, input: { state: "open", query: "bug" } },
         { environmentId: other, input: { state: "open", query: "bug" } },
       ]);
-
       registry.mount(listing);
 
       listings.refreshEnvironment(registry, written);

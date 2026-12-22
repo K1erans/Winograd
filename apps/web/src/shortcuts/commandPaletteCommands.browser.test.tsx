@@ -15,7 +15,6 @@ const keybindings = compileResolvedKeybindingsConfig([
 
 function MountedPalette() {
   useCommandPaletteMount();
-
   return null;
 }
 
@@ -44,7 +43,6 @@ describe("command palette shortcuts", () => {
       bubbles: true,
       cancelable: true,
     });
-
     document.body.dispatchEvent(repeatEvent);
     expect(repeatEvent.defaultPrevented).toBe(true);
     expect(useCommandPaletteStore.getState().open).toBe(true);

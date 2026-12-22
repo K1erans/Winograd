@@ -8,7 +8,6 @@ const input = (screen: Screen) => screen.container.querySelector("input")!;
 
 async function edit(screen: Screen, value: string) {
   await userEvent.clear(input(screen));
-
   if (value) await userEvent.type(input(screen), value);
   await userEvent.click(document.body);
 }
@@ -17,7 +16,9 @@ describe("SecretInput", () => {
   it("preserves a configured secret on empty edits and commits a replacement", async () => {
     const onCommit = vi.fn();
     await using screen = await render(<SecretInput configured value="" onCommit={onCommit} />);
-    expect(input(screen).type).toBe("password");
+    // A masked text field, so browsers and password managers do not offer to save it.
+    expect(input(screen).type).toBe("text");
+    expect(input(screen).autocomplete).toBe("off");
 
     await userEvent.click(input(screen));
     await userEvent.click(document.body);

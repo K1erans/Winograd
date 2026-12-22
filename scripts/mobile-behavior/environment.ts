@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the eval owns a server subprocess and a scratch workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- the eval owns a server subprocess and a scratch workspace.
 /**
  * An isolated T3 server for one device run. Its only provider is `evalbot`, an Fx instance
  * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.
@@ -27,7 +27,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -61,7 +60,6 @@ export const spawnLogged = Effect.fn("environment.spawnLogged")(function* (
   const logs = yield* Scope.fork(yield* Effect.scope);
   const handle = yield* spawner.spawn(command);
   yield* handle.all.pipe(Stream.run(fs.sink(logPath)), Effect.ignore, Effect.forkIn(logs));
-
   return handle;
 });
 
@@ -71,7 +69,7 @@ export const freePort = () =>
     server.listen(0, () => {
       const address = server.address();
       server.close(() =>
-        resume(Effect.succeed(address === null || Predicate.isString(address) ? 0 : address.port)),
+        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
       );
     });
   });
@@ -83,11 +81,9 @@ const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number
       socket.once("connect", () => (socket.destroy(), resume(Effect.succeed(true))));
       socket.once("error", () => resume(Effect.succeed(false)));
     });
-
     if (open) return;
     yield* Effect.sleep("500 millis");
   }
-
   return yield* new EnvironmentError({ message: `The server never listened on ${port}.` });
 });
 
@@ -99,9 +95,7 @@ const runCli = (args: ReadonlyArray<string>) =>
         cwd: REPO_ROOT,
         encoding: "utf8",
       });
-
       if (result.status !== 0) throw new Error(result.stderr);
-
       return { stdout: result.stdout, stderr: result.stderr };
     },
     catch: (cause) =>
@@ -122,10 +116,8 @@ function writeScratch(baseDir: string) {
     NodePath.join(skill, "SKILL.md"),
     "---\nname: eval-notes\ndescription: Takes notes for the eval.\n---\nTake notes.\n",
   );
-
   const git = (...args: string[]) =>
     NodeChildProcess.execFileSync("git", ["-C", workspace, ...args], { stdio: "ignore" });
-
   git("init", "-q");
   git("add", "-A");
   git("-c", "user.name=eval", "-c", "user.email=eval@example.com", "commit", "-qm", "init");
@@ -148,7 +140,6 @@ function writeScratch(baseDir: string) {
       },
     }),
   );
-
   return { workspace, control };
 }
 
@@ -171,7 +162,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
 ) {
   NodeFS.rmSync(input.baseDir, { recursive: true, force: true });
   const { workspace, control } = writeScratch(input.baseDir);
-
   if (input.prepareWorkspace)
     yield* input
       .prepareWorkspace(workspace)
@@ -218,7 +208,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   );
   yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;
-
   const issued = yield* runCli([
     "auth",
     "session",
@@ -227,7 +216,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     input.baseDir,
     "--token-only",
   ]);
-
   // The token is the last line of stdout; stderr is only a fallback.
   const lastLine = (text: string) =>
     text
@@ -235,9 +223,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       .filter((line) => line.trim())
       .at(-1)
       ?.trim();
-
   const token = lastLine(issued.stdout) ?? lastLine(issued.stderr) ?? "";
-
   const http = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest((request) =>
       request.pipe(
@@ -250,16 +236,13 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     ),
     HttpClient.filterStatusOk,
   );
-
   const descriptor = yield* http
     .get(`${origin}/.well-known/t3/environment`)
     .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)));
-
   const shell = () =>
     http
       .get(`${origin}/api/orchestration/shell`)
       .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OrchestrationV2ShellSnapshot)));
-
   const createProject = Effect.fn("environment.createProject")(function* (
     title: string,
     workspaceRoot: string,
@@ -276,18 +259,14 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         }),
       ),
     );
-
     return projectId;
   });
-
   const projectId = yield* createProject("acme-app", workspace);
-
   const ticket = yield* http
     .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
     .pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
     );
-
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
   const protocol = yield* Layer.build(
     RpcClient.layerProtocolSocket().pipe(
@@ -300,12 +279,10 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       Layer.provide(NodeWS.layerWebSocketConstructor),
     ),
   );
-
   const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
   const environmentId = EnvironmentId.make(descriptor.environmentId);
 
   const command = Effect.map(uuid, CommandId.make);
-
   const projection = (threadId: ThreadId) =>
     client["orchestration.getThreadProjection"]({ threadId });
 
@@ -315,31 +292,17 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     project: ProjectId = projectId,
   ) {
     const threadId = ThreadId.make(yield* uuid);
-    yield* client["orchestration.launchThread"](
-      prompt === undefined
-        ? {
-            commandId: yield* command,
-            threadId,
-            projectId: project,
-            title,
-            modelSelection: { instanceId: EVAL_INSTANCE, model: EVAL_MODEL },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            workspaceStrategy: { type: "root" },
-          }
-        : {
-            commandId: yield* command,
-            threadId,
-            projectId: project,
-            title,
-            modelSelection: { instanceId: EVAL_INSTANCE, model: EVAL_MODEL },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            workspaceStrategy: { type: "root" },
-            initialMessage: { text: prompt, attachments: [] },
-          },
-    );
-
+    yield* client["orchestration.launchThread"]({
+      commandId: yield* command,
+      threadId,
+      projectId: project,
+      title,
+      modelSelection: { instanceId: EVAL_INSTANCE, model: EVAL_MODEL },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      ...(prompt === undefined ? {} : { initialMessage: { text: prompt, attachments: [] } }),
+    });
     return threadId;
   });
 
@@ -353,11 +316,9 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   ) {
     for (let attempt = 0; attempt < 150; attempt++) {
       const found = pick(yield* projection(threadId));
-
       if (found !== undefined) return found;
       yield* Effect.sleep("200 millis");
     }
-
     return yield* new EnvironmentError({ message: `Thread ${threadId} never had ${description}.` });
   });
 
@@ -385,11 +346,9 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const settled = Effect.fn("environment.settled")(function* (threadId: ThreadId) {
     for (let attempt = 0; attempt < 600; attempt++) {
       const value = yield* projection(threadId);
-
       if (isSettled(value)) return value;
       yield* Effect.sleep("200 millis");
     }
-
     return yield* new EnvironmentError({ message: `Thread ${threadId} never settled.` });
   });
 
@@ -409,7 +368,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       Stream.runHead,
       Effect.timeoutOption("30 seconds"),
     );
-
     return Option.isSome(Option.flatten(head));
   });
 
@@ -417,7 +375,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const longThread = Effect.fn("environment.longThread")(function* (title: string, turns: number) {
     const threadId = yield* launch(title, "Summarize the module. [[eval:stream:400:0]]");
     yield* settled(threadId);
-
     for (let turn = 1; turn < turns; turn++) {
       const text = `Next part ${turn}. [[eval:stream:${turn % 3 === 0 ? 900 : 300}:0]]`;
       yield* send(threadId, text);
@@ -427,7 +384,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       );
       yield* settled(threadId);
     }
-
     return threadId;
   });
 
@@ -438,7 +394,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       NodeFS.mkdirSync(root, { recursive: true });
       const project = yield* createProject("locked", root);
       const threadId = yield* create(title, undefined, project);
-
       const lock = client["server.updateSettings"]({
         patch: {
           projectSettingsOverrides: {
@@ -446,7 +401,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
           },
         },
       });
-
       return { threadId, lock };
     }),
     /** Archives every thread but `keep`, so earlier samples' rows never crowd Home. */
@@ -463,7 +417,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     /** Stops every unfinished run, so one sample's held turns never leak into the next. */
     interruptAll: Effect.fn("environment.interruptAll")(function* () {
       const threads = (yield* shell()).threads;
-
       for (const thread of threads)
         for (const run of (yield* projection(thread.id)).runs) {
           if (["completed", "failed", "interrupted", "cancelled"].includes(run.status)) continue;
@@ -474,7 +427,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
             runId: run.id,
           });
         }
-
       for (const thread of threads)
         if ((yield* projection(thread.id)).runs.length) yield* settled(thread.id);
     }),
@@ -521,7 +473,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         sideChat: true,
         title,
       });
-
       return targetThreadId;
     }),
     projection,
@@ -548,7 +499,6 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       ]).pipe(
         Effect.flatMap((out) => {
           const url = /Pair URL:\s*(\S+)/.exec(`${out.stdout}\n${out.stderr}`)?.[1];
-
           return url
             ? Effect.succeed(url)
             : Effect.fail(new EnvironmentError({ message: "No pairing URL in CLI output." }));

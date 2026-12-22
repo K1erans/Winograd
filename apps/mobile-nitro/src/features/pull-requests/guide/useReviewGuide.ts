@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,21 +30,17 @@ export function useReviewGuidesEnabled(params: PullRequestParams) {
 export function useReviewGuide(params: PullRequestParams, visible = true) {
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const enabled = useReviewGuidesEnabled(params);
-
   const guideAtom = useMemo(
     () => (enabled ? pullRequests.reviewGuide(target) : NO_GUIDE),
     [enabled, target],
   );
-
   const result = useAtomValue(guideAtom);
   const data = AsyncResult.getOrElse(result, () => null);
-  const error = Predicate.isTagged(result, "Failure") ? formatQueryError(result.cause) : null;
+  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const connected = usePullRequestConnected(params.environmentId);
-
   const permitted = useAtomValue(
     pullRequests.generateReviewGuide.permissionAtom(params.environmentId),
   );
-
   const canWrite = connected && permitted;
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -56,10 +51,12 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   useEffect(() => {
     if (!enabled || !visible) return;
     appAtomRegistry.refresh(guideAtom);
-
     if (!running) return;
-    const timer = setInterval(() => appAtomRegistry.refresh(guideAtom), POLL_MS);
-
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (appAtomRegistry.get(guideAtom).waiting) return;
+      appAtomRegistry.refresh(guideAtom);
+    }, POLL_MS);
     return () => clearInterval(timer);
   }, [enabled, visible, running, guideAtom]);
 
@@ -68,21 +65,17 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     pending.current = true;
     setStarting(true);
     setStartError(null);
-
     const response = await runAtomCommand(
       appAtomRegistry,
       pullRequests.generateReviewGuide,
       target,
       { reportFailure: false },
     );
-
     pending.current = false;
     setStarting(false);
     setStartError(commandError(response));
   }, [canWrite, enabled, running, setStartError, setStarting, target]);
-
   const refresh = useCallback(() => appAtomRegistry.refresh(guideAtom), [guideAtom]);
-
   return useMemo(
     () => ({ data, error, enabled, canWrite, running, startError, refresh, write }),
     [canWrite, data, enabled, error, refresh, running, startError, write],
@@ -97,7 +90,6 @@ export type GuideNoticeInput = Pick<
 /** apps/mobile's guideNoticeState. */
 export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolver) {
   const { guide, stale, failure } = reviewGuideState(state.data);
-
   if (state.running)
     return {
       kind: "writing" as const,
@@ -112,7 +104,6 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       action: guide ? resolve(msg("Rewriting…")) : resolve(msg("Writing guide…")),
     };
   const error = state.startError ?? failure;
-
   if (error)
     return {
       kind: "failed" as const,
@@ -120,7 +111,6 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       description: error,
       action: resolve(msg("Try again")),
     };
-
   if (state.error)
     return {
       kind: "unavailable" as const,
@@ -128,7 +118,6 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       description: state.error,
       action: resolve(msg("Try again")),
     };
-
   if (!state.data)
     return {
       kind: "loading" as const,
@@ -136,7 +125,6 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       description: resolve(msg("Checking for a saved guide…")),
       action: resolve(msg("Loading guide…")),
     };
-
   if (stale)
     return {
       kind: "stale" as const,
@@ -146,7 +134,6 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       ),
       action: resolve(msg("Rewrite guide")),
     };
-
   return {
     kind: guide ? ("ready" as const) : ("empty" as const),
     title: resolve(msg("Review guide")),

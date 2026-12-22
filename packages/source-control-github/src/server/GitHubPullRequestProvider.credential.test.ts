@@ -14,7 +14,6 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
-import { Predicate } from "effect";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   enabled: false,
@@ -26,7 +25,6 @@ it.effect("keeps branch deletion on the credential that passed source repository
   Effect.gen(function* () {
     let activeToken = "account-a";
     const requests: Array<{ operation: string; authorization: string | undefined }> = [];
-
     const credentials = Layer.succeed(
       GitHubCredentials.GitHubCredentials,
       GitHubCredentials.GitHubCredentials.of({
@@ -42,20 +40,17 @@ it.effect("keeps branch deletion on the credential that passed source repository
         invalidate: () => Effect.void,
       }),
     );
-
     const http = Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
           const operation = request.url.endsWith("/user")
             ? "user"
-            : Predicate.isTagged(request.body, "Uint8Array")
+            : request.body._tag === "Uint8Array"
               ? new TextDecoder().decode(request.body.body)
               : "";
-
           requests.push({ operation, authorization: request.headers["authorization"] });
           let body;
-
           if (operation === "user") {
             body = { id: activeToken === "account-a" ? 101 : 202, login: activeToken };
           } else if (operation.includes("query PullRequestBranchToDelete")) {
@@ -96,6 +91,7 @@ it.effect("keeps branch deletion on the credential that passed source repository
                   autoMergeAllowed: true,
                   viewerPermission: "READ",
                   pullRequest: {
+                    headRefOid: "abc123",
                     viewerCanUpdate: false,
                     viewerDidAuthor: false,
                     headRepository: { viewerPermission: "WRITE" },
@@ -104,7 +100,6 @@ it.effect("keeps branch deletion on the credential that passed source repository
               },
             };
           }
-
           return HttpClientResponse.fromWeb(
             request,
             new Response(JSON.stringify(body), {
@@ -114,13 +109,12 @@ it.effect("keeps branch deletion on the credential that passed source repository
         }),
       ),
     );
-
     const provider = yield* GitHubPullRequestProvider.make.pipe(
       Effect.provide(
         GitHubPullRequestApi.layer.pipe(
           Layer.provideMerge(GitHubAppAccess.layer),
           // GraphQL reads go over `http` too, through the same credential and quota as REST.
-          Layer.provide(
+          Layer.provideMerge(
             GitHubRest.layer.pipe(
               Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedOut)),
               Layer.provideMerge(GitHubQuota.layer),
@@ -132,7 +126,6 @@ it.effect("keeps branch deletion on the credential that passed source repository
         ),
       ),
     );
-
     const reference = { cwd: "/a", repository: "acme/web", host: "github.com", number: 1 };
     assert.isDefined(provider.withVerifiedCredential);
     yield* provider.withVerifiedCredential!({ cwd: "/a", host: "github.com" }, () =>
@@ -141,7 +134,6 @@ it.effect("keeps branch deletion on the credential that passed source repository
           ...reference,
           includeUpdateBranch: false,
         });
-
         assert.include(permissions.actions, "delete-branch");
         yield* provider.runAction({ ...reference, action: "delete-branch" });
       }),

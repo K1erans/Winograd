@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests real filesystem watch events, dir lifecycle, hub sharing, and ServerInternalPaths.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests real filesystem watch events, dir lifecycle, hub sharing, and ServerInternalPaths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

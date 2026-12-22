@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Secure record opens require O_NOFOLLOW and fstat.
+// oxlint-disable effecttsgo/node-builtin-import -- Secure record opens require O_NOFOLLOW and fstat.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -15,13 +15,11 @@ import {
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
-import { Predicate } from "effect";
+import { ownsPrivateFile, recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const directoryName = "t3code-backend-recovery";
 const maxRecordBytes = 512;
 const isDarwin = NodeProcess.platform === "darwin";
-
 // Darwin sys/fcntl.h. Node accepts these open flags but does not export them. Linux has no
 // open-time locks, so there a record is written under a temporary name and renamed into place.
 const O_SHLOCK = isDarwin ? 0x10 : 0;
@@ -45,28 +43,23 @@ type RecordReadResult = RecoveryRecord | "incomplete" | undefined;
 
 function decodeRecord(raw: string): RecordReadResult {
   try {
-    // SAFETY: every field is optional and validated below before the record is used.
     const value = JSON.parse(raw) as Partial<RecoveryRecord> | null;
-
     if (
       value?.version !== 1 ||
-      !Predicate.isString(value.bootId) ||
+      typeof value.bootId !== "string" ||
       !bootIdPattern.test(value.bootId) ||
-      !Predicate.isString(value.scope) ||
+      typeof value.scope !== "string" ||
       !scopePattern.test(value.scope) ||
       !isProcessAuditToken(value.launcher) ||
       !isProcessAuditToken(value.backend)
     ) {
       return undefined;
     }
-
     const owner = auditTokenPid(value.launcher);
     const child = auditTokenPid(value.backend);
-
     if (owner <= 1 || child <= 1 || owner > 0x7fff_ffff || child > 0x7fff_ffff || owner === child) {
       return undefined;
     }
-
     return {
       version: 1,
       bootId: value.bootId,
@@ -80,12 +73,7 @@ function decodeRecord(raw: string): RecordReadResult {
 }
 
 const isErrorCode = (error: unknown, code: string) =>
-  // SAFETY: Node fs errors are ErrnoException; any other value has no code and compares unequal.
   (error as NodeJS.ErrnoException)?.code === code;
-
-function ownsPrivateFile(info: { uid: number; mode: number }): boolean {
-  return info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0;
-}
 
 async function readRecord(path: string): Promise<RecordReadResult> {
   const file = await NodeFSP.open(
@@ -95,10 +83,8 @@ async function readRecord(path: string): Promise<RecordReadResult> {
       NodeFS.constants.O_NONBLOCK |
       O_SHLOCK,
   );
-
   try {
     const info = await file.stat();
-
     if (
       !info.isFile() ||
       info.nlink !== 1 ||
@@ -107,10 +93,8 @@ async function readRecord(path: string): Promise<RecordReadResult> {
     ) {
       return undefined;
     }
-
     const bytes = Buffer.alloc(maxRecordBytes + 1);
     const { bytesRead } = await file.read(bytes);
-
     return bytesRead > maxRecordBytes
       ? undefined
       : decodeRecord(bytes.toString("utf8", 0, bytesRead));
@@ -124,12 +108,9 @@ type ProcessStatus = "same" | "gone" | "unknown";
 function status(native: MacProcessAuditToken, token: string): ProcessStatus {
   const target = auditTokenPid(token);
   const observed = native.read(target);
-
   if (observed !== undefined) return observed === token ? "same" : "gone";
-
   try {
     NodeProcess.kill(target, 0);
-
     return "unknown";
   } catch (error) {
     return isErrorCode(error, "ESRCH") ? "gone" : "unknown";
@@ -143,12 +124,10 @@ async function waitForExit(
   signal: AbortSignal,
 ): Promise<boolean> {
   const deadline = performance.now() + graceMs;
-
   while (performance.now() < deadline) {
     if (status(native, token) === "gone") return true;
     await NodeTimersPromises.setTimeout(pollIntervalMs, undefined, { signal });
   }
-
   return status(native, token) === "gone";
 }
 
@@ -158,9 +137,7 @@ async function recoverRecord(
   options: { launcherPid: number; signal: AbortSignal; onRecovery: (pid: number) => void },
 ): Promise<boolean> {
   const backendPid = auditTokenPid(record.backend);
-
   if (backendPid === options.launcherPid) return false;
-
   // The launch record already binds the executable. Its vnode may be gone after
   // a volume disconnect, but the kernel still knows the recorded audit token.
   const ownsOrphan = () =>
@@ -170,19 +147,15 @@ async function recoverRecord(
     native.parent(backendPid) !== auditTokenPid(record.launcher);
 
   if (status(native, record.backend) === "gone") return true;
-
   if (!ownsOrphan()) return false;
 
   options.signal.throwIfAborted();
   options.onRecovery(backendPid);
   native.signal(record.backend, "SIGTERM");
-
   if (await waitForExit(native, record.backend, terminateGraceMs, options.signal)) return true;
-
   if (!ownsOrphan()) return false;
   options.signal.throwIfAborted();
   native.signal(record.backend, "SIGKILL");
-
   return waitForExit(native, record.backend, killGraceMs, options.signal);
 }
 
@@ -192,9 +165,7 @@ async function readBootId(): Promise<string> {
         await exec("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { timeout: 1_000 })
       ).stdout.trim()
     : (await NodeFSP.readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
-
   if (!bootIdPattern.test(bootId)) throw new Error("Could not identify the current boot");
-
   return bootId;
 }
 
@@ -208,7 +179,6 @@ async function canonicalHome(path: string): Promise<string> {
     return await NodeFSP.realpath(path);
   } catch (error) {
     if (!isErrorCode(error, "ENOENT") || NodePath.dirname(path) === path) throw error;
-
     return NodePath.join(await canonicalHome(NodePath.dirname(path)), NodePath.basename(path));
   }
 }
@@ -221,32 +191,19 @@ export function make(input: {
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string, error: unknown) => void;
 }) {
-  // Use Application Support even when the T3 home or the app lives on removable storage.
-  const directory = NodePath.join(input.appDataDirectory, directoryName);
-
+  const directory = recoveryDirectory(input.appDataDirectory);
   const scope = async () => {
     const appImage = isDarwin ? undefined : NodeProcess.env.APPIMAGE?.trim();
-
     const [home, executable, installation] = await Promise.all([
       canonicalHome(input.stateDir),
       NodeFSP.realpath(NodeProcess.execPath),
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
       appImage ? NodeFSP.realpath(appImage) : undefined,
     ]);
-
     const prefix = NodeCrypto.createHash("sha256")
       .update(JSON.stringify([home, installation ?? executable]))
       .digest("hex");
-
     return { prefix, executable };
-  };
-
-  const privateDirectory = async () => {
-    const info = await NodeFSP.lstat(directory);
-
-    if (!info.isDirectory() || !ownsPrivateFile(info)) {
-      throw new Error("Backend recovery records must be in an owner-only directory");
-    }
   };
 
   return {
@@ -258,10 +215,8 @@ export function make(input: {
           readBootId(),
           scope(),
         ]);
-
         const launcher = native.read(input.launcherPid);
         const backend = native.read(backendPid);
-
         // A token and executable alone do not prove this desktop actually spawned this process.
         if (
           launcher === undefined ||
@@ -272,12 +227,11 @@ export function make(input: {
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
         }
-
-        await NodeFSP.mkdir(directory, { mode: 0o700 }).catch((error) => {
+        await NodeFSP.mkdir(directory.path, { mode: 0o700 }).catch((error) => {
           if (!isErrorCode(error, "EEXIST")) throw error;
         });
-        await privateDirectory();
-        const path = NodePath.join(directory, `${prefix}.${NodeCrypto.randomUUID()}.json`);
+        await directory.verify();
+        const path = NodePath.join(directory.path, `${prefix}.${NodeCrypto.randomUUID()}.json`);
         const writePath = isDarwin ? path : `${path}.partial`;
         // Take the lock at creation so recovery can distinguish a partial write from a crash.
         {
@@ -289,40 +243,32 @@ export function make(input: {
               O_EXLOCK,
             0o600,
           );
-
           await file.writeFile(
             JSON.stringify({ version: 1, bootId, scope: prefix, launcher, backend }),
           );
         }
-
         if (writePath !== path) await NodeFSP.rename(writePath, path);
-
         return path;
       } catch (error) {
         input.onError("record backend", error);
-
         return undefined;
       }
     },
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
-        await privateDirectory();
+        await directory.verify();
         const { prefix } = await scope();
-
-        const records = (await NodeFSP.readdir(directory)).filter(
+        const records = (await NodeFSP.readdir(directory.path)).filter(
           (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
         );
-
         if (records.length === 0) return;
 
         const [bootId, native] = await Promise.all([readBootId(), loadProcessIdentity()]);
         await Promise.all(
           records.map(async (name) => {
-            const path = NodePath.join(directory, name);
-
+            const path = NodePath.join(directory.path, name);
             try {
               const record = await readRecord(path);
-
               if (
                 record === "incomplete" ||
                 (record !== undefined &&

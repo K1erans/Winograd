@@ -77,7 +77,7 @@ export function ThreadTabStrip(props: {
   activeProject: ProjectFaviconProject | null;
   activeTitleContent: ReactNode;
   onActiveContextMenu?: ((event: ReactMouseEvent) => void) | undefined;
-  onNewThread: () => void;
+  onNewThread?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -236,19 +236,21 @@ export function ThreadTabStrip(props: {
           );
         })}
       </div>
-      <SharedTooltipTrigger
-        label={gt`New thread`}
-        render={
-          <button
-            type="button"
-            aria-label={gt`New thread`}
-            onClick={props.onNewThread}
-            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          />
-        }
-      >
-        <PlusIcon aria-hidden className="size-4" />
-      </SharedTooltipTrigger>
+      {props.onNewThread ? (
+        <SharedTooltipTrigger
+          label={gt`New thread`}
+          render={
+            <button
+              type="button"
+              aria-label={gt`New thread`}
+              onClick={props.onNewThread}
+              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+        >
+          <PlusIcon aria-hidden className="size-4" />
+        </SharedTooltipTrigger>
+      ) : null}
     </div>
   );
 }

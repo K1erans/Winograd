@@ -14,14 +14,12 @@ import { useWorkflowThreadTarget, type WorkflowThreadOpen } from "./WorkflowStep
 /** What a subject is called in one line: its label, then its title when that says more. */
 export function workflowSubjectLine(subject: WorkflowRunSubject): string {
   const label = workflowReferenceLabel(subject);
-
   return subject.title === "" || subject.title === label ? label : `${label} ${subject.title}`;
 }
 
 /** Pushes a step's or subject's thread: its own screen, or the linked thread sheet. */
 export function useOpenWorkflowThread(mode: "push" | "replace" = "push") {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-
   return (target: WorkflowThreadOpen, title: string) => {
     if (target.kind === "linked") {
       const params = {
@@ -31,15 +29,11 @@ export function useOpenWorkflowThread(mode: "push" | "replace" = "push") {
         label: target.label,
         title,
       };
-
       if (mode === "replace") navigation.replace("LinkedThread", params);
       else navigation.push("LinkedThread", params);
-
       return;
     }
-
     const params = { ...target.ref, title, subtitle: "" };
-
     if (mode === "replace") navigation.replace("Thread", params);
     else navigation.push("Thread", params);
   };
@@ -50,51 +44,40 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openThread = useOpenWorkflowThread();
   const threadTarget = useWorkflowThreadTarget(environmentId);
-
   return (subject: WorkflowRunSubject): (() => void) | null => {
     const title = subject.title === "" ? workflowReferenceLabel(subject) : subject.title;
     const issue = workflowReferenceIssue(subject);
-
     if (issue !== null) {
-      const head = { environmentId, projectId: issue.projectId, tracker: issue.tracker };
-      const tail = { scope: issue.scope, issueKey: issue.key, title };
-
       return () =>
-        navigation.push(
-          "Issue",
-          issue.host === undefined ? { ...head, ...tail } : { ...head, host: issue.host, ...tail },
-        );
+        navigation.push("Issue", {
+          environmentId,
+          projectId: issue.projectId,
+          tracker: issue.tracker,
+          ...(issue.host === undefined ? {} : { host: issue.host }),
+          scope: issue.scope,
+          issueKey: issue.key,
+          title,
+          ...(subject.url ? { url: subject.url } : {}),
+        });
     }
-
     const pullRequest = workflowReferencePullRequest(subject);
-
     if (pullRequest !== null) {
-      const head = {
-        environmentId,
-        projectId: pullRequest.projectId,
-        repository: pullRequest.repository,
-        number: pullRequest.number,
-      };
-
       return () =>
-        navigation.push(
-          "PullRequest",
-          pullRequest.host === undefined
-            ? { ...head, title }
-            : { ...head, host: pullRequest.host, title },
-        );
+        navigation.push("PullRequest", {
+          environmentId,
+          projectId: pullRequest.projectId,
+          repository: pullRequest.repository,
+          number: pullRequest.number,
+          ...(pullRequest.host === undefined ? {} : { host: pullRequest.host }),
+          title,
+        });
     }
-
     const threadId = workflowReferenceThreadId(subject);
-
     if (threadId !== null) {
       const target = threadTarget({ threadId, environmentId: null });
-
       return target === null ? null : () => openThread(target, title);
     }
-
     const url = subject.url;
-
     return url === null ? null : () => openUrl(url);
   };
 }

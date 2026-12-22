@@ -1,22 +1,21 @@
 import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
-import { cn } from "../lib/utils";
 
 /**
- * A view replacing another inside an open dialog mounts with focus on the body,
- * left there by the removed input. Claim it so typing cannot reach the composer
- * behind the modal. On first open the dialog's own initial focus handles it.
+ * Keeps typing out of the composer behind the modal: a view that replaces another
+ * mounts with focus on the body, and enabling or disabling the input moves focus
+ * between it and the dialog. Focus the user put on another control stays there.
  */
-function claimFocusInOpenDialog(input: HTMLInputElement) {
+function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMount: boolean) {
   const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
-
-  if (active === null || active === input.ownerDocument.body || dialog?.contains(active)) {
-    (input.disabled ? dialog : input)?.focus();
+  const onShell = !active || active === input.ownerDocument.body || active === dialog;
+  if (onShell || active === input || (isMount && dialog?.contains(active))) {
+    (disabled ? dialog : input)?.focus();
   }
 }
 
@@ -32,10 +31,8 @@ function restorePendingSelection(
   pendingSelectionRef: RefObject<PendingInputSelection | null> | undefined,
 ) {
   const selection = pendingSelectionRef?.current;
-
   if (!pendingSelectionRef || !selection) return;
   pendingSelectionRef.current = null;
-
   if (input.value !== selection.value) return;
   input.setSelectionRange(selection.start, selection.end, selection.direction ?? undefined);
 }
@@ -66,6 +63,8 @@ export function CommandPaletteContent({
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const inputDisabled = Boolean(inputProps.disabled);
+  const mountedInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
@@ -75,18 +74,22 @@ export function CommandPaletteContent({
             {...inputProps}
             ref={(input) => {
               if (!input) return;
+              const isMount = mountedInputRef.current !== input;
+              mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
-              claimFocusInOpenDialog(input);
+              claimFocusInOpenDialog(input, inputDisabled || input.disabled, isMount);
             }}
           />
           {inputAccessory}
         </div>
         <CommandPanel
-          className={cn(
-            panelSize === "fill" && "flex min-h-0 flex-1 flex-col",
-            panelSize === "tall-list" && "max-h-[min(34rem,76vh)]",
-            panelSize === "list" && "flex max-h-[min(28rem,70vh)] min-h-0 flex-col",
-          )}
+          className={
+            panelSize === "fill"
+              ? "flex min-h-0 flex-1 flex-col"
+              : panelSize === "tall-list"
+                ? "max-h-[min(34rem,76vh)]"
+                : "flex max-h-[min(28rem,70vh)] min-h-0 flex-col"
+          }
         >
           {children}
         </CommandPanel>

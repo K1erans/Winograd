@@ -1,6 +1,5 @@
 import { cn } from "../../lib/utils";
 import type { ThemeCardPreviewColors } from "./ThemePreviewCircles";
-import { Match } from "effect";
 
 function ThemeWireframePane({
   colors,
@@ -10,7 +9,6 @@ function ThemeWireframePane({
   clip?: "left" | "right" | undefined;
 }) {
   const line = "rgb(127 127 127 / 0.25)";
-
   return (
     <span
       className="absolute inset-0"
@@ -94,11 +92,8 @@ function ThemeWireframePane({
             <span
               className="block aspect-square h-[26%] rounded-full"
               style={{
-                backgroundColor: Match.value(row).pipe(
-                  Match.when(0, () => "#34d399"),
-                  Match.when(1, () => colors.messageAction),
-                  Match.orElse(() => "#fbbf24"),
-                ),
+                backgroundColor:
+                  row === 0 ? "#34d399" : row === 1 ? colors.messageAction : "#fbbf24",
                 opacity: 0.55,
               }}
             />

@@ -12,7 +12,6 @@ import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { Predicate } from "effect";
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 const mintMcpApprovalCode = createMcpApprovalCodeCommand(connectionAtomRuntime);
@@ -32,8 +31,7 @@ export async function mintPairingCodeOn(
     { environmentId, input: access },
     { reportFailure: false },
   );
-
-  return Predicate.isTagged(result, "Success")
+  return result._tag === "Success"
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }
@@ -49,8 +47,7 @@ export async function mintMcpApprovalCodeOn(
     { environmentId, input: access },
     { reportFailure: false },
   );
-
-  return Predicate.isTagged(result, "Success")
+  return result._tag === "Success"
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }

@@ -1,5 +1,4 @@
 import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
-import { Predicate } from "effect";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
@@ -16,13 +15,22 @@ import {
   AutocompleteListHeading,
   AutocompleteListVirtualized,
 } from "~/components/ui/autocomplete";
-import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";
+import {
+  DIALOG_BACKDROP_CLASS,
+  DIALOG_POPUP_CLASS,
+  DIALOG_POPUP_LAYOUT_CLASS,
+  DIALOG_SURFACE_CLASS,
+} from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
 import { closeOpenPopups } from "~/components/ui/open-popups";
+import { Kbd, KbdGroup } from "./kbd";
+import { usePortalContainer } from "./portal-container";
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
-const CommandDialogPortal = CommandDialogPrimitive.Portal;
+function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
+  return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
 
 function CommandDialogTrigger(props: CommandDialogPrimitive.Trigger.Props) {
   return <CommandDialogPrimitive.Trigger data-slot="command-dialog-trigger" {...props} />;
@@ -38,23 +46,24 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
   );
 }
 
-function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.Viewport.Props) {
-  // Short desktop windows would put the search field under the native window controls.
+const COMMAND_POPUP_CLASS = "pointer-events-auto max-h-105 max-w-xl text-foreground";
+
+const COMMAND_VIEWPORT_CLASS =
+  "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh,calc(var(--command-titlebar-height)+--spacing(2)))] sm:pb-[10vh]";
+
+// Short desktop windows would put the search field under the native window controls.
+function useCommandViewportStyle() {
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+  return { "--command-titlebar-height": `${nativeTitlebarHeight}px` } as React.CSSProperties;
+}
 
-  // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
-  const titlebarStyle = {
-    "--command-titlebar-height": `${nativeTitlebarHeight}px`,
-  } as React.CSSProperties;
-
+function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.Viewport.Props) {
+  const viewportStyle = useCommandViewportStyle();
   return (
     <CommandDialogPrimitive.Viewport
-      className={cn(
-        "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh,calc(var(--command-titlebar-height)+--spacing(2)))] sm:pb-[10vh]",
-        className,
-      )}
+      className={cn(COMMAND_VIEWPORT_CLASS, className)}
       data-slot="command-dialog-viewport"
-      style={titlebarStyle}
+      style={viewportStyle}
       {...props}
     />
   );
@@ -62,11 +71,9 @@ function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.V
 
 const POPUP =
   '[data-open]:is([data-slot="menu-popup"],[data-slot="select-popup"],[data-slot="popover-popup"],[data-slot="combobox-popup"])';
-
 const canFocus = (el: HTMLElement | null): el is HTMLElement =>
   !!(el && el !== document.body && !el.closest(":disabled,[inert]")) &&
   el.checkVisibility({ visibilityProperty: true });
-
 // Rendered inside the portal, so it mounts each time the palette opens.
 function CloseOpenPopups({ triggerRef }: { triggerRef: React.RefObject<HTMLElement | null> }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
@@ -77,7 +84,6 @@ function CloseOpenPopups({ triggerRef }: { triggerRef: React.RefObject<HTMLEleme
   }, [triggerRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
-
   return null;
 }
 
@@ -92,33 +98,27 @@ function CommandDialogPopup({
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-
   // A popup open under the palette had focus, and that element is hidden once the popup closes,
   // so fall back to the popup's trigger.
   const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
-    const next = Predicate.isFunction(finalFocus) ? finalFocus(closeType) : (finalFocus ?? true);
-
+    const next = typeof finalFocus === "function" ? finalFocus(closeType) : (finalFocus ?? true);
     if (next === false || next === undefined) return false;
     // A function makes the return explicit, which drops Base UI's check that focus has not
     // already moved elsewhere; keep that check for the default.
     const active = document.activeElement;
-
     if (
       next === true &&
-      !Predicate.isFunction(finalFocus) &&
+      typeof finalFocus !== "function" &&
       active &&
       active !== document.body &&
       !popupRef.current?.contains(active)
     )
       return false;
     const target = next === true || next === null ? null : "current" in next ? next.current : next;
-
     if (canFocus(target)) return target;
     const trigger = triggerRef.current;
-
     return canFocus(trigger) ? trigger : (target ?? true);
   };
-
   return (
     <CommandDialogPortal>
       <CloseOpenPopups triggerRef={triggerRef} />
@@ -136,7 +136,8 @@ function CommandDialogPopup({
           ref={popupRef}
           className={cn(
             DIALOG_POPUP_CLASS,
-            "pointer-events-auto max-h-105 max-w-xl text-foreground data-ending-style:pointer-events-none",
+            COMMAND_POPUP_CLASS,
+            "data-ending-style:pointer-events-none",
             className,
           )}
           data-slot="command-dialog-popup"
@@ -146,6 +147,26 @@ function CommandDialogPopup({
         </CommandDialogPrimitive.Popup>
       </CommandDialogViewport>
     </CommandDialogPortal>
+  );
+}
+
+/** The palette's surface and placement without its dialog: no backdrop, and it takes no focus. */
+function CommandOverlayPopup({ className, ...props }: React.ComponentProps<"div">) {
+  const viewportStyle = useCommandViewportStyle();
+  return (
+    <div className={COMMAND_VIEWPORT_CLASS} style={viewportStyle}>
+      <div
+        className={cn(
+          DIALOG_SURFACE_CLASS,
+          DIALOG_POPUP_LAYOUT_CLASS,
+          COMMAND_POPUP_CLASS,
+          "overflow-hidden",
+          className,
+        )}
+        data-slot="command-overlay-popup"
+        {...props}
+      />
+    </div>
   );
 }
 
@@ -258,9 +279,12 @@ function CommandItem({
     <AutocompleteItem
       className={cn(
         "rounded-lg py-1.5 data-selected:bg-(--contrast-command-selected) data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-(--contrast-command-highlight) [&[data-highlighted][data-selected]]:text-foreground",
+        active &&
+          "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_[data-slot=kbd]]:bg-transparent!",
         active !== undefined &&
           "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
-        active && "bg-accent! text-accent-foreground!",
+        active &&
+          "bg-accent! text-accent-foreground! dark:not-forced-colors:bg-foreground/8! dark:not-forced-colors:text-foreground!",
         className,
       )}
       data-active={active || undefined}
@@ -270,16 +294,15 @@ function CommandItem({
   );
 }
 
-function CommandShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
+function CommandShortcut({ className, children, ...props }: React.ComponentProps<"kbd">) {
+  // "Ctrl+Shift+N" and "⌘⇧N" become one key each; a trailing "+" is the plus key itself.
+  const keys = typeof children === "string" ? children.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/) : null;
   return (
-    <kbd
-      className={cn(
-        "ms-auto font-medium font-sans text-secondary-label text-xs tracking-widest",
-        className,
-      )}
-      data-slot="command-shortcut"
-      {...props}
-    />
+    <KbdGroup className={cn("ms-auto", className)} data-slot="command-shortcut" {...props}>
+      {keys
+        ? keys.map((key, index) => <Kbd key={index === keys.length - 1 ? "key" : key}>{key}</Kbd>)
+        : children}
+    </KbdGroup>
   );
 }
 
@@ -325,6 +348,7 @@ export {
   CommandList,
   CommandListHeading,
   CommandListVirtualized,
+  CommandOverlayPopup,
   CommandPanel,
   CommandShortcut,
 };

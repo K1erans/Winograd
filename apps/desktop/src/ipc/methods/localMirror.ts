@@ -17,9 +17,9 @@ type ChKey = keyof typeof Ch extends infer K
 
 type ScKey = keyof typeof C.DesktopLocalMirrorSchemas;
 
-type IpcP = Schema.Codec<unknown, DesktopIpc.DesktopIpcPayload, never, never>;
+type IpcP = Schema.Codec<unknown, unknown, never, never>;
 
-type IpcR = Schema.Codec<unknown, DesktopIpc.DesktopIpcResult, never, never>;
+type IpcR = Schema.Codec<unknown, unknown, never, never>;
 
 const [U, V, B, A, N, O] = [
   Schema.Undefined,

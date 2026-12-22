@@ -16,10 +16,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
-import { Predicate } from "effect";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
-
 export const environmentSessionStatesAtom = environmentAtomList(
   "web-environment-session-states",
   environmentSession.sessionStateAtom,
@@ -51,7 +49,6 @@ export function useEnvironmentCanConfigureRelay(environmentId: EnvironmentId | n
 
 export function readEnvironmentCanConfigureRelay(environmentId: EnvironmentId): boolean {
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-
   return sessionHasScope(result, AuthRelayConfigureScope);
 }
 
@@ -70,22 +67,15 @@ export function sessionHasScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   const session = AsyncResult.getOrElse(result, () => null);
-
-  return (
-    !Predicate.isTagged(result, "Failure") && session !== null && sessionGrantsScope(session, scope)
-  );
+  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
 const environmentsWithScopeAtom = Atom.family((key: string) => {
-  // SAFETY: keys are a scope, a newline, then EnvironmentIds joined with newlines.
   const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
-  // SAFETY: as above, the rest of the key is EnvironmentIds joined with newlines.
   const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
   const statesAtom = environmentSessionStatesAtom(idsKey);
-
   return Atom.make((get) => {
     const states = get(statesAtom);
-
     return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
   }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
 });
@@ -165,10 +155,9 @@ export function useEnvironmentSessionState(environmentId: EnvironmentId | null) 
       ? EMPTY_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(environmentId),
   );
-
   return {
     data: AsyncResult.getOrElse(result, () => null),
-    hasError: Predicate.isTagged(result, "Failure"),
+    hasError: result._tag === "Failure",
     isPending: result.waiting,
   };
 }

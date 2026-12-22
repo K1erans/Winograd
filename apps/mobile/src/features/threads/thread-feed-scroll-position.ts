@@ -11,7 +11,6 @@ export function resolveThreadWorkGroupInitialScroll(
   position: ThreadWorkGroupScrollPosition | undefined,
 ) {
   const index = position ? rows.findIndex((row) => row.id === position.rowId) : -1;
-
   return index >= 0 && position ? { index, viewOffset: -position.offsetWithinRow } : undefined;
 }
 
@@ -55,13 +54,10 @@ export function resolveThreadFeedReflowAnchor(
     const row = rows[index];
     const position = state.positionAtIndex(index);
     const size = state.sizeAtIndex(index);
-
     if (!row || position === undefined || !size) continue;
-
     if (readingLine >= position && readingLine < position + size) {
       return { key: row.id, ratio: (readingLine - position) / size, size };
     }
   }
-
   return undefined;
 }

@@ -9,11 +9,12 @@ import {
   type PullRequestCompletion,
   type PullRequestCompletionSupport,
 } from "@t3tools/shared/pullRequestComposerTrigger";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -29,10 +30,8 @@ function useDebounced<A>(value: A, delayMs: number): A {
   // Follows `value` after it holds still for `delayMs`.
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), delayMs);
-
     return () => clearTimeout(timer);
   }, [value, delayMs]);
-
   return debounced;
 }
 
@@ -51,50 +50,40 @@ export function usePullRequestCompletions(input: {
 }) {
   const ref = useRef<TextInputRef>(null);
   const [caret, setCaret] = useState<Caret>(null);
-
-  const trigger =
+  // A mention completed before `)` leaves the caret where it still triggers; the list stays
+  // closed there until the text changes.
+  const [closed, setClosed] = useState<{ text: string; rangeStart: number } | null>(null);
+  const detected =
     input.support === null || caret === null
       ? null
       : detectPullRequestComposerTrigger(caret.text, caret.at, input.support);
-
+  const trigger = closed !== null && closed.rangeStart === detected?.rangeStart ? null : detected;
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebounced(key, SEARCH_DELAY_MS);
-
   const sent =
     trigger === null ? undefined : debouncedPullRequestCompletionSearch(trigger, sentKey);
-
-  const filterInput = (current: NonNullable<typeof trigger>) => {
-    if (current.kind === "mention") {
-      const authors = { kind: "authors" as const, projectId: input.projectId };
-
-      return sent ? { ...authors, query: sent } : authors;
-    }
-
-    const references = {
-      kind: "references" as const,
-      projectId: input.projectId,
-      sigil: current.sigil,
-    };
-
-    return sent ? { ...references, query: sent } : references;
-  };
-
   const result = useAtomValue(
     trigger === null
       ? NO_OPTIONS
       : pullRequests.filterOptions({
           environmentId: input.environmentId,
-          input: filterInput(trigger),
+          input:
+            trigger.kind === "mention"
+              ? { kind: "authors", projectId: input.projectId, ...(sent ? { query: sent } : {}) }
+              : {
+                  kind: "references",
+                  projectId: input.projectId,
+                  sigil: trigger.sigil,
+                  ...(sent ? { query: sent } : {}),
+                },
         }),
   );
-
   // Older answers stay useful while the debounced search catches up, narrowed to what is typed now.
   const candidates = pullRequestCompletions(
     trigger,
     AsyncResult.getOrElse(result, () => null),
     LIMIT,
   );
-
   const track = (change: {
     readonly text: string;
     readonly selectedTextRange?: { readonly start: number; readonly end: number };
@@ -106,16 +95,17 @@ export function usePullRequestCompletions(input: {
         : { text: change.text, at: range.start },
     );
   };
-
   return {
     kind: trigger?.kind ?? null,
     candidates,
-    isLoading: result.waiting || Predicate.isTagged(result, "Initial") || sentKey !== key,
-    failed: Predicate.isTagged(result, "Failure"),
+    isLoading: result.waiting || result._tag === "Initial" || sentKey !== key,
+    failed: result._tag === "Failure",
     inputProps: {
       ref,
       onTextChanged: (change: Parameters<typeof track>[0]) => {
         input.onChangeText(change.text);
+        // Compared by text because the native input may echo `setText` back as a change.
+        setClosed((current) => (current?.text === change.text ? current : null));
         track(change);
       },
       onSelectionChanged: track,
@@ -125,6 +115,7 @@ export function usePullRequestCompletions(input: {
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
       ref.current?.setText(next.text);
       input.onChangeText(next.text);
+      setClosed(next.stillTriggers ? { text: next.text, rangeStart: trigger.rangeStart } : null);
       setCaret({ text: next.text, at: next.cursor });
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);
@@ -134,29 +125,32 @@ export function usePullRequestCompletions(input: {
 
 const COPY = {
   mention: {
-    pending: "Searching users…",
-    failed: "Couldn't search users on the host",
-    none: "No matching users",
+    pending: msg("Searching users…"),
+    failed: msg("Couldn't search users on the host"),
+    none: msg("No matching users"),
   },
   reference: {
-    pending: "Searching…",
-    failed: "Couldn't search the host",
-    none: "No matching issues or change requests",
+    pending: msg("Searching…"),
+    failed: msg("Couldn't search the host"),
+    none: msg("No matching issues or change requests"),
   },
 } as const;
 
-const STATE_LABEL = { open: "Open", closed: "Closed", merged: "Merged" } as const;
+const STATE_LABEL = {
+  open: msg({ context: "issue or pull request state" })`Open`,
+  closed: msg({ context: "issue or pull request state" })`Closed`,
+  merged: msg({ context: "issue or pull request state" })`Merged`,
+} as const;
 
 /** The `@`, `#` and `!` suggestions for a pull request text input, shown just above it. */
 export function PullRequestCompletionSuggestions(props: {
   readonly completions: ReturnType<typeof usePullRequestCompletions>;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const { completions } = props;
-
   if (completions.kind === null) return null;
   const copy = COPY[completions.kind];
-
   return (
     <View
       layout={{ overflow: "hidden" }}
@@ -168,7 +162,7 @@ export function PullRequestCompletionSuggestions(props: {
           color={theme.tertiary}
           layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
         >
-          {copy[completions.isLoading ? "pending" : completions.failed ? "failed" : "none"]}
+          {m(copy[completions.isLoading ? "pending" : completions.failed ? "failed" : "none"])}
         </Text>
       ) : (
         completions.candidates.map((completion, index) => (
@@ -200,39 +194,60 @@ export function PullRequestCompletionSuggestions(props: {
 }
 
 function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
+  const m = useMessages();
   const theme = useTheme();
   const { completion } = props;
-
   if (completion.kind === "mention") {
     const { actor } = completion;
-
     return (
       <>
         <PullRequestAvatar actor={actor} size={20} />
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {actor.login}
         </Text>
         {actor.name && actor.name !== actor.login ? (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {actor.name}
           </Text>
         ) : null}
       </>
     );
   }
-
   const { candidate } = completion;
-
   return (
     <>
-      <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+      <Text
+        fontSize={16}
+        fontWeight="medium"
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {candidate.reference}
       </Text>
-      <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={14}
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flex: 1 }}
+      >
         {candidate.title}
       </Text>
       <Text fontSize={12} color={theme.tertiary}>
-        {STATE_LABEL[candidate.state]}
+        {m(STATE_LABEL[candidate.state])}
       </Text>
     </>
   );

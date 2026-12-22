@@ -29,12 +29,10 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
   const theme = useUniwindTheme();
   const selectionColor = themeColorWithAlpha(theme["--color-focus"], 0.32);
   const selectionHandleColor = theme["--color-focus"];
-
   const textStyle =
     Platform.OS === "android"
       ? { selectionColor, selectionHandleColor, ...props.textStyle }
       : props.textStyle;
-
   return (
     <>
       <MobileEnrichedMarkdownText
@@ -44,7 +42,6 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
           hasCitations
             ? (href) => {
                 const quote = parseAssistantCitationHref(href);
-
                 if (quote) setCitation(quote);
                 else props.onLinkPress?.(href);
               }
@@ -68,7 +65,6 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
           hasCitations
             ? (href, actionId) => {
                 const quote = parseAssistantCitationHref(href);
-
                 if (quote) {
                   if (actionId === "open-quote") setCitation(quote);
                   else if (actionId === "copy-quote") copyTextWithHaptic(quote.text);

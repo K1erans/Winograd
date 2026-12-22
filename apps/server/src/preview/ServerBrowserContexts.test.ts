@@ -1,39 +1,22 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hands a real file on disk to a real desktop browser.
+// oxlint-disable effecttsgo/global-timers -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-// Test doubles name only the Playwright members a scenario calls; their methods return whatever it needs.
-type Double<T> = {
-  readonly [K in keyof T]?: T[K] extends (...args: never) => void
-    ? (...args: never) => void
-    : Double<T[K]>;
-};
-
-// SAFETY: each double implements every member the pool calls on it, and nothing reads the rest.
-const fake = <T>(value: Double<T>): T => value as T;
-
-const launches = vi.hoisted(() => ({
+const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
-
-vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
-
-vi.mock("node:fs/promises", () => ({ mkdir: launches.mkdir, rm: launches.rm }));
+};
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();
   let closed = false;
-
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     pages: vi.fn(() => []),
@@ -51,7 +34,6 @@ const makeContext = () => {
 const makeBrowser = () => {
   const events = new NodeEvents.EventEmitter();
   const contexts: ReturnType<typeof makeContext>[] = [];
-
   return {
     created: contexts,
     contexts: () => contexts.filter((context) => !context.isClosed()),
@@ -59,8 +41,7 @@ const makeBrowser = () => {
     newContext: vi.fn(async () => {
       const context = makeContext();
       contexts.push(context);
-
-      return fake<BrowserContext>(context);
+      return context as unknown as BrowserContext;
     }),
     close: vi.fn(async () => {
       for (const context of contexts) await context.close();
@@ -69,18 +50,23 @@ const makeBrowser = () => {
   };
 };
 
-const linux: NodeJS.Platform = "linux";
-
 const options = () => ({
   profilesDir: "/test/profiles",
   executable: vi.fn(async () => "/test/chromium"),
   env: {},
-  chrome: { version: "157.0.8103.78", platform: linux },
+  chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
+  browserType: {
+    launch: launches.launch,
+    launchPersistentContext: launches.persistent,
+  },
+  fs: {
+    mkdir: launches.mkdir,
+    rm: launches.rm,
+  },
 });
 
 const withLauncher = () => {
   const release = vi.fn(async () => {});
-
   return {
     release,
     configuration: {
@@ -100,13 +86,12 @@ beforeEach(() => {
 describe("ServerBrowserContexts", () => {
   it("closes the shared browser only after it holds no context for the idle period", async () => {
     vi.useFakeTimers();
-
     try {
       const first = makeBrowser();
       const second = makeBrowser();
       launches.launch
-        .mockResolvedValueOnce(fake<Browser>(first))
-        .mockResolvedValueOnce(fake<Browser>(second));
+        .mockResolvedValueOnce(first as unknown as Browser)
+        .mockResolvedValueOnce(second as unknown as Browser);
       const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
       const agent = await pool.contextFor("default", "agent");
       await pool.scratchPage();
@@ -136,7 +121,6 @@ describe("ServerBrowserContexts", () => {
     const started = Promise.withResolvers<void>();
     launches.launch.mockImplementation(() => {
       started.resolve();
-
       return launch.promise;
     });
     const { configuration, release } = withLauncher();
@@ -149,7 +133,7 @@ describe("ServerBrowserContexts", () => {
     await started.promise;
     // Playwright may retry the same path until the launch settles.
     expect(release).not.toHaveBeenCalled();
-    launch.resolve(fake<Browser>(browser));
+    launch.resolve(browser as unknown as Browser);
     const [a, reused, b, privateContext] = await Promise.all([first, again, second, incognito]);
     expect(release).toHaveBeenCalledTimes(1);
     expect(a).toBe(reused);
@@ -164,15 +148,14 @@ describe("ServerBrowserContexts", () => {
     });
     await pool.close();
     expect(browser.close).toHaveBeenCalledTimes(1);
-
     for (const context of browser.created) expect(context.close).toHaveBeenCalled();
   });
 
   it("keeps human profiles persistent without sharing their storage with agents", async () => {
     const human = makeContext();
     const browser = makeBrowser();
-    launches.persistent.mockResolvedValue(fake<BrowserContext>(human));
-    launches.launch.mockResolvedValue(fake<Browser>(browser));
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(browser as unknown as Browser);
     const { configuration, release } = withLauncher();
     const pool = new ServerBrowserContexts(configuration);
     const persistent = await pool.contextFor("work/team");
@@ -191,8 +174,8 @@ describe("ServerBrowserContexts", () => {
   it("clears a profile by closing its open context before deleting its storage", async () => {
     const human = makeContext();
     const browser = makeBrowser();
-    launches.persistent.mockResolvedValue(fake<BrowserContext>(human));
-    launches.launch.mockResolvedValue(fake<Browser>(browser));
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(browser as unknown as Browser);
     const onContextClose = vi.fn();
     const pool = new ServerBrowserContexts({ ...options(), onContextClose });
     const persistent = await pool.contextFor("work/team");
@@ -208,7 +191,7 @@ describe("ServerBrowserContexts", () => {
     });
     expect(await pool.contextFor("work/team", "agent")).toBe(agent);
     expect(browser.created[0]?.close).not.toHaveBeenCalled();
-    launches.persistent.mockResolvedValue(fake<BrowserContext>(makeContext()));
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
     expect(await pool.contextFor("work/team")).not.toBe(persistent);
     await pool.clearProfile("never-opened");
     expect(launches.rm).toHaveBeenLastCalledWith("/test/profiles/never-opened", {
@@ -216,6 +199,43 @@ describe("ServerBrowserContexts", () => {
       force: true,
     });
     await pool.close();
+  });
+
+  it("close waits for an in-flight profile clear to finish", async () => {
+    vi.useFakeTimers();
+    try {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts(options());
+      await pool.contextFor("work-team");
+      const order: string[] = [];
+      launches.rm.mockImplementationOnce(async () => {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        order.push("removed");
+      });
+      const clearing = pool.clearProfile("work-team");
+      const closing = pool.close().then(() => order.push("closed"));
+      await vi.advanceTimersByTimeAsync(10);
+      await Promise.all([clearing, closing]);
+      expect(order).toEqual(["removed", "closed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never launches a profile queued behind a clear once the pool is closing", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    const configuration = options();
+    const pool = new ServerBrowserContexts(configuration);
+    await pool.contextFor("work-team");
+    const clearing = pool.clearProfile("work-team");
+    const reopening = pool.contextFor("work-team");
+    const closing = pool.close();
+    await expect(reopening).rejects.toThrow("The preview browser is closed.");
+    await Promise.all([clearing, closing]);
+    expect(configuration.executable).toHaveBeenCalledOnce();
+    expect(launches.mkdir).toHaveBeenCalledOnce();
+    expect(launches.persistent).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, "default"])(
@@ -239,7 +259,7 @@ describe("ServerBrowserContexts", () => {
     const browser = makeBrowser();
     launches.launch
       .mockRejectedValueOnce(new Error("executable unavailable"))
-      .mockResolvedValue(fake<Browser>(browser));
+      .mockResolvedValue(browser as unknown as Browser);
     const pool = new ServerBrowserContexts(options());
     await expect(pool.contextFor("default", "agent")).rejects.toThrow("executable unavailable");
     await pool.contextFor("default", "agent");

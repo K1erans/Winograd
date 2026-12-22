@@ -6,6 +6,8 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isWebUrl } from "../../browser/webUrl";
+
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
   readonly id: number;
@@ -43,7 +45,6 @@ export interface McpOAuthDraft {
 }
 
 let nextVariableId = 0;
-
 export const newVariableDraft = (): McpVariableDraft => ({
   id: nextVariableId++,
   name: "",
@@ -54,33 +55,23 @@ export const newVariableDraft = (): McpVariableDraft => ({
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
-  ).map((variable): McpVariableDraft => {
-    const draft = {
-      id: nextVariableId++,
-      name: variable.name,
-      value: variable.value,
-      sensitive: variable.sensitive,
-    };
-
-    return variable.valueRedacted === true ? { ...draft, savedAs: variable.name } : draft;
-  });
-
-  const head = {
+  ).map((variable) => ({
+    id: nextVariableId++,
+    name: variable.name,
+    value: variable.value,
+    sensitive: variable.sensitive,
+    ...(variable.valueRedacted === true ? { savedAs: variable.name } : {}),
+  }));
+  return {
     name,
     kind: transport?.type ?? "stdio",
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
-  };
-
-  const tail = {
+    ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
   };
-
-  return transport?.type === "stdio"
-    ? { ...head, savedArgs: transport.args, ...tail }
-    : { ...head, ...tail };
 }
 
 function oauthDraftOf(
@@ -116,20 +107,17 @@ export type McpServerDraftProblem =
 
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
-
 // The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
 const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
 
 /** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
 function isHttpUrl(url: string) {
   if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
-
   // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
   const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
     /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
   );
-
-  return URL.canParse(filled) && /^https?:$/.test(new URL(filled).protocol);
+  return isWebUrl(filled);
 }
 
 /** The first thing stopping a save, if any. `taken` holds the other servers' names. */
@@ -138,103 +126,84 @@ export function draftProblem(
   taken: ReadonlySet<string>,
 ): McpServerDraftProblem | undefined {
   const name = draft.name.trim();
-
   if (!isServerName(name)) return { field: "name", reason: "invalid" };
-
   if (taken.has(name)) return { field: "name", reason: "taken" };
-
   if (draft.kind === "stdio" && draft.command.trim().length === 0) {
     return { field: "command", reason: "missing" };
   }
-
   if (draft.kind === "http") {
     const url = draft.url.trim();
-
     if (url.length === 0) return { field: "url", reason: "missing" };
-
     if (!isHttpUrl(url)) return { field: "url", reason: "invalid" };
     const { oauth } = draft;
-
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
-
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
-
         if (value.length === 0) continue;
-
-        if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
-          return { field, reason: "invalid" };
-        }
+        if (!isWebUrl(value)) return { field, reason: "invalid" };
       }
     }
   }
-
   const seen = new Set<string>();
-
   for (const variable of draft.variables) {
     const variableName = variable.name.trim();
-
     if (!VARIABLE_NAME.test(variableName)) {
       return { field: "variable", id: variable.id, reason: "name" };
     }
-
     const key = draft.kind === "http" ? variableName.toLowerCase() : variableName;
-
     if (seen.has(key)) return { field: "variable", id: variable.id, reason: "duplicate" };
     seen.add(key);
-
     if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable)) {
       return { field: "variable", id: variable.id, reason: "value" };
     }
   }
-
   return undefined;
 }
 
 function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
   const { savedAs } = variable;
-
   if (savedAs === undefined || variable.value.length > 0) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
-
-  const redacted: McpServerVariable = { name, value: "", sensitive: true, valueRedacted: true };
-
-  if (savedAs === name) return redacted;
-
-  // A renamed variable tells the server where its secret was saved, so the save moves it.
-  return { ...redacted, storedAs: { server: serverName, variable: savedAs } };
+  return {
+    name,
+    value: "",
+    sensitive: true,
+    valueRedacted: true,
+    // A renamed variable tells the server where its secret was saved, so the save moves it.
+    ...(savedAs === name ? {} : { storedAs: { server: serverName, variable: savedAs } }),
+  };
 }
 
 /** The registered client, or none: T3 then registers one itself when the server allows it. */
 function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
   const clientId = oauth.clientId.trim();
-
   if (!oauth.manual || clientId.length === 0) return undefined;
-
   const clientSecret =
     oauth.clientSecret.length > 0
       ? { value: oauth.clientSecret, sensitive: true }
       : oauth.secretSaved
         ? { value: "", sensitive: true, valueRedacted: true }
         : undefined;
-
-  const issuer = oauth.issuer.trim();
-  const tokenEndpoint = oauth.tokenEndpoint.trim();
-  const withClientId = { clientId };
-  const withIssuer = issuer.length === 0 ? withClientId : { ...withClientId, issuer };
-  const withEndpoint = tokenEndpoint.length === 0 ? withIssuer : { ...withIssuer, tokenEndpoint };
-
-  return clientSecret === undefined ? withEndpoint : { ...withEndpoint, clientSecret };
+  return {
+    clientId,
+    ...(oauth.issuer.trim().length === 0 ? {} : { issuer: oauth.issuer.trim() }),
+    ...(oauth.tokenEndpoint.trim().length === 0
+      ? {}
+      : { tokenEndpoint: oauth.tokenEndpoint.trim() }),
+    ...(clientSecret === undefined ? {} : { clientSecret }),
+  };
 }
 
-/** The config to save. `previous` is the server being edited: its on/off switch carries over. */
-export function configOf(draft: McpServerDraft, previous?: McpServerConfig): McpServerConfig {
+/** The config to save. `previous` is the server being edited or imported: its switch carries over. */
+export function configOf(
+  draft: McpServerDraft,
+  previous?: Pick<McpServerConfig, "enabled">,
+): McpServerConfig {
   const savedUnder = draft.name.trim();
   const variables = draft.variables.map((variable) => variableOf(savedUnder, variable));
-
   const transport: McpServerTransport =
     draft.kind === "stdio"
       ? {
@@ -253,10 +222,8 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
           headers: variables,
           ...(() => {
             const oauth = oauthOf(draft.oauth);
-
             return oauth === undefined ? {} : { oauth };
           })(),
         };
-
   return { enabled: previous?.enabled ?? true, transport };
 }

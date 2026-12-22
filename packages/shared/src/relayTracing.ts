@@ -1,15 +1,14 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { OtlpSerialization, OtlpTracer } from "effect/observability";
-import { Predicate } from "effect";
+import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -71,17 +70,15 @@ export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effec
   );
 
 // Relay exports keep error types. Messages and stacks can contain customer data.
-function traceSafeError<T>(value: T, seen = new WeakSet<object>()): Error {
+function traceSafeError(value: unknown, seen = new WeakSet<object>()): Error {
   const name =
-    Predicate.isObjectOrArray(value) && "name" in value && Predicate.isString(value.name)
+    typeof value === "object" && value !== null && "name" in value && typeof value.name === "string"
       ? value.name
       : "Error";
 
   let cause: Error | undefined;
-
-  if (Predicate.isObjectOrArray(value) && !seen.has(value)) {
+  if (typeof value === "object" && value !== null && !seen.has(value)) {
     seen.add(value);
-
     if ("cause" in value && value.cause !== undefined) {
       cause = traceSafeError(value.cause, seen);
     }
@@ -90,7 +87,6 @@ function traceSafeError<T>(value: T, seen = new WeakSet<object>()): Error {
   const error = new Error(name, cause ? { cause } : undefined);
   error.name = name;
   error.stack = cause ? `${name}\nCaused by: ${cause.stack}` : name;
-
   return error;
 }
 
@@ -98,18 +94,15 @@ function traceSafeExit(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unknown, un
   if (Exit.isSuccess(exit)) {
     return exit;
   }
-
   return Exit.failCause(
     Cause.fromReasons(
       exit.cause.reasons.map((reason) => {
         if (Cause.isFailReason(reason)) {
           return Cause.makeFailReason(traceSafeError(reason.error));
         }
-
         if (Cause.isDieReason(reason)) {
           return Cause.makeDieReason(traceSafeError(reason.defect));
         }
-
         return reason;
       }),
     ),
@@ -124,61 +117,109 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
   "server.port",
 ]);
 
-export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
-  const span: Tracer.Tracer["span"] = (options) => {
-    const activeSpan = delegate.span(options);
-    const end = activeSpan.end.bind(activeSpan);
-    const attribute = activeSpan.attribute.bind(activeSpan);
+const SECOND_NS = 1_000_000_000n;
+const MAX_SPAN_AGE_NS = 24n * 60n * 60n * SECOND_NS;
 
-    activeSpan.end = (endTime, exit) => {
-      try {
-        end(endTime, traceSafeExit(exit));
-      } catch {}
-    };
-
-    activeSpan.attribute = (key, value) => {
-      if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
-    };
-
-    // Effect adds raw logs to span events.
-    activeSpan.event = () => {};
-
-    return activeSpan;
-  };
-
-  return Tracer.make(delegate.context ? { span, context: delegate.context } : { span });
+/** The default clock uses device time. {@link layer} supplies a clock calibrated from upload responses. */
+export function nonInterferingTracer(
+  delegate: Tracer.Tracer,
+  time = relayClock(Clock.Clock.defaultValue()),
+): Tracer.Tracer {
+  return Tracer.make({
+    span(options) {
+      // Measure age on the device clock before applying the server offset to both endpoints.
+      const ticks = time.monotonicNanos();
+      const local = time.localNanos();
+      const started = time.now(ticks, local);
+      const originalStart = options.startTime ?? 0n;
+      const age = local - originalStart;
+      const startTime =
+        originalStart <= 0n || age < 0n || age > MAX_SPAN_AGE_NS ? started : started - age;
+      const shift = startTime - originalStart;
+      const span = delegate.span(
+        startTime === options.startTime ? options : { ...options, startTime },
+      );
+      const end = span.end.bind(span);
+      const attribute = span.attribute.bind(span);
+      span.end = (endTime, exit) => {
+        try {
+          // Use the same shift for both ends, including Effect's 0/0 when timing is disabled.
+          let safeEnd = (endTime ?? 0n) + shift;
+          // Monotonic time can pause during suspend, so accept the wall clock when it is later.
+          const ticksNow = time.monotonicNanos();
+          const elapsed = started + (ticksNow - ticks);
+          const wall = time.now(ticksNow);
+          const finished = wall > elapsed ? wall : elapsed;
+          if (safeEnd < startTime || safeEnd > finished) {
+            safeEnd = finished < startTime ? startTime : finished;
+          }
+          if (shift !== 0n || safeEnd !== endTime) attribute("t3code.timestamp_corrected", true);
+          end(safeEnd, traceSafeExit(exit));
+        } catch {}
+      };
+      span.attribute = (key, value) => {
+        if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
+      };
+      // Effect adds raw logs to span events.
+      span.event = () => {};
+      return span;
+    },
+    ...(delegate.context ? { context: delegate.context } : {}),
+  });
 }
 
-/** A batch queued before an opt-out is dropped when its turn to be sent comes. */
-const layerSendWhile = (isEnabled: () => boolean) =>
-  Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(
-      HttpClient.HttpClient,
-      HttpClient.transform((send, request) =>
-        isEnabled()
-          ? send
-          : Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
-            ),
-      ),
-    ),
-  );
+function relayClock(clock: Clock.Clock) {
+  let correction: { originNs: bigint; offsetNs: bigint; maxOffsetNs: bigint } | undefined;
+  return {
+    monotonicNanos: () => clock.monotonicTimeNanosUnsafe(),
+    localNanos: () => clock.currentTimeNanosUnsafe(),
+    now(ticks: bigint, local = clock.currentTimeNanosUnsafe()) {
+      if (!correction) return local;
+      const drift = local - ticks - correction.originNs;
+      if (drift <= -SECOND_NS || drift >= SECOND_NS) {
+        if (drift >= correction.offsetNs - SECOND_NS && drift <= correction.maxOffsetNs) {
+          correction = undefined;
+          return local;
+        }
+        // Sleep can explain a forward jump, but a backward step changes the remaining skew.
+        if (drift < 0n) {
+          correction.offsetNs -= drift;
+          correction.maxOffsetNs -= drift;
+        }
+        correction.originNs = local - ticks;
+      }
+      return local + correction.offsetNs;
+    },
+    observe(response: HttpClientResponse.HttpClientResponse, sentMs: number) {
+      const date = response.headers.date;
+      if (response.status < 200 || response.status >= 300 || !date) return;
+      const serverMs = Date.parse(date);
+      const receivedMs = clock.currentTimeMillisUnsafe();
+      // A device can sleep during an upload. Don't learn a stale Date on resume.
+      if (receivedMs < sentMs || receivedMs - sentMs > 30_000) return;
+      if (!Number.isFinite(serverMs) || serverMs < Date.UTC(2025, 0, 1)) return;
+      // HTTP Date is truncated to seconds and can be generated anywhere in the round trip.
+      const offsetMs = serverMs - receivedMs;
+      const maxOffsetMs = serverMs + 1_000 - sentMs;
+      if (offsetMs < 1_000 && maxOffsetMs > -1_000) {
+        correction = undefined;
+        return;
+      }
+      correction = {
+        originNs: BigInt(receivedMs) * 1_000_000n - clock.monotonicTimeNanosUnsafe(),
+        offsetNs: BigInt(offsetMs) * 1_000_000n,
+        maxOffsetNs: BigInt(maxOffsetMs) * 1_000_000n,
+      };
+    },
+  };
+}
 
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
 function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.Tracer {
-  return Tracer.make(
-    delegate.context
-      ? {
-          span: (options) =>
-            isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options),
-          context: delegate.context,
-        }
-      : {
-          span: (options) =>
-            isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options),
-        },
-  );
+  return Tracer.make({
+    span: (options) => (isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options)),
+    ...(delegate.context ? { context: delegate.context } : {}),
+  });
 }
 
 export function layer(
@@ -190,7 +231,7 @@ export function layer(
     return Layer.succeed(RelayClientTracer, Option.none());
   }
 
-  const layerTracer = OtlpTracer.layer({
+  const makeTracer = OtlpTracer.make({
     url: config.tracesUrl,
     headers: {
       Authorization: `Bearer ${config.tracesToken}`,
@@ -208,21 +249,31 @@ export function layer(
         ...resource.attributes,
       },
     },
-  }).pipe(
-    Layer.provide(OtlpSerialization.layerJson),
-    // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
-    options?.isEnabled ? Layer.provide(layerSendWhile(options.isEnabled)) : identity,
-  );
+  });
 
   return Layer.effect(
     RelayClientTracer,
-    Tracer.Tracer.pipe(
-      Effect.map(nonInterferingTracer),
-      Effect.map((tracer) =>
-        options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer,
-      ),
-      Effect.asSome,
-    ),
-  ).pipe(Layer.provide(layerTracer));
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      const time = relayClock(clock);
+      const client = HttpClient.transform(yield* HttpClient.HttpClient, (send, request) => {
+        // Recheck at flush in case the user opted out while this batch was queued.
+        if (options?.isEnabled && !options.isEnabled()) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
+          );
+        }
+        const sentMs = clock.currentTimeMillisUnsafe();
+        return Effect.tap(send, (response) => Effect.sync(() => time.observe(response, sentMs)));
+      });
+      const delegate = yield* makeTracer.pipe(Effect.provideService(HttpClient.HttpClient, client));
+      const tracer = nonInterferingTracer(delegate, time);
+      return Option.some(options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer);
+    }),
+  ).pipe(
+    Layer.provide(OtlpExporter.layerFlusher),
+    Layer.provide(OtlpSerialization.layerJson),
+    // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
+  );
 }

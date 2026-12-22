@@ -1,6 +1,6 @@
 import { TerminalWriteInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createTerminalInputWriter } from "./terminalInputWriter";
 
@@ -10,15 +10,12 @@ const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "d
 /** A `send` whose calls stay pending until the test settles them. */
 function heldSend() {
   type Framing = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
-
   const sent: Array<{
     readonly chunk: string;
     readonly framing: Framing | undefined;
     readonly settle: (ok: boolean) => void;
   }> = [];
-
   const waiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
-
   return {
     sent,
     chunks: () => sent.map(({ chunk }) => chunk),
@@ -31,7 +28,6 @@ function heldSend() {
     send: (chunk: string, framing?: Framing) =>
       new Promise<boolean>((settle) => {
         sent.push({ chunk, framing, settle });
-
         for (const waiter of waiters) if (sent.length >= waiter.count) waiter.resolve();
       }),
   };
@@ -39,7 +35,6 @@ function heldSend() {
 
 describe("createTerminalInputWriter", () => {
   const line = '  {"file":"src/日本語.ts","message":"Review 🧑🏽‍💻 café changes"},\n';
-
   const paste = (length: number) =>
     line.repeat(Math.ceil(length / line.length)).slice(0, length - 1) + "\n";
 
@@ -48,7 +43,6 @@ describe("createTerminalInputWriter", () => {
     const sent: string[] = [];
     await createTerminalInputWriter()(data, async (chunk) => {
       sent.push(chunk);
-
       return true;
     });
 
@@ -94,7 +88,6 @@ describe("createTerminalInputWriter", () => {
     const large = "p".repeat(70_000);
     const pasted = write(large, send);
     const after = write("after", send);
-
     // Finishing newer sends first must not let queued input overtake the oldest write.
     for (let index = inputs.length - 1; index > 0; index--) sent[index]!.settle(true);
     await Promise.all(smallWrites.slice(1));
@@ -113,28 +106,31 @@ describe("createTerminalInputWriter", () => {
     await after;
   });
 
-  it.each(["\x03"])("sends %j past a split write and cancels the rest of it", async (control) => {
-    const write = createTerminalInputWriter();
-    const { sent, chunks, sends, send } = heldSend();
-    const large = "p".repeat(140_000);
+  it.each(["\x03", "\x1b[99;5u"])(
+    "sends %j past a split write and cancels the rest of it",
+    async (control) => {
+      const write = createTerminalInputWriter();
+      const { sent, chunks, sends, send } = heldSend();
+      const large = "p".repeat(140_000);
 
-    const pasted = write(large, send);
-    const enter = write("\r", send);
-    const interrupt = write(control, send);
-    void write("next", send);
-    expect(chunks()).toEqual([large.slice(0, 65_536), control]);
-    sent[1]!.settle(true);
-    await interrupt;
-    sent[0]!.settle(true);
-    await sends(3);
-    expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
-    sent[2]!.settle(true);
-    await pasted;
-    await enter;
-    await sends(4);
-    // The Enter queued for the cancelled paste never follows the interrupt.
-    expect(chunks().slice(3)).toEqual(["next"]);
-  });
+      const pasted = write(large, send);
+      const enter = write("\r", send);
+      const interrupt = write(control, send);
+      void write("next", send);
+      expect(chunks()).toEqual([large.slice(0, 65_536), control]);
+      sent[1]!.settle(true);
+      await interrupt;
+      sent[0]!.settle(true);
+      await sends(3);
+      expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
+      sent[2]!.settle(true);
+      await pasted;
+      await enter;
+      await sends(4);
+      // The Enter queued for the cancelled paste never follows the interrupt.
+      expect(chunks().slice(3)).toEqual(["next"]);
+    },
+  );
 
   it("drops the rest of a split write after a failed chunk and keeps later input", async () => {
     const write = createTerminalInputWriter();
@@ -154,5 +150,32 @@ describe("createTerminalInputWriter", () => {
       { plainWrite: "abort" },
       undefined,
     ]);
+  });
+
+  it("only reports an interrupted split write once a chunk was dispatched", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, sends, send } = heldSend();
+    const interrupted = vi.fn();
+    const recover = vi.fn(async () => true);
+
+    void write("first", send);
+    const unstarted = write("p".repeat(70_000), async () => "not-dispatched", recover, interrupted);
+    sent[0]!.settle(true);
+    await unstarted;
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+
+    let chunkIndex = 0;
+    const partial = write(
+      "q".repeat(70_000),
+      async () => (chunkIndex++ === 0 ? true : "not-dispatched"),
+      recover,
+      interrupted,
+    );
+    await partial;
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledWith(false);
+    await sends(1);
   });
 });

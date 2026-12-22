@@ -15,6 +15,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  isExecutableOnPath,
   isMissingExecutable,
   providerAuth,
   probeSourceControlProvider,
@@ -26,7 +27,13 @@ import {
   parseGitRemoteHost,
   unknownRemoteProvider,
 } from "@t3tools/source-control-core/shared/definition";
-import { ForgejoPullRequestSchema, toForgejoChangeRequest } from "./forgejoPullRequests.ts";
+import {
+  addForgejoWipPrefix,
+  exceedsForgejoTitleByteLimit,
+  FORGEJO_TITLE_MAX_BYTES,
+  ForgejoPullRequestSchema,
+  toForgejoChangeRequest,
+} from "./forgejoPullRequests.ts";
 import * as ForgejoChangeRequestTemplate from "./forgejoChangeRequestTemplate.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
@@ -37,27 +44,22 @@ const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
  */
 function gtAuth(input: SourceControlAuthProbeInput, defaultHost?: string) {
   const accounts = ForgejoCli.parseGtAccounts(input.stdout);
-
   if (!accounts)
     return providerAuth({
       status: "unknown",
       detail: firstSafeAuthLine(combinedAuthOutput(input)) ?? "Could not read gt's accounts.",
     });
-
   const chosen =
     defaultHost === undefined
       ? undefined
       : ForgejoCli.defaultGtLogin(ForgejoCli.parseForgejoLogins(input.stdout), defaultHost);
-
   if (defaultHost !== undefined && !chosen && accounts.length > 0)
     return providerAuth({ status: "unknown", detail: ForgejoCli.NO_DEFAULT_GT_SERVER });
-
   const account = chosen
     ? accounts.find((entry) => entry.host === chosen.url && entry.user === chosen.user)
     : (accounts.find((entry) => entry.active && entry.verified) ??
       accounts.find((entry) => entry.active) ??
       accounts[0]);
-
   return account
     ? providerAuth({
         status: account.verified
@@ -95,7 +97,6 @@ export const discovery = {
   parseAuth: (input) => gtAuth(input),
   refineUnknownRemote: (input) => {
     const remote = ForgejoCli.parseForgejoRemote(input.context.remoteUrl);
-
     const login =
       remote &&
       ForgejoCli.matchForgejoLogin(
@@ -103,7 +104,6 @@ export const discovery = {
         remote,
         input.context.requestedHost,
       );
-
     return login
       ? {
           kind: SourceControlProviderKind.make("forgejo"),
@@ -120,9 +120,7 @@ export const makeDiscovery = Effect.gen(function* () {
   const cli = yield* ForgejoCli.ForgejoCli;
   const { process } = yield* SourceControlHost.SourceControlHost;
   const listLogins = cli.listLogins;
-
   if (!listLogins) return discovery;
-
   return {
     type: "managed-cli",
     kind: SourceControlProviderKind.make("forgejo"),
@@ -143,16 +141,13 @@ export const makeDiscovery = Effect.gen(function* () {
           Effect.map((result) => result.stdout.trim()),
           Effect.orElseSucceed(() => ""),
         );
-
       const credentials = yield* Effect.result(listLogins({ cwd, command: "fj", remoteUrl }));
       const logins = Result.isSuccess(credentials) ? credentials.success : [];
       const remote = ForgejoCli.parseForgejoRemote(remoteUrl);
-
       const login =
         (remote && ForgejoCli.matchForgejoLogin(logins, remote)) ||
         logins.find((entry) => entry.default === "true") ||
         logins[0];
-
       const fj = yield* probeSourceControlProvider({
         // fj reads the cwd repository even with --host and fails on an unborn branch.
         cwd: yield* HostProcess.HomeDirectory,
@@ -189,11 +184,9 @@ export const makeDiscovery = Effect.gen(function* () {
                     }),
         },
       });
-
       if (fj.status === "available" && (login || Result.isFailure(credentials))) {
         if (login && fj.auth.status === "authenticated" && cli.getAccount) {
           const account = yield* cli.getAccount({ cwd, baseUrl: login.url }).pipe(Effect.result);
-
           return {
             ...fj,
             auth: Result.isSuccess(account)
@@ -209,12 +202,9 @@ export const makeDiscovery = Effect.gen(function* () {
                 }),
           };
         }
-
         return fj;
       }
-
       let accounts: SourceControlAuthProbeInput | undefined;
-
       const gt = yield* probeSourceControlProvider({
         cwd,
         process,
@@ -222,24 +212,18 @@ export const makeDiscovery = Effect.gen(function* () {
           ...discovery,
           parseAuth: (input) => {
             accounts = input;
-
             return gtAuth(input);
           },
         },
       });
-
       // Discovery keeps the install hint only for an absent executable; a slow or broken fj
       // explains itself better than gt's install advice.
       const fjAbsent = fj.status === "missing" && fj.installHint === discovery.installHint;
-
       if (gt.status !== "available") return fjAbsent ? gt : fj;
-
       const servers = new Set(
         ForgejoCli.parseForgejoLogins(accounts?.stdout ?? "").map((login) => login.url),
       );
-
       if (!accounts || servers.size < 2) return gt;
-
       // With several servers signed in, Settings names the one a repository published without
       // a server goes to. gt is asked only now, after its version probe answered.
       const defaultHost = yield* process
@@ -256,7 +240,6 @@ export const makeDiscovery = Effect.gen(function* () {
           Effect.map((result) => (Number(result.exitCode) === 0 ? result.stdout.trim() : "")),
           Effect.orElseSucceed(() => ""),
         );
-
       return { ...gt, auth: gtAuth(accounts, defaultHost) };
     }),
     refineUnknownRemote: Effect.fn("ForgejoSourceControlProvider.refineUnknownRemote")(
@@ -265,11 +248,10 @@ export const makeDiscovery = Effect.gen(function* () {
         readonly context: SourceControlProvider.SourceControlProviderContext;
       }) {
         const remote = ForgejoCli.parseForgejoRemote(input.context.remoteUrl);
-
         if (!remote) return null;
         let failure: ForgejoCli.ForgejoCliError | undefined;
-
         for (const command of ["fj", "gt"] as const) {
+          if (!(yield* isExecutableOnPath(command))) continue;
           const logins = yield* listLogins({
             cwd: input.cwd,
             command,
@@ -283,18 +265,15 @@ export const makeDiscovery = Effect.gen(function* () {
             ),
             Effect.result,
           );
-
           if (Result.isFailure(logins)) {
             failure ??= logins.failure;
             continue;
           }
-
           const login = ForgejoCli.matchForgejoLogin(
             logins.success,
             remote,
             input.context.requestedHost,
           );
-
           if (login)
             return {
               kind: SourceControlProviderKind.make("forgejo"),
@@ -302,9 +281,7 @@ export const makeDiscovery = Effect.gen(function* () {
               baseUrl: login.url,
             };
         }
-
         if (failure) return yield* failure;
-
         return null;
       },
     ),
@@ -313,7 +290,6 @@ export const makeDiscovery = Effect.gen(function* () {
 
 export function repositoryNameFromRemoteUrl(url: string): string | null {
   const path = SourceControlProvider.repositoryPathFromRemoteUrl(url);
-
   return path === null || !/^https?:\/\//iu.test(url.trim())
     ? path
     : path.split("/").slice(-2).join("/");
@@ -328,7 +304,6 @@ const refineRepositoryIdentity: NonNullable<
 }) {
   const remote = ForgejoCli.parseForgejoRemote(identity.locator.remoteUrl);
   const remoteHost = parseGitRemoteHost(identity.locator.remoteUrl);
-
   if (
     !remote ||
     !remoteHost ||
@@ -338,7 +313,6 @@ const refineRepositoryIdentity: NonNullable<
       identity.provider !== "forgejo")
   )
     return identity;
-
   const context = yield* resolveContext({
     cwd: identity.rootPath,
     context: {
@@ -347,16 +321,13 @@ const refineRepositoryIdentity: NonNullable<
       remoteUrl: identity.locator.remoteUrl,
     },
   });
-
   if (context?.provider.kind !== "forgejo") return identity;
   const baseUrl = context.provider.baseUrl.replace(/\/+$/, "");
   const basePath = new URL(baseUrl).pathname.replace(/^\/+|\/+$/g, "");
-
   const path =
     !remote.ssh && basePath && remote.path.startsWith(`${basePath}/`)
       ? remote.path.slice(basePath.length + 1)
       : remote.path;
-
   return {
     ...identity,
     provider: SourceControlProviderKind.make("forgejo"),
@@ -373,14 +344,11 @@ const resolveRemoteWebHost: NonNullable<
   resolveContext,
 }) {
   const remoteHost = parseGitRemoteHost(context.remoteUrl);
-
   if (!ForgejoCli.parseForgejoRemote(context.remoteUrl)?.ssh || !remoteHost) return null;
-
   const resolved = yield* resolveContext({
     cwd,
     context: { ...context, provider: unknownRemoteProvider(remoteHost) },
   });
-
   return resolved?.provider.kind === "forgejo"
     ? new URL(resolved.provider.baseUrl).host.toLowerCase()
     : null;
@@ -392,24 +360,19 @@ const RepositorySchema = Schema.Struct({
   ssh_url: Schema.String,
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
-
 const cloneUrls = (raw: typeof RepositorySchema.Type) => ({
   nameWithOwner: raw.full_name,
   url: raw.clone_url,
   sshUrl: raw.ssh_url,
 });
-
 const repositoryPath = (repository: string) =>
   `repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
 
 type ForgejoPull = typeof ForgejoPullRequestSchema.Type;
-
 const updatedMillis = (pull: ForgejoPull) =>
   pull.updated_at?.pipe(Option.map(DateTime.toEpochMillis), Option.getOrUndefined);
-
 // Renaming a fork or deleting a pull request moves nothing in the list, so it is re-read in full.
 const UNFILTERED_PULLS_MAX_AGE_MS = 60 * 60_000;
-
 /** Every pull request of a repository whose server ignores `head=` (Gitea, Forgejo before 16). */
 interface UnfilteredPulls {
   readonly lock: Semaphore.Semaphore;
@@ -423,7 +386,6 @@ export const make = Effect.gen(function* () {
   const cli = yield* ForgejoCli.ForgejoCli;
   const fs = yield* FileSystem.FileSystem;
   const { git, process } = yield* SourceControlHost.SourceControlHost;
-
   const request = <S extends Schema.Codec<unknown, unknown, never, never>>(
     input: ForgejoCli.ForgejoApiInput,
     schema: S,
@@ -444,30 +406,18 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
-
   const mapError = (operation: string, cwd: string) =>
     Effect.mapError(
       (cause: unknown) =>
-        new SourceControlProviderError(
-          isForgejoCliError(cause)
-            ? {
-                provider: SourceControlProviderKind.make("forgejo"),
-                operation,
-                cwd,
-                command: cause.command,
-                detail: isForgejoCliError(cause) ? cause.detail : "Forgejo operation failed.",
-                cause,
-              }
-            : {
-                provider: SourceControlProviderKind.make("forgejo"),
-                operation,
-                cwd,
-                detail: isForgejoCliError(cause) ? cause.detail : "Forgejo operation failed.",
-                cause,
-              },
-        ),
+        new SourceControlProviderError({
+          provider: SourceControlProviderKind.make("forgejo"),
+          operation,
+          cwd,
+          ...(isForgejoCliError(cause) ? { command: cause.command } : {}),
+          detail: isForgejoCliError(cause) ? cause.detail : "Forgejo operation failed.",
+          cause,
+        }),
     );
-
   const getPull = Effect.fn("ForgejoSourceControlProvider.getPull")(function* (
     input: Parameters<
       SourceControlProvider.SourceControlProvider["Service"]["getChangeRequest"]
@@ -475,22 +425,18 @@ export const make = Effect.gen(function* () {
   ) {
     const repo = yield* cli.resolveRepository(input);
     const number = /(?:^#?|\/pulls\/)(\d+)(?:\/[^?#]*)?(?:[?#].*)?$/.exec(input.reference)?.[1];
-
     if (!number)
       return yield* new ForgejoCli.ForgejoCliError({
         command: "gt",
         cwd: input.cwd,
         detail: "Specify a pull request number or Forgejo pull request URL.",
       });
-
     return yield* request(
       { ...input, path: `${repositoryPath(repo.repository)}/pulls/${number}` },
       ForgejoPullRequestSchema,
     );
   });
-
   const unfilteredPulls = new Map<string, UnfilteredPulls>();
-
   // Call holding `state.lock`. The list is sorted newest update first, so after one full read
   // everything that changed since sits ahead of the first pull request older than `newest`.
   const readUnfilteredPulls = Effect.fn("ForgejoSourceControlProvider.readUnfilteredPulls")(
@@ -501,17 +447,13 @@ export const make = Effect.gen(function* () {
       firstPage: ReadonlyArray<ForgejoPull> | undefined,
     ) {
       const now = yield* Clock.currentTimeMillis;
-
       const since =
         state.pulls && now - state.scannedAt < UNFILTERED_PULLS_MAX_AGE_MS
           ? state.newest
           : undefined;
-
       const pulls =
         since !== undefined && state.pulls ? state.pulls : new Map<number, ForgejoPull>();
-
       let newest = since;
-
       for (let page = 1; ; page++) {
         const items =
           page === 1 && firstPage && !state.pulls
@@ -523,26 +465,19 @@ export const make = Effect.gen(function* () {
                 },
                 Schema.Array(ForgejoPullRequestSchema),
               );
-
         const updated = items.flatMap((item) => updatedMillis(item) ?? []);
-
         for (const item of items) pulls.set(item.number, item);
-
         // Later pages can hold newer updates than a first page read before them, and a mark past
         // the first page's would skip the updates that pushed them down.
         if (page === 1 && updated.length > 0) newest = Math.max(...updated);
-
         if (items.length === 0 || (since !== undefined && updated.some((at) => at < since))) break;
       }
-
       if (since === undefined) state.scannedAt = now;
       state.pulls = pulls;
       state.newest = newest;
-
       return pulls;
     },
   );
-
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("forgejo"),
     repositoryNameFromRemoteUrl,
@@ -556,13 +491,10 @@ export const make = Effect.gen(function* () {
         const limit = input.limit ?? 20;
         const expectedRepository = source?.repository?.toLowerCase();
         const expectedOwner = source?.owner?.toLowerCase();
-
         const matching = (items: Iterable<ForgejoPull>) => {
           const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
-
           for (const item of items) {
             const normalized = toForgejoChangeRequest(item);
-
             if (
               normalized.headRefName !== branch ||
               (expectedRepository &&
@@ -570,20 +502,15 @@ export const make = Effect.gen(function* () {
               (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
-
             if (input.state === "all" || normalized.state === input.state) results.push(normalized);
           }
-
           return results;
         };
-
         const key = `${repo.baseUrl}\n${repo.repository}`;
         let unfiltered = unfilteredPulls.get(key);
         let firstPage: ReadonlyArray<ForgejoPull> | undefined;
-
         if (!unfiltered) {
           const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
-
           for (let page = 1; results.length < limit; page++) {
             const items = yield* request(
               {
@@ -592,7 +519,6 @@ export const make = Effect.gen(function* () {
               },
               Schema.Array(ForgejoPullRequestSchema),
             );
-
             // A deleted head branch keeps its name only in `label`.
             if (items.some((item) => item.head.ref !== branch && item.head.label !== branch)) {
               unfiltered = unfilteredPulls.get(key) ?? {
@@ -602,37 +528,28 @@ export const make = Effect.gen(function* () {
                 scannedAt: 0,
               };
               unfilteredPulls.set(key, unfiltered);
-
               if (page === 1 && input.state === "all") firstPage = items;
               break;
             }
-
             results.push(...matching(items));
-
             if (items.length === 0) break;
           }
-
           if (!unfiltered) return results.slice(0, limit);
         }
-
         const pulls = yield* unfiltered.lock.withPermits(1)(
           readUnfilteredPulls(input, repo.repository, unfiltered, firstPage),
         );
-
         const candidates = matching(pulls.values()).toSorted(
           (left, right) =>
             Option.getOrElse(Option.map(right.updatedAt, DateTime.toEpochMillis), () => 0) -
               Option.getOrElse(Option.map(left.updatedAt, DateTime.toEpochMillis), () => 0) ||
             right.number - left.number,
         );
-
         // A deleted pull request leaves the list without moving anything in it, so a remembered
         // match is read again before it is returned.
         const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
-
         for (const candidate of candidates) {
           if (results.length >= limit) break;
-
           const current = yield* request(
             {
               ...input,
@@ -645,16 +562,13 @@ export const make = Effect.gen(function* () {
               () => Effect.undefined,
             ),
           );
-
           if (current?.number !== candidate.number) {
             pulls.delete(candidate.number);
             continue;
           }
-
           // Not written back: a refresh may have stored a newer copy while this was read.
           results.push(...matching([current]));
         }
-
         return results;
       },
       (effect, input) => effect.pipe(mapError("listChangeRequests", input.cwd)),
@@ -670,9 +584,18 @@ export const make = Effect.gen(function* () {
         mapError("getChangeRequest", input.cwd),
       );
     }),
+    createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("ForgejoSourceControlProvider.createChangeRequest")(
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
+        const title = input.draft === true ? addForgejoWipPrefix(input.title) : input.title;
+        if (input.draft === true && exceedsForgejoTitleByteLimit(title)) {
+          return yield* new ForgejoCli.ForgejoCliError({
+            command: repo.command ?? "gt",
+            cwd: input.cwd,
+            detail: `The draft title would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and be truncated. Shorten the pull request title first.`,
+          });
+        }
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const owner = source?.owner ?? source?.repository?.split("/")[0];
         const head = SourceControlProvider.sourceBranch(input);
@@ -683,7 +606,7 @@ export const make = Effect.gen(function* () {
           body: {
             base: input.target?.refName ?? input.baseRefName,
             head: owner ? `${owner}:${head}` : head,
-            title: input.title,
+            title,
             body: yield* fs.readFileString(input.bodyFile),
           },
         });
@@ -693,7 +616,6 @@ export const make = Effect.gen(function* () {
     getRepositoryCloneUrls: Effect.fn("ForgejoSourceControlProvider.getRepositoryCloneUrls")(
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
-
         return cloneUrls(
           yield* request(
             { ...input, path: repositoryPath(repo.repository) },
@@ -701,7 +623,6 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.mapError((error) => {
               if (error.reason !== "not-found") return error;
-
               return new ForgejoCli.ForgejoCliError({
                 ...error,
                 userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(repo.repository),
@@ -715,14 +636,11 @@ export const make = Effect.gen(function* () {
     createRepository: Effect.fn("ForgejoSourceControlProvider.createRepository")(
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
-
         const user = yield* request(
           { ...input, path: "user" },
           Schema.Struct({ login: Schema.String }),
         );
-
         const [owner, name] = repo.repository.split("/");
-
         return cloneUrls(
           yield* request(
             {
@@ -743,7 +661,6 @@ export const make = Effect.gen(function* () {
     getDefaultBranch: Effect.fn("ForgejoSourceControlProvider.getDefaultBranch")(
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
-
         return (
           (yield* request({ ...input, path: repositoryPath(repo.repository) }, RepositorySchema))
             .default_branch ?? null
@@ -755,14 +672,12 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
         const pull = yield* getPull(input);
-
         if (repo.command === "fj") {
           // fj checkout cannot target a repository outside the local remotes.
           const urls = yield* request(
             { ...input, path: repositoryPath(repo.repository) },
             RepositorySchema,
           );
-
           const remote = input.context?.remoteUrl;
           const useSsh = remote && ForgejoCli.parseForgejoRemote(remote)?.ssh;
           yield* process.run({
@@ -777,7 +692,6 @@ export const make = Effect.gen(function* () {
             ],
           });
           const branch = `pulls/${pull.number}`;
-
           const existing = yield* process.run({
             operation: "ForgejoSourceControlProvider.checkoutChangeRequest",
             command: "git",
@@ -785,7 +699,6 @@ export const make = Effect.gen(function* () {
             args: ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
             allowNonZeroExit: true,
           });
-
           yield* process.run({
             operation: "ForgejoSourceControlProvider.checkoutChangeRequest",
             command: "git",
@@ -807,7 +720,6 @@ export const make = Effect.gen(function* () {
               repo.repository,
             ],
           });
-
         if (input.force) {
           // Non-commit server input could become git options.
           if (!/^[0-9a-f]{7,64}$/i.test(pull.head.sha))

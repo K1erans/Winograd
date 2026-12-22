@@ -1,8 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the icon host is a plain node:http server the fetcher reaches over a real socket
 import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -24,6 +26,17 @@ it("looks for a favicon at the server's own address, then its registrable domain
   // A local server's own port, not whatever listens on port 80.
   assert.deepStrictEqual(faviconCandidates(new URL("http://localhost:3000/mcp")), [
     "http://localhost:3000/favicon.ico",
+  ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("http://app.localhost:3000/mcp")), [
+    "http://app.localhost:3000/favicon.ico",
+  ]);
+  // A hosting platform's shared domain belongs to none of its customers.
+  assert.deepStrictEqual(faviconCandidates(new URL("https://my-mcp.vercel.app/mcp")), [
+    "https://my-mcp.vercel.app/favicon.ico",
+  ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("https://api.my-mcp.vercel.app/mcp")), [
+    "https://api.my-mcp.vercel.app/favicon.ico",
+    "https://my-mcp.vercel.app/favicon.ico",
   ]);
 });
 
@@ -52,31 +65,21 @@ const iconServer = Effect.acquireRelease(
           request.on("end", () => {
             if (request.url === "/favicon.ico") {
               response.writeHead(200, { "content-type": "image/x-icon" });
-
               return response.end("ico");
             }
-
             if (request.headers.authorization !== "Bearer t3-token") {
               response.writeHead(401);
-
               return response.end();
             }
-
             if (request.method !== "POST") {
               response.writeHead(405);
-
               return response.end();
             }
-
-            // SAFETY: the only POSTs this fixture receives are the gateway's JSON-RPC requests, which always carry a string `method` and an optional numeric `id`.
             const message = JSON.parse(body) as { id?: number; method: string };
-
             if (message.id === undefined) {
               response.writeHead(202);
-
               return response.end();
             }
-
             response.writeHead(200, { "content-type": "application/json" });
             response.end(
               JSON.stringify({
@@ -91,9 +94,7 @@ const iconServer = Effect.acquireRelease(
             );
           });
         });
-
         server.listen(0, "127.0.0.1", () => {
-          // SAFETY: the server is listening on a TCP host and port, so address() returns an AddressInfo, not a pipe name string or null.
           const { port } = server.address() as { port: number };
           resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
         });
@@ -111,5 +112,8 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
     );
-  }).pipe(Effect.scoped, Effect.provide(McpServerIcons.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+  ),
 );

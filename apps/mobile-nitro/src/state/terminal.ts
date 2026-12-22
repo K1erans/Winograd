@@ -32,10 +32,9 @@ const NO_RESULT = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
 /** apps/mobile's useEnvironmentQuery, for the terminal's attach and metadata feeds. */
 function useResult<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) {
   const result = useAtomValue(atom ?? NO_RESULT);
-
   return {
     data: AsyncResult.getOrElse(result, () => null),
-    error: AsyncResult.isFailure(result) ? terminalErrorText(result.cause) : null,
+    error: result._tag === "Failure" ? terminalErrorText(result.cause) : null,
     isPending: atom !== null && result.waiting,
   };
 }
@@ -43,7 +42,6 @@ function useResult<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) 
 function terminalErrorText(cause: Cause.Cause<unknown>): string {
   if (Cause.hasInterruptsOnly(cause)) return m(msg("The connection dropped before this finished."));
   const error = Cause.squash(cause);
-
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : m(msg("The environment request failed."));
@@ -56,7 +54,6 @@ export function useAttachedTerminalSession(input: {
 }): TerminalSessionState {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
   const canOperate = useEnvironmentScope(input.environmentId, AuthTerminalOperateScope);
-
   const attach = useResult(
     input.environmentId !== null && input.terminal !== null
       ? canOperate
@@ -69,7 +66,6 @@ export function useAttachedTerminalSession(input: {
           : null
       : null,
   );
-
   const metadata = useResult(
     input.environmentId === null || !canRead
       ? null
@@ -80,16 +76,13 @@ export function useAttachedTerminalSession(input: {
     if (input.environmentId === null || input.terminal === null) {
       return EMPTY_TERMINAL_SESSION_STATE;
     }
-
     const summary =
       metadata.data?.find(
         (terminal) =>
           terminal.threadId === input.terminal?.threadId &&
           terminal.terminalId === input.terminal?.terminalId,
       ) ?? null;
-
     const state = combineTerminalSessionState(summary, attach.data ?? EMPTY_TERMINAL_BUFFER_STATE);
-
     return attach.error === null ? state : { ...state, error: attach.error, status: "error" };
   }, [attach.data, attach.error, input.environmentId, input.terminal, metadata.data]);
 }
@@ -100,20 +93,16 @@ export function useKnownTerminalSessions(input: {
   readonly threadId: ThreadId | null;
 }) {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
-
   const metadata = useResult(
     input.environmentId === null || !canRead
       ? null
       : terminalEnvironment.metadata({ environmentId: input.environmentId, input: null }),
   );
-
   const { environmentId, threadId } = input;
-
   const sessions = useMemo((): ReadonlyArray<KnownTerminalSession> | null => {
     if (environmentId === null || metadata.data === null || metadata.error !== null) {
       return null;
     }
-
     return metadata.data
       .filter((summary) => threadId === null || summary.threadId === threadId)
       .map((summary) => ({
@@ -130,6 +119,5 @@ export function useKnownTerminalSessions(input: {
         }),
       );
   }, [environmentId, threadId, metadata.data, metadata.error]);
-
   return { sessions, isPending: metadata.isPending, error: metadata.error };
 }

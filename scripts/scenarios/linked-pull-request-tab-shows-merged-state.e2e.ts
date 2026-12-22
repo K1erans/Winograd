@@ -2,7 +2,6 @@
 import {
   CommandId,
   type ProjectId,
-  SourceControlProviderKind,
   ThreadId,
   type PullRequestActivity,
   type PullRequestDetail,
@@ -11,7 +10,6 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -19,29 +17,24 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
-
     const input = {
       project,
       title: "Linked changes",
       messages: ["Start"],
     };
-
     // Replay advertises only its default until discovery publishes the named recordings.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-
       return t3.thread(input);
     });
-
     const key = {
       threadId: ThreadId.make(thread.threadId),
       host: "github.scenario.invalid",
       repository: "example/demo",
       number: 42,
     };
-
     const url = "https://github.scenario.invalid/example/demo/pull/42";
     const title = "Publish release notes";
     const openAt = "2026-01-01T00:00:00.000Z";
@@ -76,7 +69,7 @@ test(
 
     // The host now reports that the pull request merged since the thread last saved its link.
     await browser.addInitScript(
-      ({ project, url, title, openAt, mergedAt, provider, exitFrame, successExit }) => {
+      ({ project, url, title, openAt, mergedAt }) => {
         const send = WebSocket.prototype.send;
         WebSocket.prototype.send = function (data) {
           const request: {
@@ -85,24 +78,21 @@ test(
             tag: string;
             payload?: { projectId: ProjectId; number: number };
           } | null = typeof data === "string" ? JSON.parse(data) : null;
-
           if (request?._tag !== "Request" || request.payload?.number !== 42) {
             return send.call(this, data);
           }
-
           const reply = (value: PullRequestDetail | PullRequestActivity | null) =>
             queueMicrotask(() =>
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    ...exitFrame,
+                    _tag: "Exit",
                     requestId: request.id,
-                    exit: { ...successExit, value },
+                    exit: { _tag: "Success", value },
                   }),
                 }),
               ),
             );
-
           if (request.tag === "pullRequests.activity") {
             reply({
               comments: [],
@@ -111,20 +101,15 @@ test(
               reviewThreads: [],
               commits: [],
             });
-
             return;
           }
-
           if (request.tag === "pullRequests.checks") {
             reply(null);
-
             return;
           }
-
           if (request.tag !== "pullRequests.detail") return send.call(this, data);
-
           const value: PullRequestDetail = {
-            provider,
+            provider: "github" as PullRequestDetail["provider"],
             projectId: request.payload.projectId,
             projectTitle: "demo",
             workspaceRoot: project,
@@ -168,20 +153,10 @@ test(
               requestReviewers: false,
             },
           };
-
           reply(value);
         };
       },
-      {
-        project,
-        url,
-        title,
-        openAt,
-        mergedAt,
-        provider: SourceControlProviderKind.make("github"),
-        exitFrame: rpcExitFrame(),
-        successExit: rpcSuccessExit(),
-      },
+      { project, url, title, openAt, mergedAt },
     );
     await browser.setViewport({ width: 1440, height: 900 });
     await t3.open(thread);

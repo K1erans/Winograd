@@ -40,9 +40,7 @@ it.layer(NodeServices.layer)("t3-sqlite-state", (it) => {
           baseDir,
           sql: "INSERT INTO fixtures (id, label) VALUES (2, 'seeded')",
         });
-
         assert.equal(mutation.operation, "exec");
-
         if (mutation.operation === "exec" && (yield* HostProcess.Platform) !== "win32") {
           assert.equal((yield* fs.stat(mutation.backup)).mode & 0o777, 0o600);
         }
@@ -55,16 +53,13 @@ it.layer(NodeServices.layer)("t3-sqlite-state", (it) => {
           },
           { sharedHome: baseDir },
         ).pipe(Effect.flip);
-
         assert.equal(error._tag, "SqliteStateSharedHomeMutationError");
 
         const aliasParent = yield* fs.makeTempDirectoryScoped({
           prefix: "t3-sqlite-state-alias-",
         });
-
         const aliasBaseDir = path.join(aliasParent, "shared-home-alias");
         yield* fs.symlink(baseDir, aliasBaseDir);
-
         const aliasError = yield* runSqliteState(
           {
             operation: "exec",
@@ -73,7 +68,6 @@ it.layer(NodeServices.layer)("t3-sqlite-state", (it) => {
           },
           { sharedHome: baseDir },
         ).pipe(Effect.flip);
-
         assert.equal(aliasError._tag, "SqliteStateSharedHomeMutationError");
       }),
   );

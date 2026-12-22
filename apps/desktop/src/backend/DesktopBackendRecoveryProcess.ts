@@ -1,8 +1,10 @@
-// @effect-diagnostics globalTimers:off -- Worker deadlines run at child-process callback boundaries outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
+// oxlint-disable effecttsgo/global-timers -- Worker deadlines run at child-process callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+
+import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 export type RecoveryWorkerMessage =
   | { readonly type: "recovering"; readonly pid: number }
@@ -10,9 +12,9 @@ export type RecoveryWorkerMessage =
   | { readonly type: "tracked"; readonly record: string };
 
 const trackDeadlineMs = 5_000;
-
 // Covers the worker's SIGTERM and SIGKILL grace periods with room to start.
 const recoverDeadlineMs = 10_000;
+const fastCheckDeadlineMs = 100;
 
 /** Runs recovery's native process inspection in a helper so a stall cannot block desktop main. */
 export function make(input: {
@@ -29,7 +31,6 @@ export function make(input: {
     new Promise<string | undefined>((resolve) => {
       let record: string | undefined;
       let worker: NodeChildProcess.ChildProcess;
-
       try {
         worker = NodeChildProcess.fork(
           // Main is bundled to dist-electron/main.cjs; the worker is a separate entry under it.
@@ -52,12 +53,9 @@ export function make(input: {
       } catch {
         input.onError("start recovery worker");
         resolve(undefined);
-
         return;
       }
-
       let settled = false;
-
       const finish = () => {
         if (settled) return;
         settled = true;
@@ -65,25 +63,19 @@ export function make(input: {
         options.signal?.removeEventListener("abort", stop);
         resolve(record);
       };
-
       const stop = () => {
         worker.kill("SIGKILL");
         finish();
       };
-
       const deadline = setTimeout(() => {
         input.onError(`${operation} deadline`);
         stop();
       }, deadlineMs);
-
       deadline.unref();
-
       if (options.signal?.aborted) stop();
       else options.signal?.addEventListener("abort", stop, { once: true });
       worker.on("message", (raw) => {
-        // SAFETY: the recovery worker only posts RecoveryWorkerMessage values.
         const message = raw as RecoveryWorkerMessage;
-
         if (message.type === "recovering") input.onRecovery(message.pid);
         else if (message.type === "error") input.onError(message.operation);
         else record = message.record;
@@ -98,15 +90,33 @@ export function make(input: {
   return {
     track: async (backendPid: number) => {
       const record = await run("track", trackDeadlineMs, { backendPid });
-
       if (record === undefined) return undefined;
-
       return () =>
         NodeFSP.unlink(record).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") input.onError("forget backend");
         });
     },
-    recover: (signal: AbortSignal) =>
-      run("recover", recoverDeadlineMs, { signal }).then(() => undefined),
+    recover: async (signal: AbortSignal) => {
+      if (signal.aborted) return;
+      // Clean exits remove the last record; fall back to the worker if the probe is slow or uncertain.
+      const skipWorker = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (value: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        };
+        const onAbort = () => finish(true);
+        const timer = setTimeout(() => finish(false), fastCheckDeadlineMs);
+        timer.unref();
+        signal.addEventListener("abort", onAbort, { once: true });
+        void Promise.resolve()
+          .then(() => recoveryDirectory(input.appDataDirectory).hasNoPendingRecords())
+          .then(finish, () => finish(false));
+      });
+      if (!skipWorker && !signal.aborted) await run("recover", recoverDeadlineMs, { signal });
+    },
   };
 }

@@ -4,7 +4,6 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 const savedResults = Array.from({ length: 17 }, (_, index) => `Saved result ${index + 1}`);
-
 const notebook = {
   nbformat: 4,
   nbformat_minor: 5,
@@ -27,7 +26,6 @@ const notebook = {
     },
   ],
 };
-
 const lastOutput = '[data-notebook-output="0-17"]';
 
 test(
@@ -48,16 +46,13 @@ test(
     // The stream puts the final result below the fold until the user scrolls.
     const height = await browser.evaluate((selector) => {
       const viewport = document.querySelector(selector)!.closest(".scrollbar-gutter-both")!;
-
       return window.innerHeight - viewport.clientHeight + 1070;
     }, lastOutput);
-
     await browser.setViewport({ width: 1440, height });
     await browser.locator('[data-notebook-output="0-15"] iframe').waitFor({ timeout: 30_000 });
     await browser.evaluate((selector) => {
       const viewport = document.querySelector(selector)!.closest(".scrollbar-gutter-both")!;
       viewport.scrollTop = viewport.scrollHeight;
-
       return null;
     }, lastOutput);
 
@@ -67,12 +62,9 @@ test(
           browser.evaluate((selector) => {
             const viewport = document.querySelector(selector)!.closest(".scrollbar-gutter-both")!;
             const bounds = viewport.getBoundingClientRect();
-
             return Array.from(viewport.querySelectorAll("[data-notebook-output]"), (output) => {
               const row = output.getBoundingClientRect();
-
               if (row.top < bounds.top || row.bottom > bounds.bottom) return "Output is offscreen";
-
               return (
                 output.querySelector("iframe")?.contentDocument?.body?.textContent?.trim() ||
                 "Output is in view but blank"

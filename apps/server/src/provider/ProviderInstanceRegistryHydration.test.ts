@@ -73,18 +73,15 @@ describe("layerSettingsWatcher", () => {
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<void>();
       let reloads = 0;
-
       const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
         reconcile: () => Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
         rebuild: () => Effect.void,
         applySecret: () => Effect.succeed([]),
       });
-
       yield* Layer.build(
         layerSettingsWatcher(Stream.fromQueue(changes), initial).pipe(Layer.provide(mutator)),
       );
-
       return {
         reloads: () => reloads,
         // Changes run one at a time, so the repeat's reconcile means the first one's reload decision is done.

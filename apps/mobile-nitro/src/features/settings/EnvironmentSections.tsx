@@ -1,11 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   connectionRouteAddress,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
+  isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -23,14 +28,17 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  pairRouteDirectly,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   describeOutdatedServer,
@@ -50,9 +58,8 @@ function failureText(
   result: AtomCommandResult<unknown, unknown>,
   resolve: MessageResolver,
 ): string | null {
-  if (AsyncResult.isSuccess(result)) return null;
+  if (result._tag === "Success") return null;
   const failure = squashAtomCommandFailure(result);
-
   return failure instanceof Error
     ? (errorDisplayMessage(failure, resolve) ?? failure.message)
     : resolve(msg("The action could not be completed. Try again."));
@@ -63,23 +70,37 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   const theme = useTheme();
   const m = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(props.environmentId);
-
   const prepared = useAtomValue(
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
-
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const [armed, setArmed] = useState<string | null>(null);
-
+  const [pairing, setPairing] = useState<string | null>(null);
+  const [pairFailure, setPairFailure] = useState<string | null>(null);
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
   const connected = presentation?.connection.phase === "connected";
-
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
-
   const refused = new Set(presentation?.refusedRouteIds ?? []);
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    signsInThroughConnect(routes.find((route) => connectionRouteId(route.target) === activeId)) &&
+    Option.isSome(prepared) &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
+  const pairDirectly = (route: ConnectionRoute) => {
+    const routeId = connectionRouteId(route.target);
+    setPairing(routeId);
+    setPairFailure(null);
+    void runAtomCommand(appAtomRegistry, pairRouteDirectly, {
+      environmentId: props.environmentId,
+      routeId,
+    }).then((result) => {
+      setPairing(null);
+      setPairFailure(failureText(result, mNow));
+    });
+  };
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= ids.length) return;
@@ -91,7 +112,6 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
       routeIds: next,
     });
   };
-
   const remove = (route: ConnectionRoute) =>
     void runAtomCommand(appAtomRegistry, environmentCatalog.removeRoute, {
       environmentId: props.environmentId,
@@ -100,31 +120,38 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
 
   const arrow = (name: string, enabled: boolean, onPress: () => void) => (
     <Pressable onPress={enabled ? onPress : () => undefined} layout={{ padding: 6 }}>
-      <Icon name={name} size={15} color={enabled ? theme.primary : theme.tertiary} />
+      <Icon name={name} size={15} color={enabled ? theme.muted : theme.tertiary} />
     </Pressable>
   );
 
   return (
     <GroupedSection
       title={m(msg("Routes"))}
-      footer={m(
-        msg(
-          "Tried in this order. Add a route by pairing this environment again with a link from another network.",
-        ),
-      )}
+      footer={
+        pairFailure ??
+        m(
+          msg(
+            "Tried in this order. Add a route by pairing this environment again with a link from another network.",
+          ),
+        )
+      }
     >
       {routes.map((route, index) => {
         const id = ids[index]!;
-
         const status =
           id === activeId
             ? m(msg("In use"))
             : refused.has(id)
               ? m(msg("Sign-in refused"))
               : undefined;
-
-        const subtitle = [connectionRouteAddress(route), status].filter(Boolean).join(" · ");
-
+        const origin = isLearned(route)
+          ? m(msg("found automatically"))
+          : isPairedOverConnect(route)
+            ? m(msg("paired directly"))
+            : undefined;
+        const subtitle = [connectionRouteAddress(route), origin, status]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <GroupedRow
             key={id}
@@ -132,6 +159,16 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
             {...(subtitle === "" ? {} : { subtitle })}
             accessory={
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                {canMintDirectPairing && isRelayLearnedRoute(route) ? (
+                  <Pressable
+                    onPress={pairing === null ? () => pairDirectly(route) : () => undefined}
+                    layout={{ padding: 6 }}
+                  >
+                    <Text fontSize={15} color={pairing === id ? theme.tertiary : theme.primaryText}>
+                      {pairing === id ? m(msg("Pairing…")) : m(msg("Pair directly"))}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {arrow("chevron.up", index > 0, () => move(index, index - 1))}
                 {arrow("chevron.down", index < routes.length - 1, () => move(index, index + 1))}
                 {canRemoveRoute(routes, route) ? (
@@ -182,12 +219,10 @@ export function ServerUpdateSection(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const state = useAtomValue(serverEnvironment.updateStateAtom(props.environmentId));
   const canMaintain = useEnvironmentScope(props.environmentId, AuthEnvironmentMaintainScope);
-
   const [check, setCheck] = useState<{
     readonly fromVersion: string;
     readonly targetVersion: string | null;
   } | null>(null);
-
   const [busy, setBusy] = useState<"check" | "update" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -199,7 +234,6 @@ export function ServerUpdateSection(props: {
   const updatesDenial = managedUpdatesDenial(managedPolicy, m);
   const running = state.status === "running";
   const release = check !== null && check.fromVersion === version ? check : null;
-
   const canUpdate = props.outdated
     ? true
     : props.connected &&
@@ -213,28 +247,22 @@ export function ServerUpdateSection(props: {
     setError(null);
     setNotice(null);
     let fromVersion = version;
-
     if (props.outdated || fromVersion === null) {
       const described = await runAtomCommand(
         appAtomRegistry,
         describeOutdatedServer,
         props.environmentId,
       );
-
-      if (!AsyncResult.isSuccess(described)) {
+      if (described._tag !== "Success") {
         setBusy(null);
         setError(failureText(described, mNow));
-
         return;
       }
-
       fromVersion = described.value.serverVersion;
     }
-
     const result = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, fromVersion);
     setBusy(null);
-
-    if (AsyncResult.isSuccess(result)) setCheck({ fromVersion, targetVersion: result.value });
+    if (result._tag === "Success") setCheck({ fromVersion, targetVersion: result.value });
     else setError(failureText(result, mNow));
   };
 
@@ -242,7 +270,6 @@ export function ServerUpdateSection(props: {
     if (busy !== null || running) return;
     setBusy("update");
     setError(null);
-
     const result = props.outdated
       ? await runAtomCommand(appAtomRegistry, updateOutdatedServer, {
           environmentId: props.environmentId,
@@ -253,11 +280,8 @@ export function ServerUpdateSection(props: {
           environmentId: props.environmentId,
           input: { targetVersion },
         });
-
     setBusy(null);
-
-    if (AsyncResult.isSuccess(result))
-      setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
+    if (result._tag === "Success") setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
     else setError(failureText(result, mNow));
   };
 
@@ -335,7 +359,6 @@ export function ServerUpdateSection(props: {
 
 function canUpdateProvider(provider: ServerProvider) {
   const compatibility = provider.compatibilityAdvisory?.latestVersionStatus;
-
   return (
     provider.installed &&
     provider.availability !== "unavailable" &&
@@ -366,41 +389,32 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
   const canManage = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
-
   const [updatingProviders, setUpdatingProviders] = useState<
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
-
   const updatingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
   const [error, setError] = useState<string | null>(null);
-
   if (config === null) return null;
-
   const providerBusy = config.providers.some(
     (provider) =>
       provider.updateState?.status === "running" || provider.updateState?.status === "queued",
   );
-
   const runRefresh = async () => {
     if (refreshingRef.current || providerBusy || updatingProvidersRef.current.size > 0) return;
     refreshingRef.current = true;
     setRefreshing(true);
     setError(null);
-
     const result = await runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
       environmentId: props.environmentId,
       input: { refreshModels: true, reloadSecrets: true },
     });
-
     refreshingRef.current = false;
     setRefreshing(false);
     setError(failureText(result, mNow));
   };
-
   // Provider updates run concurrently on the server; only environment-wide refresh waits for them.
   const runProviderUpdate = (provider: ServerProvider) => {
     const instanceId = provider.instanceId;
-
     if (refreshingRef.current || updatingProvidersRef.current.has(instanceId) || !canManage) return;
     updatingProvidersRef.current.add(instanceId);
     setUpdatingProviders((previous) => new Set(previous).add(instanceId));
@@ -413,7 +427,6 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
       setUpdatingProviders((previous) => {
         const next = new Set(previous);
         next.delete(instanceId);
-
         return next;
       });
       setError(failureText(result, mNow));
@@ -434,15 +447,12 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
         .filter((provider) => provider.enabled)
         .map((provider) => {
           const name = provider.displayName ?? provider.driver;
-
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
             : m(msg("Not installed"));
-
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);
-
           return (
             <View key={provider.instanceId}>
               <TextBlock

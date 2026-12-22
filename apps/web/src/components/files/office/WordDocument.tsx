@@ -1,8 +1,8 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, plural, part } from "gt-react";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, plural, part } from "gt-react";
+import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
+
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
@@ -16,7 +16,6 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { Match } from "effect";
 
 type Opened = {
   pages: readonly WordPageSize[];
@@ -29,11 +28,12 @@ export default function WordDocument(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
-
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
   // unless the reader moves from where they followed it (`top`), even if they later return there.
   const following = useRef<{
@@ -42,7 +42,6 @@ export default function WordDocument(props: {
     pending?: string | undefined;
     top?: number | undefined;
   }>({ request: 0, laidOut: false });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -52,15 +51,12 @@ export default function WordDocument(props: {
     bookmarks.pending = undefined;
     const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
     const engine = createWorkerClient<WordMethods>(worker);
-
-    const fail = (cause: unknown) => {
-      if (!controller.signal.aborted) onError(cause);
+    const fail = (error: unknown) => {
+      if (!controller.signal.aborted) onError(error);
     };
-
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const buffer = bytes.slice(0);
-
     const paint = async (
       index: number,
       canvas: HTMLCanvasElement,
@@ -73,41 +69,30 @@ export default function WordDocument(props: {
         { index, scale, ratio: window.devicePixelRatio || 1 },
         { key: `paint:${index}`, signal },
       );
-
       void engine
         .call("build", { index: index + 1 }, { key: "build", signal })
         .catch(() => undefined);
-
       if (!painted) return;
       const context = canvas.getContext("bitmaprenderer");
-
       if (!context || signal.aborted) {
         painted.bitmap.close();
-
         return;
       }
-
       canvas.width = painted.bitmap.width;
       canvas.height = painted.bitmap.height;
       context.transferFromImageBitmap(painted.bitmap);
-
       if (again || !painted.vectors.length) return;
       const bitmaps = await Promise.all(painted.vectors.map(rasterize));
-
       if (signal.aborted) {
         bitmaps.forEach((value) => value.bitmap?.close());
-
         return;
       }
-
       await engine.call("vectors", bitmaps, {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-
       if (!signal.aborted) await paint(index, canvas, scale, signal, true);
     };
-
     void engine
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
@@ -115,8 +100,8 @@ export default function WordDocument(props: {
         setOpened({ pages: first.pages, paint, engine });
         onDetails(
           first.loading
-            ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
-            : m(
+            ? readMessages()(msg`${{ count: String(first.pages.length) }}+ pages`)
+            : readMessages()(
                 msg`${plural(
                   { count: first.pages.length },
                   {
@@ -127,19 +112,16 @@ export default function WordDocument(props: {
               ),
         );
         bookmarks.laidOut = !first.loading;
-
         if (!first.loading) return;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
-
           if (!step.done) continue;
-
-          if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
+          if (step.pages.length > 1000)
+            throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
           setOpened({ pages: step.pages, paint, engine });
           onDetails(
-            m(
+            readMessages()(
               msg`${plural(
                 { count: step.pages.length },
                 {
@@ -152,32 +134,25 @@ export default function WordDocument(props: {
           bookmarks.laidOut = true;
           const { pending, request } = bookmarks;
           bookmarks.pending = undefined;
-
           if (pending === undefined) break;
           const target = await engine.call("bookmark", { name: pending });
-
           if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
             scroll.current?.(target.index, target.y);
           break;
         }
       })
       .catch(fail);
-
     return () => {
       controller.abort();
       engine.close();
     };
   }, [bytes, onDetails, onError]);
-
   if (!opened) return <FileSurfaceLoading />;
-
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
       window.open(link.url, "_blank", "noopener,noreferrer");
-
       return;
     }
-
     const bookmarks = following.current;
     const request = ++bookmarks.request;
     bookmarks.pending = undefined;
@@ -187,31 +162,24 @@ export default function WordDocument(props: {
     void find()
       .then(async (found) => {
         if (request !== bookmarks.request) return;
-
         if (!found && !bookmarks.laidOut) {
           bookmarks.pending = link.bookmark;
-
           return;
         }
-
         // Layout finished while this lookup waited, so the destination may be laid out now.
         const target = found ?? (laidOut ? undefined : await find());
-
         if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
           scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
-
   // Scroll events reach this capture listener from the pages scroller, including native scrollbar drags.
   const cancelFollowingOnMove = () => {
     const bookmarks = following.current;
-
     if (scrollTop(view.current) === bookmarks.top) return;
     bookmarks.request++;
     bookmarks.pending = undefined;
   };
-
   return (
     <div
       ref={view}
@@ -258,10 +226,8 @@ function WordTextLayer(props: {
       .call("text", { index: index }, { signal: controller.signal })
       .then(setSpans)
       .catch(() => undefined);
-
     return () => controller.abort();
   }, [engine, index, page]);
-
   return (
     <div
       className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
@@ -283,7 +249,11 @@ function WordTextLayer(props: {
               cursor: span.link ? "pointer" : "text",
             }}
             onClick={(event) => {
-              if (span.link && event.button === 0 && (getSelection()?.isCollapsed ?? true))
+              if (
+                span.link &&
+                event.button === 0 &&
+                (event.currentTarget.ownerDocument.getSelection()?.isCollapsed ?? true)
+              )
                 follow(span.link);
             }}
             onKeyDown={(event) => {
@@ -296,15 +266,10 @@ function WordTextLayer(props: {
             {span.text}
           </span>
         );
-
         return (
           <Fragment key={index}>
             {span.title ? <SharedTooltipTrigger render={text} label={span.title} /> : text}
-            {Match.value(span.after).pipe(
-              Match.when("br", () => <br />),
-              Match.when("tab", () => "\t"),
-              Match.orElse(() => null),
-            )}
+            {span.after === "br" ? <br /> : span.after === "tab" ? "\t" : null}
           </Fragment>
         );
       })}

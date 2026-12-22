@@ -30,7 +30,6 @@ export function ListRowLayout({
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
-
   return (
     <View
       className={cn(

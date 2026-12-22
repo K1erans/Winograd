@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -50,14 +51,11 @@ const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(
   visit: (node: Node) => Effect.Effect<ReadonlyArray<Node>, E, R>,
 ): Effect.fn.Return<void, E, R> {
   const pending = [...roots];
-
   while (pending.length > 0) {
     const batch = pending.splice(-COPY_CONCURRENCY);
-
     const children = yield* Effect.forEach(batch, visit, {
       concurrency: COPY_CONCURRENCY,
     });
-
     for (const entries of children) {
       pending.push(...entries);
     }
@@ -65,6 +63,7 @@ const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(
 });
 
 interface CopyTreeEntry {
+  readonly type: FileSystem.File.Type;
   readonly sourcePath: string;
   readonly targetPath: string;
 }
@@ -76,26 +75,23 @@ const copyTree = (
   to: string,
 ): Effect.Effect<void, PlatformError.PlatformError> =>
   forEachBoundedTree<CopyTreeEntry, PlatformError.PlatformError, never>(
-    [{ sourcePath: from, targetPath: to }],
-    ({ sourcePath, targetPath }) =>
+    [{ sourcePath: from, targetPath: to, type: "Unknown" }],
+    ({ sourcePath, targetPath, type }) =>
       Effect.gen(function* () {
-        const info = yield* fs.stat(sourcePath);
-
-        if (info.type === "Directory") {
+        const sourceType = yield* resolveEntryType(fs, sourcePath, type);
+        if (sourceType === "Directory") {
           yield* fs.makeDirectory(targetPath, { recursive: true });
-          const entries = yield* fs.readDirectory(sourcePath);
-
+          const entries = yield* fs.readDirectoryEntries(sourcePath);
           return entries.map((entry) => ({
-            sourcePath: join(sourcePath, entry),
-            targetPath: join(targetPath, entry),
+            type: entry.type,
+            sourcePath: join(sourcePath, entry.name),
+            targetPath: join(targetPath, entry.name),
           }));
         }
-
-        if (info.type === "File") {
+        if (sourceType === "File") {
           const bytes = yield* fs.readFile(sourcePath);
           yield* fs.writeFile(targetPath, bytes);
         }
-
         return [];
       }),
   );
@@ -124,20 +120,17 @@ export const make = Effect.gen(function* () {
   const markerMatches = Effect.gen(function* () {
     const raw = yield* fs.readFileString(join(versionDir, MARKER_FILE_NAME));
     const marker = yield* decodeMarker(raw);
-
     return marker.version === version;
   }).pipe(Effect.orElseSucceed(() => false));
 
   const extract = Effect.gen(function* () {
     yield* Effect.log(`[wsl-server-tree] Extracting ${serverRoot} to ${versionDir}...`);
     yield* fs.makeDirectory(treeRoot, { recursive: true });
-
     // A sibling temp directory permits atomic rename; explicit cleanup avoids a scoped finalizer failing after the move.
     const partialDir = yield* fs.makeTempDirectory({
       directory: treeRoot,
       prefix: `.${version}.extract-`,
     });
-
     yield* Effect.gen(function* () {
       yield* copyTree(fs, join, serverRoot, partialDir);
       const markerJson = yield* encodeMarker({ version });
@@ -181,13 +174,10 @@ export const make = Effect.gen(function* () {
         if (!needsExtraction) {
           return { ok: true, root: serverRoot } as const;
         }
-
         if (yield* markerMatches) {
           yield* sweepStale;
-
           return { ok: true, root: versionDir } as const;
         }
-
         const result = yield* extract.pipe(
           Effect.map(() => ({ ok: true, root: versionDir }) as const),
           Effect.catch((error) =>
@@ -200,11 +190,9 @@ export const make = Effect.gen(function* () {
             } as const),
           ),
         );
-
         if (result.ok) {
           yield* sweepStale;
         }
-
         return result;
       }),
     )
@@ -225,7 +213,6 @@ export const layerTest = (stub: DesktopWslServerTreeTestStub = {}) =>
     DesktopWslServerTree,
     Effect.gen(function* () {
       const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
       return DesktopWslServerTree.of({
         ensure: Effect.succeed(stub.result ?? { ok: true, root: environment.appRoot }),
         cleanupLegacy: stub.cleanupLegacy ?? Effect.void,

@@ -8,7 +8,7 @@ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as IpcChannels from "../channels.ts";
-import * as DesktopIpc from "../DesktopIpc.ts";
+import { makeIpcMethod } from "../DesktopIpc.ts";
 
 const readWslState: Effect.Effect<
   DesktopWslState,
@@ -21,11 +21,10 @@ const readWslState: Effect.Effect<
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
-  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
-  // Listing distros on non-WSL hosts spawns wsl.exe only to time out.
+  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.recheckAvailability);
+  // Listing distros without WSL runs the wsl.exe install stub, which prompts to install WSL.
   const distros = available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
-
   return {
     enabled: settings.wslBackendEnabled,
     distro: settings.wslDistro,
@@ -36,7 +35,7 @@ const readWslState: Effect.Effect<
   };
 });
 
-export const getWslState = DesktopIpc.makeIpcMethod({
+export const getWslState = makeIpcMethod({
   channel: IpcChannels.GET_WSL_STATE_CHANNEL,
   payload: Schema.Void,
   result: DesktopWslStateSchema,
@@ -45,7 +44,7 @@ export const getWslState = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const setWslBackendEnabled = DesktopIpc.makeIpcMethod({
+export const setWslBackendEnabled = makeIpcMethod({
   channel: IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL,
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
@@ -54,33 +53,26 @@ export const setWslBackendEnabled = DesktopIpc.makeIpcMethod({
     const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const previousSettings = yield* appSettings.get;
-
     const updateSettings = enabled
       ? appSettings.setWslBackendEnabled(true)
       : appSettings.applyWslWindowsFallback;
-
     const change = yield* updateSettings;
     const settings = yield* appSettings.get;
-
     const changedWslOnlyPrimary = enabled
       ? settings.wslOnly
       : previousSettings.wslBackendEnabled && previousSettings.wslOnly;
-
     if (changedWslOnlyPrimary && change.changed) {
       const state = yield* readWslState;
       yield* lifecycle.relaunch(`wslBackendEnabled=${enabled}`);
-
       return state;
     }
-
     // Reconcile never fails, so no rollback is needed.
     yield* wslBackend.reconcile;
-
     return yield* readWslState;
   }),
 });
 
-export const setWslDistro = DesktopIpc.makeIpcMethod({
+export const setWslDistro = makeIpcMethod({
   channel: IpcChannels.SET_WSL_DISTRO_CHANNEL,
   payload: Schema.NullOr(Schema.String),
   result: DesktopWslStateSchema,
@@ -90,22 +82,18 @@ export const setWslDistro = DesktopIpc.makeIpcMethod({
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslDistro(distro);
     const settings = yield* appSettings.get;
-
     // WSL-only primary backends capture their distro at startup; relaunch to change it.
     if (settings.wslBackendEnabled && settings.wslOnly && change.changed) {
       const state = yield* readWslState;
       yield* lifecycle.relaunch(`wslDistro=${distro ?? "default"}`);
-
       return state;
     }
-
     yield* wslBackend.reconcile;
-
     return yield* readWslState;
   }),
 });
 
-export const setWslOnly = DesktopIpc.makeIpcMethod({
+export const setWslOnly = makeIpcMethod({
   channel: IpcChannels.SET_WSL_ONLY_CHANNEL,
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
@@ -115,11 +103,9 @@ export const setWslOnly = DesktopIpc.makeIpcMethod({
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslOnly(enabled);
     const state = yield* readWslState;
-
     if (state.enabled && change.changed) {
       yield* lifecycle.relaunch(`wslOnly=${enabled}`);
     }
-
     return state;
   }),
 });

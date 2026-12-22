@@ -9,7 +9,7 @@ import {
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT } from "gt-react-native";
+import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
@@ -27,7 +27,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { AppBar } from "../../components/ui/AppBar";
-import { m } from "../../i18n/messages";
+
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { useAppForeground } from "../../lib/appState";
@@ -46,7 +46,6 @@ import {
   type ThreadDevicePreview,
 } from "./threadDevicePreviews";
 import { createShakeDetector } from "./shakeDetector";
-import { Predicate } from "effect";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
@@ -66,9 +65,7 @@ export function DevicePreviewRouteScreen({ route }: DevicePreviewRouteScreenProp
   useEffect(() => {
     if (isBlankLink) onClose();
   }, [isBlankLink, onClose]);
-
   if (isBlankLink) return null;
-
   return (
     <DevicePreviewScreen
       environmentId={EnvironmentId.make(environmentId)}
@@ -92,6 +89,7 @@ export function DevicePreviewScreen({
   readonly onMaximize?: (deviceKey: string | null) => void;
   readonly initialDeviceKey?: string;
 }) {
+  const m = useMessages();
   const embedded = onMaximize !== undefined;
   const insets = useSafeAreaInsets();
   // In a pane the stream sits below the pane's bar, which content otherwise slides under.
@@ -113,13 +111,10 @@ export function DevicePreviewScreen({
   const state = useEnvironmentQuery(deviceEnvironment.state({ environmentId, input: {} }));
   const previews = threadDevicePreviews(state.data, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
-
   const onInputConnected = async (connected: boolean) => {
     setInputConnected(connected);
-
     if (!connected) setControlsVisible(true);
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused route through the navigator once the thread has no device previews
   useEffect(() => {
     if (focused && state.data !== null && previews.length === 0) onClose();
@@ -129,25 +124,21 @@ export function DevicePreviewScreen({
     if (!focused || !foreground || embedded) return;
     const shaken = createShakeDetector();
     Accelerometer.setUpdateInterval(50);
-
     const subscription = Accelerometer.addListener((sample) => {
       if (!shaken({ ...sample, timestamp: sample.timestamp * 1000 })) return;
       void Haptics.selectionAsync();
       setControlsVisible((visible) => !visible);
     });
-
     return () => subscription.remove();
   }, [focused, foreground, embedded]);
   useHardwareBack(!controlsVisible, () => {
     setControlsVisible(true);
-
     return true;
   });
 
   const shutDownDevice = async () => {
     if (!preview || shuttingDown) return;
     setShuttingDown(true);
-
     const result = await shutdown({
       environmentId,
       input: {
@@ -156,8 +147,7 @@ export function DevicePreviewScreen({
         platform: preview.session.platform,
       },
     }).finally(() => setShuttingDown(false));
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };
@@ -260,9 +250,7 @@ export function DevicePreviewScreen({
       onPress: () => void shutDownDevice(),
     },
   ];
-
   const pressHome = () => streamRef.current?.home();
-
   const menuItems: AppBarMenuItem[] = [
     ...(previews.length > 1
       ? [
@@ -282,7 +270,6 @@ export function DevicePreviewScreen({
       : []),
     ...controls,
   ];
-
   return (
     <View className="flex-1" style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}>
       {embedded ? (
@@ -386,7 +373,6 @@ export function DevicePreviewScreen({
 
 function DeviceOptionsMenu({ items }: { readonly items: ReadonlyArray<AppBarMenuItem> }) {
   const gt = useGT();
-
   return (
     <Menu
       actions={menuActionsFromAppBarItems(items)}
@@ -394,7 +380,6 @@ function DeviceOptionsMenu({ items }: { readonly items: ReadonlyArray<AppBarMenu
       title={gt`Device options`}
       onPressAction={({ nativeEvent }) => {
         const action = findAppBarMenuItem(items, nativeEvent.event);
-
         if (action && !action.disabled) action.onPress();
       }}
     >
@@ -420,7 +405,6 @@ function OpenDevicePreview({
   const [viewer] = useState(uuidv4);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
-
   return access ? (
     <DeviceStreamWebView
       ref={streamRef}

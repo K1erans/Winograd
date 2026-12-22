@@ -4,14 +4,12 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-// SAFETY: the array starts empty and the mocked search only pushes query strings into it.
 const searches = vi.hoisted(() => ({
   atoms: new Map<string, unknown>(),
   requested: [] as string[],
 }));
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
-
 const activeThreadRef = {
   environmentId: primaryEnvironmentId,
   threadId: ThreadId.make("thread-1"),
@@ -25,26 +23,20 @@ vi.mock(import("../../hooks/useActiveProjectTarget"), () => ({
     threadRef: activeThreadRef,
   }),
 }));
-
 vi.mock(import("../../state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
-
 vi.mock(import("../../state/projects"), async (original) => {
   const actual = await original();
-
-  // SAFETY: the stub reads only `input.query` of the search target and returns the atom this test
-  // seeded for that query with searchAtom, which stands in for the atom searchEntries returns.
   return {
     ...actual,
     projectEnvironment: {
       ...actual.projectEnvironment,
       searchEntries: ((target: { input: { query: string } }) => {
         searches.requested.push(target.input.query);
-
         return searches.atoms.get(target.input.query);
-      }) as typeof actual.projectEnvironment.searchEntries,
+      }) as unknown as typeof actual.projectEnvironment.searchEntries,
     },
   };
 });
@@ -57,9 +49,7 @@ function searchAtom(query: string) {
   const atom = Atom.make<AsyncResult.AsyncResult<ProjectSearchEntriesResult, Error>>(
     AsyncResult.initial(true),
   ).pipe(Atom.keepAlive);
-
   searches.atoms.set(query, atom);
-
   return atom;
 }
 
@@ -73,12 +63,11 @@ function fileResults(...paths: ReadonlyArray<string>) {
 function resetSearches() {
   searches.atoms.clear();
   searches.requested.length = 0;
-
   return AtomRegistry.make();
 }
 
 describe("useProjectFilePickerQuery", () => {
-  it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
+  it("ignores stale Enter/click while a narrower search loads and opens the highlighted result once it arrives", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
     const narrowedMulti = searchAtom("d");
@@ -92,7 +81,6 @@ describe("useProjectFilePickerQuery", () => {
       </RegistryContext.Provider>,
       { router: false },
     );
-
     using openFile = vi
       .spyOn(useRightPanelStore.getState(), "openFile")
       .mockImplementation(() => {});
@@ -112,8 +100,14 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await userEvent.type(search, "e");
-    await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(searches.requested).toContain("de"));
+
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("option", { name: /alpha\.ts/ }).click();
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{ArrowDown}");
 
     registry.set(narrowedSingle, fileResults("src/delta.ts"));
     await expect
@@ -121,7 +115,7 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 });

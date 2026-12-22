@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import {
-  RelayAuthInvalidError,
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
 } from "@t3tools/contracts/relay";
@@ -8,7 +7,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -18,7 +16,6 @@ function layerManagedRelayTest(
   accessTokenStore?: ManagedRelay.ManagedRelayAccessTokenStore,
 ) {
   const layerHttpClient = RpcHttp.layerRemoteHttpClient(fetchFn);
-
   const layerSigner = Layer.succeed(
     ManagedRelay.ManagedRelayDpopSigner,
     ManagedRelay.ManagedRelayDpopSigner.of({
@@ -27,42 +24,35 @@ function layerManagedRelayTest(
         Effect.succeed(`proof:${input.url}`),
     }),
   );
-
-  return ManagedRelay.layer(
-    accessTokenStore
-      ? { relayUrl, clientId: "t3-mobile", accessTokenStore }
-      : { relayUrl, clientId: "t3-mobile" },
-  ).pipe(Layer.provide(layerSigner), Layer.provide(layerHttpClient));
+  return ManagedRelay.layer({
+    relayUrl,
+    clientId: "t3-mobile",
+    ...(accessTokenStore ? { accessTokenStore } : {}),
+  }).pipe(Layer.provide(layerSigner), Layer.provide(layerHttpClient));
 }
 
-const encodeRelayAuthInvalid = Schema.encodeSync(RelayAuthInvalidError);
-
 function clerkToken(subject: string, nonce: string): string {
-  const encode = (value: Schema.Json) =>
+  const encode = (value: unknown) =>
     btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-
   return `${encode({ alg: "RS256" })}.${encode({ sub: subject, nonce })}.c2lnbmF0dXJl`;
 }
 
 describe("ManagedRelayClient", () => {
   it.effect("rejects unsafe relay URLs before sending credentials", () => {
     let requestCount = 0;
-
     const fetchFn = (() => {
       requestCount += 1;
-
       return Promise.resolve(Response.json({}));
     }) satisfies typeof globalThis.fetch;
 
     return Effect.gen(function* () {
       const relayClient = yield* ManagedRelay.ManagedRelayClient;
-
       const error = yield* relayClient
         .listEnvironments({ clerkToken: "clerk-token" })
         .pipe(Effect.flip);
 
-      expect(error).toBeInstanceOf(ManagedRelay.ManagedRelayUrlInvalidError);
       expect(error).toMatchObject({
+        _tag: "ManagedRelayUrlInvalidError",
         relayUrl: "http://relay.example.test",
         message: "Relay URL must be a secure absolute HTTPS origin.",
       });
@@ -75,7 +65,6 @@ describe("ManagedRelayClient", () => {
     const releaseExchange = Promise.withResolvers<void>();
     let tokenExchangeCount = 0;
     const statusTokens: Array<string | null> = [];
-
     let persistedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [
       {
         accountId: "user-1",
@@ -87,7 +76,6 @@ describe("ManagedRelayClient", () => {
         expiresAtMillis: Number.MAX_SAFE_INTEGER,
       },
     ];
-
     const accessTokenStore: ManagedRelay.ManagedRelayAccessTokenStore = {
       load: Effect.sync(() => persistedTokens),
       save: (entries) =>
@@ -98,12 +86,10 @@ describe("ManagedRelayClient", () => {
         persistedTokens = [];
       }),
     };
-
     const fetchFn = ((input, init) => {
       if (String(input).endsWith("/v1/client/dpop-token")) {
         tokenExchangeCount += 1;
         exchangeStarted.resolve();
-
         return releaseExchange.promise.then(() =>
           Response.json({
             access_token: "expanded-scope-token",
@@ -114,9 +100,7 @@ describe("ManagedRelayClient", () => {
           }),
         );
       }
-
       statusTokens.push(new Headers(init?.headers).get("authorization"));
-
       return Promise.resolve(
         Response.json({
           environmentId: "env-1",
@@ -133,24 +117,19 @@ describe("ManagedRelayClient", () => {
 
     return Effect.gen(function* () {
       const relayClient = yield* ManagedRelay.ManagedRelayClient;
-
       const statusInput = {
         clerkToken: clerkToken("user-1", "session-1"),
         scopes: [RelayEnvironmentStatusScope],
         environmentId: EnvironmentId.make("env-1"),
       } as const;
-
       const expandedScopeInput = {
         ...statusInput,
         scopes: [RelayEnvironmentStatusScope, RelayEnvironmentConnectScope],
       } as const;
-
       const firstMiss = yield* relayClient
         .getEnvironmentStatus(expandedScopeInput)
         .pipe(Effect.forkChild);
-
       yield* Effect.promise(() => exchangeStarted.promise);
-
       const secondMiss = yield* relayClient
         .getEnvironmentStatus(expandedScopeInput)
         .pipe(Effect.forkChild);
@@ -180,7 +159,6 @@ describe("ManagedRelayClient", () => {
   it.effect("reuses a persisted token across runtimes and Clerk session token rotation", () => {
     let tokenExchangeCount = 0;
     let persistedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [];
-
     const accessTokenStore: ManagedRelay.ManagedRelayAccessTokenStore = {
       load: Effect.sync(() => persistedTokens),
       save: (entries) =>
@@ -191,13 +169,10 @@ describe("ManagedRelayClient", () => {
         persistedTokens = [];
       }),
     };
-
     const fetchFn = ((input) => {
       const url = String(input);
-
       if (url.endsWith("/v1/client/dpop-token")) {
         tokenExchangeCount += 1;
-
         return Promise.resolve(
           Response.json({
             access_token: "persisted-relay-token",
@@ -208,7 +183,6 @@ describe("ManagedRelayClient", () => {
           }),
         );
       }
-
       return Promise.resolve(
         Response.json({
           environmentId: "env-1",
@@ -229,7 +203,6 @@ describe("ManagedRelayClient", () => {
         }),
       );
     }) satisfies typeof globalThis.fetch;
-
     const statusInput = (token: string) =>
       ({
         clerkToken: token,
@@ -258,7 +231,6 @@ describe("ManagedRelayClient", () => {
   it.effect("refreshes a persisted DPoP token once when the relay rejects it", () => {
     let tokenExchangeCount = 0;
     const statusTokens: Array<string | null> = [];
-
     let persistedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [
       {
         accountId: "user-1",
@@ -270,7 +242,6 @@ describe("ManagedRelayClient", () => {
         expiresAtMillis: Number.MAX_SAFE_INTEGER,
       },
     ];
-
     const accessTokenStore: ManagedRelay.ManagedRelayAccessTokenStore = {
       load: Effect.sync(() => persistedTokens),
       save: (entries) =>
@@ -281,13 +252,10 @@ describe("ManagedRelayClient", () => {
         persistedTokens = [];
       }),
     };
-
     const fetchFn = ((input, init) => {
       const url = String(input);
-
       if (url.endsWith("/v1/client/dpop-token")) {
         tokenExchangeCount += 1;
-
         return Promise.resolve(
           Response.json({
             access_token: "fresh-relay-token",
@@ -301,22 +269,19 @@ describe("ManagedRelayClient", () => {
 
       const authorization = new Headers(init?.headers).get("authorization");
       statusTokens.push(authorization);
-
       if (authorization === "DPoP stale-relay-token") {
         return Promise.resolve(
           Response.json(
-            encodeRelayAuthInvalid(
-              new RelayAuthInvalidError({
-                code: "auth_invalid",
-                reason: "invalid_bearer",
-                traceId: "trace-stale-token",
-              }),
-            ),
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "invalid_bearer",
+              traceId: "trace-stale-token",
+            },
             { status: 401 },
           ),
         );
       }
-
       return Promise.resolve(
         Response.json({
           environmentId: "env-1",
@@ -340,7 +305,6 @@ describe("ManagedRelayClient", () => {
 
     return Effect.gen(function* () {
       const relayClient = yield* ManagedRelay.ManagedRelayClient;
-
       const result = yield* relayClient.getEnvironmentStatus({
         clerkToken: clerkToken("user-1", "session-1"),
         scopes: [RelayEnvironmentStatusScope],

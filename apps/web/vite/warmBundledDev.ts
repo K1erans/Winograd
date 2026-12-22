@@ -1,5 +1,4 @@
 import type { Plugin, ViteDevServer } from "vite-plus";
-import { Predicate } from "effect";
 
 // What the first page load pulls in: the app, the managed-auth shell, the chat
 // layout and its landing routes, and the sidebar's project icons.
@@ -35,13 +34,14 @@ interface BundledDevInternals {
 
 function hasBundledDevInternals(value: unknown): value is BundledDevInternals {
   return (
-    Predicate.isObjectOrArray(value) &&
+    typeof value === "object" &&
+    value !== null &&
     "waitForInitialBuildFinish" in value &&
-    Predicate.isFunction(value.waitForInitialBuildFinish) &&
+    typeof value.waitForInitialBuildFinish === "function" &&
     "triggerLazyBundling" in value &&
-    Predicate.isFunction(value.triggerLazyBundling) &&
+    typeof value.triggerLazyBundling === "function" &&
     "markPayloadDelivered" in value &&
-    Predicate.isFunction(value.markPayloadDelivered)
+    typeof value.markPayloadDelivered === "function"
   );
 }
 
@@ -56,7 +56,6 @@ async function warmLazyEntries(
 ): Promise<string[]> {
   // Widened so the guard narrows to the internals, not to Vite's public class.
   const bundledDev: unknown = server.environments.client.bundledDev;
-
   if (!hasBundledDevInternals(bundledDev)) return [];
   await bundledDev.waitForInitialBuildFinish();
 
@@ -64,7 +63,6 @@ async function warmLazyEntries(
   // Vite's root and Rolldown's module ids are both absolute, slash-separated paths.
   const wanted = new Set(entries.map((entry) => `${server.config.root}/${entry}`));
   const warmed = new Set<string>();
-
   // A lazy entry is only in the graph after its parent compiled, so walk in
   // passes. Each pass compiles at least one new wanted id, so it ends.
   const nextLazyIds = () =>
@@ -83,7 +81,6 @@ async function warmLazyEntries(
       for (const id of pending) {
         warmed.add(id);
         const result = await bundledDev.triggerLazyBundling(id, WARMUP_CLIENT_ID);
-
         // Acked so the engine drops the pending payload instead of holding the chunk.
         if (result) bundledDev.markPayloadDelivered(result.filename);
       }
@@ -91,7 +88,6 @@ async function warmLazyEntries(
   } finally {
     await bundledDev.devEngine.removeClient(WARMUP_CLIENT_ID);
   }
-
   return [...warmed];
 }
 
@@ -114,8 +110,8 @@ export function warmBundledDevPlugin(): Plugin {
               { timestamp: true },
             );
           },
-          (cause: unknown) => {
-            server.config.logger.warn(`[t3code] startup chunk warmup failed: ${String(cause)}`, {
+          (error: unknown) => {
+            server.config.logger.warn(`[t3code] startup chunk warmup failed: ${String(error)}`, {
               timestamp: true,
             });
           },

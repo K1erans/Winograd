@@ -4,22 +4,23 @@ import type {
   PreviewUrlResolution,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { readPreparedConnection } from "~/state/session";
-import { Predicate } from "effect";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
-
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
-
   return new URL(connection.httpBaseUrl);
 };
 
@@ -35,27 +36,24 @@ const resolveEnvironmentPortTarget = (
       "This environment port needs the planned authenticated preview gateway; its server address is not directly private-network reachable.",
     );
   }
-
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
-
-  // localhost lets Chromium reach loopback servers bound to either IPv4 or IPv6.
+  // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
   const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
-    ? "localhost"
+    ? !isElectron && sourceUrl && isLocalLoopbackHost(sourceUrl.hostname)
+      ? sourceUrl.hostname
+      : "localhost"
     : normalizedEnvironmentHost.includes(":")
       ? `[${normalizedEnvironmentHost}]`
       : normalizedEnvironmentHost;
-
   const resolved = sourceUrl
     ? new URL(sourceUrl)
     : new URL(path, `${protocol}://${resolvedHost}:${target.port}`);
-
   if (sourceUrl) {
     resolved.hostname = resolvedHost;
     resolved.port = String(target.port);
   }
-
   return {
     requestedUrl: requestedUrl ?? `${protocol}://localhost:${target.port}${path}`,
     resolvedUrl: resolved.toString(),
@@ -69,7 +67,7 @@ const resolveEnvironmentPortTarget = (
 // Loopback servers on the desktop's own primary and WSL backends answer on this machine's localhost.
 const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
   isElectron &&
-  (Predicate.isTagged(target, "PrimaryConnectionTarget") || isDesktopLocalConnectionTarget(target));
+  (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target));
 
 /** Desktop carries every other environment's loopback traffic through the preview tunnel. */
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
@@ -82,12 +80,10 @@ const resolveLoopbackUrlOrThrow = (
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
-
-  if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
+  const host = parsed.hostname;
+  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
-
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
-
   return resolveEnvironmentPortTarget(
     environmentId,
     {

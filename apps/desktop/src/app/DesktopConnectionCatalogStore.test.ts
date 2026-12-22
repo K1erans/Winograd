@@ -9,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
@@ -21,23 +20,19 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
-
 const decodeConnectionCatalog = Schema.decodeEffect(
   Schema.fromJsonString(ConnectionCatalogDocument),
 );
-
 const encodeLegacySavedEnvironments = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({ version: Schema.Literal(1), records: Schema.Array(Schema.Unknown) }),
   ),
 );
-
 // `key` models Electron's os_crypt key: replacing it orphans everything encrypted before.
 function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = null) {
   const prefix = Effect.gen(function* () {
     return key === null ? "encrypted:" : `encrypted:${yield* Ref.get(key)}:`;
   });
-
   return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
     isEncryptionAvailable: Effect.succeed(available),
     encryptString: (value) =>
@@ -46,13 +41,11 @@ function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = n
       return Effect.gen(function* () {
         const decoded = textDecoder.decode(value);
         const current = yield* prefix;
-
         if (!decoded.startsWith(current)) {
           return yield* new ElectronSafeStorage.ElectronSafeStorageDecryptError({
             cause: new Error("invalid encrypted catalog"),
           });
         }
-
         return decoded.slice(current.length);
       });
     },
@@ -81,9 +74,7 @@ function layerFor(
       Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: baseDir })),
     ),
   );
-
   const layerSafeStorage = layerSafeStorageFor(encryptionAvailable, key);
-
   const layerDependencies = Layer.mergeAll(
     layerEnvironment,
     layerSafeStorage,
@@ -91,7 +82,6 @@ function layerFor(
     NodeCrypto.layer,
     fileSystemLayer,
   );
-
   const layerSavedEnvironments = DesktopSavedEnvironments.layer.pipe(
     Layer.provideMerge(layerDependencies),
   );
@@ -108,11 +98,9 @@ const withStore = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-connection-catalog-test-",
     });
-
     return yield* effect.pipe(Effect.provide(layerFor(baseDir, encryptionAvailable)));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -149,7 +137,6 @@ describe("DesktopConnectionCatalogStore", () => {
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
-
         const records: readonly PersistedSavedEnvironmentRecord[] = [
           {
             environmentId: EnvironmentId.make("relay-environment"),
@@ -183,7 +170,6 @@ describe("DesktopConnectionCatalogStore", () => {
             lastConnectedAt: null,
           },
         ];
-
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.savedEnvironmentRegistryPath,
@@ -204,33 +190,30 @@ describe("DesktopConnectionCatalogStore", () => {
 
         const migrated = yield* store.get;
         assert.isTrue(Option.isSome(migrated));
-
         if (Option.isNone(migrated)) {
           return;
         }
-
         const catalog = yield* decodeConnectionCatalog(migrated.value);
 
-        assert.isTrue(Predicate.isTagged(catalog.targets[0], "RelayConnectionTarget"));
-
         assert.deepInclude(catalog.targets[0], {
+          _tag: "RelayConnectionTarget",
           environmentId: EnvironmentId.make("relay-environment"),
           label: "Relay",
         });
-        assert.isTrue(Predicate.isTagged(catalog.targets[1], "SshConnectionTarget"));
         assert.deepInclude(catalog.targets[1], {
+          _tag: "SshConnectionTarget",
           environmentId: EnvironmentId.make("ssh-environment"),
           label: "SSH",
           connectionId: "ssh:ssh-environment",
         });
-        assert.isTrue(Predicate.isTagged(catalog.targets[2], "BearerConnectionTarget"));
         assert.deepInclude(catalog.targets[2], {
+          _tag: "BearerConnectionTarget",
           environmentId: EnvironmentId.make("bearer-environment"),
           label: "Bearer",
           connectionId: "bearer:bearer-environment",
         });
-        assert.isTrue(Predicate.isTagged(catalog.profiles[0], "SshConnectionProfile"));
         assert.deepInclude(catalog.profiles[0], {
+          _tag: "SshConnectionProfile",
           connectionId: "ssh:ssh-environment",
           environmentId: EnvironmentId.make("ssh-environment"),
           label: "SSH",
@@ -241,8 +224,8 @@ describe("DesktopConnectionCatalogStore", () => {
             port: 22,
           },
         });
-        assert.isTrue(Predicate.isTagged(catalog.profiles[1], "BearerConnectionProfile"));
         assert.deepInclude(catalog.profiles[1], {
+          _tag: "BearerConnectionProfile",
           connectionId: "bearer:bearer-environment",
           environmentId: EnvironmentId.make("bearer-environment"),
           label: "Bearer",
@@ -252,7 +235,6 @@ describe("DesktopConnectionCatalogStore", () => {
         assert.equal(catalog.credentials.length, 1);
         assert.equal(catalog.credentials[0]?.connectionId, "bearer:bearer-environment");
         assert.equal(catalog.credentials[0]?.credential._tag, "BearerConnectionCredential");
-
         if (catalog.credentials[0]?.credential._tag === "BearerConnectionCredential") {
           assert.equal(catalog.credentials[0].credential.token, "legacy-token");
         }
@@ -270,17 +252,13 @@ describe("DesktopConnectionCatalogStore", () => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const fileSystem = yield* FileSystem.FileSystem;
-
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-connection-catalog-test-",
       });
-
       const key = yield* Ref.make("original-key");
-
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
-
       const stateDir = path.join(baseDir, "userdata");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
       assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
@@ -289,13 +267,10 @@ describe("DesktopConnectionCatalogStore", () => {
 
       const results = yield* Effect.all([store.get, store.get], { concurrency: "unbounded" });
       assert.deepStrictEqual(results, [Option.none(), Option.none()]);
-
       const findBackups = Effect.gen(function* () {
         const backups: Array<string> = [];
-
         for (const name of yield* fileSystem.readDirectory(stateDir)) {
           const entryPath = path.join(stateDir, name);
-
           if (
             entryPath !== catalogPath &&
             (yield* fileSystem.readFileString(entryPath)) === original
@@ -303,10 +278,8 @@ describe("DesktopConnectionCatalogStore", () => {
             backups.push(entryPath);
           }
         }
-
         return backups;
       });
-
       assert.equal((yield* findBackups).length, 1);
 
       const fresh = '{"schemaVersion":1,"targets":[],"profiles":[]}';
@@ -320,15 +293,11 @@ describe("DesktopConnectionCatalogStore", () => {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const kept: string[] = [];
-
     for (const name of yield* fileSystem.readDirectory(stateDir)) {
       const file = path.join(stateDir, name);
-
       if ((yield* fileSystem.stat(file)).type !== "File") continue;
-
       if ((yield* fileSystem.readFileString(file)) === contents) kept.push(name);
     }
-
     return kept;
   });
 

@@ -84,7 +84,6 @@ describe("tab split layout registry", () => {
   it("deduplicates identical updates and notifies subscribers on layout changes", () => {
     const listener = vi.fn();
     const unsubscribe = subscribeTabSplitLayout(listener);
-
     try {
       clearTabSplitLayout("Chats");
       listener.mockClear();
@@ -116,10 +115,10 @@ describe("selectSplitDetail", () => {
   it("dispatches SHOW_DETAIL from sidebar and pushes from detail or non-split contexts", () => {
     const dispatch = vi.fn();
     const push = vi.fn();
-
     type Routes = { Thread: { readonly id: string }; Settings: undefined };
-
-    const nav: Parameters<typeof selectSplitDetail<Routes, "Thread">>[0] = { dispatch, push };
+    const nav = { dispatch, push } as unknown as Parameters<
+      typeof selectSplitDetail<Routes, "Thread">
+    >[0];
 
     selectSplitDetail<Routes, "Thread">(nav, "sidebar", "Thread", { id: "t1" });
     expect(dispatch).toHaveBeenCalledWith({
@@ -147,7 +146,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: false,
       availableKeys: ["files", "git", "review"],
     });
-
     expect(state).toBe(EMPTY_MOUNTED_INSPECTOR_STATE);
 
     const noInspectorRoute = reconcileMountedInspectorPanes(EMPTY_MOUNTED_INSPECTOR_STATE, {
@@ -156,7 +154,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: false,
       availableKeys: [],
     });
-
     expect(noInspectorRoute).toBe(EMPTY_MOUNTED_INSPECTOR_STATE);
   });
 
@@ -167,7 +164,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: true,
       availableKeys: ["files", "git", "review"],
     });
-
     expect(openedFiles).toEqual({ routeKey: "Thread-1", mountedKeys: ["files"] });
 
     const switchedToGit = reconcileMountedInspectorPanes(openedFiles, {
@@ -176,7 +172,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: true,
       availableKeys: ["files", "git", "review"],
     });
-
     expect(switchedToGit).toEqual({ routeKey: "Thread-1", mountedKeys: ["files", "git"] });
 
     // Closing the inspector preserves mounted panes on the same route so reopening keeps scroll state.
@@ -186,7 +181,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: false,
       availableKeys: ["files", "git", "review"],
     });
-
     expect(closed).toBe(switchedToGit);
 
     // Pruning a pane that is no longer available removes only that pane.
@@ -196,7 +190,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: true,
       availableKeys: ["files", "review"],
     });
-
     expect(pruned).toEqual({ routeKey: "Thread-1", mountedKeys: ["files"] });
 
     // Switching to another detail route resets mounted panes cleanly.
@@ -206,7 +199,6 @@ describe("reconcileMountedInspectorPanes", () => {
       visible: false,
       availableKeys: ["files", "git"],
     });
-
     expect(switchedRoute).toEqual({ routeKey: "Thread-2", mountedKeys: [] });
   });
 });
@@ -266,9 +258,7 @@ describe("tab split controller registry", () => {
       hideInspector: vi.fn(),
       toggleInspector: vi.fn(),
     };
-
     const other: TabSplitController = { ...controller, toggleInspector: vi.fn() };
-
     try {
       registerTabSplitController("Chats", controller);
       expect(getTabSplitController("Chats")).toBe(controller);
@@ -323,7 +313,6 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-1",
       inspectorColumnSupported: true,
     });
-
     expect(opened).toEqual({
       rootDetailKey: "Thread-1",
       showsColumn: true,
@@ -337,7 +326,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadFile-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(pushedFile).toBe(opened);
 
     // Push full-screen ThreadTerminal (no inspector) then pop back to Thread: still preserved.
@@ -346,7 +334,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadTerminal-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(pushedTerminal.showsColumn).toBe(true);
 
     const poppedBack = reconcileInspectorVisibility(pushedTerminal, {
@@ -354,7 +341,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(poppedBack.showsColumn).toBe(true);
   });
 
@@ -362,14 +348,12 @@ describe("inspector visibility state machine", () => {
     // A split opened on a nested screen (Home's Add environment, a pairing link) re-keys that
     // route each render until it commits; a new state object per key never let the render settle.
     let visibility = EMPTY_INSPECTOR_VISIBILITY_STATE;
-
     for (const rootDetailKey of ["Environments-1", "Environments-2", null, "Environments-3"]) {
       const next = reconcileInspectorVisibility(visibility, {
         rootDetailKey,
         baseRouteKeys: new Set(["Settings", ...(rootDetailKey === null ? [] : [rootDetailKey])]),
         inspectorColumnSupported: false,
       });
-
       expect(next).toBe(visibility);
       visibility = next;
     }
@@ -387,7 +371,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-2"]),
       inspectorColumnSupported: true,
     });
-
     expect(switchedThread).toEqual({
       rootDetailKey: "Thread-2",
       showsColumn: false,
@@ -401,13 +384,11 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-2",
       inspectorColumnSupported: true,
     });
-
     const emptyDetail = reconcileInspectorVisibility(openedAgain, {
       rootDetailKey: null,
       baseRouteKeys: new Set(["Chats"]),
       inspectorColumnSupported: true,
     });
-
     expect(emptyDetail).toEqual(EMPTY_INSPECTOR_VISIBILITY_STATE);
   });
 
@@ -418,12 +399,10 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     const autoOpened = autoRevealInspectorVisibility(initial, {
       rootDetailKey: "Thread-1",
       routeKey: "ThreadReview-1",
     });
-
     expect(autoOpened).toEqual({
       rootDetailKey: "Thread-1",
       showsColumn: true,
@@ -436,7 +415,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadReview-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(whileOnReview.showsColumn).toBe(true);
 
     const afterPopReview = reconcileInspectorVisibility(whileOnReview, {
@@ -444,7 +422,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(afterPopReview.showsColumn).toBe(false);
     expect(afterPopReview.autoRevealedRouteKey).toBeNull();
 
@@ -454,12 +431,10 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-1",
       inspectorColumnSupported: true,
     });
-
     const reviewAutoNoop = autoRevealInspectorVisibility(userOpened, {
       rootDetailKey: "Thread-1",
       routeKey: "ThreadReview-2",
     });
-
     expect(reviewAutoNoop).toBe(userOpened);
     expect(reviewAutoNoop.autoRevealedRouteKey).toBeNull();
 
@@ -468,7 +443,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(afterPopMaximized.showsColumn).toBe(true);
   });
 
@@ -479,13 +453,11 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-1",
       inspectorColumnSupported: true,
     });
-
     const rotatedToPortrait = reconcileInspectorVisibility(landscapeOpen, {
       rootDetailKey: "Thread-1",
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: false,
     });
-
     expect(rotatedToPortrait.showsColumn).toBe(true);
     expect(rotatedToPortrait.sheetRouteKey).toBeNull();
 
@@ -495,7 +467,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(rotatedBackToLandscape.showsColumn).toBe(true);
     expect(rotatedBackToLandscape.sheetRouteKey).toBeNull();
 
@@ -505,7 +476,6 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-1",
       inspectorColumnSupported: false,
     });
-
     expect(portraitSheet.showsColumn).toBe(true);
     expect(portraitSheet.sheetRouteKey).toBe("Thread-1");
 
@@ -514,7 +484,6 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-
     expect(promotedToColumn.showsColumn).toBe(true);
     expect(promotedToColumn.sheetRouteKey).toBeNull();
 

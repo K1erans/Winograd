@@ -9,8 +9,8 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
-import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
-import { mFallback, msg } from "gt-i18n";
+import type { ThreadOpenLedger, ThreadSearchShell } from "./state/threadSearch.ts";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
@@ -26,19 +26,20 @@ export function matchComposerProjectItems(input: {
   query: string;
 }) {
   const query = foldSearchQuery(input.query);
-
   if (query.length === 0) return [];
-
-  return input.projects
-    .filter(
-      (project) =>
-        project.environmentId === input.environmentId &&
-        !project.archivedAt &&
-        !project.isScratch &&
-        // Match the project's own folder; its parent folders are shared with every other project.
-        (foldSearchQuery(project.title).includes(query) ||
-          foldSearchQuery(fileBasename(project.workspaceRoot)).includes(query)),
-    )
+  const exact: ComposerProjectCandidate[] = [];
+  const partial: ComposerProjectCandidate[] = [];
+  for (const project of input.projects) {
+    if (project.environmentId !== input.environmentId || project.archivedAt || project.isScratch)
+      continue;
+    const title = foldSearchQuery(project.title);
+    // Match the project's own folder; its parent folders are shared with every other project.
+    const folder = foldSearchQuery(fileBasename(project.workspaceRoot));
+    if (title === query || folder === query) exact.push(project);
+    else if (title.includes(query) || folder.includes(query)) partial.push(project);
+  }
+  return exact
+    .concat(partial)
     .slice(0, 5)
     .map((project) => ({
       id: `project:${project.environmentId}:${project.id}`,
@@ -77,20 +78,19 @@ export function matchComposerThreadItems(
     query: string;
     /** Recency is measured against this time. */
     now: number;
+    /** This client's own opens, which rank like the palette's. */
+    threadOpens: ThreadOpenLedger;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerThreadItem[] {
   const query = foldSearchQuery(input.query);
-
   if (query.length === 0) return [];
-
   // Closing an unused side chat deletes it, so only one with a message is offered.
   const isOwnSideChat = (shell: ComposerThreadCandidate) =>
     shell.lineage.sideChat === true &&
     shell.environmentId === input.environmentId &&
     shell.lineage.parentThreadId === input.excludeThreadId &&
     shell.latestUserMessageAt !== null;
-
   const candidates = input.shells.filter(
     (shell) =>
       (shell.environmentId === input.environmentId ||
@@ -101,9 +101,8 @@ export function matchComposerThreadItems(
       shell.delegatedFrom == null &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
-
   return rankSearchItems(candidates, (shell, options) =>
-    scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
+    scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
       ...options,
       picks: false,
     }),
@@ -114,7 +113,6 @@ export function matchComposerThreadItems(
         shell.environmentId === input.environmentId
           ? undefined
           : input.linkedEnvironments.get(shell.environmentId);
-
       return {
         id: `thread:${shell.environmentId}:${shell.id}`,
         type: "thread",
@@ -157,32 +155,28 @@ export function matchComposerEnvironmentItems(
     environmentId: EnvironmentId;
     query: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerEnvironmentItem[] {
-  const query = input.query.trim().toLowerCase().normalize("NFC");
-
+  const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
   const paired = new Set(input.environments.map((environment) => environment.environmentId));
-
   const linkedOnly = Array.from(input.linkedEnvironments, ([environmentId, label]) => ({
     environmentId,
     label,
     machine: "server" as const,
   })).filter((environment) => !paired.has(environment.environmentId));
-
-  return [...input.environments, ...linkedOnly].flatMap((environment) =>
-    environment.environmentId !== input.environmentId &&
-    environment.label.toLowerCase().normalize("NFC").includes(query)
-      ? [
-          {
-            id: `environment:${environment.environmentId}`,
-            type: "environment",
-            environmentId: environment.environmentId,
-            machine: environment.machine,
-            label: environment.label,
-            description: resolve(msg({ context: "noun, search result type" })`Machine`),
-          },
-        ]
-      : [],
-  );
+  return [...input.environments, ...linkedOnly]
+    .filter(
+      (environment) =>
+        environment.environmentId !== input.environmentId &&
+        foldSearchQuery(environment.label).includes(query),
+    )
+    .map((environment) => ({
+      id: `environment:${environment.environmentId}`,
+      type: "environment",
+      environmentId: environment.environmentId,
+      machine: environment.machine,
+      label: environment.label,
+      description: resolve(msg({ context: "noun, search result type" })`Machine`),
+    }));
 }

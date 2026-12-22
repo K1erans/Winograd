@@ -17,7 +17,6 @@ export function useTerminalExitNavigation(target: {
 
   const navigateAway = useEffectEvent(() => {
     const fallbackTerminalId = target.readFallbackTerminalId();
-
     if (fallbackTerminalId !== null) {
       navigation.dispatch(
         StackActions.replace("ThreadTerminal", {
@@ -26,16 +25,12 @@ export function useTerminalExitNavigation(target: {
           terminalId: fallbackTerminalId,
         }),
       );
-
       return;
     }
-
     if (navigation.canGoBack()) {
       navigation.goBack();
-
       return;
     }
-
     navigation.dispatch(
       StackActions.replace("Thread", {
         environmentId: target.environmentId,
@@ -59,10 +54,8 @@ export function useTerminalExitNavigation(target: {
     exited: () => {
       if (navigation.isFocused()) {
         navigateAway();
-
         return;
       }
-
       pendingRef.current = true;
     },
     /** A shell that runs again before the screen regains focus keeps the screen. */

@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   createComposerImageThumbnail,
   isHeicImageFile,
@@ -24,7 +25,6 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
     file,
     src: readComposerImageThumbnail(file),
   }));
-
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = preview.file === file ? preview.src : readComposerImageThumbnail(file);
@@ -34,38 +34,31 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
     let disposed = false;
     let localUrl: string | undefined;
     const cached = readComposerImageThumbnail(file);
-
     if (file.size <= MAX_COMPRESSIBLE_SOURCE_BYTES && !isHeicImageFile(file) && !cached) {
       localUrl = URL.createObjectURL(file);
       setPreview({ file, src: localUrl });
     }
-
     if (cached === undefined) {
-      void createComposerImageThumbnail(file).then(async (thumbnail) => {
-        if (disposed) return;
-
-        if (!thumbnail) {
-          if (!localUrl) setPreview({ file, src: null });
-
-          return;
-        }
-
-        const image = new Image();
-        image.src = thumbnail;
-
-        try {
-          await image.decode();
-
-          if (!disposed) setPreview({ file, src: thumbnail });
-        } catch {
-          // Keep the local preview if the thumbnail cannot be decoded.
-        }
-      });
+      void createComposerImageThumbnail(file, { resize: readResizeImageAttachments() }).then(
+        async (thumbnail) => {
+          if (disposed) return;
+          if (!thumbnail) {
+            if (!localUrl) setPreview({ file, src: null });
+            return;
+          }
+          const image = new Image();
+          image.src = thumbnail;
+          try {
+            await image.decode();
+            if (!disposed) setPreview({ file, src: thumbnail });
+          } catch {
+            // Keep the local preview if the thumbnail cannot be decoded.
+          }
+        },
+      );
     }
-
     return () => {
       disposed = true;
-
       if (localUrl) URL.revokeObjectURL(localUrl);
     };
   }, [file]);

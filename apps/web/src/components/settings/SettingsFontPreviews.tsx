@@ -11,12 +11,14 @@ import {
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
-import { useRenderedAppearance, useTheme } from "../../hooks/useTheme";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { GhosttyTerminalSurface } from "~/terminal/ghostty/surface";
+import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
+import { webGhosttyHost } from "~/terminal/ghostty/host";
+import diffFontPreviewCss from "./diffFontPreview.css?inline";
 import { Skeleton } from "../ui/skeleton";
 
 const PREVIEW_SKILLS: ReadonlyArray<ServerProviderSkill> = [
@@ -35,12 +37,10 @@ export function PromptFontPreview() {
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [prompt, setPrompt] = useState(PROMPT_PREVIEW_TEXT);
   const [cursor, setCursor] = useState(PROMPT_PREVIEW_TEXT.length);
-
   const onChange = (nextValue: string, nextCursor: number) => {
     setPrompt(nextValue);
     setCursor(nextCursor);
   };
-
   return (
     <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
       <ComposerPromptEditor
@@ -80,22 +80,6 @@ function loadDiffPreviewHtml(theme: DiffThemeName): Promise<readonly string[]> {
   }).then((results) => results.map((result) => result.prerenderedHTML));
 }
 
-// Unlayered shadow-root rules override Pierre surfaces with app code tokens to match the diff panel.
-const DIFF_PREVIEW_THEME_BRIDGE = `
-  :host {
-    color: var(--code-foreground);
-    background-color: var(--code-background);
-    --diffs-fg: var(--code-foreground);
-    --diffs-bg: var(--code-background);
-    --diffs-light-bg: var(--code-background);
-    --diffs-dark-bg: var(--code-background);
-  }
-  [data-diffs-header] {
-    background-color: var(--code-background);
-    color: var(--code-foreground);
-  }
-`;
-
 // Each host is keyed by its html, so the ref callback runs once per document.
 // React detaches a cleanup-less ref callback with null when an appearance switch drops the host.
 function StaticDiffHtml({ html }: { html: string }) {
@@ -104,10 +88,9 @@ function StaticDiffHtml({ html }: { html: string }) {
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     shadow.innerHTML = html;
     const bridge = document.createElement("style");
-    bridge.textContent = DIFF_PREVIEW_THEME_BRIDGE;
+    bridge.textContent = diffFontPreviewCss;
     shadow.append(bridge);
   };
-
   return <div ref={attachHtml} />;
 }
 
@@ -120,19 +103,14 @@ const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
 
 export function CodeFontPreview() {
   const resolvedTheme = useRenderedAppearance();
-
   const loadedHtml = AsyncResult.getOrElse(
     useAtomValue(diffPreviewHtmlAtom(useDiffThemeName(resolvedTheme))),
     () => null,
   );
-
   // An appearance switch keeps the previous theme's preview up while the new one renders.
   const [htmlByFile, setHtmlByFile] = useState(loadedHtml);
-
   if (loadedHtml !== null && loadedHtml !== htmlByFile) setHtmlByFile(loadedHtml);
-
-  if (htmlByFile === null) return <Skeleton variant="card" className="mt-1 mb-2 h-32" />;
-
+  if (htmlByFile === null) return <Skeleton shape="card" className="mt-1 mb-2 h-32" />;
   return (
     <div className="mt-1 mb-2 space-y-2">
       {htmlByFile.map((html) => (
@@ -144,7 +122,6 @@ export function CodeFontPreview() {
 
 const TERMINAL_PROMPT =
   "\x1b[1;32m→\x1b[0m \x1b[1;36mt3code\x1b[0m \x1b[1;34mgit:(\x1b[1;31mmain\x1b[1;34m)\x1b[0m \x1b[1;33m✗\x1b[0m ";
-
 const TERMINAL_PREVIEW_TRANSCRIPT =
   `${TERMINAL_PROMPT}vpr dev\r\n` +
   "\r\n" +
@@ -158,12 +135,10 @@ const TERMINAL_PREVIEW_TRANSCRIPT =
   "  \x1b[42;30m READY \x1b[0m \x1b[2mwatching for changes, press\x1b[0m \x1b[1mq\x1b[0m \x1b[2mto quit\x1b[0m\r\n" +
   "\r\n" +
   TERMINAL_PROMPT;
-
 const TERMINAL_PREVIEW_ROWS = TERMINAL_PREVIEW_TRANSCRIPT.split("\r\n").length;
 
 function previewTerminalFont(family: string, size: number): { family?: string; size: number } {
   const trimmed = family.trim();
-
   return trimmed.length > 0 ? { family: trimmed, size } : { size };
 }
 
@@ -172,7 +147,6 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   const mountRef = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);
   const [initialFont] = useState(() => previewTerminalFont(family, size));
-  const { theme, resolvedTheme } = useTheme();
 
   // The box grows with the font so the whole transcript shows without scrolling.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the font to the Ghostty preview surface and resizes its DOM box to fit the rows
@@ -180,7 +154,6 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     if (!surface) return;
     void surface.setFont(previewTerminalFont(family, size)).then(() => {
       const mount = mountRef.current;
-
       if (!mount) return;
       // The border sits inside the box's height and is not part of the terminal's grid.
       const border = mount.offsetHeight - mount.clientHeight;
@@ -193,11 +166,12 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme tokens read from the DOM's computed styles into the Ghostty preview surface
   useEffect(() => {
     const mount = mountRef.current;
-
     if (!mount || !surface) return;
     surface.setTheme(terminalThemeFromApp(mount));
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The tokens come from the DOM's computed styles, which a theme change rewrites.
-  }, [surface, theme, resolvedTheme]);
+    const observer = new MutationObserver(() => surface.setTheme(terminalThemeFromApp(mount)));
+    observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
+    return () => observer.disconnect();
+  }, [surface]);
 
   const mountSurface = (mount: HTMLDivElement) => {
     mountRef.current = mount;
@@ -207,35 +181,29 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
 
     const echo = (data: string) => {
       if (!created) return;
-
       if (data === "\r") {
         created.write(`\r\n${TERMINAL_PROMPT}`);
         lineLength = 0;
-
         return;
       }
-
       if (data === "\x7f" || data === "\b") {
         if (lineLength > 0) {
           created.write("\b \b");
           lineLength -= 1;
         }
-
         return;
       }
-
       if (data.startsWith("\x1b")) return;
-
       const printable = [...data]
         .filter((character) => character >= " " && character !== "\x7f")
         .join("");
-
       if (printable.length === 0) return;
       created.write(printable);
       lineLength += printable.length;
     };
 
     void GhosttyTerminalSurface.create(mount, {
+      host: webGhosttyHost,
       theme: terminalThemeFromApp(mount),
       font: initialFont,
       onData: echo,
@@ -249,10 +217,8 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     }).then((next) => {
       if (cancelled) {
         next.dispose();
-
         return;
       }
-
       created = next;
       next.write(TERMINAL_PREVIEW_TRANSCRIPT);
       setSurface(next);

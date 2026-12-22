@@ -5,30 +5,29 @@ import {
   FilledTonalIconButton,
   IconButton as ComposeIconButton,
 } from "@expo/ui/jetpack-compose";
-import { size } from "@expo/ui/jetpack-compose/modifiers";
+import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { SymbolView } from "./AppSymbol";
-import { Match } from "effect";
 
 export function IconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
   const { iconSize, buttonSize } = useAndroidControlSizing();
   const variant = props.variant ?? "standard";
-
-  let Component = FilledIconButton;
-
-  if (variant === "standard") Component = ComposeIconButton;
-  else if (variant === "tonal") Component = FilledTonalIconButton;
-
-  const containerColor = Match.value(variant).pipe(
-    Match.when("primary", () => colors["--color-primary"]),
-    Match.when("danger", () => colors["--color-danger"]),
-    Match.orElse(() => colors["--color-secondary"]),
-  );
-
+  const Component =
+    variant === "standard"
+      ? ComposeIconButton
+      : variant === "tonal"
+        ? FilledTonalIconButton
+        : FilledIconButton;
+  const containerColor =
+    variant === "primary"
+      ? colors["--color-primary"]
+      : variant === "danger"
+        ? colors["--color-danger"]
+        : colors["--color-secondary"];
   const iconTint = props.disabled
     ? "accent-icon-subtle"
     : variant === "primary"
@@ -38,20 +37,24 @@ export function IconButton(props: IconButtonProps) {
         : variant === "tonal"
           ? "accent-secondary-foreground"
           : (props.tintColorClassName ?? "accent-foreground");
-
+  // Expo's semantics modifier has no selected state, so React Native labels toggles.
+  const toggle = props.selected !== undefined;
+  const dimensions = size(buttonSize, buttonSize);
   return (
     <View
-      accessible
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: Boolean(props.disabled), selected: props.selected }}
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={() => {
-        if (!props.disabled) props.onPress?.();
-      }}
+      {...(toggle && {
+        accessible: true,
+        accessibilityLabel: props.accessibilityLabel,
+        accessibilityRole: "button",
+        accessibilityState: { disabled: Boolean(props.disabled), selected: props.selected },
+        accessibilityActions: [{ name: "activate" }],
+        onAccessibilityAction: () => {
+          if (!props.disabled) props.onPress?.();
+        },
+      })}
       style={{ width: buttonSize, height: buttonSize }}
     >
-      <View importantForAccessibility="no-hide-descendants">
+      <View importantForAccessibility={toggle ? "no-hide-descendants" : "auto"}>
         <NativeThemeHost
           ignoreSafeAreaKeyboardInsets
           style={{ width: buttonSize, height: buttonSize }}
@@ -59,7 +62,11 @@ export function IconButton(props: IconButtonProps) {
           <Component
             onClick={props.onPress}
             enabled={!props.disabled}
-            modifiers={[size(buttonSize, buttonSize)]}
+            modifiers={
+              toggle
+                ? [dimensions]
+                : [dimensions, semantics({ contentDescription: props.accessibilityLabel })]
+            }
             colors={
               variant === "standard"
                 ? undefined
@@ -71,7 +78,11 @@ export function IconButton(props: IconButtonProps) {
         </NativeThemeHost>
       </View>
       {/* Keep RN SVG measurement outside Compose; the native button owns touch and ripple. */}
-      <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+      <View
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
+        className="absolute inset-0 items-center justify-center"
+      >
         <SymbolView
           name={props.icon === "ellipsis" ? { ios: "ellipsis", android: "more_vert" } : props.icon}
           size={iconSize * (props.iconScale ?? 1)}

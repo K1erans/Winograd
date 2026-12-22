@@ -1,5 +1,9 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
+import {
+  providerSkillHasFile,
+  type ProviderMentionSkill,
+} from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
@@ -11,16 +15,14 @@ import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
 import { ModelMentionChip } from "./ModelMentionChip";
-import { Predicate } from "effect";
 
 function SkillInlineText(props: {
   text: string;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
-
   for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
     chips.push({
       start,
@@ -36,7 +38,6 @@ function SkillInlineText(props: {
       ),
     });
   }
-
   for (const mention of collectComposerModelMentions(props.text)) {
     chips.push({
       start: mention.start,
@@ -52,40 +53,34 @@ function SkillInlineText(props: {
       ),
     });
   }
-
   if (chips.length === 0) {
     return <>{props.text}</>;
   }
 
   const nodes: ReactNode[] = [];
   let cursor = 0;
-
   for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
     if (chip.start < cursor) continue;
-
     if (chip.start > cursor) {
       nodes.push(props.text.slice(cursor, chip.start));
     }
-
     nodes.push(chip.node);
     cursor = chip.end;
   }
-
   if (cursor < props.text.length) {
     nodes.push(props.text.slice(cursor));
   }
-
   return <>{nodes}</>;
 }
 
 export function renderSkillInlineMarkdownChildren(
   children: ReactNode,
-  skills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ProviderMentionSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
 ): ReactNode {
   return Children.map(children, (child) => {
-    if (Predicate.isString(child)) {
+    if (typeof child === "string") {
       return (
         <SkillInlineText
           text={child}
@@ -95,22 +90,17 @@ export function renderSkillInlineMarkdownChildren(
         />
       );
     }
-
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
     }
-
     // Custom markdown components replace intrinsic types; check their hast tags.
-    const markdownTagName = Predicate.isString(child.type) ? child.type : child.props.node?.tagName;
-
+    const markdownTagName = typeof child.type === "string" ? child.type : child.props.node?.tagName;
     if (markdownTagName === "code" || markdownTagName === "a") {
       return child;
     }
-
     if (!("children" in child.props)) {
       return child;
     }
-
     return cloneElement(
       child,
       undefined,
@@ -120,18 +110,18 @@ export function renderSkillInlineMarkdownChildren(
 }
 
 export function skillPopoverDescription(
-  skill: Pick<ServerProviderSkill, "description" | "shortDescription">,
+  skill: Pick<ProviderMentionSkill, "description" | "shortDescription">,
 ) {
   return skill.description?.trim() || skill.shortDescription?.trim() || null;
 }
 
 export function skillInstructionsOpener(
   threadRef: ScopedThreadRef | null | undefined,
-  skill: Pick<ServerProviderSkill, "path"> | undefined,
+  skill: Pick<ProviderMentionSkill, "path"> | undefined,
 ) {
-  if (!threadRef || !skill?.path) return undefined;
-
-  return () => useRightPanelStore.getState().openFile(threadRef, skill.path);
+  const path = skill?.path;
+  if (!threadRef || !path || !providerSkillHasFile({ path })) return undefined;
+  return () => useRightPanelStore.getState().openFile(threadRef, path);
 }
 
 export function SkillChipPopover(props: {
@@ -141,7 +131,6 @@ export function SkillChipPopover(props: {
   onViewInstructions: (() => void) | undefined;
 }) {
   const gt = useGT();
-
   return (
     <ContextChipPopover
       kind="skill"

@@ -25,19 +25,15 @@ function pendingLonghands(style: CSSStyleDeclaration): string[] {
 /** Every declaration block the browser finds in `text`, parsed apart from the theme sheet. */
 function parsedStyles(text: string): CSSStyleDeclaration[] {
   const styles: CSSStyleDeclaration[] = [];
-
   const collect = (rules: CSSRuleList) => {
     for (const rule of rules) {
       if ("style" in rule && rule.style instanceof CSSStyleDeclaration) styles.push(rule.style);
-
       if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) collect(rule.cssRules);
     }
   };
-
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(text);
   collect(sheet.cssRules);
-
   return styles;
 }
 
@@ -48,15 +44,11 @@ function parsedStyles(text: string): CSSStyleDeclaration[] {
  */
 function pendingShorthandFetches(style: CSSStyleDeclaration, hiddenFetches: boolean): boolean {
   const pending = pendingLonghands(style);
-
   if (pending.length === 0) return false;
   const text = style.cssText;
-
   if (themeCssValueFetches(text)) return true;
-
   if (!hiddenFetches) return false;
   const shown = new Set(parsedStyles(`x{${text}}`).flatMap(pendingLonghands));
-
   return pending.some((longhand) => !shown.has(longhand));
 }
 
@@ -75,19 +67,15 @@ function withoutFetchingShorthands(css: string): string {
 
 function stripDeclarations(rule: CSSRule): boolean {
   if (!("style" in rule) || !(rule.style instanceof CSSStyleDeclaration)) return false;
-
   for (let item = rule.style.length - 1; item >= 0; item--) {
     const property = rule.style.item(item);
-
     if (themeCssValueFetches(rule.style.getPropertyValue(property))) {
       rule.style.removeProperty(property);
     }
   }
-
   if (pendingShorthandFetches(rule.style, false)) {
     for (const longhand of pendingLonghands(rule.style)) rule.style.removeProperty(longhand);
   }
-
   return true;
 }
 
@@ -95,10 +83,8 @@ function stripDeclarations(rule: CSSRule): boolean {
 function stripFetches(parent: RuleParent): void {
   for (let index = parent.cssRules.length - 1; index >= 0; index--) {
     const rule = parent.cssRules[index];
-
     if (!rule) continue;
     const hasStyle = stripDeclarations(rule);
-
     if (rule instanceof CSSKeyframesRule) {
       for (const frame of rule.cssRules) stripDeclarations(frame);
     } else if (isRuleParent(rule)) {
@@ -117,18 +103,30 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
+const themeCssListeners = new Set<() => void>();
+
+/**
+ * The applied theme rules as text, after cleaning, and a way to hear when they change. A
+ * constructed sheet belongs to one document, so a thread pop-out keeps its own copy.
+ */
+export function readAppliedThemeCss(): string {
+  return themeSheet ? Array.from(themeSheet.cssRules, (rule) => rule.cssText).join("\n") : "";
+}
+
+export function subscribeThemeCss(listener: () => void): () => void {
+  themeCssListeners.add(listener);
+  return () => themeCssListeners.delete(listener);
+}
+
 export function applyThemeCss(css: string | undefined): void {
   if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
   const next = css ?? "";
-
   if (next === appliedCss) return;
-
   if (!themeSheet) {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
   }
-
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));
     stripFetches(themeSheet);
@@ -136,8 +134,9 @@ export function applyThemeCss(css: string | undefined): void {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
     appliedCss = "";
+    for (const listener of themeCssListeners) listener();
     throw error;
   }
-
   appliedCss = next;
+  for (const listener of themeCssListeners) listener();
 }

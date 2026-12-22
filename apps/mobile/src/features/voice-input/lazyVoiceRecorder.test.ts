@@ -3,16 +3,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { createLazyVoiceRecorder, type VoiceRecordingInput } from "./lazyVoiceRecorder";
 
 type Status = { readonly isFinished: boolean };
-
 type State = { readonly isRecording: boolean };
 
 function createNativeRecorder(uri: string) {
   const listeners = new Set<(status: Status) => void>();
   // Like expo-audio on Android, preparing again requires a stop in between.
   let isPrepared = false;
-
   return {
-    // SAFETY: only widens null to the recorded file URI that preparing assigns.
     uri: null as string | null,
     prepared: uri,
     prepareToRecordAsync: vi.fn(async function (this: { uri: string | null; prepared: string }) {
@@ -27,7 +24,6 @@ function createNativeRecorder(uri: string) {
     getStatus: vi.fn((): State => ({ isRecording: true })),
     addListener: vi.fn((_event: "recordingStatusUpdate", listener: (status: Status) => void) => {
       listeners.add(listener);
-
       return { remove: () => listeners.delete(listener) };
     }),
     getAvailableInputs: vi.fn((): ReadonlyArray<VoiceRecordingInput> => [
@@ -48,13 +44,11 @@ describe("createLazyVoiceRecorder", () => {
     const nextLocal = createNativeRecorder("file:///next-local.pcm");
     const encoded = createNativeRecorder("file:///environment.m4a");
     const localRecorders = [local, nextLocal];
-
     const recorder = createLazyVoiceRecorder({
       getDestination: () => destination,
       create: (mode) => (mode === "local" ? localRecorders.shift()! : encoded),
       onStatus: () => {},
     });
-
     await recorder.prepareToRecordAsync();
     destination = "environment";
     expect(recorder.uri).toBe(local.prepared);

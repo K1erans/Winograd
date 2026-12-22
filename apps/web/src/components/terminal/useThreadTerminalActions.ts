@@ -11,14 +11,14 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useProject, useThreadWorkspace } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
-import { Predicate, type Types } from "effect";
+import { isLegacyPlainWriteAbort, terminalInputWriter } from "./terminalInputWriter";
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
 export interface TerminalLaunchLocation {
@@ -31,30 +31,25 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const serverThread = useQuietThreadShell(threadRef);
-
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
-
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
-    : draftThread
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
-
+  const projectRef =
+    threadRef && serverWorkspace
+      ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
+      : draftThread
+        ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
+        : null;
   const project = useProject(projectRef);
-  const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
-
+  const threadWorktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
   });
-
   const drawerTerminalIds = useTerminalUiStateStore(
     (state) => selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalIds,
   );
-
   const panelSurfaces = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
@@ -72,12 +67,10 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ),
       ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
-
     const canReuse =
       knownSessions !== null &&
       threadRef !== null &&
       readEnvironmentScope(threadRef.environmentId, AuthTerminalReadScope);
-
     return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
   };
 
@@ -103,36 +96,25 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   }) => {
     if (!threadRef || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
-
     if (!location) return null;
     const terminalId = input.terminalId ?? allocateTerminalId();
     input.place(terminalId);
-
-    const openInput: Types.Mutable<Parameters<typeof openTerminalCommand>[0]["input"]> = {
-      threadId: threadRef.threadId,
-      terminalId,
-      cwd: location.cwd,
-      env: projectScriptRuntimeEnv(
-        input.extraEnv
-          ? {
-              project: { cwd: project.workspaceRoot },
-              worktreePath: location.worktreePath,
-              extraEnv: input.extraEnv,
-            }
-          : { project: { cwd: project.workspaceRoot }, worktreePath: location.worktreePath },
-      ),
-      ...input.size,
-    };
-
-    if (location.worktreePath !== null) openInput.worktreePath = location.worktreePath;
-
-    if (input.stopOnSettle !== undefined) openInput.stopOnSettle = input.stopOnSettle;
-
     const result = openTerminalCommand({
       environmentId: threadRef.environmentId,
-      input: openInput,
+      input: {
+        threadId: threadRef.threadId,
+        terminalId,
+        cwd: location.cwd,
+        ...(location.worktreePath !== null ? { worktreePath: location.worktreePath } : {}),
+        env: projectScriptRuntimeEnv({
+          project: { cwd: project.workspaceRoot },
+          worktreePath: location.worktreePath,
+          ...(input.extraEnv ? { extraEnv: input.extraEnv } : {}),
+        }),
+        ...input.size,
+        ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
+      },
     });
-
     return { terminalId, result };
   };
 
@@ -146,9 +128,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         environmentId,
         input: { threadId, terminalId, deleteHistory: true },
       });
-
       if (
-        Predicate.isTagged(closeResult, "Failure") &&
+        closeResult._tag === "Failure" &&
         !isAtomCommandInterrupted(closeResult) &&
         readEnvironmentScope(environmentId, AuthTerminalOperateScope)
       ) {
@@ -157,13 +138,31 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     });
   };
 
-  const writeToTerminal = (terminalId: string, data: string) => {
+  /** Splits input longer than one `terminal.write`, queued behind input typed into the drawer. */
+  const writeToTerminal = async (terminalId: string, data: string, onBlocked: () => void) => {
     if (!threadRef || !canWrite()) return null;
-
-    return writeTerminal({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, terminalId, data },
-    });
+    const { environmentId, threadId } = threadRef;
+    const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
+    await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
+      data,
+      async (chunk, framing) => {
+        const result = await writeTerminal({
+          environmentId,
+          input: { threadId, terminalId, data: chunk, ...framing },
+        });
+        if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
+        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
+        if (phase === undefined || phase === "end" || result._tag === "Failure") {
+          results.push(result);
+        }
+        return result._tag === "Success";
+      },
+      undefined,
+      () => {
+        if (results.length === 0) onBlocked();
+      },
+    );
+    return results[0] ?? null;
   };
 
   return {

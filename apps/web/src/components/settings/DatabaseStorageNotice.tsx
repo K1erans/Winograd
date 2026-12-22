@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -11,11 +11,12 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, Var } from "gt-react";
+import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { formatFixed } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -31,16 +32,14 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { Predicate } from "effect";
 
 const DismissedEnvironmentIds = Schema.Array(Schema.String);
-
 const reclaimPermissionsAtom = environmentAtomList(
   "web-database-reclaim-permissions",
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
 );
 
-const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
 export function DatabaseStorageNotice({
@@ -50,19 +49,15 @@ export function DatabaseStorageNotice({
 }) {
   const gt = useGT();
   const environmentIds = environments.map((environment) => environment.environmentId);
-
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
   );
-
   const permissions = useAtomValue(reclaimPermissionsAtom(environmentIdsKey(environmentIds)));
-
   const [dismissed, setDismissed] = useLocalStorage(
     "database-storage-notice-dismissed",
     [],
     DismissedEnvironmentIds,
   );
-
   const { copyToClipboard } = useCopyToClipboard({
     target: {
       target: "command",
@@ -70,7 +65,6 @@ export function DatabaseStorageNotice({
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
   });
-
   const visible = recommendations
     .filter((recommendation) => !dismissed.includes(recommendation.environmentId))
     .map((recommendation) => ({
@@ -83,9 +77,7 @@ export function DatabaseStorageNotice({
         recommendation.status.canReclaim === true &&
         permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
-
   if (visible.length === 0) return null;
-
   return (
     <SettingsSection id="storage-database" title={gt`Database`}>
       <SettingsRow
@@ -106,7 +98,6 @@ export function DatabaseStorageNotice({
             <T>Dismiss</T>
           </Button>
         );
-
         return reclaimable ? (
           <ReclaimRow
             key={environmentId}
@@ -150,6 +141,7 @@ function ReclaimRow({
   readonly status: DatabaseStorageStatus;
   readonly dismiss: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
@@ -158,24 +150,19 @@ function ReclaimRow({
   const restarting = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
   const amount = formatGiB(status.reclaimableBytes);
-
   const start = async () => {
     setConfirming(false);
     setRequested(true);
     const result = await reclaim({ environmentId, input: {} });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       toastManager.add({
         type: "success",
         title: gt`Reclaiming ${{ amount }} on ${{ environment: label }}`,
         description: gt`Winograd there restarts and is back in about ${{ minutes }} min.`,
       });
-
       return;
     }
-
     setRequested(false);
-
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     toastManager.add({
@@ -187,7 +174,6 @@ function ReclaimRow({
           : gt`An error occurred.`,
     });
   };
-
   return (
     <SettingsRow
       title={gt`${{ amount }} on ${{ environment: label }}`}

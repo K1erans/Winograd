@@ -9,26 +9,24 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { type M, msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
-import { Predicate } from "effect";
 
-function errorMessage(cause: unknown): string {
-  return cause instanceof Error && cause.message.trim().length > 0
-    ? cause.message
+function errorMessage(error: unknown, m: M): string {
+  return error instanceof Error && error.message.trim().length > 0
+    ? error.message
     : m(msg("An error occurred."));
 }
 
 export function useNewProject() {
+  const m = useMessages();
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
-
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
@@ -39,7 +37,6 @@ export function useNewProject() {
     readonly target: NewProjectPublishTarget;
   }) => {
     const { label } = input.target.definition;
-
     const result = await publishRepository({
       environmentId: input.environmentId,
       input: {
@@ -49,23 +46,20 @@ export function useNewProject() {
         visibility: "private",
       },
     });
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: m(msg`Could not create the ${{ label }} repository`),
             description: m(
-              msg`${{ error: errorMessage(squashAtomCommandFailure(result)) }} Use Publish Repository in the Git menu to try again.`,
+              msg`${{ error: errorMessage(squashAtomCommandFailure(result), m) }} Use Publish Repository in the Git menu to try again.`,
             ),
           }),
         );
       }
-
       return;
     }
-
     toastManager.add(
       stackedThreadToast({
         type: "success",
@@ -88,18 +82,16 @@ export function useNewProject() {
       environmentId: input.environmentId,
       input: { name: input.name },
     });
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: m(msg("Could not create the project")),
-            description: errorMessage(squashAtomCommandFailure(result)),
+            description: errorMessage(squashAtomCommandFailure(result), m),
           }),
         );
       }
-
       return false;
     }
 
@@ -121,7 +113,6 @@ export function useNewProject() {
             },
       ),
     );
-
     if (input.publishTo) {
       void publishNewRepository({
         environmentId: input.environmentId,
@@ -131,33 +122,29 @@ export function useNewProject() {
     }
 
     const projectRef = scopeProjectRef(input.environmentId, projectId);
-
     // Wait for the stored project path; drafts use it as their key.
-    const project = await waitForProject(projectRef).catch((cause: unknown) => {
+    const project = await waitForProject(projectRef).catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Failed to open project")),
           description: m(
-            msg`${{ error: errorMessage(cause) }} It will appear in the sidebar once this client catches up.`,
+            msg`${{ error: errorMessage(error, m) }} It will appear in the sidebar once this client catches up.`,
           ),
         }),
       );
-
       return null;
     });
-
     if (project === null) return true;
-    await openProject(projectRef, project).catch((cause: unknown) => {
+    await openProject(projectRef, project).catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Failed to open project")),
-          description: errorMessage(cause),
+          description: errorMessage(error, m),
         }),
       );
     });
-
     return true;
   };
 }

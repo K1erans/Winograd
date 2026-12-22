@@ -34,11 +34,9 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   const saves: Array<(saved: boolean) => void> = [];
   const onChange = () => new Promise<boolean>((resolve) => saves.push(resolve));
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
-
   await using screen = await render(
     section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
   );
-
   const addCustomModel = screen.getByRole("button", { name: "Add custom model" });
   const input = screen.getByRole("textbox");
   const add = screen.getByRole("button", { name: "Add", exact: true });
@@ -73,4 +71,16 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await act(() => saves[4]!(true));
   await expect.element(displayName).not.toBeInTheDocument();
+});
+
+it("names the custom model field and links its error for screen readers", async () => {
+  await using screen = await render(section({}));
+  await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
+  const input = screen.getByRole("textbox", { name: "Model ID" });
+  await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
+
+  await userEvent.type(input, "{Enter}");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
+  await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });

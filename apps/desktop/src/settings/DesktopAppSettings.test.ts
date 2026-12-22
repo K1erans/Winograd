@@ -72,11 +72,9 @@ const withSettings = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-settings-test-",
     });
-
     return yield* effect.pipe(
       Effect.provide(
         DesktopAppSettings.layer.pipe(
@@ -117,6 +115,23 @@ describe("DesktopSettings", () => {
       ),
   );
 
+  it.effect("restores only the selected frontend and forgets its trust when reset", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const server = { server: "https://dev.example.ts.net", publicKey: "pinned" };
+        yield* settings.setCustomFrontend(server);
+        yield* settings.setWslBackendEnabled(true);
+        assert.deepEqual((yield* settings.load).customFrontend, server);
+        const folder = { directory: "/path/with spaces" };
+        yield* settings.setCustomFrontend(folder);
+        assert.deepEqual((yield* settings.load).customFrontend, folder);
+        yield* settings.setCustomFrontend(null);
+        assert.isNull((yield* settings.load).customFrontend);
+      }),
+    ),
+  );
+
   it.effect("falls back to defaults when the settings file is malformed", () =>
     withSettings(
       Effect.gen(function* () {
@@ -137,16 +152,13 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         yield* writeSettingsPatch({ serverExposureMode: "network-accessible" });
-
         const cause = PlatformError.systemError({
           _tag: "PermissionDenied",
           module: "FileSystem",
           method: "readFileString",
           pathOrDescriptor: environment.desktopSettingsPath,
         });
-
         let failRead = true;
-
         const settings = yield* DesktopAppSettings.make.pipe(
           Effect.provideService(
             FileSystem.FileSystem,
@@ -156,10 +168,8 @@ describe("DesktopSettings", () => {
                 Effect.suspend(() => {
                   if (failRead && path === environment.desktopSettingsPath) {
                     failRead = false;
-
                     return Effect.fail(cause);
                   }
-
                   return fileSystem.readFileString(path);
                 }),
             }),
@@ -174,7 +184,6 @@ describe("DesktopSettings", () => {
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
-
         assert.equal(persisted.serverExposureMode, "network-accessible");
       }),
     ),
@@ -215,7 +224,6 @@ describe("DesktopSettings", () => {
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
-
         assert.deepEqual(persisted, {
           mainWindowBounds: { x: -1200, y: 40, width: 400, height: 360 },
           mainWindowMaximized: true,
@@ -224,10 +232,8 @@ describe("DesktopSettings", () => {
 
         const restored = yield* Effect.gen(function* () {
           const freshSettings = yield* DesktopAppSettings.DesktopAppSettings;
-
           return yield* freshSettings.load;
         }).pipe(Effect.provide(DesktopAppSettings.layer));
-
         assert.deepEqual(restored.mainWindowBounds, persisted.mainWindowBounds);
         assert.isTrue(restored.mainWindowMaximized);
       }),
@@ -244,6 +250,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -273,6 +280,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -288,6 +296,25 @@ describe("DesktopSettings", () => {
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
       { appVersion: "0.0.17-nightly.20260415.1" },
+    ),
+  );
+
+  it.effect("saves a chosen Nightly track on a nightly build so a stable build keeps it", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setUpdateChannel("latest");
+        yield* settings.setUpdateChannel("nightly");
+
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.equal(persisted.updateChannel, "nightly");
+        assert.isTrue(persisted.updateChannelConfiguredByUser);
+      }),
+      { appVersion: "0.1.16-nightly.20261211.6081" },
     ),
   );
 

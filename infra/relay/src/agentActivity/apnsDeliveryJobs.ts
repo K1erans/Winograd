@@ -20,7 +20,6 @@ const ApnsDeliveryKindSchema = Schema.Literals([
   "live_activity_end",
   "push_notification",
 ]);
-
 const LiveActivityStartOrUpdateKindSchema = Schema.Literals(["live_activity_update"]);
 const LiveActivityKindSchema = Schema.Literals(["live_activity_update", "live_activity_end"]);
 
@@ -39,14 +38,12 @@ export const ApnsNotificationPayload = Schema.Struct({
   phase: Schema.optional(RelayAgentAwarenessPhase),
   updatedAt: Schema.optional(Schema.String),
 });
-
 export type ApnsNotificationPayload = typeof ApnsNotificationPayload.Type;
 
 export const ApnsLiveActivityAlert = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
 });
-
 export type ApnsLiveActivityAlert = typeof ApnsLiveActivityAlert.Type;
 
 export const ApnsDeliveryJobPayload = Schema.Struct({
@@ -66,7 +63,6 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
   createdAt: Schema.String,
   expiresAt: Schema.String,
 });
-
 export type ApnsDeliveryJobPayload = typeof ApnsDeliveryJobPayload.Type;
 
 export const SignedApnsDeliveryJob = Schema.Struct({
@@ -74,7 +70,6 @@ export const SignedApnsDeliveryJob = Schema.Struct({
   payload: ApnsDeliveryJobPayload,
   signature: Schema.String,
 });
-
 export type SignedApnsDeliveryJob = typeof SignedApnsDeliveryJob.Type;
 
 export class ApnsDeliveryJobQueuePayloadInvalid extends Schema.TaggedError<ApnsDeliveryJobQueuePayloadInvalid>()(
@@ -209,7 +204,6 @@ export const ApnsDeliveryJobInvalid = Schema.Union([
   ApnsDeliveryJobTimeWindowTooLong,
   ApnsDeliveryJobSignatureInvalid,
 ]);
-
 export type ApnsDeliveryJobInvalid = typeof ApnsDeliveryJobInvalid.Type;
 
 export class ApnsDeliveryJobExpired extends Schema.TaggedError<ApnsDeliveryJobExpired>()(
@@ -229,30 +223,9 @@ export const ApnsDeliveryJobVerificationError = Schema.Union([
   ApnsDeliveryJobInvalid,
   ApnsDeliveryJobExpired,
 ]);
-
 export type ApnsDeliveryJobVerificationError = typeof ApnsDeliveryJobVerificationError.Type;
 
-interface MutableApnsDeliveryJobTarget {
-  userId: string;
-  deviceId: string;
-  token: string;
-  bundleId?: string | null;
-  apsEnvironment?: "sandbox" | "production" | null;
-}
-
-interface MutableApnsDeliveryJobPayload {
-  version: 1;
-  jobId: string;
-  kind: ApnsDeliveryJobPayload["kind"];
-  target: MutableApnsDeliveryJobTarget;
-  aggregate: ApnsDeliveryJobPayload["aggregate"];
-  notification: ApnsNotificationPayload | null;
-  alert?: ApnsLiveActivityAlert | null;
-  createdAt: string;
-  expiresAt: string;
-}
-
-export function createApnsDeliveryJobPayload(input: {
+export function makeApnsDeliveryJobPayload(input: {
   readonly kind: ApnsDeliveryJobPayload["kind"];
   readonly userId: string;
   readonly deviceId: string;
@@ -266,46 +239,31 @@ export function createApnsDeliveryJobPayload(input: {
   readonly expiresAt: string;
   readonly jobId: string;
 }): ApnsDeliveryJobPayload {
-  const target: MutableApnsDeliveryJobTarget = {
-    userId: input.userId,
-    deviceId: input.deviceId,
-    token: input.token,
-  };
-
-  if (input.bundleId) {
-    target.bundleId = input.bundleId;
-  }
-
-  if (input.apsEnvironment) {
-    target.apsEnvironment = input.apsEnvironment;
-  }
-
-  const payload: MutableApnsDeliveryJobPayload = {
+  return {
     version: 1,
     jobId: input.jobId,
     kind: input.kind,
-    target,
+    target: {
+      userId: input.userId,
+      deviceId: input.deviceId,
+      token: input.token,
+      ...(input.bundleId ? { bundleId: input.bundleId } : {}),
+      ...(input.apsEnvironment ? { apsEnvironment: input.apsEnvironment } : {}),
+    },
     aggregate: input.aggregate,
     notification: input.notification ?? null,
+    // Omit absent fields to preserve signatures from older relay builds.
+    ...(input.alert ? { alert: input.alert } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
   };
-
-  // Omit absent fields to preserve signatures from older relay builds.
-  if (input.alert) {
-    payload.alert = input.alert;
-  }
-
-  return payload;
 }
 
 export function expiresAtForJob(createdAtMs: number): string {
   return DateTime.formatIso(Option.getOrThrow(DateTime.make(createdAtMs + MAX_JOB_AGE_MS)));
 }
 
-function validateApnsDeliveryJobPayload(
-  payload: ApnsDeliveryJobPayload,
-): ApnsDeliveryJobInvalid | null {
+function validatePayloadShape(payload: ApnsDeliveryJobPayload): ApnsDeliveryJobInvalid | null {
   switch (payload.kind) {
     case "live_activity_update":
       if (payload.aggregate === null) {
@@ -316,7 +274,6 @@ function validateApnsDeliveryJobPayload(
           deviceId: payload.target.deviceId,
         });
       }
-
       if (payload.notification !== null) {
         return new ApnsDeliveryJobLiveActivityNotificationUnexpected({
           jobId: payload.jobId,
@@ -325,7 +282,6 @@ function validateApnsDeliveryJobPayload(
           deviceId: payload.target.deviceId,
         });
       }
-
       return null;
     case "live_activity_end":
       if (payload.notification !== null) {
@@ -336,7 +292,6 @@ function validateApnsDeliveryJobPayload(
           deviceId: payload.target.deviceId,
         });
       }
-
       return null;
     case "push_notification":
       if (payload.notification === null) {
@@ -346,7 +301,6 @@ function validateApnsDeliveryJobPayload(
           deviceId: payload.target.deviceId,
         });
       }
-
       if (payload.aggregate !== null) {
         return new ApnsDeliveryJobPushNotificationAggregateUnexpected({
           jobId: payload.jobId,
@@ -354,7 +308,6 @@ function validateApnsDeliveryJobPayload(
           deviceId: payload.target.deviceId,
         });
       }
-
       return null;
   }
 }
@@ -370,12 +323,10 @@ export const signApnsDeliveryJob = Effect.fn("relay.apns_delivery_jobs.sign")(fu
   readonly payload: ApnsDeliveryJobPayload;
 }) {
   const mac = yield* Mac.Mac;
-
   const signature = yield* signingKey(input.secret).pipe(
     Effect.flatMap((key) => mac.sign(key, payloadBytes(input.payload))),
     Effect.orDie,
   );
-
   return {
     algorithm: APNS_DELIVERY_JOB_SIGNING_ALGORITHM,
     payload: input.payload,
@@ -391,21 +342,17 @@ export const verifySignedApnsDeliveryJob = Effect.fn("relay.apns_delivery_jobs.v
   }) {
     const payload = input.job.payload;
     const invalid = validateSignedJobWindow(payload, input.nowMs);
-
     if (invalid !== null) {
       return yield* invalid;
     }
-
     const tag = Base64Url.decode(input.job.signature);
     const mac = yield* Mac.Mac;
-
     const verified =
       Result.isSuccess(tag) &&
       (yield* signingKey(input.secret).pipe(
         Effect.flatMap((key) => mac.verify(key, tag.success, payloadBytes(payload))),
         Effect.orDie,
       ));
-
     if (!verified) {
       return yield* new ApnsDeliveryJobSignatureInvalid({
         jobId: payload.jobId,
@@ -414,7 +361,6 @@ export const verifySignedApnsDeliveryJob = Effect.fn("relay.apns_delivery_jobs.v
         deviceId: payload.target.deviceId,
       });
     }
-
     return payload;
   },
 );
@@ -423,14 +369,11 @@ function validateSignedJobWindow(
   payload: ApnsDeliveryJobPayload,
   nowMs: number,
 ): ApnsDeliveryJobVerificationError | null {
-  const invalidPayload = validateApnsDeliveryJobPayload(payload);
-
+  const invalidPayload = validatePayloadShape(payload);
   if (invalidPayload !== null) {
     return invalidPayload;
   }
-
   const createdAt = DateTime.make(payload.createdAt);
-
   if (Option.isNone(createdAt)) {
     return new ApnsDeliveryJobCreatedAtInvalid({
       jobId: payload.jobId,
@@ -440,9 +383,7 @@ function validateSignedJobWindow(
       createdAt: payload.createdAt,
     });
   }
-
   const expiresAt = DateTime.make(payload.expiresAt);
-
   if (Option.isNone(expiresAt)) {
     return new ApnsDeliveryJobExpiresAtInvalid({
       jobId: payload.jobId,
@@ -452,10 +393,8 @@ function validateSignedJobWindow(
       expiresAt: payload.expiresAt,
     });
   }
-
   const createdAtMs = createdAt.value.epochMilliseconds;
   const expiresAtMs = expiresAt.value.epochMilliseconds;
-
   if (expiresAtMs <= createdAtMs) {
     return new ApnsDeliveryJobTimeWindowInvalid({
       jobId: payload.jobId,
@@ -466,7 +405,6 @@ function validateSignedJobWindow(
       expiresAt: payload.expiresAt,
     });
   }
-
   if (expiresAtMs - createdAtMs > MAX_JOB_AGE_MS) {
     return new ApnsDeliveryJobTimeWindowTooLong({
       jobId: payload.jobId,
@@ -477,7 +415,6 @@ function validateSignedJobWindow(
       expiresAt: payload.expiresAt,
     });
   }
-
   if (expiresAtMs <= nowMs) {
     return new ApnsDeliveryJobExpired({
       jobId: payload.jobId,
@@ -487,6 +424,5 @@ function validateSignedJobWindow(
       expiresAt: payload.expiresAt,
     });
   }
-
   return null;
 }

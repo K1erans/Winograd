@@ -4,16 +4,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 
 const models = [{ slug: "opus", name: "Opus" }];
-
-// SAFETY: the comparison walks only the fields this fixture sets.
-const provider = (instanceId: string, checkedAt: string, status = "ready"): ServerProvider =>
+const provider = (instanceId: string, checkedAt: string, status = "ready") =>
   ({
     instanceId,
     status,
     checkedAt,
     models,
     versionAdvisory: { status: "current", checkedAt },
-  }) as never;
+  }) as unknown as ServerProvider;
 
 describe("reuseProvidersIgnoringCheckedAt", () => {
   it("takes the new list when providers are added or reordered", () => {

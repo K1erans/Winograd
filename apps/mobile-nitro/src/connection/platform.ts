@@ -29,6 +29,7 @@ import {
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
 
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
@@ -48,11 +49,9 @@ const layerConnectivity = Connectivity.layer({
       Effect.sync(() => {
         const offer = () => Queue.offerUnsafe(queue, networkStatus(currentNetworkPath()));
         const stopNetwork = onNetworkPathChange(offer);
-
         const stopAppState = onAppStateChange((state) => {
           if (state === "active") offer();
         });
-
         return () => {
           stopNetwork();
           stopAppState();
@@ -68,7 +67,6 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       let previous = currentNetworkPath();
-
       return onNetworkPathChange((path) => {
         if (
           path.status === "online" &&
@@ -77,13 +75,15 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
         ) {
           Queue.offerUnsafe(queue, "network-changed");
         }
-
         previous = path;
       });
     }),
     (stop) => Effect.sync(stop),
   ).pipe(Effect.asVoid),
 );
+
+// This module loads with the app, so it stands for when the process started.
+const processStartedAtMs = Date.now();
 
 const applicationActiveChanges = Stream.callback<
   "application-active-probe" | "application-active-long"
@@ -92,24 +92,22 @@ const applicationActiveChanges = Stream.callback<
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
-
+      // Only while the launch's own activation is still to come.
+      let launchedAtMs: number | null = currentAppState() === "active" ? null : processStartedAtMs;
       return onAppStateChange((state) => {
         if (state === "background") {
           backgroundedAtMs = Date.now();
-
           return;
         }
-
         if (state !== "active") return;
-
         const wakeup = resolveNitroApplicationActiveWakeup({
           nativeBackgroundDurationMs: lastBackgroundDurationMs(),
           fallbackBackgroundedAtMs: backgroundedAtMs,
           nowMs: Date.now(),
+          launchedAtMs,
         });
-
         backgroundedAtMs = null;
-
+        launchedAtMs = null;
         if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
       });
     }),
@@ -140,14 +138,12 @@ const layerCapabilities = Layer.succeedContext(
       ),
       clerkToken: Effect.gen(function* () {
         const session = appAtomRegistry.get(managedRelaySessionAtom);
-
         if (session === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
             detail: mNow(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
           });
         }
-
         const token = yield* session.readClerkToken().pipe(
           Effect.mapError(
             (error) => new ConnectionTransientError({ reason: "network", detail: error.message }),
@@ -163,14 +159,12 @@ const layerCapabilities = Layer.succeedContext(
               ),
           }),
         );
-
         if (token === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
             detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
           });
         }
-
         return token;
       }),
     }),
@@ -224,4 +218,5 @@ export const layer = Layer.mergeAll(
   layerPlatformConnectionSource,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentOwnedData.layer,
 );

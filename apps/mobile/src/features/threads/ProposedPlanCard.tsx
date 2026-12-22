@@ -6,8 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
-import { useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, useGT } from "gt-react-native";
+
 import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -17,7 +17,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
-import { Predicate } from "effect";
 
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
@@ -25,6 +24,7 @@ export function ProposedPlanCard(props: {
   readonly markdown: string;
   readonly renderMarkdown: (text: string) => ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
@@ -35,19 +35,14 @@ export function ProposedPlanCard(props: {
 
   const save = async (path: string) => {
     const relativePath = path.trim();
-
     if (!canWrite || !props.workspaceRoot || inFlight.current) return;
-
     if (!relativePath) {
       Dialog.alert(gt`Enter a workspace path`);
-
       return;
     }
-
     inFlight.current = true;
     setSaving(true);
     setLastPath(relativePath);
-
     const result = await writeFile({
       environmentId: props.environmentId,
       input: { cwd: props.workspaceRoot, relativePath, contents },
@@ -55,8 +50,7 @@ export function ProposedPlanCard(props: {
       inFlight.current = false;
       setSaving(false);
     });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       Dialog.alert(gt`Plan saved to workspace`, result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

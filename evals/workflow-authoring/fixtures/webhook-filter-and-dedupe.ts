@@ -1,5 +1,5 @@
 // Written the way an agent with only the skill would write it.
-// @effect-diagnostics globalDateInEffect:off globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-json-in-effect
 const { workflow, agent, stop, webhook, WebhookRequest } = T3;
 
 export default [
@@ -12,7 +12,6 @@ export default [
     },
     Effect.fn(function* (request) {
       const event = JSON.parse(request.body);
-
       if (event.status !== "failed") return yield* stop("the deploy did not fail");
       yield* agent("investigate", {
         project: "proj-1",

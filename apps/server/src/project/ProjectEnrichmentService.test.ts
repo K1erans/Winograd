@@ -30,10 +30,8 @@ const waitForAvailable = Effect.fn("ProjectEnrichmentServiceTest.waitForAvailabl
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const changes = yield* service.subscribeChanges;
-
       for (;;) {
         const available = yield* service.peek(workspaceRoot);
-
         if (predicate(available)) return available;
         yield* PubSub.take(changes);
       }
@@ -55,7 +53,6 @@ const layer = (
 it.effect("publishes repository completion while favicon enrichment is still pending", () =>
   Effect.gen(function* () {
     const releaseFavicon = yield* Deferred.make<void>();
-
     const layerMetadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
@@ -87,18 +84,15 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
     const releaseFirst = yield* Deferred.make<void>();
     const repositoryCalls = yield* Ref.make<ReadonlyArray<string>>([]);
     const version = yield* Ref.make(1);
-
     const layerMetadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: (workspaceRoot) =>
           Effect.gen(function* () {
             yield* Ref.update(repositoryCalls, (calls) => [...calls, workspaceRoot]);
-
             if (workspaceRoot === "/first" && (yield* Ref.get(version)) === 1) {
               yield* Deferred.succeed(firstStarted, undefined);
               yield* Deferred.await(releaseFirst);
             }
-
             return identity(workspaceRoot, yield* Ref.get(version));
           }),
       }),
@@ -131,13 +125,11 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
       yield* service.invalidate(["/first"]);
       const invalidated = yield* service.getAvailable("/first");
       assert.isNull(invalidated.repositoryIdentity);
-
       const refreshed = yield* waitForAvailable(
         service,
         "/first",
         (value) => value.repositoryIdentity?.canonicalKey === "example.test/v2/first",
       );
-
       assert.equal(refreshed.repositoryIdentity?.canonicalKey, "example.test/v2/first");
       assert.deepEqual(yield* Ref.get(repositoryCalls), [
         "/first",
@@ -157,6 +149,47 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
   }),
 );
 
+it.effect("keeps the last repository identity when Git times out on a later lookup", () =>
+  Effect.gen(function* () {
+    const resolveCalls = yield* Ref.make(0);
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          Ref.updateAndGet(resolveCalls, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 1
+                ? Effect.succeed(identity(workspaceRoot))
+                : Effect.fail(
+                    new RepositoryIdentityResolver.RepositoryIdentityUnavailableError({
+                      cwd: workspaceRoot,
+                    }),
+                  ),
+            ),
+          ),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      const changes = yield* service.subscribeChanges;
+      yield* service.request("/widgets");
+      assert.isTrue((yield* PubSub.take(changes)).repositoryIdentityResolved);
+
+      yield* TestClock.adjust(Duration.seconds(61));
+      yield* service.request("/widgets");
+      const timedOut = yield* PubSub.take(changes);
+      assert.isFalse(timedOut.repositoryIdentityResolved);
+
+      const available = yield* service.peek("/widgets");
+      assert.equal(available.repositoryIdentity?.canonicalKey, "example.test/v1/widgets");
+    }).pipe(Effect.provide(layer(layerMetadata)));
+  }),
+);
+
 it.effect(
   "keeps the last resolved repository identity after it expires and while it refreshes",
   () =>
@@ -164,7 +197,6 @@ it.effect(
       const refreshStarted = yield* Deferred.make<void>();
       const releaseRefresh = yield* Deferred.make<void>();
       const resolveCalls = yield* Ref.make(0);
-
       const layerMetadata = Layer.merge(
         Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
           resolve: (workspaceRoot) =>
@@ -173,7 +205,6 @@ it.effect(
                 yield* Deferred.succeed(refreshStarted, undefined);
                 yield* Deferred.await(releaseRefresh);
               }
-
               return identity(workspaceRoot);
             }),
         }),

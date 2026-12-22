@@ -9,7 +9,7 @@ import {
 } from "~/state/desktopCliCommand";
 import { useEnvironmentQuery } from "~/state/query";
 import { Button } from "../ui/button";
-import { m } from "../../i18n/messages";
+
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -22,6 +22,7 @@ const FAILURE_TITLES = {
 
 /** The desktop `wino` command's state, and its actions with a toast on failure. */
 export function useDesktopCliCommand() {
+  const m = useMessages();
   const bridge = getDesktopCliCommandBridge();
   const query = useEnvironmentQuery(bridge ? desktopCliCommandStateAtom : null);
   const [pending, setPending] = useState(false);
@@ -31,14 +32,14 @@ export function useDesktopCliCommand() {
     setPending(true);
     void bridge[action]()
       .then(refreshDesktopCliCommandState)
-      .catch((cause: unknown) => {
+      .catch((error: unknown) => {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: m(FAILURE_TITLES[action]),
             description:
-              cause instanceof Error
-                ? (thrownErrorMessage(cause, m) ?? cause.message)
+              error instanceof Error
+                ? (thrownErrorMessage(error, m) ?? error.message)
                 : m(msg("Something went wrong.")),
           }),
         );
@@ -60,28 +61,39 @@ export function CliCommandSettingsRow() {
 
   if (!state?.supported) return null;
   const installed = state.installedPath !== null;
-
   const description = state.shadowedBy
     ? resolve(
         msg`Another wino at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use Winograd's.`,
       )
-    : !installed
-      ? resolve(msg("Run Winograd's CLI as `wino` from any terminal."))
-      : state.onPath
+    : state.wslDistro !== undefined
+      ? !installed
         ? resolve(
-            msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
+            msg`Run Winograd's CLI as \`wino\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
           )
-        : state.pathSetup?.added
+        : state.onPath
           ? resolve(
-              msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
+              msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}. Open a new WSL terminal to use it.`,
             )
-          : state.pathSetup
+          : resolve(
+              msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`wino\`.`,
+            )
+      : !installed
+        ? resolve(msg("Run Winograd's CLI as `wino` from any terminal."))
+        : state.onPath
+          ? resolve(
+              msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
+            )
+          : state.pathSetup?.added
             ? resolve(
-                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
+                msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
               )
-            : resolve(
-                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`wino\`.`,
-              );
+            : state.pathSetup
+              ? resolve(
+                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
+                )
+              : resolve(
+                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`wino\`.`,
+                );
 
   return (
     <SettingsRow

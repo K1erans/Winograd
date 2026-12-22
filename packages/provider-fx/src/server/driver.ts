@@ -11,7 +11,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { type FxAdapterV2DriverEnv, createFxAdapterV2Driver } from "./adapter.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type { FxAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
@@ -33,14 +35,14 @@ import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { fetchLatestFxVersion, createFxMaintenance } from "./maintenance.ts";
+import { fetchLatestFxVersion, makeFxMaintenance } from "./maintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -53,7 +55,6 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
         detail: "fx does not provide application text generation.",
       }),
     );
-
   return {
     generateCommitMessage: () => unsupported("generateCommitMessage"),
     generatePrContent: () => unsupported("generatePrContent"),
@@ -66,7 +67,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type FxDriverEnv =
-  | FxAdapterV2DriverEnv
+  | FxAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -97,17 +98,14 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     const host = yield* ProviderHost.ProviderHost;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-
     const processEnv = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
     );
-
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: FX_DRIVER_KIND,
       instanceId,
     });
-
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: FX_DRIVER_KIND,
@@ -115,16 +113,14 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies FxSettings;
-
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(
-        createFxMaintenance(
+        makeFxMaintenance(
           fetchLatestFxVersion().pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
         ),
         {
@@ -138,9 +134,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         Effect.provideService(Path.Path, path),
       ),
     );
-
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
@@ -178,30 +172,26 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* createFxAdapterV2Driver((cwd) =>
-      readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      ),
-    )
-      .create({
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: effectiveConfig,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: FX_DRIVER_KIND,
-              instanceId,
-              detail: "Failed to build the fx orchestration adapter.",
-              cause,
-            }),
-        ),
-      );
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: FX_DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(FxProviderCapabilities),
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeFxAdapterDriver }) =>
+        makeFxAdapterDriver((cwd) =>
+          readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+        ).create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+        }),
+    });
 
     return {
       instanceId,

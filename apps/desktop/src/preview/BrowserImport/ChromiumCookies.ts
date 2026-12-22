@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - `node:crypto` implements the
+// oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` implements the
 // OSCrypt primitives Chromium uses; Effect has no equivalent.
 import * as NodeCrypto from "node:crypto";
 
@@ -36,7 +36,6 @@ export const ChromiumCookieReadReason = Schema.Literals([
   ...ChromiumKeyFailure.literals,
   "browserRunning",
 ]);
-
 export type ChromiumCookieReadReason = typeof ChromiumCookieReadReason.Type;
 
 export class ChromiumCookieReadError extends Schema.TaggedError<ChromiumCookieReadError>()(
@@ -64,15 +63,12 @@ const CookieRow = Schema.Struct({
   samesite: Schema.Number,
   top_frame_site_key: Schema.String,
 });
-
 const decodeCookieRows = Schema.decodeUnknownEffect(Schema.Array(CookieRow));
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
 const SchemaVersion = Schema.Union([
   NonNegativeInt,
   Schema.FiniteFromString.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 ]);
-
 const decodeSchemaVersion = Schema.decodeUnknownEffect(
   Schema.Tuple([Schema.Struct({ value: SchemaVersion })]),
 );
@@ -80,20 +76,15 @@ const decodeSchemaVersion = Schema.decodeUnknownEffect(
 /** Preserve unspecified SameSite; guessing no_restriction would widen cookie scope. */
 const sameSiteFromColumn = (value: number): ImportedCookie["sameSite"] => {
   if (value === 0) return "no_restriction";
-
   if (value === 1) return "lax";
-
   if (value === 2) return "strict";
-
   return "unspecified";
 };
 
 /** Convert microseconds in SQL: node:sqlite refuses integers beyond JavaScript's safe range. */
 const WEBKIT_EPOCH_OFFSET_SECONDS = 11_644_473_600;
-
 const toUnixSeconds = (webkitSeconds: number): number | undefined => {
   if (webkitSeconds <= 0) return undefined;
-
   return webkitSeconds - WEBKIT_EPOCH_OFFSET_SECONDS;
 };
 
@@ -105,7 +96,6 @@ const stripDomainBinding = (
 ): Buffer | null => {
   if (schemaVersion < 24) return plaintext;
   const domainHash = NodeCrypto.createHash("sha256").update(domain).digest();
-
   return plaintext.length >= 32 && plaintext.subarray(0, 32).equals(domainHash)
     ? plaintext.subarray(32)
     : null;
@@ -121,7 +111,6 @@ const decryptCbc = (
     const decipher = NodeCrypto.createDecipheriv("aes-128-cbc", key, AES_CBC_IV);
     decipher.setAutoPadding(true);
     const plaintext = Buffer.concat([decipher.update(payload), decipher.final()]);
-
     return stripDomainBinding(plaintext, domain, schemaVersion)?.toString("utf8") ?? null;
   } catch {
     return null;
@@ -135,7 +124,6 @@ const decryptGcm = (
   schemaVersion: number,
 ): string | null => {
   if (payload.length < AES_GCM_NONCE_LENGTH + AES_GCM_TAG_LENGTH) return null;
-
   try {
     const nonce = payload.subarray(0, AES_GCM_NONCE_LENGTH);
     const ciphertext = payload.subarray(AES_GCM_NONCE_LENGTH, -AES_GCM_TAG_LENGTH);
@@ -143,7 +131,6 @@ const decryptGcm = (
     const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", key, nonce);
     decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-
     return stripDomainBinding(plaintext, domain, schemaVersion)?.toString("utf8") ?? null;
   } catch {
     return null;
@@ -158,7 +145,6 @@ export function decryptChromiumValue(
   platform: NodeJS.Platform = "linux",
 ): string | null {
   const buffer = Buffer.from(encrypted);
-
   if (buffer.length === 0) return "";
   const prefix = buffer.subarray(0, 3).toString("latin1");
   const payload = buffer.subarray(3);
@@ -173,26 +159,21 @@ export function decryptChromiumValue(
   // Retry the empty-passphrase key used by some Linux clients (crbug.com/1195256).
   if (prefix === "v10") {
     if (!keys.cbcV10) return null;
-
     return (
       decryptCbc(payload, keys.cbcV10, domain, schemaVersion) ??
       (keys.cbcEmpty ? decryptCbc(payload, keys.cbcEmpty, domain, schemaVersion) : null)
     );
   }
-
   if (prefix === "v11") {
     if (!keys.cbcV11) return null;
-
     return (
       decryptCbc(payload, keys.cbcV11, domain, schemaVersion) ??
       (keys.cbcEmpty ? decryptCbc(payload, keys.cbcEmpty, domain, schemaVersion) : null)
     );
   }
-
   if (platform === "darwin" || platform === "linux") {
     return stripDomainBinding(buffer, domain, schemaVersion)?.toString("utf8") ?? null;
   }
-
   return null;
 }
 
@@ -200,18 +181,14 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
   function* (snapshotPath: string, keys: ChromiumKeyMaterial, platform: NodeJS.Platform) {
     const result = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-
       // Chromium razes a damaged jar to a file with no tables and rebuilds it on its next write.
       const tables =
         yield* sql`select 1 from sqlite_master where type = 'table' and name = 'cookies'`;
-
       if (tables.length === 0) return { rows: [], schemaVersion: 0 };
-
       const schemaVersion = yield* sql`select value from meta where key = 'version' limit 1`.pipe(
         Effect.flatMap(decodeSchemaVersion),
         Effect.map(([row]) => row.value),
       );
-
       const raw =
         schemaVersion >= 15
           ? yield* sql`select host_key, name, value, encrypted_value, path,
@@ -220,21 +197,18 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
           : yield* sql`select host_key, name, value, encrypted_value, path,
                 expires_utc / 1000000 as expires_seconds, is_secure, is_httponly,
                 samesite, '' as top_frame_site_key from cookies`;
-
       return { rows: yield* decodeCookieRows(raw), schemaVersion };
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, readonly: true })));
 
     const cookies: ImportedCookie[] = [];
     let undecryptable = 0;
     const undecryptableHosts = new Set<string>();
-
     for (const row of result.rows) {
       if (row.top_frame_site_key !== "") {
         undecryptable += 1;
         undecryptableHosts.add(bareHost(row.host_key));
         continue;
       }
-
       const value =
         row.encrypted_value.length === 0
           ? row.value
@@ -245,13 +219,11 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
               result.schemaVersion,
               platform,
             );
-
       if (value === null) {
         undecryptable += 1;
         undecryptableHosts.add(bareHost(row.host_key));
         continue;
       }
-
       const secure = row.is_secure === 1;
       const scope = cookieScope(row.host_key, row.path, secure);
       cookies.push({
@@ -266,7 +238,6 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
         sameSite: sameSiteFromColumn(row.samesite),
       });
     }
-
     if (
       cookies.length === 0 &&
       keys.cbcV11Error !== undefined &&
@@ -278,7 +249,6 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
     ) {
       return yield* keys.cbcV11Error;
     }
-
     return {
       cookies,
       undecryptable,

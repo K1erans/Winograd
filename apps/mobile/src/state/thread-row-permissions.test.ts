@@ -15,26 +15,17 @@ import {
 const ENV_A = EnvironmentId.make("env-a");
 const ENV_B = EnvironmentId.make("env-b");
 
-// SAFETY: each fixture carries only the session fields the permissions atom reads: authenticated and scopes.
-const sessionFixture = <Fields>(fields: Fields): AuthSessionState => fields as AuthSessionState;
-
-// SAFETY: each fixture carries only the config fields the permissions atom reads: settings and capabilities.
-const serverConfigFixture = <Fields>(fields: Fields): ServerConfig => fields as ServerConfig;
-
 function sessionState(scopes: ReadonlyArray<string>): AuthSessionState {
-  return sessionFixture({
+  return {
     authenticated: true,
     sessionId: "session-1",
     role: "client",
     scopes: [...scopes],
-  });
+  } as unknown as AuthSessionState;
 }
 
-function serverConfig(options: {
-  readonly guestSharingEnabled?: boolean;
-  readonly linkedEnvironmentsEnabled?: boolean;
-}): ServerConfig {
-  return serverConfigFixture({
+function serverConfig(options: { readonly guestSharingEnabled?: boolean }): ServerConfig {
+  return {
     environment: {
       capabilities: {
         peerLinks: true,
@@ -42,9 +33,8 @@ function serverConfig(options: {
     },
     settings: {
       guestSharingEnabled: options.guestSharingEnabled ?? false,
-      linkedEnvironmentsEnabled: options.linkedEnvironmentsEnabled ?? false,
     },
-  });
+  } as unknown as ServerConfig;
 }
 
 describe("createThreadRowPermissionsAtom", () => {
@@ -52,15 +42,12 @@ describe("createThreadRowPermissionsAtom", () => {
     const registry = AtomRegistry.make();
     const environmentIds = Atom.make<ReadonlyArray<EnvironmentId>>([ENV_A, ENV_B]);
     const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(new Map());
-
     const sessionA = Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(
       AsyncResult.initial(),
     );
-
     const sessionB = Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(
       AsyncResult.initial(),
     );
-
     const guestShareA = Atom.make(false);
     const guestShareB = Atom.make(false);
     const moveA = Atom.make(false);
@@ -86,12 +73,7 @@ describe("createThreadRowPermissionsAtom", () => {
     const previousB = initial.get(ENV_B);
     registry.set(sessionA, AsyncResult.success(sessionState([AuthOrchestrationOperateScope])));
     registry.set(guestShareA, true);
-    registry.set(
-      configs,
-      new Map([
-        [ENV_A, serverConfig({ guestSharingEnabled: true, linkedEnvironmentsEnabled: true })],
-      ]),
-    );
+    registry.set(configs, new Map([[ENV_A, serverConfig({ guestSharingEnabled: true })]]));
     registry.set(moveA, true);
 
     const granted = registry.get(permissionsAtom);
@@ -101,6 +83,7 @@ describe("createThreadRowPermissionsAtom", () => {
       triageOnly: false,
       canShareWithGuest: true,
       canMoveThreads: true,
+      canGroupThreads: false,
     });
     expect(granted.get(ENV_B)).toBe(previousB);
 
@@ -112,6 +95,7 @@ describe("createThreadRowPermissionsAtom", () => {
       triageOnly: false,
       canShareWithGuest: false,
       canMoveThreads: false,
+      canGroupThreads: false,
     });
     expect(deniedB.get(ENV_A)).toBe(granted.get(ENV_A));
   });

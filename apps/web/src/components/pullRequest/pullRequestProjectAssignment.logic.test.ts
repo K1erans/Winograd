@@ -1,30 +1,29 @@
 import {
-  SourceControlProviderKind,
-  EnvironmentId,
-  ProjectId,
+  type EnvironmentId,
+  type ProjectId,
   type PullRequestProviderSummary,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
-
 import {
   assignProjectsToEnvironments,
   rememberPullRequestHosts,
-  resolvePickableEnvironments,
   type AssignableProject,
-} from "./pullRequestProjectAssignment.logic";
+} from "@t3tools/client-runtime/pull-request-list-merge";
+import { describe, expect, it } from "vite-plus/test";
+
+import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 
 const project = (
   id: string,
   environmentId: string,
   canonicalKey?: string,
 ): AssignableProject & { workspaceRoot: string } => ({
-  id: ProjectId.make(id),
-  environmentId: EnvironmentId.make(environmentId),
+  id: id as ProjectId,
+  environmentId: environmentId as EnvironmentId,
   repositoryIdentity: canonicalKey === undefined ? null : { canonicalKey },
   workspaceRoot: `/srv/${environmentId}/${id}`,
 });
 
-const envs = (...ids: ReadonlyArray<string>) => ids.map((id) => EnvironmentId.make(id));
+const envs = (...ids: ReadonlyArray<string>) => ids as ReadonlyArray<EnvironmentId>;
 
 const plain = (assignment: Map<EnvironmentId, ProjectId[]>) =>
   Object.fromEntries([...assignment].map(([id, projectIds]) => [id, projectIds]));
@@ -36,7 +35,7 @@ const hostAvailability = (hosts: ReadonlyMap<string, boolean>) => ({
 
 const provider = (host: string, configured: boolean): PullRequestProviderSummary => ({
   host,
-  kind: SourceControlProviderKind.make("bitbucket"),
+  kind: "bitbucket" as PullRequestProviderSummary["kind"],
   searchesOnHost: false,
   projectCount: 1,
   configured,
@@ -44,17 +43,15 @@ const provider = (host: string, configured: boolean): PullRequestProviderSummary
 });
 
 describe("host read results", () => {
-  const environmentId = EnvironmentId.make("env-1");
+  const environmentId = "env-1" as EnvironmentId;
 
   it("remembers a failed host after the assignment stops requesting it", () => {
     const failed = rememberPullRequestHosts(new Map(), [
       [environmentId, { providers: [provider("BITBUCKET.org", false)] }, 100],
     ]);
-
     const next = rememberPullRequestHosts(failed, [
       [environmentId, { providers: [provider("github.com", true)] }, 200],
     ]);
-
     expect(
       [...next.get(environmentId)!.hosts].map(([host, read]) => [host, read.configured]),
     ).toEqual([
@@ -77,9 +74,8 @@ describe("one server per repository", () => {
         project("c2", "env-2", "github.com/acme/site"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-1"),
+      "env-1" as EnvironmentId,
     );
-
     expect(plain(assignment)).toEqual({ "env-1": ["a1", "b1"], "env-2": ["c2"] });
   });
 
@@ -90,9 +86,8 @@ describe("one server per repository", () => {
         project("a2", "env-2", "github.com/acme/app"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-2"),
+      "env-2" as EnvironmentId,
     );
-
     expect(plain(assignment)).toEqual({ "env-2": ["a2"] });
   });
 
@@ -104,24 +99,21 @@ describe("one server per repository", () => {
         project("a2", "env-2", "github.com/acme/app"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-1"),
+      "env-1" as EnvironmentId,
       undefined,
       new Set(envs("env-1")),
     );
-
     expect(plain(assignment)).toEqual({ "env-1": ["b1"], "env-2": ["a2"] });
-
     const unreadableHost = assignProjectsToEnvironments(
       [
         project("a1", "env-1", "github.com/acme/app"),
         project("a2", "env-2", "github.com/acme/app"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-1"),
-      new Map([[EnvironmentId.make("env-2"), hostAvailability(new Map([["github.com", false]]))]]),
+      "env-1" as EnvironmentId,
+      new Map([["env-2" as EnvironmentId, hostAvailability(new Map([["github.com", false]]))]]),
       new Set(envs("env-1")),
     );
-
     expect(plain(unreadableHost)).toEqual({ "env-2": ["a2"] });
   });
 
@@ -134,12 +126,9 @@ describe("one server per repository", () => {
         project("b2", "env-2", "github.com/acme/tools"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-1"),
-      new Map([
-        [EnvironmentId.make("env-1"), hostAvailability(new Map([["bitbucket.org", false]]))],
-      ]),
+      "env-1" as EnvironmentId,
+      new Map([["env-1" as EnvironmentId, hostAvailability(new Map([["bitbucket.org", false]]))]]),
     );
-
     expect(plain(assignment)).toEqual({ "env-1": ["b1"], "env-2": ["a2"] });
   });
 
@@ -151,19 +140,18 @@ describe("one server per repository", () => {
         project("a2", "env-2", "github.com/acme/app"),
       ],
       envs("env-1", "env-2"),
-      EnvironmentId.make("env-1"),
+      "env-1" as EnvironmentId,
     );
-
     expect(plain(assignment)).toEqual({ "env-1": ["a1", "a1-wt"] });
   });
 });
 
 const connected = (...ids: ReadonlyArray<string>) =>
-  ids.map((id) => ({ environmentId: EnvironmentId.make(id), label: `Server ${id}` }));
+  ids.map((id) => ({ environmentId: id as EnvironmentId, label: `Server ${id}` }));
 
 const on = (environmentId: string, projectId: string) => ({
-  environmentId: EnvironmentId.make(environmentId),
-  projectId: ProjectId.make(projectId),
+  environmentId: environmentId as EnvironmentId,
+  projectId: projectId as ProjectId,
 });
 
 describe("where a pull request can be acted on", () => {
@@ -177,7 +165,6 @@ describe("where a pull request can be acted on", () => {
       ],
       connected("env-1", "env-2", "env-3"),
     );
-
     expect(pickable).toEqual([
       {
         environmentId: "env-2",
@@ -204,7 +191,6 @@ describe("where a pull request can be acted on", () => {
       ],
       connected("env-1", "env-2"),
     );
-
     expect(pickable[0]).toEqual({
       environmentId: "env-1",
       projectId: "a1-wt",

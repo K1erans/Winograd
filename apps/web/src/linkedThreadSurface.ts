@@ -1,6 +1,5 @@
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { Predicate } from "effect";
 
 /** A linked environment's thread as a right panel tab, read through `viaEnvironmentId`. */
 export type LinkedThreadSurface = {
@@ -22,33 +21,28 @@ export function linkedThreadSurface(target: LinkedThreadTarget): LinkedThreadSur
 }
 
 /** A saved linked-thread surface with its id rebuilt, or null when its fields are not usable. */
-export function decodeLinkedThreadSurface(
-  surface: Pick<
-    LinkedThreadTarget,
-    "viaEnvironmentId" | "environmentId" | "threadId" | "label" | "title"
-  >,
-): LinkedThreadSurface | null {
-  // Persisted surfaces are only typed optimistically, so every field is still checked at runtime.
-  const { viaEnvironmentId, environmentId, threadId, label, title } = surface;
-
+export function decodeLinkedThreadSurface(surface: object): LinkedThreadSurface | null {
+  const { viaEnvironmentId, environmentId, threadId, label, title } = surface as Record<
+    string,
+    unknown
+  >;
   if (
-    !Predicate.isString(viaEnvironmentId) ||
-    !Predicate.isString(environmentId) ||
-    !Predicate.isString(threadId) ||
-    !Predicate.isString(label) ||
+    typeof viaEnvironmentId !== "string" ||
+    typeof environmentId !== "string" ||
+    typeof threadId !== "string" ||
+    typeof label !== "string" ||
     viaEnvironmentId === "" ||
     environmentId === "" ||
     threadId === ""
   ) {
     return null;
   }
-
   return linkedThreadSurface({
     viaEnvironmentId: EnvironmentId.make(viaEnvironmentId),
     environmentId: EnvironmentId.make(environmentId),
     threadId: ThreadId.make(threadId),
     label,
-    title: Predicate.isString(title) && title !== "" ? title : null,
+    title: typeof title === "string" && title !== "" ? title : null,
   });
 }
 

@@ -1,25 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
-interface VoiceTranscriptionMocks {
-  readonly isAvailable: Mock<() => boolean>;
-  readonly prepare: Mock<(locale: string) => Promise<string | null>>;
-  readonly transcribe: Mock<(uri: string, locale: string) => Promise<string>>;
-  preferredLanguages: ReadonlyArray<string>;
-}
-
-const mocks = vi.hoisted((): VoiceTranscriptionMocks => ({
+const mocks = vi.hoisted(() => ({
   isAvailable: vi.fn<() => boolean>(),
   prepare: vi.fn<(locale: string) => Promise<string | null>>(),
   transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
-  preferredLanguages: [],
+  preferredLanguages: [] as ReadonlyArray<string>,
 }));
 
-// iOS exposes the user's ordered Language & Region list through NSUserDefaults.
-vi.mock("react-native", () => ({
-  Settings: { get: (key: string) => (key === "AppleLanguages" ? mocks.preferredLanguages : null) },
+vi.mock("gt-react-native", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("gt-react-native")>()),
+  getNativeLocales: () => mocks.preferredLanguages,
 }));
 
 vi.mock("expo", () => ({
@@ -44,15 +37,13 @@ function useLanguages(preferred: ReadonlyArray<string>, appLocale: string) {
 /** Prepares and transcribes one recording, resolving with the error when either step fails. */
 async function transcribeOnce(signal = new AbortController().signal) {
   const transcriber = (await getLocalVoiceTranscriber())!;
-
   return transcriber
     .prepare({ signal })
     .then(async (prepared) => {
       const text = await prepared.transcribe("file:///voice.m4a", { signal });
-
       return { text, locale: prepared.locale };
     })
-    .catch((cause: unknown) => cause);
+    .catch((error: unknown) => error);
 }
 
 /** Drives one on-device dictation through the controller the composer uses. */
@@ -63,11 +54,9 @@ function createDictation() {
     record: vi.fn(),
     stop: vi.fn(async () => {}),
   };
-
   const commits: string[] = [];
   const deleted: string[] = [];
   const ended = Promise.withResolvers<void>();
-
   const controller = new VoiceInputController({
     recorder,
     getTranscriber: () => ({
@@ -88,7 +77,6 @@ function createDictation() {
       if (state.phase === "idle" || state.phase === "error") ended.resolve();
     },
   });
-
   return { controller, recorder, commits, deleted, ended: ended.promise };
 }
 
@@ -108,6 +96,12 @@ afterEach(() => {
 describe("getLocalVoiceTranscriber", () => {
   it.each([
     {
+      case: "the app locale when the device list is unavailable",
+      preferred: [],
+      supported: ["en-US"],
+      tried: ["en-US"],
+    },
+    {
       case: "a spoken language ahead of the English app locale",
       preferred: ["ko-KR", "en-US"],
       supported: ["ko-KR", "en-US"],
@@ -123,7 +117,6 @@ describe("getLocalVoiceTranscriber", () => {
     useLanguages(preferred, "en-US");
     mocks.prepare.mockImplementation(async (candidate) => {
       if (!supported.includes(candidate)) return null;
-
       return candidate;
     });
 
@@ -161,15 +154,12 @@ describe("getLocalVoiceTranscriber", () => {
 
       let finishing: Promise<void> | undefined;
       const cancelled = ending === "cancel" || ending === "cancel after stop";
-
       if (ending.endsWith("after stop")) finishing = dictation.controller.stop();
-
       if (cancelled) {
         dictation.controller.cancel();
       } else {
         nativePrepare.reject(Object.assign(new Error("download failed"), { code: "Network" }));
       }
-
       await finishing;
       await dictation.ended;
 

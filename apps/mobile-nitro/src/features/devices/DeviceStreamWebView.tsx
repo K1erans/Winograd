@@ -1,6 +1,5 @@
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Platform } from "nitro-ui-core";
@@ -21,14 +20,13 @@ import {
 
 /** Resolves a status detail the WebView left marked, including marked values inside it. */
 function streamDetailText(detail: Marked, resolve: MessageResolver): string {
-  if (Predicate.isString(detail)) return detail;
-
+  if (typeof detail === "string") return detail;
   return resolve({
     ...detail,
     values: Object.fromEntries(
       Object.entries(detail.values).map(([name, value]) => [
         name,
-        isMarked(value) ? streamDetailText(value, resolve) : value,
+        typeof value === "object" && isMarked(value) ? streamDetailText(value, resolve) : value,
       ]),
     ),
   });
@@ -60,10 +58,11 @@ export function DeviceStreamWebView({
   const resolve = useMessages();
   const [attempt, setAttempt] = useState(0);
   const processRetried = useRef(false);
-
-  const target = { access, platform, deviceId };
-
-  const appearance = {
+  const configuration = JSON.stringify({
+    access,
+    platform,
+    deviceId,
+    ...(serveSimOnly ? { serveSimOnly: true } : {}),
     colors,
     labels: {
       screen:
@@ -72,13 +71,7 @@ export function DeviceStreamWebView({
           : resolve(msg("Android Emulator screen")),
       reconnectingControls: resolve(msg("Reconnecting device controls...")),
     },
-  };
-
-  const configuration = JSON.stringify(
-    (serveSimOnly
-      ? { ...target, serveSimOnly: true, ...appearance }
-      : { ...target, ...appearance }) satisfies DeviceStreamConfiguration,
-  );
+  } satisfies DeviceStreamConfiguration);
 
   return (
     <DeviceStreamDocumentView
@@ -102,7 +95,6 @@ export function DeviceStreamWebView({
         processRetried.current = true;
         setAttempt((current) => current + 1);
         onUnauthorized();
-
         return true;
       }}
     />
@@ -148,7 +140,6 @@ function DeviceStreamDocumentView(
     setError(message);
     setStatus("error");
   };
-
   const failRef = useRef(fail);
   useLayoutEffect(() => {
     failRef.current = fail;
@@ -161,7 +152,6 @@ function DeviceStreamDocumentView(
       () => failRef.current(m(msg("Device viewer could not start. Reconnect to try again."))),
       15_000,
     );
-
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
@@ -194,7 +184,6 @@ function DeviceStreamDocumentView(
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     handlers.current.onInputConnected(false);
-
     if (!onRecoverProcess()) {
       fail(resolve(msg("Device viewer stopped. Reconnect to try again.")));
     }
@@ -211,7 +200,6 @@ function DeviceStreamDocumentView(
         mediaPlaybackRequiresUserAction={false}
         onAttach={(_post, runScript) => {
           run.current = runScript;
-
           return () => {
             if (run.current === runScript) run.current = null;
           };
@@ -223,13 +211,11 @@ function DeviceStreamDocumentView(
         onMessage={(data) => {
           if (!active.current || failed.current) return;
           const message = deviceStreamMessage(data);
-
           if (message?.type === "unauthorized") handlers.current.onUnauthorized();
           else if (message?.type === "input") handlers.current.onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
           else if (message?.type === "status") {
             clearBootstrapTimer();
-
             if (message.status === "error") {
               fail(
                 message.detail === undefined
@@ -238,7 +224,6 @@ function DeviceStreamDocumentView(
               );
             } else {
               setStatus(message.status);
-
               if (message.status === "streaming") handlers.current.onStreaming();
             }
           }

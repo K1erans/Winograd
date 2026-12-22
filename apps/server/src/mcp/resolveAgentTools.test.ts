@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
@@ -14,16 +15,10 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 
 const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`, enabled });
-
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => {
-  const members: Partial<ServerProvider> = { instanceId, skills };
-
-  // SAFETY: resolveAgentTools reads only `instanceId`, `skills` and the optional `workspaceSnapshots` from a provider, and the fixture supplies the first two and leaves the optional one absent.
-  return members as ServerProvider;
-};
+): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -53,7 +48,6 @@ const settings = {
 describe("listAgentTools", () => {
   it("shows the thread's switches next to what settings give", () => {
     const overrides = { mcpServers: { github: true, docs: false }, skills: { "grill-me": true } };
-
     const listed = listAgentTools({
       settings,
       projectId,
@@ -96,5 +90,19 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+});
+
+describe("resolveAgentTools", () => {
+  it("turns off only the agents' own servers, never one T3 gives them", () => {
+    const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
+    const tools = resolveAgentTools(off, projectId);
+    expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+    // The notice and every project agree: a name T3 defines in a project is never "turned off".
+    expect(resolveAgentTools(off, null).disabledAgentMcpServers).toEqual(["figma"]);
+    expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
+      "figma",
+    ]);
   });
 });

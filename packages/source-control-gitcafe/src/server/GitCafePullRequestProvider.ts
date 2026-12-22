@@ -16,7 +16,6 @@ import {
   gitHubActionsJobId,
   PullRequestProviderError,
   tailLogLines,
-  type ProviderChangeRequestDetail,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderRepositoryRef,
@@ -27,7 +26,6 @@ import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
 import * as Json from "./gitCafePullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
-import { Match } from "effect";
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -56,22 +54,17 @@ const CAPABILITIES: PullRequestCapabilities = {
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
-
 /**
  * Pages read looking for a GitHub-synced author before a listing filtered by them gives up. The
  * login only appears on their pull requests, so one older than this many is out of reach.
  */
 const AUTHOR_DISCOVERY_PAGES = 5;
-
 /** Bounds the logins remembered from listings; a repository's authors fit many times over. */
 const KNOWN_AUTHORS_LIMIT = 10_000;
-
 /** GitCafe's cap on paths per `/diff-files` read, and so one diff page. */
 const DIFF_FILES_BATCH = 64;
-
 /** Changed-path pages carry no hunks, so they can be read in larger pages. */
 const CHANGES_PAGE_LIMIT = 500;
-
 /** Line totals require hunk reads; omit them for large PRs. */
 const LINE_STATS_MAX_FILES = DIFF_FILES_BATCH * 4;
 const MAX_CHANGE_PAGES = 20;
@@ -83,7 +76,7 @@ const chunk = <A>(items: ReadonlyArray<A>, size: number): Array<ReadonlyArray<A>
   );
 
 const detailablePaths = (files: ReadonlyArray<Json.GitCafeDiffFile>) =>
-  files.flatMap((file) => (!file.binary && !file.tooLarge ? [file.path] : []));
+  files.filter((file) => !file.binary && !file.tooLarge).map((file) => file.path);
 
 const mergeStrategyOpen = (status: typeof Status.Type, strategy: string) =>
   status.merge.permitted !== false &&
@@ -100,7 +93,6 @@ const User = Schema.Struct({ actorId: TrimmedNonEmptyString });
 const Written = Schema.Struct({ id: Id });
 const Versioned = Schema.Struct({ version: NonNegativeInt });
 const CommentDetail = Schema.Struct({ id: Id, version: NonNegativeInt });
-
 const Status = Schema.Struct({
   merge: Schema.Struct({
     // The API reference lists "unknown" and "conflicting", but git.cafe also sends "none" and
@@ -122,26 +114,21 @@ const Status = Schema.Struct({
     total: NonNegativeInt,
   }),
 });
-
 /** A merge GitCafe accepted runs on afterwards: on GitHub for a synced pull request, or natively. */
 const MERGE_IN_FLIGHT = new Set(["provider-merge-pending", "native-operation-pending"]);
-
 const Listed = Schema.Struct({
   items: Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString })),
   next: Schema.NullOr(Schema.String),
 });
-
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const BranchCommit = Schema.Struct({ oid: TrimmedNonEmptyString });
 const CommitOid = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u));
 const isCommitOid = Schema.is(CommitOid);
-
 const SourceSnapshot = Schema.Struct({
   version: NonNegativeInt,
   headOid: CommitOid,
   comparisonBaseOid: CommitOid,
 });
-
 const SourceBlob = Schema.Struct({
   commit: CommitOid,
   path: Schema.String,
@@ -149,7 +136,6 @@ const SourceBlob = Schema.Struct({
   binary: Schema.Boolean,
   content: Schema.NullOr(Schema.String),
 });
-
 const MAX_DIFF_FILE_BYTES = 1024 * 1024;
 
 class GitCafeDiffSourceUnavailableError extends Schema.TaggedError<GitCafeDiffSourceUnavailableError>()(
@@ -160,37 +146,30 @@ class GitCafeDiffSourceUnavailableError extends Schema.TaggedError<GitCafeDiffSo
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
-
 const Snapshot = {
   version: NonNegativeInt,
   headOid: TrimmedNonEmptyString,
   comparisonBaseOid: TrimmedNonEmptyString,
 };
-
 const Changes = Schema.Struct({
   ...Snapshot,
   items: Json.GitCafeDiffFiles,
   next: Schema.NullOr(TrimmedNonEmptyString),
 });
-
 const DiffFiles = Schema.Struct({ ...Snapshot, items: Json.GitCafeDiffFiles });
-
 const DiffCursor = Schema.Struct({
   version: NonNegativeInt,
   headOid: TrimmedNonEmptyString,
   baseOid: TrimmedNonEmptyString,
   after: TrimmedNonEmptyString,
 });
-
 const encodeDiffCursor = Schema.encodeSync(Schema.fromJsonString(DiffCursor));
 const decodeDiffCursor = Schema.decodeEffect(Schema.fromJsonString(DiffCursor));
-
 const MergeOutcome = Schema.Struct({
   id: Schema.String,
   state: Schema.Literals(["accepted", "completed", "failed"]),
   reason: Schema.optional(Schema.String),
 });
-
 const StackOutcome = Schema.Struct({ id: Schema.String, state: Schema.String });
 const FAILED_STACK_STATES = new Set(["failed", "stopped", "cancelled", "reconciliation_required"]);
 
@@ -212,7 +191,6 @@ const settledMerge = (pull: Json.GitCafePullDetail) =>
   pull.state === "open" && pull.providerMerge != null
     ? { state: "merged" as const, mergedAt: pull.providerMerge.mergedAt }
     : {};
-
 type Paged<A> = { readonly items: ReadonlyArray<A>; readonly next: string | null };
 
 function stackHeadsCurrent(
@@ -222,13 +200,10 @@ function stackHeadsCurrent(
 ): boolean {
   const members = stack.members.toSorted((a, b) => a.position - b.position);
   const index = members.findIndex((member) => member.pullRequestNumber === input.number);
-
   if (index === -1) return false;
-
   const moved = (input.merge ? members.slice(0, index + 1) : members).filter(
     (member) => member.state !== "merged",
   );
-
   return (
     moved.length === expected.length &&
     moved.every(
@@ -242,11 +217,9 @@ function stackHeadsCurrent(
 }
 
 const POSITION = /^(.+)~(\d+)$/u;
-
 const parsePosition = (raw: string | undefined) => {
   const match = raw === undefined ? null : POSITION.exec(raw);
   const created = match === null ? Number.NaN : Date.parse(match[1]!);
-
   return match === null || Number.isNaN(created) ? null : { created, number: Number(match[2]) };
 };
 
@@ -255,7 +228,6 @@ const withDetails = (
   details: ReadonlyArray<Json.GitCafeDiffFile>,
 ) => {
   const byPath = new Map(details.map((file) => [file.path, file]));
-
   return files.map((file) => byPath.get(file.path) ?? file);
 };
 
@@ -268,36 +240,24 @@ export const make = Effect.gen(function* () {
   // GitCafe filters by actor id and has no lookup from a GitHub login to the actor sync made for
   // it, so the pairs are learned from the pull requests every listing reads.
   const knownAuthors = new Map<string, string>();
-
   const authorKey = (host: string, login: string) =>
     `${host.toLowerCase()}\n${login.toLowerCase()}`;
-
   const learnAuthors = (host: string, pulls: ReadonlyArray<Json.GitCafePull>) => {
     for (const { author } of pulls) {
       if (author.kind !== "github") continue;
-
       if (knownAuthors.size >= KNOWN_AUTHORS_LIMIT) knownAuthors.clear();
       knownAuthors.set(authorKey(host, author.login), author.actorId);
     }
   };
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
-    new PullRequestProviderError(
-      cause === undefined
-        ? {
-            provider: SourceControlProviderKind.make("gitcafe"),
-            operation,
-            reason: "failed",
-            detail,
-          }
-        : {
-            provider: SourceControlProviderKind.make("gitcafe"),
-            operation,
-            reason: "failed",
-            detail,
-            cause,
-          },
-    );
+    new PullRequestProviderError({
+      provider: SourceControlProviderKind.make("gitcafe"),
+      operation,
+      reason: "failed",
+      detail,
+      ...(cause === undefined ? {} : { cause }),
+    });
 
   const repositoryPath = (
     operation: string,
@@ -363,7 +323,6 @@ export const make = Effect.gen(function* () {
     const operation = "getDiffFileContents";
     const base = yield* repositoryPath(operation, input);
     const query = new URLSearchParams({ oid: revision, path: filePath });
-
     const blob = yield* read(operation, input, { path: `${base}/blob?${query}` }, SourceBlob).pipe(
       Effect.catchIf(
         (error) =>
@@ -385,13 +344,11 @@ export const make = Effect.gen(function* () {
           ),
       ),
     );
-
     if (blob.commit !== revision || blob.path !== filePath)
       return yield* failure(
         operation,
         "GitCafe answered with a different source revision or path.",
       );
-
     const reason =
       blob.size > MAX_DIFF_FILE_BYTES ||
       (blob.content !== null && Buffer.byteLength(blob.content, "utf8") > MAX_DIFF_FILE_BYTES)
@@ -401,14 +358,12 @@ export const make = Effect.gen(function* () {
           : blob.content === null
             ? "unavailable"
             : null;
-
     if (reason !== null)
       return yield* failure(
         operation,
         "GitCafe cannot provide this source file as bounded text.",
         new GitCafeDiffSourceUnavailableError({ path: filePath, reason }),
       );
-
     return blob.content!;
   });
 
@@ -417,19 +372,15 @@ export const make = Effect.gen(function* () {
   >(operation: string, input: Pick<ProviderRepositoryRef, "host">, path: string, schema: S) {
     const items: Array<S["Type"]["items"][number]> = [];
     let next: string | null = null;
-
     for (let page = 0; page < MAX_PAGES; page++) {
       const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
-
       if (next !== null) query.set("after", next);
       const batch: S["Type"] = yield* read(operation, input, { path: `${path}?${query}` }, schema);
       items.push(...batch.items);
       const previous: string | null = next;
       next = batch.next;
-
       if (next === null || next === previous || batch.items.length === 0) break;
     }
-
     return { items, next };
   });
 
@@ -448,14 +399,11 @@ export const make = Effect.gen(function* () {
   ) {
     const filters = input.filters;
     const params: Array<readonly [string, string]> = [];
-
     if (filters === undefined) return { params, unresolvedAuthor: null };
-
     if (filters.draft !== undefined)
       params.push([filters.draft === "only" ? "states" : "stateNots", encodeIds(["draft"])]);
     const groups = filters.labels ?? [];
     const excluded = filters.excludedLabels ?? [];
-
     if (groups.length > 0 || excluded.length > 0) {
       const labels = yield* readPages(
         "listChangeRequests",
@@ -463,29 +411,21 @@ export const make = Effect.gen(function* () {
         `${base}/labels`,
         Json.GitCafeLabels,
       );
-
       const ids = new Map(labels.items.map((label) => [label.name.toLowerCase(), label.id]));
-
       const idsOf = (names: ReadonlyArray<string>) =>
         names.flatMap((name) => {
           const id = ids.get(name.trim().toLowerCase());
-
           return id === undefined ? [] : [id];
         });
-
       // Several ids in `labels` match a pull request holding any one of them, which is exactly
       // one group; the remaining groups are the service's to narrow.
       const group = groups.find((names) => idsOf(names).length === names.length);
-
       if (group !== undefined) params.push(["labels", encodeIds(idsOf(group))]);
       const excludedIds = idsOf(excluded);
-
       if (excludedIds.length > 0) params.push(["labelNots", encodeIds(excludedIds)]);
     }
-
     if (filters.author !== undefined && !input.authorNarrowed) {
       const handle = resolvePullRequestAuthorFilter(filters.author, input.viewer);
-
       // A profile matches what GitHub sync authored for it too. A GitHub-synced author with no
       // profile is known only by the actor on their pull requests.
       const user = yield* read(
@@ -502,15 +442,12 @@ export const make = Effect.gen(function* () {
               : Effect.succeedNone,
         }),
       );
-
       const actorId = Option.isSome(user)
         ? user.value.actorId
         : knownAuthors.get(authorKey(input.host, handle));
-
       if (actorId === undefined) return { params, unresolvedAuthor: handle };
       params.push(["authors", encodeIds([actorId])]);
     }
-
     return { params, unresolvedAuthor: null };
   });
 
@@ -564,11 +501,9 @@ export const make = Effect.gen(function* () {
     const pull = yield* readPull(operation, input);
     const listed = yield* readPages(operation, input, `${path}/${list.name}`, Listed);
     const current = listed.items.map((item) => item.id);
-
     const next = on
       ? [...new Set([...current, ...ids])]
       : current.filter((id) => !ids.includes(id));
-
     if (next.length === current.length) return;
     yield* read(
       operation,
@@ -591,16 +526,13 @@ export const make = Effect.gen(function* () {
     input: PullRef,
   ) {
     const path = yield* pullPath(operation, input);
-
     const { stack } = yield* read(
       operation,
       input,
       { path: `${path}/stack` },
       Json.GitCafeStackEnvelope,
     );
-
     if (stack === null) return null;
-
     const members = yield* Effect.forEach(
       stack.members,
       (member) =>
@@ -613,7 +545,6 @@ export const make = Effect.gen(function* () {
             ),
       { concurrency: 4 },
     );
-
     return { ...stack, members };
   });
 
@@ -624,23 +555,19 @@ export const make = Effect.gen(function* () {
   ) {
     if (input.commit !== undefined)
       return yield* failure(operation, "GitCafe commit diffs are not supported yet.");
-
     const cursor =
       input.cursor === undefined
         ? null
         : yield* decodeDiffCursor(input.cursor).pipe(
             Effect.mapError((cause) => failure(operation, "Invalid GitCafe diff cursor.", cause)),
           );
-
     // A pull without a head yet has nothing to pin; its version still is.
     const expected = cursor ?? (yield* readPull(operation, input));
     const version = expected.version;
     const path = yield* pullPath(operation, input);
     const query = new URLSearchParams({ expectedVersion: String(version), limit: String(limit) });
-
     if (cursor !== null) query.set("after", cursor.after);
     const page = yield* read(operation, input, { path: `${path}/changes?${query}` }, Changes);
-
     if (
       page.version !== version ||
       (expected.headOid !== null && page.headOid !== expected.headOid) ||
@@ -650,11 +577,9 @@ export const make = Effect.gen(function* () {
         operation,
         "GitCafe answered from a different revision of the pull request. Refresh the diff.",
       );
-
     if (cursor !== null && page.next !== null && page.next === cursor.after)
       return yield* failure(operation, "GitCafe returned a repeated diff page cursor.");
     const revision = { version, headOid: page.headOid, baseOid: page.comparisonBaseOid };
-
     return {
       items: page.items,
       revision,
@@ -669,7 +594,6 @@ export const make = Effect.gen(function* () {
   ) {
     if (paths.length === 0) return [];
     const path = yield* pullPath("getDiff", input);
-
     const files = yield* read(
       "getDiff",
       input,
@@ -680,7 +604,6 @@ export const make = Effect.gen(function* () {
       },
       DiffFiles,
     );
-
     if (
       files.version !== revision.version ||
       files.headOid !== revision.headOid ||
@@ -690,7 +613,6 @@ export const make = Effect.gen(function* () {
         "getDiff",
         "GitCafe answered from a different revision of the pull request. Refresh the diff.",
       );
-
     return files.items;
   });
 
@@ -699,11 +621,9 @@ export const make = Effect.gen(function* () {
   ) {
     const land = input.action === "merge";
     const operation = land ? "landStackThrough" : "restackStack";
-
     if (!land && input.action !== "update-branch")
       return yield* failure(operation, `GitCafe cannot ${input.action} a stack.`);
     const stack = yield* readStack(operation, input);
-
     if (
       stack === null ||
       stack.number !== input.stackNumber ||
@@ -715,7 +635,6 @@ export const make = Effect.gen(function* () {
         "The stack changed since it was read. Refresh it and try again.",
       );
     const base = yield* repositoryPath(operation, input);
-
     const outcome = yield* read(
       operation,
       input,
@@ -733,7 +652,6 @@ export const make = Effect.gen(function* () {
       },
       StackOutcome,
     );
-
     if (FAILED_STACK_STATES.has(outcome.state))
       return yield* failure(operation, `GitCafe's stack operation ${outcome.state}.`);
   });
@@ -742,14 +660,12 @@ export const make = Effect.gen(function* () {
   // so hunk totals are held per compared pair of commits. The file list that names the pair is
   // cheap; a retarget or a landed parent layer moves the base without moving the head.
   const lineTotals = new Map<string, { readonly additions: number; readonly deletions: number }>();
-
   // The compared pair follows from the head and the target tip the pull reports, so while neither
   // moves the stats are reused without listing the files again.
   const statsByTips = new Map<
     string,
     { readonly changedFiles: number; readonly additions?: number; readonly deletions?: number }
   >();
-
   const remember = <K, V>(cache: Map<K, V>, key: K, value: V) => {
     if (cache.size >= LINE_STATS_CACHE_SIZE) cache.delete(cache.keys().next().value!);
     cache.set(key, value);
@@ -761,22 +677,18 @@ export const make = Effect.gen(function* () {
     const files: Array<Json.GitCafeDiffFile> = [];
     let revision: { version: number; headOid: string; baseOid: string } | undefined;
     let after: string | null = null;
-
     for (let page = 0; page < MAX_CHANGE_PAGES; page++) {
       const query = new URLSearchParams({
         expectedVersion: String(version),
         limit: String(CHANGES_PAGE_LIMIT),
       });
-
       if (after !== null) query.set("after", after);
-
       const batch: typeof Changes.Type = yield* read(
         "getChangeRequest",
         input,
         { path: `${path}/changes?${query}` },
         Changes,
       );
-
       revision ??= {
         version: batch.version,
         headOid: batch.headOid,
@@ -785,10 +697,8 @@ export const make = Effect.gen(function* () {
       files.push(...batch.items);
       const previous: string | null = after;
       after = batch.next;
-
       if (after === null || after === previous || batch.items.length === 0) break;
     }
-
     if (revision === undefined)
       return {
         headOid: null,
@@ -800,11 +710,9 @@ export const make = Effect.gen(function* () {
     const { headOid } = revision;
     // A listing that stopped before its last page counts only part of the diff, so nothing is held.
     const listed = after === null;
-
     if (held !== undefined)
       return { headOid, complete: listed, stats: { changedFiles: files.length, ...held } };
     const tooMany = files.length > LINE_STATS_MAX_FILES;
-
     const details = files.some((file) => file.additions !== undefined)
       ? Option.some(files)
       : tooMany
@@ -817,19 +725,15 @@ export const make = Effect.gen(function* () {
             Effect.map((batches) => batches.flat()),
             Effect.option,
           );
-
     // Unread hunks leave the lines unknown rather than zero; the file count still stands.
     if (Option.isNone(details))
       return { headOid, complete: listed && tooMany, stats: { changedFiles: files.length } };
     const counted = details.value;
-
     const totals = {
       additions: counted.reduce((total, file) => total + (file.additions ?? 0), 0),
       deletions: counted.reduce((total, file) => total + (file.deletions ?? 0), 0),
     };
-
     if (listed) remember(lineTotals, key, totals);
-
     return { headOid, complete: listed, stats: { changedFiles: files.length, ...totals } };
   });
 
@@ -841,17 +745,13 @@ export const make = Effect.gen(function* () {
       pull.headOid === null || pull.observedBaseOid == null
         ? null
         : `${input.host} ${input.repository.toLowerCase()} ${input.number} ${pull.targetBranch} ${pull.observedBaseOid} ${pull.headOid}`;
-
     const heldStats = tipsKey === null ? undefined : statsByTips.get(tipsKey);
-
     if (heldStats !== undefined) return heldStats;
     const stats = yield* countLines(input, pull.version);
-
     // A failed hunk read is retried next time rather than held as unknown, and a head that moved
     // between the two reads would hold another pair's stats.
     if (tipsKey !== null && stats.complete && stats.headOid === pull.headOid)
       remember(statsByTips, tipsKey, stats.stats);
-
     return stats.stats;
   });
 
@@ -859,13 +759,10 @@ export const make = Effect.gen(function* () {
     input: Parameters<PullRequestProviderApi["runAction"]>[0],
   ) {
     const pull = yield* readPull("merge", input);
-
     if (pull.state === "merged") return;
-
     if (pull.mergeRoute === "unsupported")
       return yield* failure("merge", "This GitCafe pull request has no supported merge route.");
     const base = yield* repositoryPath("merge", input);
-
     // Native merges fence on the current target commit; provider-routed merges supply the base.
     const baseOid =
       pull.mergeRoute === "provider"
@@ -878,14 +775,12 @@ export const make = Effect.gen(function* () {
             },
             BranchCommit,
           )).oid;
-
     if (pull.headOid === null || baseOid == null)
       return yield* failure(
         "merge",
         "GitCafe has not reported the pull request's head and base yet. Refresh and try again.",
       );
     const path = yield* pullPath("merge", input);
-
     const outcome = yield* read(
       "merge",
       input,
@@ -902,7 +797,6 @@ export const make = Effect.gen(function* () {
       },
       MergeOutcome,
     );
-
     if (outcome.state === "failed")
       return yield* failure("merge", outcome.reason ?? "GitCafe could not merge the pull request.");
   });
@@ -928,17 +822,14 @@ export const make = Effect.gen(function* () {
           "gitcafe.list.involvement": input.involvement ?? "none",
           "gitcafe.list.author_discovery_pages": 0,
         });
-
         const annotateOutcome = (pages: number, rows: number, truncated: boolean) =>
           Effect.annotateCurrentSpan({
             "gitcafe.list.pages": pages,
             "gitcafe.list.rows": rows,
             "gitcafe.list.truncated": truncated,
           });
-
         const involved = input.involvement === "authored" || input.involvement === "reviewing";
         let actorId: string | undefined;
-
         if (involved) {
           // The viewer is the token's principal, whose actor also matches the pull requests GitHub
           // sync authored for its linked profile. When it can't be read, the listing comes back
@@ -958,45 +849,33 @@ export const make = Effect.gen(function* () {
                   : Effect.succeedNone,
             }),
           );
-
           if (Option.isSome(principal)) {
             if (principal.value.handle.toLowerCase() !== input.viewer.toLowerCase()) {
               yield* annotateOutcome(0, 0, false);
-
               return { items: [], truncated: false, continues: false };
             }
-
             actorId = principal.value.actorId;
           }
         }
-
         const { params: filterParams, unresolvedAuthor } = yield* listFilterParams(
           { ...input, authorNarrowed: actorId !== undefined && input.involvement === "authored" },
           base,
         );
-
         yield* Effect.annotateCurrentSpan({
           "gitcafe.list.actor_narrowed": actorId !== undefined,
           "gitcafe.list.author_discovery": unresolvedAuthor !== null,
         });
-
         const readPage = Effect.fn("readPage")(function (rows: number, after: string | null) {
           const query = new URLSearchParams({ limit: String(rows), sort: "newest" });
-
           if (input.state !== "all") query.set("state", input.state);
-
           if (input.query?.trim()) query.set("q", input.query.trim());
-
           for (const [key, value] of filterParams) query.set(key, value);
-
           if (actorId !== undefined)
             query.set(
               input.involvement === "reviewing" ? "reviewers" : "authors",
               encodeIds([actorId]),
             );
-
           if (after !== null) query.set("after", after);
-
           return read(
             "listChangeRequests",
             input,
@@ -1012,32 +891,25 @@ export const make = Effect.gen(function* () {
             ),
           );
         });
-
         if (unresolvedAuthor !== null) {
           // Rows are only ever handed out narrowed by actor, so a continuation always carries on
           // the same narrowed listing.
           const key = authorKey(input.host, unresolvedAuthor);
           let after: string | null = null;
           let pages = 0;
-
           do {
             const page: typeof Json.GitCafePulls.Type = yield* readPage(PAGE_SIZE, after);
             pages += 1;
             after = page.items.length === 0 ? null : page.next;
           } while (!knownAuthors.has(key) && after !== null && pages < AUTHOR_DISCOVERY_PAGES);
-
           yield* Effect.annotateCurrentSpan("gitcafe.list.author_discovery_pages", pages);
           const found = knownAuthors.get(key);
-
           if (found === undefined) {
             yield* annotateOutcome(0, 0, after !== null);
-
             return { items: [], truncated: after !== null, continues: false };
           }
-
           filterParams.push(["authors", encodeIds([found])]);
         }
-
         yield* Effect.annotateCurrentSpan("gitcafe.list.filtered", filterParams.length > 0);
         const limit = Math.max(1, input.limit);
         const items: Array<Json.GitCafePull> = [];
@@ -1045,69 +917,42 @@ export const make = Effect.gen(function* () {
         // top and keeps only the rows created after the last one delivered. A count of rows would
         // skip one for every row above it that closed in between.
         const resume = parsePosition(input.cursor?.resumeAfter);
-
         const isNew = (pull: Json.GitCafePull) => {
           if (resume === null) return true;
           const created = Date.parse(pull.createdAt);
-
           return (
             created < resume.created || (created === resume.created && pull.number < resume.number)
           );
         };
-
         let next: string | null = null;
         let listingPages = 0;
-
         do {
           const page: typeof Json.GitCafePulls.Type = yield* readPage(
             resume === null ? Math.min(PAGE_SIZE, limit - items.length) : PAGE_SIZE,
             next,
           );
-
           listingPages += 1;
           items.push(...page.items.filter(isNew));
           next = page.items.length === 0 ? null : page.next;
         } while (next !== null && items.length < limit);
-
         const delivered = items.slice(0, limit);
         const last = delivered.at(-1);
         const truncated = next !== null || items.length > limit;
         yield* annotateOutcome(listingPages, delivered.length, truncated);
-
-        return last === undefined
-          ? {
-              items: delivered.map((pull) => {
-                const item = Json.toChangeRequest(pull, input);
-
-                return input.involvement === "reviewing" && actorId !== undefined
-                  ? {
-                      ...item,
-                      reviewRequestLogins: [
-                        ...new Set([...item.reviewRequestLogins, input.viewer]),
-                      ],
-                    }
-                  : item;
-              }),
-              truncated,
-              continues: true,
-            }
-          : {
-              resumeAfter: `${last.createdAt}~${last.number}`,
-              items: delivered.map((pull) => {
-                const item = Json.toChangeRequest(pull, input);
-
-                return input.involvement === "reviewing" && actorId !== undefined
-                  ? {
-                      ...item,
-                      reviewRequestLogins: [
-                        ...new Set([...item.reviewRequestLogins, input.viewer]),
-                      ],
-                    }
-                  : item;
-              }),
-              truncated,
-              continues: true,
-            };
+        return {
+          ...(last === undefined ? {} : { resumeAfter: `${last.createdAt}~${last.number}` }),
+          items: delivered.map((pull) => {
+            const item = Json.toChangeRequest(pull, input);
+            return input.involvement === "reviewing" && actorId !== undefined
+              ? {
+                  ...item,
+                  reviewRequestLogins: [...new Set([...item.reviewRequestLogins, input.viewer])],
+                }
+              : item;
+          }),
+          truncated,
+          continues: true,
+        };
       },
     ),
     getChangeRequestPreview: (input) =>
@@ -1117,35 +962,29 @@ export const make = Effect.gen(function* () {
     getChangeRequestSummary: Effect.fn("GitCafePullRequestProvider.getChangeRequestSummary")(
       function* (input) {
         const pull = yield* readPull("getChangeRequestSummary", input);
-
         const changes =
           pull.headOid === null
             ? null
             : yield* readLineStats(input, pull).pipe(Effect.orElseSucceed(() => null));
-
         // A count that could not be read is absent rather than zero.
         const {
           additions: _additions,
           deletions: _deletions,
           ...summary
         } = Json.toChangeRequest(pull, input);
-
-        return changes === null
-          ? { ...summary, closedAt: pull.closedAt, mergedAt: pull.mergedAt, ...settledMerge(pull) }
-          : {
-              ...summary,
-              ...changes,
-              closedAt: pull.closedAt,
-              mergedAt: pull.mergedAt,
-              ...settledMerge(pull),
-            };
+        return {
+          ...summary,
+          ...(changes === null ? {} : changes),
+          closedAt: pull.closedAt,
+          mergedAt: pull.mergedAt,
+          ...settledMerge(pull),
+        };
       },
     ),
     getChangeRequest: Effect.fn("GitCafePullRequestProvider.getChangeRequest")(function* (input) {
       const pull = yield* readPull("getChangeRequest", input);
       const path = yield* pullPath("getChangeRequest", input);
       const base = yield* repositoryPath("getChangeRequest", input);
-
       // A single pull request read carries neither its reviewers nor its labels.
       const [status, checks, changes, reviewers, labels] = yield* Effect.all(
         [
@@ -1163,7 +1002,7 @@ export const make = Effect.gen(function* () {
             : readLineStats(input, pull).pipe(Effect.orElseSucceed(() => null)),
           // Reviewers need `pr:review:read`, which a contents-only token lacks.
           readPages("getChangeRequest", input, `${path}/reviewers`, Json.GitCafeActorEntries).pipe(
-            // @effect-diagnostics-next-line catchConditionalRefailToCatchIf:off - catchIf widens this paginated result to any in tsc-rs.
+            // oxlint-disable-next-line effecttsgo/catch-conditional-refail-to-catch-if -- catchIf widens this paginated result to any in tsc-rs.
             Effect.catch((error) =>
               isForbidden(error) ? Effect.succeed({ items: [], next: null }) : Effect.fail(error),
             ),
@@ -1172,10 +1011,8 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 5 },
       );
-
       const listed = { ...pull, reviewers: reviewers.items, labels: labels.items };
       const checkList = checks === null ? [] : Json.toChecks(checks);
-
       // GitCafe's own counts include runs a re-run replaced, so the newest runs are the state. A
       // truncated listing may be missing a failure; the counts never call failing checks passing.
       const checksState =
@@ -1188,15 +1025,16 @@ export const make = Effect.gen(function* () {
               : status.checks.pending > 0
                 ? ("pending" as const)
                 : ("passing" as const);
-
       const permissions = Json.toViewerPermissions(pull);
       const merging = status.merge.reasons?.some((reason) => MERGE_IN_FLIGHT.has(reason)) ?? false;
-
-      let detail: ProviderChangeRequestDetail = {
+      return {
         ...Json.toChangeRequest(listed, input),
         autoMergeEnabled: merging,
         headSha: pull.headOid,
         body: pull.description ?? "",
+        ...(pull.sourceRepo === null
+          ? {}
+          : { headRepositoryNameWithOwner: `${pull.sourceRepo.owner}/${pull.sourceRepo.name}` }),
         additions: changes?.additions ?? 0,
         deletions: changes?.deletions ?? 0,
         changedFiles: changes?.changedFiles ?? 0,
@@ -1206,11 +1044,13 @@ export const make = Effect.gen(function* () {
         ...settledMerge(pull),
         reviewers: Json.toReviewers(listed, input.host),
         checks: checkList,
-        mergeability: Match.value(status.merge.conflicts).pipe(
-          Match.when("conflicting", () => "conflicting" as const),
-          Match.when("none", () => "mergeable" as const),
-          Match.orElse(() => "unknown" as const),
-        ),
+        ...(checksState === null ? {} : { checksState }),
+        mergeability:
+          status.merge.conflicts === "conflicting"
+            ? ("conflicting" as const)
+            : status.merge.conflicts === "none"
+              ? ("mergeable" as const)
+              : ("unknown" as const),
         baseComparison:
           status.merge.fastForward === null
             ? ("unknown" as const)
@@ -1227,19 +1067,6 @@ export const make = Effect.gen(function* () {
             ? { ...permissions, actions: permissions.actions.filter((a) => a !== "merge") }
             : permissions,
       };
-
-      if (pull.sourceRepo !== null) {
-        detail = {
-          ...detail,
-          headRepositoryNameWithOwner: `${pull.sourceRepo.owner}/${pull.sourceRepo.name}`,
-        };
-      }
-
-      if (checksState !== null) {
-        detail = { ...detail, checksState };
-      }
-
-      return detail;
     }),
     getChangeRequestStack: (input) =>
       readStack("getChangeRequestStack", input).pipe(
@@ -1250,7 +1077,6 @@ export const make = Effect.gen(function* () {
         const pull = yield* readPull("getChangeRequestActivity", input);
         const path = yield* pullPath("getChangeRequestActivity", input);
         const operation = "getChangeRequestActivity";
-
         const [comments, reviews, commits, reactions] = yield* Effect.all(
           [
             readComments(operation, input),
@@ -1260,7 +1086,7 @@ export const make = Effect.gen(function* () {
               : // A closed pull request whose branch is gone keeps its head, but git.cafe answers
                 // 404 for commits it no longer has; the conversation still stands without them.
                 readPages(operation, input, `${path}/commits`, Json.GitCafeCommits).pipe(
-                  // @effect-diagnostics-next-line catchConditionalRefailToCatchIf:off - catchIf widens this paginated result to any in tsc-rs.
+                  // oxlint-disable-next-line effecttsgo/catch-conditional-refail-to-catch-if -- catchIf widens this paginated result to any in tsc-rs.
                   Effect.catch((error) =>
                     error.reason === "not-found"
                       ? Effect.succeed({ items: [], next: null })
@@ -1273,33 +1099,23 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 4 },
         );
-
-        type ActivityInput = Parameters<typeof Json.toActivity>[0];
-
-        let activityInput: ActivityInput = {
+        return Json.toActivity({
           comments,
           reviews,
           commits: { ...commits, truncated: commits.next !== null, headOid: pull.headOid ?? "" },
           host: input.host,
-        };
-
-        if (pull.headOid !== null) {
-          activityInput = { ...activityInput, headOid: pull.headOid };
-        }
-
-        if (reactions !== undefined) {
-          activityInput = { ...activityInput, reactions };
-        }
-
-        return Json.toActivity(activityInput);
+          ...(pull.headOid === null ? {} : { headOid: pull.headOid }),
+          ...(reactions === undefined ? {} : { reactions }),
+        });
       },
     ),
     getViewerPermissions: (input) =>
-      readPull("getViewerPermissions", input).pipe(Effect.map(Json.toViewerPermissions)),
+      readPull("getViewerPermissions", input).pipe(
+        Effect.map((pull) => ({ ...Json.toViewerPermissions(pull), headSha: pull.headOid })),
+      ),
     getDiff: Effect.fn("GitCafePullRequestProvider.getDiff")(function* (input) {
       const page = yield* readDiffPage("getDiff", input, DIFF_FILES_BATCH);
       const details = yield* readDiffFiles(input, page.revision, detailablePaths(page.items));
-
       return {
         ...Json.toDiff({ items: withDetails(page.items, details) }),
         nextCursor: page.nextCursor,
@@ -1307,7 +1123,6 @@ export const make = Effect.gen(function* () {
     }),
     getDiffFilePaths: Effect.fn("GitCafePullRequestProvider.getDiffFilePaths")(function* (input) {
       const page = yield* readDiffPage("getDiffFilePaths", input, CHANGES_PAGE_LIMIT);
-
       return {
         files: page.items.map((file) => ({
           oldPath: file.oldPath ?? file.path,
@@ -1319,11 +1134,9 @@ export const make = Effect.gen(function* () {
     getDiffFileContents: Effect.fn("GitCafePullRequestProvider.getDiffFileContents")(
       function* (input) {
         const operation = "getDiffFileContents";
-
         if (input.commit !== undefined)
           return yield* failure(operation, "GitCafe commit diff contents are not supported yet.");
         const pull = yield* readPull(operation, input);
-
         if (!isCommitOid(pull.headOid))
           return yield* failure(
             operation,
@@ -1331,7 +1144,6 @@ export const make = Effect.gen(function* () {
           );
         const path = yield* pullPath(operation, input);
         const query = new URLSearchParams({ expectedVersion: String(pull.version), limit: "1" });
-
         // observedBaseOid is the target tip, not necessarily the diff's merge base.
         const snapshot = yield* read(
           operation,
@@ -1339,18 +1151,15 @@ export const make = Effect.gen(function* () {
           { path: `${path}/changes?${query}` },
           SourceSnapshot,
         );
-
         if (snapshot.version !== pull.version || snapshot.headOid !== pull.headOid)
           return yield* failure(
             operation,
             "GitCafe changed the pull request revision. Refresh the diff.",
           );
-
         const sourceRepository =
           pull.sourceRepo === null
             ? input.repository
             : `${pull.sourceRepo.owner}/${pull.sourceRepo.name}`;
-
         const [oldContents, newContents] = yield* Effect.all(
           [
             input.changeType === "new"
@@ -1366,19 +1175,16 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
-
         return { oldContents, newContents };
       },
     ),
     getCheckLogs: Effect.fn("GitCafePullRequestProvider.getCheckLogs")(function* (input) {
       const base = yield* repositoryPath("getCheckLogs", input);
-
       return yield* Effect.forEach(
         input.checks,
         (check): Effect.Effect<ProviderCheckLog, PullRequestProviderError> => {
           // GitCafe reads the log of a check its GitHub mirror ran.
           const checkId = gitHubActionsJobId(check.url);
-
           if (checkId === null) {
             return Effect.succeed({
               ...check,
@@ -1387,7 +1193,6 @@ export const make = Effect.gen(function* () {
               detail: "GitCafe holds no log for this check. Open its url.",
             });
           }
-
           return read(
             "getCheckLogs",
             input,
@@ -1396,7 +1201,6 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.map((log) => {
               const tail = tailLogLines(log.content, input.tailLines);
-
               return {
                 ...check,
                 log: tail.log,
@@ -1416,15 +1220,11 @@ export const make = Effect.gen(function* () {
     rerunChecks: Effect.fn("GitCafePullRequestProvider.rerunChecks")(function* (input) {
       const base = yield* repositoryPath("rerunChecks", input);
       const runIds = new Set<string>();
-
       const located = input.checks.map((check) => {
         const runId = /\/actions\/runs\/(actwfrun_[A-Za-z0-9]+)/.exec(check.url ?? "")?.[1] ?? null;
-
         if (runId !== null) runIds.add(runId);
-
         return { check, runId };
       });
-
       const outcomes = new Map<string, string | null>();
       yield* Effect.forEach(
         runIds,
@@ -1439,7 +1239,6 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: 2, discard: true },
       );
-
       return located.map(({ check, runId }): ProviderCheckRerun => {
         if (runId === null) {
           return {
@@ -1451,16 +1250,13 @@ export const make = Effect.gen(function* () {
                 : "This check ran on the GitHub mirror, so GitCafe cannot re-run it. Re-run it on GitHub.",
           };
         }
-
         const detail = outcomes.get(runId) ?? null;
-
         return { name: check.name, rerun: detail === null, detail };
       });
     }),
     runAction: Effect.fn("GitCafePullRequestProvider.runAction")(function* (input) {
       if (input.stackNumber !== undefined)
         return yield* runStackAction({ ...input, stackNumber: input.stackNumber });
-
       switch (input.action) {
         case "merge":
           return yield* merge(input);
@@ -1470,17 +1266,13 @@ export const make = Effect.gen(function* () {
         case "reopen": {
           const pull = yield* readPull(input.action, input);
           const path = yield* pullPath(input.action, input);
-
           const reply = yield* send(input.action, input, {
             method: "POST",
             path: `${path}/${input.action}`,
             body: { expectedVersion: pull.version },
           });
-
           const left = decodeActionReply(reply);
-
           if (Option.isNone(left)) return;
-
           // The reply carries no line totals or conflict state, so they stay absent.
           const {
             additions: _additions,
@@ -1488,29 +1280,13 @@ export const make = Effect.gen(function* () {
             mergeability: _mergeability,
             ...summary
           } = Json.toChangeRequest(left.value, input);
-
-          type ActionSummary = Exclude<
-            Effect.Success<ReturnType<PullRequestProviderApi["runAction"]>>,
-            void
-          >;
-
-          let actionSummary: ActionSummary = summary;
-
-          if (left.value.headOid !== null) {
-            actionSummary = { ...actionSummary, headSha: left.value.headOid };
-          }
-
-          if (left.value.closedAt !== undefined) {
-            actionSummary = { ...actionSummary, closedAt: left.value.closedAt };
-          }
-
-          if (left.value.mergedAt !== undefined) {
-            actionSummary = { ...actionSummary, mergedAt: left.value.mergedAt };
-          }
-
-          return actionSummary;
+          return {
+            ...summary,
+            ...(left.value.headOid === null ? {} : { headSha: left.value.headOid }),
+            ...(left.value.closedAt === undefined ? {} : { closedAt: left.value.closedAt }),
+            ...(left.value.mergedAt === undefined ? {} : { mergedAt: left.value.mergedAt }),
+          };
         }
-
         default:
           return yield* failure(input.action, `GitCafe cannot ${input.action} from Winograd.`);
       }
@@ -1519,26 +1295,17 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pull = yield* readPull("updateChangeRequest", input);
         const path = yield* pullPath("updateChangeRequest", input);
-
-        interface UpdatePullBody {
-          expectedVersion: number;
-          title?: string;
-          description?: string;
-        }
-
-        const body: UpdatePullBody = { expectedVersion: pull.version };
-
-        if (input.title !== undefined) body.title = input.title;
-
-        if (input.body !== undefined) body.description = input.body;
-
         yield* read(
           "updateChangeRequest",
           input,
           {
             method: "PATCH",
             path,
-            body,
+            body: {
+              expectedVersion: pull.version,
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.body === undefined ? {} : { description: input.body }),
+            },
           },
           Versioned,
         );
@@ -1572,7 +1339,6 @@ export const make = Effect.gen(function* () {
       if (input.comments.length > 0)
         return yield* failure("submitReview", "GitCafe line comments are not supported yet.");
       const pull = yield* readPull("submitReview", input);
-
       if (pull.headOid === null)
         return yield* failure("submitReview", "GitCafe has not reported the pull request's head.");
       const path = yield* pullPath("submitReview", input);
@@ -1582,21 +1348,13 @@ export const make = Effect.gen(function* () {
         {
           method: "POST",
           path: `${path}/reviews`,
-          body:
-            input.body.length === 0
-              ? {
-                  verdict: input.verdict === "request-changes" ? "request_changes" : input.verdict,
-                  commitOid: input.expectedHeadSha ?? pull.headOid,
-                  expectedVersion: pull.version,
-                  requestId: yield* randomUuidV4,
-                }
-              : {
-                  verdict: input.verdict === "request-changes" ? "request_changes" : input.verdict,
-                  body: input.body,
-                  commitOid: input.expectedHeadSha ?? pull.headOid,
-                  expectedVersion: pull.version,
-                  requestId: yield* randomUuidV4,
-                },
+          body: {
+            verdict: input.verdict === "request-changes" ? "request_changes" : input.verdict,
+            ...(input.body.length === 0 ? {} : { body: input.body }),
+            commitOid: input.expectedHeadSha ?? pull.headOid,
+            expectedVersion: pull.version,
+            requestId: yield* randomUuidV4,
+          },
         },
         Written,
       );
@@ -1605,7 +1363,6 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const operation = "listReviewerCandidates";
         const path = yield* pullPath(operation, input);
-
         const [pull, candidates, reviewers] = yield* Effect.all(
           [
             readPull(operation, input),
@@ -1621,7 +1378,6 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 3 },
         );
-
         return {
           candidates: Json.toReviewerCandidates(candidates, {
             requested: new Set(reviewers.items.map((reviewer) => reviewer.id)),
@@ -1644,7 +1400,6 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const operation = "listLabelCandidates";
         const base = yield* repositoryPath(operation, input);
-
         const [labels, applied] = yield* Effect.all(
           [
             readPages(operation, input, `${base}/labels`, Json.GitCafeLabels),
@@ -1652,9 +1407,7 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
-
         const appliedIds = new Set(applied.items.map((label) => label.id));
-
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -1671,7 +1424,6 @@ export const make = Effect.gen(function* () {
         const operation = "listRepositoryLabels";
         const base = yield* repositoryPath(operation, input);
         const labels = yield* readPages(operation, input, `${base}/labels`, Json.GitCafeLabels);
-
         return {
           items: labels.items.map((label) => ({ name: label.name, color: label.color })),
           truncated: labels.next !== null,
@@ -1682,15 +1434,12 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const operation = "searchRepositoryAuthors";
         const query = input.query?.trim() ?? "";
-
         // User search needs two characters; before that the repository's own people stand in.
         const path =
           query.length < 2
             ? `${yield* repositoryPath(operation, input)}/collaborators?${new URLSearchParams({ limit: "50" })}`
             : `/users?${new URLSearchParams({ q: query, limit: "50" })}`;
-
         const people = yield* read(operation, input, { path }, Json.GitCafePeople);
-
         return { items: Json.toPeople(people, input.host), truncated: people.next !== null };
       },
     ),
@@ -1698,7 +1447,6 @@ export const make = Effect.gen(function* () {
       const base = yield* repositoryPath("setLabels", input);
       const labels = yield* readPages("setLabels", input, `${base}/labels`, Json.GitCafeLabels);
       const selected = labels.items.filter((label) => input.labels.includes(label.name));
-
       if (selected.length !== input.labels.length)
         return yield* failure("setLabels", "One or more requested labels could not be found.");
       yield* toggleListed(
@@ -1726,14 +1474,11 @@ export const make = Effect.gen(function* () {
     }),
     setReaction: Effect.fn("GitCafePullRequestProvider.setReaction")(function* (input) {
       const path = `${yield* pullPath("setReaction", input)}/reactions/`;
-
       const subject =
         input.subjectId === undefined
           ? { kind: "pull_request" as const, id: (yield* readPull("setReaction", input)).id }
           : { kind: "pull_request_comment" as const, id: input.subjectId };
-
       const reactions = yield* readPages("setReaction", input, path, Json.GitCafeReactions);
-
       const mine = reactions.items.find(
         (item) =>
           item.subject.kind === subject.kind &&
@@ -1741,21 +1486,16 @@ export const make = Effect.gen(function* () {
           item.emoji.kind === "unicode" &&
           Json.reactionContent(item.emoji.value) === input.content,
       )?.viewerReactionId;
-
       if (input.reacted === (mine != null)) return;
-
       if (input.reacted) {
         yield* send("setReaction", input, {
           method: "POST",
           path,
           body: { subject, emoji: { kind: "unicode", value: Json.REACTION_EMOJI[input.content] } },
         });
-
         return;
       }
-
       if (mine == null) return;
-
       if (!isId(mine))
         return yield* failure("setReaction", "GitCafe returned an unreadable reaction id.");
       yield* send("setReaction", input, { method: "DELETE", path: `${path}${mine}` });
@@ -1763,14 +1503,11 @@ export const make = Effect.gen(function* () {
     setThreadResolution: Effect.fn("GitCafePullRequestProvider.setThreadResolution")(
       function* (input) {
         const comments = yield* readComments("setThreadResolution", input);
-
         const root = comments.items.find(
           (comment) => comment.id === input.threadId && comment.threadId === input.threadId,
         );
-
         if (root === undefined || root.version === undefined || !isId(root.id))
           return yield* failure("setThreadResolution", "GitCafe did not return the thread root.");
-
         if (input.resolved === (root.resolvedAt !== null)) return;
         const path = yield* pullPath("setThreadResolution", input);
         yield* read(
@@ -1786,6 +1523,5 @@ export const make = Effect.gen(function* () {
       },
     ),
   };
-
   return provider;
 });

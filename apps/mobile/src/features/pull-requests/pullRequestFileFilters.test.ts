@@ -20,9 +20,7 @@ describe("mobile PR test file filter", () => {
         .join("\n"),
       "pr",
     );
-
     const visible = filterPullRequestTestFiles(parsed, true);
-
     if (parsed.kind !== "files" || visible.kind !== "files") throw new Error("Expected files");
     expect(visible.files.map((file) => file.path)).toEqual(["src/first.ts", "src/second.ts"]);
     expect(visible.fileCount).toBe(2);
@@ -43,19 +41,16 @@ describe("mobile PR test file filter", () => {
       ["src/read.ts", "src/opened.ts", "src/drafted.ts", "src/unread.ts"].map(patch).join("\n"),
       "pr",
     );
-
     const paths = viewedFilePaths(
       parsed,
       (path) => path !== "src/unread.ts",
       (path) => path === "src/opened.ts" || path === "src/drafted.ts",
     );
-
     expect(paths).toEqual({
       viewed: ["src/read.ts", "src/opened.ts", "src/drafted.ts"],
       hidden: ["src/read.ts"],
     });
     const visible = filterPullRequestViewedFiles(parsed, new Set(paths.hidden));
-
     if (parsed.kind !== "files" || visible.kind !== "files") throw new Error("Expected files");
     expect(visible.files.map((file) => file.path)).toEqual([
       "src/opened.ts",
@@ -70,9 +65,10 @@ describe("mobile PR test file filter", () => {
     const files = ["a.test.ts", "b.test.ts", "c.test.ts", "d.ts", "e.test.ts", "f.ts", "g.ts"].map(
       (path) => ({ path }),
     );
-
     expect(shownPatchIndices(files, true, null)).toEqual([3, 5, 6]);
+    expect(shownPatchIndices(files, true, 5, 1)).toEqual([5]);
     expect(shownPatchIndices(files, true, 5)).toEqual([5, 6]);
+    expect(shownPatchIndices(files, true, 4)).toEqual([4]);
     expect(shownPatchIndices(files, false, null)).toEqual([0, 1, 2]);
   });
 });

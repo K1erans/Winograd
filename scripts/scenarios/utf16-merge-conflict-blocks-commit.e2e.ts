@@ -15,7 +15,6 @@ test(
       ".gitattributes": "README.md text working-tree-encoding=UTF-16\n",
       "README.md": utf16("base\n"),
     });
-
     const git = (args: ReadonlyArray<string>, allowExit: ReadonlyArray<number> = [0]) =>
       runPromise(
         run(
@@ -24,7 +23,6 @@ test(
           { cwd: project, allowExit },
         ),
       );
-
     const commitReadme = async (text: string) => {
       await runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -33,7 +31,6 @@ test(
       );
       await git(["commit", "--quiet", "--all", "--message", text.trim()]);
     };
-
     await git(["checkout", "--quiet", "-b", "feature"]);
     await commitReadme("feature version\n");
     await git(["checkout", "--quiet", "main"]);
@@ -41,7 +38,7 @@ test(
     await git(["merge", "--quiet", "feature"], [1]);
     const thread = await t3.thread({ project, title: "Merge", messages: ["merge"] });
 
-    await t3.open(thread);
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit").tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Finish merge");

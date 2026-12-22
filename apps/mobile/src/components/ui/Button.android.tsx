@@ -17,35 +17,34 @@ import { useControlTheme } from "./useControlTheme";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import type { ButtonProps } from "./Button";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
-import { Match } from "effect";
 
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const tone = props.tone ?? "secondary";
-
-  let Component = ComposeButton;
-
-  if (tone === "text") Component = TextButton;
-  else if (tone === "secondary") Component = FilledTonalButton;
-
-  const containerColor = Match.value(tone).pipe(
-    Match.when("contrast", () => colors["--color-foreground"]),
-    Match.when("primary", () => colors["--color-primary"]),
-    Match.when("danger", () => colors["--color-danger"]),
-    Match.when("text", () => "#00000000"),
-    Match.orElse(() => colors["--color-secondary"]),
-  );
-
-  const contentColor = Match.value(tone).pipe(
-    Match.when("contrast", () => colors["--color-screen"]),
-    Match.when("primary", () => colors["--color-primary-foreground"]),
-    Match.when("danger", () => colors["--color-danger-foreground"]),
-    Match.when("text", () => colors["--color-primary-text"]),
-    Match.orElse(() => colors["--color-secondary-foreground"]),
-  );
-
+  const Component =
+    tone === "text" ? TextButton : tone === "secondary" ? FilledTonalButton : ComposeButton;
+  const containerColor =
+    tone === "contrast"
+      ? colors["--color-foreground"]
+      : tone === "primary"
+        ? colors["--color-primary"]
+        : tone === "danger"
+          ? colors["--color-danger"]
+          : tone === "text"
+            ? "#00000000"
+            : colors["--color-secondary"];
+  const contentColor =
+    tone === "contrast"
+      ? colors["--color-screen"]
+      : tone === "primary"
+        ? colors["--color-primary-foreground"]
+        : tone === "danger"
+          ? colors["--color-danger-foreground"]
+          : tone === "text"
+            ? colors["--color-primary-text"]
+            : colors["--color-secondary-foreground"];
   return (
     <View
       accessible
@@ -60,7 +59,10 @@ export function Button(props: ButtonProps) {
       onAccessibilityAction={() => {
         if (!props.disabled && !props.loading) props.onPress();
       }}
-      style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
+      style={[
+        props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" },
+        props.disabled && { opacity: 0.5 },
+      ]}
     >
       <View importantForAccessibility="no-hide-descendants">
         <NativeThemeHost

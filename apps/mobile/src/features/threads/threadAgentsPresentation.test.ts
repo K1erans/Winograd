@@ -13,7 +13,6 @@ const base = {
   prompt: "Audit the timestamps",
   status: "running" as const,
   result: null,
-  // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
   childThreadId: "thread-child" as never,
 };
 
@@ -69,10 +68,13 @@ const agent = (
   phaseIndex: number | undefined,
   state: WorkflowAgent["state"],
   overrides: Partial<WorkflowAgent> = {},
-): WorkflowAgent =>
-  phaseIndex === undefined
-    ? { index, label: `agent ${index}`, state, ...overrides }
-    : { index, label: `agent ${index}`, state, phaseIndex, ...overrides };
+): WorkflowAgent => ({
+  index,
+  label: `agent ${index}`,
+  state,
+  ...(phaseIndex === undefined ? {} : { phaseIndex }),
+  ...overrides,
+});
 
 describe("workflowRail", () => {
   it("keeps declared phases without agents and gives unphased agents a stop", () => {

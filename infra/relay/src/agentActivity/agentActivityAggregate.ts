@@ -5,6 +5,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
+  agentActivityExpiresAt,
   isExpiredAgentActivityState,
   isTerminalPhase,
   MAX_ACTIVITY_ROWS,
@@ -61,20 +62,29 @@ function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): b
   if (!isTerminalPhase(state)) {
     return false;
   }
-
   const updatedAtMs = Option.match(DateTime.make(state.updatedAt), {
     onNone: () => Number.NaN,
     onSome: (dt) => dt.epochMilliseconds,
   });
-
   if (Number.isNaN(updatedAtMs)) {
     return false;
   }
-
   return nowMs - updatedAtMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
 }
 
-export function createAggregateState(input: {
+/** When the relay stops showing every row of the aggregate, in epoch milliseconds. */
+export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState): number {
+  return Math.max(
+    0,
+    ...aggregate.activities.map((row) =>
+      row.phase === "completed" || row.phase === "failed"
+        ? Date.parse(row.updatedAt) + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS
+        : agentActivityExpiresAt(row),
+    ),
+  );
+}
+
+export function makeAggregateState(input: {
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
   readonly nowMs: number;
@@ -82,23 +92,18 @@ export function createAggregateState(input: {
   const activeStates = input.activeStates.filter(
     (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
   );
-
   if (activeStates.length === 0) {
     if (input.terminalState !== null) {
       return terminalAggregateState(input.terminalState);
     }
-
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
     const recentTerminal = input.activeStates
       .filter((state) => isRecentTerminalState(state, input.nowMs))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-
     const newest = recentTerminal[0];
-
     if (!newest) {
       return null;
     }
-
     return sanitizeAgentActivityAggregateState({
       title: "T3 Code",
       subtitle: newest.phase === "failed" ? "Agent work failed" : "Agent work completed",
@@ -107,22 +112,18 @@ export function createAggregateState(input: {
       activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
     });
   }
-
   const recentTerminalStates = input.activeStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-
   const displayedStates = [
     ...activeStates
       .toSorted((a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase))
       .slice(0, MAX_ACTIVITY_ROWS),
     ...recentTerminalStates,
   ].slice(0, MAX_ACTIVITY_ROWS);
-
   const updatedAt = [...activeStates, ...recentTerminalStates].reduce((latest, state) =>
     state.updatedAt.localeCompare(latest.updatedAt) > 0 ? state : latest,
   ).updatedAt;
-
   return sanitizeAgentActivityAggregateState({
     title: "T3 Code",
     subtitle: "Agent work in progress",
@@ -134,10 +135,7 @@ export function createAggregateState(input: {
 
 export function activityPhasePriority(phase: RelayAgentActivityState["phase"]): number {
   if (phase === "waiting_for_approval" || phase === "waiting_for_input") return 0;
-
   if (phase === "failed") return 1;
-
   if (phase === "starting" || phase === "running") return 2;
-
   return 3;
 }

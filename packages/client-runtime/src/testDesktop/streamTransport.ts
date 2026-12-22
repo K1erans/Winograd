@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Browser and mobile WebView media run outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Browser and mobile WebView media run outside the Effect runtime.
 // oxlint-disable-next-line typescript/triple-slash-reference -- Only a script declaration can type a wildcard module, and apps/mobile compiles this file without Vite's client types.
 /// <reference path="./streamWorker.d.ts" />
 import StreamWorker from "./streamSession.worker.ts?worker&inline";

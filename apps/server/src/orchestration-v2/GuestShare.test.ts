@@ -17,26 +17,22 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
-
-// SAFETY: guest share commands call only these adapter methods.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for guest shares"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
-
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -76,7 +72,6 @@ const setup = Effect.gen(function* () {
     host: "env.t3.test",
     expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
   });
-
   return orchestrator;
 });
 
@@ -98,7 +93,6 @@ it.effect("redeems a guest link once and sends each guest message once, with its
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-
     const redeem = (id: string) =>
       orchestrator.dispatch({
         type: "thread.guest-share.redeem",
@@ -107,7 +101,6 @@ it.effect("redeems a guest link once and sends each guest message once, with its
         shareId,
         guestName: "Sam",
       });
-
     yield* redeem("redeem-1");
     assert.isTrue(Exit.isFailure(yield* Effect.exit(redeem("redeem-2"))));
 
@@ -122,7 +115,6 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
 
     const now = yield* DateTime.now;
-
     const replacement = orchestrator.dispatch({
       type: "thread.guest-share.open",
       commandId: CommandId.make("replace-pending-share"),
@@ -131,7 +123,6 @@ it.effect("redeems a guest link once and sends each guest message once, with its
       host: "env.t3.test",
       expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
     });
-
     assert.isTrue(Exit.isFailure(yield* Effect.exit(replacement)));
     assert.equal((yield* projections.getThread(threadId)).guestShare?.id, shareId);
     assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
@@ -166,7 +157,6 @@ it.effect("rejects guest messages until the link is redeemed and after archive",
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-
     const submit = orchestrator.dispatch({
       type: "thread.guest-message.submit",
       commandId: CommandId.make("submit-early"),
@@ -175,7 +165,6 @@ it.effect("rejects guest messages until the link is redeemed and after archive",
       guestMessageId,
       text: "Hello",
     });
-
     assert.isTrue(Exit.isFailure(yield* Effect.exit(submit)));
 
     yield* orchestrator.dispatch({

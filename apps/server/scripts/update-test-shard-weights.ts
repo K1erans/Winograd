@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a one-off maintenance script with no
+// oxlint-disable effecttsgo/node-builtin-import -- a one-off maintenance script with no
 // Effect runtime; it only spawns vitest and reads and writes two files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -29,7 +29,6 @@ NodeChildProcess.spawnSync(
 );
 
 const report: VitestJsonReport = JSON.parse(NodeFS.readFileSync(reportPath, "utf8"));
-
 NodeFS.rmSync(reportDir, { recursive: true, force: true });
 
 const weights = Object.fromEntries(

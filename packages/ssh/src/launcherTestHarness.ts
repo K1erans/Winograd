@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Executes the generated remote launcher in an isolated shell with fake commands and clock.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the generated remote launcher in an isolated shell with fake commands and clock.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -12,40 +12,27 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
-import { Predicate } from "effect";
-import * as Data from "effect/Data";
-
-const { Exited } = Data.taggedEnum<ChildProcessSpawner.ExitStatus>();
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
   runner: RemoteT3RunnerOptions,
 ) {
   let script = "";
-
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      if (Predicate.isTagged(command, "StandardCommand")) {
+      if (command._tag === "StandardCommand") {
         const stdin = command.options.stdin;
-
-        if (
-          stdin !== undefined &&
-          !Predicate.isString(stdin) &&
-          !Predicate.isNumber(stdin) &&
-          "stream" in stdin &&
-          Stream.isStream(stdin.stream)
-        ) {
+        if (typeof stdin === "object" && "stream" in stdin && Stream.isStream(stdin.stream)) {
           script = yield* stdin.stream.pipe(Stream.decodeText(), Stream.mkString);
         }
       }
-
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(123),
         stdout: Stream.make(new TextEncoder().encode('{"remotePort":3773}\n')),
         stderr: Stream.empty,
         all: Stream.empty,
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed(Exited({ code: ChildProcessSpawner.ExitCode(0) })),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -55,7 +42,6 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       });
     }),
   );
-
   yield* launchOrReuseRemoteServer(
     { alias: "test", hostname: "test.invalid", username: null, port: null },
     undefined,
@@ -69,16 +55,14 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       ),
     ),
   );
-
   return script;
 });
 
 export const captureLauncher = captureLauncherFor({ nodeScriptPath: "/fake/server.ts" });
 
-function holdLock(path: string) {
+function holdLock(path: string, held = true) {
   const db = new NodeSqlite.DatabaseSync(path);
-  db.exec("BEGIN EXCLUSIVE;");
-
+  if (held) db.exec("BEGIN EXCLUSIVE;");
   return { [Symbol.dispose]: () => db.close() };
 }
 
@@ -102,34 +86,40 @@ export function runLauncher(
     readonly psWithoutPid?: boolean;
     // A boot service between two servers holds the home with no runtime record yet.
     readonly serviceServing?: boolean;
+    // A server holds the home; `machine` is the claim file it left or still holds.
+    readonly serverOwner?: { readonly machine: string; readonly held: boolean };
     readonly allowFailure?: boolean;
     // The desktop publishes runtime and removes the marker right after the first runtime read.
     readonly publishAfterFirstRuntimeRead?: boolean;
+    // Writing a lock owner fails after the file is created (a full disk) until this clock time.
+    readonly lockWritesFailUntil?: number;
+    // Pre-existing launch locks to test recovery lock handling.
+    readonly launchLocks?: {
+      readonly lock?: string;
+      readonly breakLock?: string;
+      readonly releaseAt?: number;
+    };
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
   const home = NodeFS.mkdtempSync(NodePath.join(root, "packages/ssh/.ssh-launcher-test-"));
-
   try {
     const bin = NodePath.join(home, "bin");
     const runtime = NodePath.join(home, ".t3/runtime");
     NodeFS.mkdirSync(bin);
     NodeFS.mkdirSync(runtime, { recursive: true });
     const markerPath = NodePath.join(runtime, "desktop-update-in-progress");
-
     if (options.marker)
       NodeFS.writeFileSync(
         markerPath,
-        Predicate.isString(options.marker) ? options.marker : JSON.stringify(options.marker),
+        typeof options.marker === "string" ? options.marker : JSON.stringify(options.marker),
       );
     NodeFS.writeFileSync(NodePath.join(home, "clock"), "0");
     NodeFS.writeFileSync(NodePath.join(home, "events"), "");
-
     const executable = (name: string, body: string) =>
       NodeFS.writeFileSync(NodePath.join(bin, name), `#!/bin/sh\nset -eu\n${body}\n`, {
         mode: 0o755,
       });
-
     NodeFS.writeFileSync(
       NodePath.join(home, "clock.cjs"),
       `
@@ -186,6 +176,10 @@ fi
 if [ -n "$TEST_CLOCK_JUMP" ] && [ ! -e "$HOME/jumped" ]; then
   printf '%s' "$TEST_CLOCK_JUMP" > "$HOME/clock"
   touch "$HOME/jumped"
+fi
+if [ -n "$TEST_RELEASE_LOCKS_AT" ] && [ ! -e "$HOME/released-locks" ] && [ "$(cat "$HOME/clock")" -ge "$TEST_RELEASE_LOCKS_AT" ]; then
+  rm -f "$HOME/.t3/ssh-launch/.launch.lock" "$HOME/.t3/ssh-launch/.launch.lock.break"
+  touch "$HOME/released-locks"
 fi`,
     );
     executable("nohup", 'printf "%s" "$$" > "$HOME/started-server"');
@@ -209,7 +203,17 @@ if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
-
+    const sshLaunchDir = NodePath.join(home, ".t3/ssh-launch");
+    if (options.launchLocks) {
+      NodeFS.mkdirSync(sshLaunchDir, { recursive: true });
+      if (options.launchLocks.lock !== undefined)
+        NodeFS.writeFileSync(NodePath.join(sshLaunchDir, ".launch.lock"), options.launchLocks.lock);
+      if (options.launchLocks.breakLock !== undefined)
+        NodeFS.writeFileSync(
+          NodePath.join(sshLaunchDir, ".launch.lock.break"),
+          options.launchLocks.breakLock,
+        );
+    }
     if (options.recordedKind) {
       const state = NodePath.join(home, ".t3/ssh-launch/test-target");
       NodeFS.mkdirSync(state, { recursive: true });
@@ -217,11 +221,9 @@ PATH=/usr/bin:/bin exec ps "$@"`,
       NodeFS.writeFileSync(NodePath.join(state, "port"), "5999");
       NodeFS.writeFileSync(NodePath.join(state, "managed"), options.recordedKind);
       const runner = script.split("cat >\"$RUNNER_NEXT\" <<'SH'\n")[1]?.split("\nSH\n")[0];
-
       if (!runner) throw new Error("runner missing");
       NodeFS.writeFileSync(NodePath.join(state, "run-t3.sh"), runner + "\n");
     }
-
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
       const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
@@ -245,7 +247,7 @@ if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
-  home-owned) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
+  home-owned | owner-elsewhere) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
   runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
   *) exit 1 ;;
 esac
@@ -253,17 +255,30 @@ esac
         { mode: 0o755 },
       );
     }
-
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
-
+    const userdata = NodePath.join(home, ".t3/userdata");
+    const machines = NodePath.join(userdata, "server-owner-machines");
+    if (options.serverOwner) NodeFS.mkdirSync(machines, { recursive: true });
+    using _owner = options.serverOwner
+      ? holdLock(NodePath.join(userdata, "server-owner.sqlite"))
+      : undefined;
+    using _machine = options.serverOwner
+      ? holdLock(NodePath.join(machines, options.serverOwner.machine), options.serverOwner.held)
+      : undefined;
     const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
       input: `kill() {
   if [ "$1" = -0 ]; then command kill "$@"; else
     printf 'kill %s\\n' "$*" >> "$HOME/events"
     return 1
   fi
+}
+printf() {
+  if [ "$#" -eq 2 ] && [ "$1" = '%s\\n' ] && [ "$2" = "$$" ] && [ "$(cat "$HOME/clock")" -lt "$TEST_LOCK_WRITES_FAIL_UNTIL" ]; then
+    return 1
+  fi
+  command printf "$@"
 }
 ${script}`,
       encoding: "utf8",
@@ -285,14 +300,15 @@ ${script}`,
         TEST_SERVER_RUID:
           options.recordedServer?.ruid === undefined ? "" : String(options.recordedServer.ruid),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
+        TEST_LOCK_WRITES_FAIL_UNTIL: String(options.lockWritesFailUntil ?? 0),
+        TEST_RELEASE_LOCKS_AT:
+          options.launchLocks?.releaseAt === undefined ? "" : String(options.launchLocks.releaseAt),
       },
     });
-
     if (result.error || (result.status !== 0 && !options.allowFailure))
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
-
     return {
       status: result.status,
       stderr: result.stderr,
@@ -300,6 +316,7 @@ ${script}`,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),
       now: Number(NodeFS.readFileSync(NodePath.join(home, "clock"), "utf8")),
       markerExists: NodeFS.existsSync(markerPath),
+      breakLockExists: NodeFS.existsSync(NodePath.join(sshLaunchDir, ".launch.lock.break")),
     };
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });

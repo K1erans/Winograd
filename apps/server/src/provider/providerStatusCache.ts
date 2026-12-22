@@ -20,7 +20,6 @@ const mergeProviderModels = (
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
-
   // Settings already supply current custom models; cached rows could resurrect removed ones.
   return [
     ...fallbackModels,
@@ -40,7 +39,6 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
 
 const driverRank = (driver: string): number => {
   const index = BUILT_IN_DRIVER_ORDER.indexOf(driver);
-
   return index === -1 ? BUILT_IN_DRIVER_ORDER.length : index;
 };
 
@@ -72,16 +70,22 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    input.cachedProvider.auth.subscriptionSharing !==
+      input.fallbackProvider.auth.subscriptionSharing
   ) {
     return input.fallbackProvider;
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
-
+  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: input.fallbackProvider.auth.subscriptionSharing
+      ? models.map((model) =>
+          model.supportsAudioInput ? { ...model, supportsAudioInput: false } : model,
+        )
+      : models,
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,
@@ -103,7 +107,6 @@ export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCa
     readonly instanceId: ProviderInstanceId;
   }): Effect.fn.Return<string, never, Path.Path> {
     const path = yield* Path.Path;
-
     return path.join(input.cacheDir, `${input.instanceId}.json`);
   },
 );
@@ -112,14 +115,12 @@ export const readProviderStatusCache = Effect.fn("providerStatusCache.readProvid
   function* (filePath: string) {
     const fs = yield* FileSystem.FileSystem;
     const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
-
     if (!exists) {
       return undefined;
     }
 
     const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
     const trimmed = raw.trim();
-
     if (trimmed.length === 0) {
       return undefined;
     }
@@ -142,7 +143,6 @@ export const writeProviderStatusCache = (input: {
   readonly provider: ServerProvider;
 }) => {
   const { updateState: _updateState, ...cacheableProvider } = input.provider;
-
   return writeFileStringAtomically({
     filePath: input.filePath,
     contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,

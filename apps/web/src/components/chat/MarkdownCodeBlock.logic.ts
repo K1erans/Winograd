@@ -2,14 +2,13 @@ import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
-import { Predicate } from "effect";
 
 const CODE_FENCE_LANGUAGE_REGEX = /(?:^|\s)language-([^\s]+)/;
 
+/** The fence's own language, which the block's label names. */
 export function extractFenceLanguage(className: string | undefined): string {
   const match = className?.match(CODE_FENCE_LANGUAGE_REGEX);
-
-  return highlighterLanguageOf(match?.[1] ?? "text");
+  return match?.[1] ?? "text";
 }
 
 export function highlighterLanguageOf(language: string): string {
@@ -17,33 +16,54 @@ export function highlighterLanguageOf(language: string): string {
   return language === "gitignore" ? "ini" : language;
 }
 
-const FENCE_TITLE_ATTR_REGEX = /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|(\S+))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_TITLE_ATTR_REGEX =
+  /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
+const FENCE_FILENAME_TOKEN_REGEX =
+  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
+// Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(meta);
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
-
   if (attrTitle) return attrTitle;
-
-  return meta.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null;
+  const tokens = meta.split(/\s+/);
+  return (
+    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
+    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
+    null
+  );
 }
 
-export function extractPreCodeMeta(node: Element | undefined): string | undefined {
-  const codeNode = node?.children.find(
-    (child): child is Element => child.type === "element" && child.tagName === "code",
-  );
-
+export function extractPreCodeMeta(node: unknown): string | undefined {
+  const children = (
+    node as
+      | {
+          children?: Array<{
+            type?: string;
+            tagName?: string;
+            data?: { meta?: unknown };
+            properties?: { dataCodeMeta?: unknown };
+          }>;
+        }
+      | undefined
+  )?.children;
+  const codeNode = children?.find((child) => child?.type === "element" && child.tagName === "code");
   const meta = codeNode?.properties?.dataCodeMeta ?? codeNode?.data?.meta;
+  return typeof meta === "string" && meta.trim().length > 0 ? meta.trim() : undefined;
+}
 
-  return Predicate.isString(meta) && meta.trim().length > 0 ? meta.trim() : undefined;
+function lineBreakCount(text: string) {
+  const breaks = /\r\n?|\n/g;
+  let count = 0;
+  while (breaks.test(text)) count++;
+  return count;
 }
 
 export function isClosedCodeFence(node: Element | undefined, text: string, code: string): boolean {
   const start = node?.position?.start.offset;
   const end = node?.position?.end.offset;
-
   if (start === undefined || end === undefined) return false;
   const source = text.slice(start, end);
   const opening = /^(?:`{3,}|~{3,})/.exec(source)?.[0];
@@ -52,14 +72,11 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   const closingMatch = /(?:^|[\r\n])([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(source);
   const closing = closingMatch?.[2];
   let lineStart = start;
-
   while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
     lineStart--;
   }
-
   // A closer must sit at the opener's blockquote depth; a shallower fence opens the next block.
   const quoteDepth = (prefix: string) => prefix.replace(/[^>]/g, "").length;
-
   return (
     opening !== undefined &&
     closing !== undefined &&
@@ -68,23 +85,21 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
     closing.length >= opening.length &&
     // Only a real closer is omitted from parsed code. A CRLF stream cut after
     // CR must not count as an extra source line.
-    source.replace(/\r$/, "").split(/\r\n|\r|\n/).length > code.split(/\r\n|\r|\n/).length
+    lineBreakCount(source.replace(/\r$/, "")) > lineBreakCount(code)
   );
 }
 
-export function nodeToPlainText(node: ReactNode): string {
-  if (Predicate.isString(node) || Predicate.isNumber(node)) {
+// Raw HTML code breaks its lines with <br>; only code blocks pass "\n" for it.
+export function nodeToPlainText(node: ReactNode, brText = ""): string {
+  if (typeof node === "string" || typeof node === "number") {
     return String(node);
   }
-
   if (Array.isArray(node)) {
-    return node.map((child) => nodeToPlainText(child)).join("");
+    return node.map((child) => nodeToPlainText(child, brText)).join("");
   }
-
   if (isValidElement<{ children?: ReactNode }>(node)) {
-    return nodeToPlainText(node.props.children);
+    return node.type === "br" ? brText : nodeToPlainText(node.props.children, brText);
   }
-
   return "";
 }
 
@@ -92,13 +107,11 @@ export function extractCodeBlock(
   children: ReactNode,
 ): { className: string | undefined; code: string } | null {
   const childNodes = Children.toArray(children);
-
   if (childNodes.length !== 1) {
     return null;
   }
 
   const onlyChild = childNodes[0];
-
   if (
     !isValidElement<{ className?: string; children?: ReactNode; node?: { tagName?: string } }>(
       onlyChild,
@@ -106,7 +119,6 @@ export function extractCodeBlock(
   ) {
     return null;
   }
-
   // With a custom `code` component the child's type is that component, not
   // the "code" tag — the hast node the renderer passes still names it.
   if (onlyChild.type !== "code" && onlyChild.props.node?.tagName !== "code") {
@@ -115,7 +127,7 @@ export function extractCodeBlock(
 
   return {
     className: onlyChild.props.className,
-    code: nodeToPlainText(onlyChild.props.children),
+    code: nodeToPlainText(onlyChild.props.children, "\n"),
   };
 }
 

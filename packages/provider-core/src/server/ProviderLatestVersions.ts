@@ -38,7 +38,6 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
 ) {
   const scope = yield* Effect.scope;
   const seedEntries = Array.from(seed);
-
   // `lastKnown` retains the last non-null version per key across invalidations and transient null
   // lookups so advisory refreshes do not flicker known updates out on a timeout or network blip.
   const state = yield* Ref.make({
@@ -49,7 +48,6 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
       seedEntries.flatMap(([key, version]) => (version !== null ? [[key, version] as const] : [])),
     ),
   });
-
   const cached: ProviderLatestVersions["Service"]["cached"] = Effect.fn(
     "ProviderLatestVersions.cached",
   )(function* (key, lookup, options) {
@@ -57,65 +55,58 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
     const inFlight = yield* Deferred.make<Option.Option<string | null>>();
     // Replacing or invalidating this entry retires any lookup still in flight.
     const pending: Entry = { version: null, expiresAt: 0, inFlight };
-
     const settle = <E>(exit: Exit.Exit<string | null, E>) => {
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
-
-      return Ref.update(state, (current) => {
-        if (current.entries.get(key) !== pending) return current;
-        const nextEntries = new Map(current.entries);
-
-        if (Option.isNone(version)) {
-          nextEntries.delete(key);
-
-          return { ...current, entries: nextEntries };
-        }
-
-        const ttl = version.value === null ? MISSING_TTL : FOUND_TTL;
-        nextEntries.set(key, { version: version.value, expiresAt: now + Duration.toMillis(ttl) });
-
-        const nextLastKnown =
-          version.value !== null
-            ? new Map(current.lastKnown).set(key, version.value)
-            : current.lastKnown;
-
-        return { entries: nextEntries, lastKnown: nextLastKnown };
-      }).pipe(Effect.andThen(Deferred.succeed(inFlight, version)), Effect.asVoid);
+      return DateTime.now.pipe(
+        Effect.flatMap((completedAt) =>
+          Ref.update(state, (current) => {
+            if (current.entries.get(key) !== pending) return current;
+            const nextEntries = new Map(current.entries);
+            if (Option.isNone(version)) {
+              nextEntries.delete(key);
+              return { ...current, entries: nextEntries };
+            }
+            const ttl = version.value === null ? MISSING_TTL : FOUND_TTL;
+            nextEntries.set(key, {
+              version: version.value,
+              expiresAt: DateTime.toEpochMillis(completedAt) + Duration.toMillis(ttl),
+            });
+            const nextLastKnown =
+              version.value !== null
+                ? new Map(current.lastKnown).set(key, version.value)
+                : current.lastKnown;
+            return { entries: nextEntries, lastKnown: nextLastKnown };
+          }),
+        ),
+        Effect.andThen(Deferred.succeed(inFlight, version)),
+        Effect.asVoid,
+      );
     };
-
     // Claiming the key and starting its lookup must be atomic with respect to interruption.
     const resolved = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const existing = yield* Ref.modify(state, (current) => {
           const entry = current.entries.get(key);
-
           return !options?.fresh && entry && (entry.expiresAt > now || entry.inFlight)
             ? [entry, current]
             : [undefined, { ...current, entries: new Map(current.entries).set(key, pending) }];
         });
-
         if (!existing) {
           // Interrupting a caller must not kill the lookup: a killed `npm view` leaves its
           // partial download behind, and the next caller would start the download over.
           const fiber = yield* restore(lookup).pipe(Effect.onExit(settle), Effect.forkIn(scope));
-
           return yield* restore(Fiber.join(fiber));
         }
-
         if (!existing.inFlight) return existing.version;
         const shared = yield* restore(Deferred.await(existing.inFlight));
-
         return Option.isSome(shared) ? shared.value : yield* restore(cached(key, lookup, options));
       }),
     );
-
     if (resolved !== null || options?.fallbackToStale !== true) {
       return resolved;
     }
-
     return (yield* Ref.get(state)).lastKnown.get(key) ?? null;
   });
-
   return ProviderLatestVersions.of({
     cached,
     lastKnown: Effect.fn("ProviderLatestVersions.lastKnown")(function (key) {
@@ -125,7 +116,6 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
       return Ref.update(state, (current) => {
         const nextEntries = new Map(current.entries);
         nextEntries.delete(key);
-
         return { ...current, entries: nextEntries };
       });
     }),

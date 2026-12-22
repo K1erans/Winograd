@@ -8,6 +8,5 @@ export function NativeThemeHost(
 ) {
   const { colors, colorScheme, systemColorsActive } = useControlTheme();
   const colorOverrides = systemColorsActive ? undefined : createNativeThemeColors(colors);
-
   return <Host {...props} colorScheme={colorScheme} colorOverrides={colorOverrides} />;
 }

@@ -16,11 +16,9 @@ describe("native workspace sizing", () => {
         safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
         reservedRegions: [],
       };
-
       const layout = deriveLayout({ ...size, nativeMetrics, nativeWorkspace });
       expect(layout.variant === "medium").toBe(overlay);
       expect(layout.listPaneWidth).toBe(overlay ? 350 : size.width === 951 ? 304 : 280);
-
       for (const primarySidebarPreferredVisible of [true, false]) {
         expect(
           deriveWorkspacePaneLayout({
@@ -50,7 +48,6 @@ describe("native workspace sizing", () => {
       safeArea: { top: 32, bottom: 20, left: 0, right: 0 },
       reservedRegions: [],
     };
-
     expect(
       deriveLayout({ ...nativeMetrics, nativeMetrics, nativeWorkspace: true }).usesSplitView,
     ).toBe(split);
@@ -76,7 +73,6 @@ describe("deriveWorkspacePaneLayout", () => {
     "steps the sidebar aside for the native inspector only when the page gets too narrow ($width wide)",
     ({ width, height, horizontalSafeArea, fraction, suppressed }) => {
       const layout = deriveLayout({ width, height });
-
       for (const primarySidebarPreferredVisible of [true, false]) {
         expect(
           deriveWorkspacePaneLayout({

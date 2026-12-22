@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:zlib Zstd dictionary compression and binary framing for Local Mirror worktree and live deltas.
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 

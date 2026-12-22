@@ -1,3 +1,4 @@
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -9,6 +10,8 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
   filePreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -28,12 +31,13 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
@@ -47,6 +51,7 @@ import { cn } from "~/lib/utils";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
@@ -59,7 +64,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
-import { Predicate } from "effect";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -85,7 +90,6 @@ let nextBlobKey = 0;
 function blobKey(blob: Blob) {
   const key = blobKeys.get(blob) ?? `blob:${nextBlobKey++}`;
   blobKeys.set(blob, key);
-
   return key;
 }
 
@@ -104,13 +108,21 @@ function renderedToggleLabel(
 ): string {
   if (mode === "mermaid")
     return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
-
   if (mode === "markdown")
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
-
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
-
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
+}
+
+// Removing a video leaves its download open. React can reattach the ref in the same commit.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  return () =>
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute("src");
+      video.load();
+    });
 }
 
 export function AttachmentFilePreview(props: {
@@ -144,7 +156,6 @@ export function AttachmentFilePreview(props: {
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
-
   const renderedMode = props.sourceOnly
     ? null
     : kind === "mermaid"
@@ -156,44 +167,43 @@ export function AttachmentFilePreview(props: {
           : delimiter
             ? "table"
             : null;
-
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
-
   const gt = useGT();
   const locale = useFormattingLocale();
   const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
+  const readMessages = useEffectEvent(() => messages);
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
   const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
-
   const reveal = () => {
     if (!hostPath || !props.asset) return;
     // The resolver needs a root to accept an absolute path, so split off the parent folder.
     // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
     const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
-
     const separator = windows
       ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
       : hostPath.lastIndexOf("/");
-
     void fileContextMenu.activate("reveal-in-folder", {
       environmentId: props.asset.environmentId,
       filePath: hostPath.slice(separator + 1),
       workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
     });
   };
-
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy file`,
+        description: thrownErrorMessage(error, messages) ?? error.message,
+      }),
   });
-
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
   // rebuild `asset` on every render, so the attachment resource derives only from its fields.
   const assetResource = props.asset && "resource" in props.asset ? props.asset.resource : null;
-
   const attachmentResource = attachmentId
     ? {
         _tag: "attachment" as const,
@@ -203,20 +213,16 @@ export function AttachmentFilePreview(props: {
         disposition: "inline" as const,
       }
     : null;
-
   const resource = assetResource ?? attachmentResource;
-
   const downloadResource = resource
-    ? Predicate.isTagged(resource, "draft-workspace-file")
+    ? resource._tag === "draft-workspace-file"
       ? resource
       : { ...resource, disposition: "attachment" as const }
     : null;
-
   const refresh = useAssetUrlRefresh(
     props.file ? null : (props.asset?.environmentId ?? null),
     props.file ? null : resource,
   );
-
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
@@ -227,13 +233,12 @@ export function AttachmentFilePreview(props: {
   const [revision, setRevision] = useState(0);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
-
     if (!file) return;
     // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
     setError(null);
@@ -246,10 +251,9 @@ export function AttachmentFilePreview(props: {
         setLocalUrl({ file, url: local.url });
       },
       () => {
-        if (!disposed) setError(m(msg("The attachment is unavailable.")));
+        if (!disposed) setError(readMessages()(msg("The attachment is unavailable.")));
       },
     );
-
     return () => {
       disposed = true;
       revoke?.();
@@ -267,31 +271,30 @@ export function AttachmentFilePreview(props: {
     void refresh()
       .then((url) => {
         if (cancelled) return;
-
-        if (!url) throw new Error(m(msg("Reconnect to the environment and try again.")));
+        if (!url)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
         if (!cancelled)
-          setError(thrownErrorMessage(cause, m) ?? m(msg("The attachment is unavailable.")));
+          setError(
+            thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("The attachment is unavailable.")),
+          );
       });
-
     return () => {
       cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
-
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
-      (props.sizeBytes === 0 && (!resource || Predicate.isTagged(resource, "attachment"))));
-
+      (props.sizeBytes === 0 && (!resource || resource._tag === "attachment")));
   const needsText =
     kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
   useEffect(() => {
     if (!needsText || streamsText || !url) return;
@@ -303,48 +306,43 @@ export function AttachmentFilePreview(props: {
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
-
         if (controller.signal.aborted) return;
-
-        if (!target) throw new Error(m(msg("Reconnect to the environment and try again.")));
+        if (!target)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
-
         if (target !== url) {
           setRemoteUrl(target);
-
           return;
         }
       }
-
       const response = file
         ? { ok: true, body: file.stream() }
-        : await fetch(
-            url,
-            props.sizeBytes > 0
-              ? {
-                  signal: controller.signal,
-                  headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` },
-                  cache: revision === 0 ? "default" : "reload",
-                }
-              : { signal: controller.signal, cache: revision === 0 ? "default" : "reload" },
-          );
-
+        : await fetch(url, {
+            signal: controller.signal,
+            ...(props.sizeBytes > 0
+              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+              : {}),
+            cache: revision === 0 ? "default" : "reload",
+          });
       const result = await readFilePreviewResponse(response, controller.signal);
-
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
-        setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
+        setContentError(
+          isFilePreviewDecodeError(cause)
+            ? cause
+            : (thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not load this file."))),
+        );
     });
-
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
-  const failure = error ?? (needsText ? contentError : null);
+  const unsupported = needsText && typeof contentError === "object" ? contentError : null;
+  const failure = error ?? (needsText && typeof contentError === "string" ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const visibleContent = needsText ? content : null;
-
   const showsRawText =
     failure === null &&
     needsText &&
@@ -355,12 +353,9 @@ export function AttachmentFilePreview(props: {
   const readFile = async () => {
     if (props.file) return props.file;
     const target = await prepareDownload();
-
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
     const response = await fetch(target);
-
     if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-
     return response.blob();
   };
 
@@ -382,17 +377,15 @@ export function AttachmentFilePreview(props: {
         toastManager.add({
           type: "error",
           title: gt`Could not save file`,
-          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Please try again.`,
         });
       }
-
       setSaving(false);
     });
   };
 
   const basename = props.name.split(/[\\/]/).at(-1) ?? "";
   const dotIndex = basename.lastIndexOf(".");
-
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
@@ -418,7 +411,7 @@ export function AttachmentFilePreview(props: {
         wordWrap={wordWrap}
       />
     </Suspense>
-  ) : !url || (needsText && !content) ? (
+  ) : !url || (needsText && !content && !unsupported) ? (
     <FileSurfaceLoading />
   ) : needsText && content ? (
     delimiter && rendered ? (
@@ -433,13 +426,21 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea
+          className="min-h-0 flex-1"
+          aria-keyshortcuts="Space Shift+Space"
+          onKeyDown={selectRenderedContentOnSelectAll}
+        >
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -466,7 +467,7 @@ export function AttachmentFilePreview(props: {
         isLocalFile={isLocalFile}
       />
     </Suspense>
-  ) : kind === "pdf" || kind === "html" ? (
+  ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={url}
       title={props.name}
@@ -491,6 +492,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={cancelDetachedVideo}
         controls
         playsInline
         src={url}
@@ -514,7 +516,9 @@ export function AttachmentFilePreview(props: {
         <T>No preview for this file</T>
       </p>
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-        {extension ? (
+        {unsupported ? (
+          previewFailureText(unsupported, messages)
+        ) : extension ? (
           <T>
             Save it to open in an app that supports <Var>{extension}</Var> files.
           </T>
@@ -531,14 +535,19 @@ export function AttachmentFilePreview(props: {
     </div>
   );
 
+  const title = voiceMessageDuration(props) === null ? props.name : gt`Audio preview`;
   const breadcrumb = (
     <div className="flex min-w-0 flex-1 items-center text-xs">
       <span className="shrink-0 px-0.5 text-muted-foreground">
         {props.origin ?? gt`Attachment`}
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
-      <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-        {props.name}
+      <span
+        aria-current="page"
+        dir={textDirection(title)}
+        className="min-w-0 truncate px-0.5 font-medium text-foreground"
+      >
+        {title}
       </span>
       {props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
@@ -547,7 +556,6 @@ export function AttachmentFilePreview(props: {
       ) : null}
     </div>
   );
-
   const actions = (
     <>
       {showsRawText ? (
@@ -582,29 +590,24 @@ export function AttachmentFilePreview(props: {
           onPress={() => {
             if (visibleContent) {
               void copyToClipboard(visibleContent.text, undefined);
-
               return;
             }
-
             const copy = copyContents.current;
-
             if (!copy) {
               toastManager.add({
                 type: "error",
                 title: gt`Could not copy file`,
                 description: gt`Wait for the file to finish loading before copying.`,
               });
-
               return;
             }
-
             void copy()
               .then((text) => copyToClipboard(text, undefined))
               .catch((cause: unknown) =>
                 toastManager.add({
                   type: "error",
                   title: gt`Could not copy file`,
-                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+                  description: thrownErrorMessage(cause, messages) ?? gt`Try again.`,
                 }),
               );
           }}
@@ -635,7 +638,6 @@ export function AttachmentFilePreview(props: {
             void props
               .onAttachFile?.(async () => {
                 const blob = await readFile();
-
                 return new File([blob], props.name, { type: props.mimeType });
               })
               .finally(() => setAttaching(false));

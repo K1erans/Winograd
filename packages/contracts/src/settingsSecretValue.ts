@@ -4,7 +4,6 @@ import * as SchemaAST from "effect/SchemaAST";
 
 import { TrimmedString } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
-import { Predicate } from "effect";
 
 /**
  * A credential setting: the literal, which is kept in the secret store and redacted for
@@ -15,23 +14,20 @@ import { Predicate } from "effect";
 export const SettingsSecretValue = Schema.Union([TrimmedString, SecretReference]).pipe(
   Schema.annotateKey({ settingsSecret: true, settingsSecretReference: true }),
 );
-
 export type SettingsSecretValue = typeof SettingsSecretValue.Type;
 
 export const isSecretReference = Schema.is(SecretReference);
 
 /** Whether a reference appears anywhere in `value`, such as a settings patch or an RPC payload. */
-export function containsSecretReference<T>(value: T): boolean {
-  if (!Predicate.isObjectOrArray(value)) return false;
-
+export function containsSecretReference(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
   if (isSecretReference(value)) return true;
-
   return Object.values(value).some(containsSecretReference);
 }
 
 /** The literal a credential setting holds, or `""` when it names a secret instead. */
 export function settingsSecretLiteral(value: SettingsSecretValue | undefined): string {
-  return Predicate.isString(value) ? value : "";
+  return typeof value === "string" ? value : "";
 }
 
 export class SettingsSecretUnresolvedError extends Schema.TaggedError<SettingsSecretUnresolvedError>()(
@@ -81,12 +77,9 @@ interface SecretReferenceField {
  */
 function secretReferenceSettingsFields(schema: Schema.Top): ReadonlyArray<SecretReferenceField> {
   if (!SchemaAST.isObjects(schema.ast)) return [];
-
   return schema.ast.propertySignatures.flatMap<SecretReferenceField>(({ name, type }) => {
-    if (!Predicate.isString(name)) return [];
-
+    if (typeof name !== "string") return [];
     if (declaresSecretReference(type)) return [{ field: name, keyed: false }];
-
     return SchemaAST.isObjects(type) &&
       type.indexSignatures.some((signature) => declaresSecretReference(signature.type))
       ? [{ field: name, keyed: true }]
@@ -105,22 +98,18 @@ interface SettingsSecretReference extends SettingsSecretSlot {
 }
 
 /** Each declared reference slot of `settings` that holds a reference, in field order. */
-export function secretReferencesInSettings<T>(
+export function secretReferencesInSettings(
   schema: Schema.Top,
-  settings: T,
+  settings: unknown,
 ): ReadonlyArray<SettingsSecretReference> {
-  if (!Predicate.isObjectOrArray(settings)) return [];
-  const values = new Map(Object.entries(settings));
-
+  if (settings === null || typeof settings !== "object") return [];
+  const values = settings as Readonly<Record<string, unknown>>;
   return secretReferenceSettingsFields(schema).flatMap<SettingsSecretReference>(
     ({ field, keyed }) => {
-      const value = values.get(field);
-
+      const value = values[field];
       if (!keyed)
         return isSecretReference(value) ? [{ field, key: undefined, reference: value }] : [];
-
-      if (!Predicate.isObjectOrArray(value)) return [];
-
+      if (value === null || typeof value !== "object") return [];
       return Object.entries(value).flatMap(([key, entry]) =>
         isSecretReference(entry) ? [{ field, key, reference: entry }] : [],
       );
@@ -133,26 +122,15 @@ export function withSettingsSecrets<Settings extends Readonly<Record<string, unk
   settings: Settings,
   slots: ReadonlyArray<SettingsSecretSlot & { readonly value: string }>,
 ): Settings {
-  const entries = new Map(Object.entries(settings));
-
+  const next: Record<string, unknown> = { ...settings };
   for (const { field, key, value } of slots) {
-    if (key === undefined) {
-      entries.set(field, value);
-      continue;
-    }
-
-    const existing = entries.get(field);
-    const nested = Predicate.isObject(existing) ? Object.entries(existing) : [];
-    entries.set(field, Object.fromEntries([...nested, [key, value]]));
+    next[field] = key === undefined ? value : { ...(next[field] as object), [key]: value };
   }
-
-  // SAFETY: only declared SettingsSecretValue slots of `settings` are replaced with strings.
-  return Object.fromEntries(entries) as Settings;
+  return next as Settings;
 }
 
 export const SecretSourceCheckResult = Schema.Union([
   Schema.TaggedStruct("Resolved", {}),
   Schema.TaggedStruct("Failed", { detail: Schema.String }),
 ]);
-
 export type SecretSourceCheckResult = typeof SecretSourceCheckResult.Type;

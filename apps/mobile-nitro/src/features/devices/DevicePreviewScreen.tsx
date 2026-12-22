@@ -7,7 +7,6 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -22,6 +21,7 @@ import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -49,7 +49,6 @@ export interface DevicePreviewInspectorProps {
 /** apps/mobile's DevicePreviewRouteScreen: live iOS Simulator / Android Emulator stream with shake-to-toggle controls. */
 export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreviewInspectorProps }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: detailScreens registers this component as the ThreadDevicePreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadDevicePreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -73,17 +72,14 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const stateResult = useAtomValue(stateAtom);
   const refreshState = useAtomRefresh(stateAtom);
   const stateData = AsyncResult.getOrElse(stateResult, () => null);
-
-  const stateError = Predicate.isTagged(stateResult, "Failure")
-    ? String(Cause.squash(stateResult.cause))
-    : null;
+  const stateError =
+    stateResult._tag === "Failure" ? String(Cause.squash(stateResult.cause)) : null;
 
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
 
   const onInputConnected = (connected: boolean) => {
     setInputConnected(connected);
-
     if (!connected) setControlsVisible(true);
   };
 
@@ -103,7 +99,6 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       impactHaptic();
       setControlsVisible((visible) => !visible);
     });
-
     return () => {
       platform.setAccelerometerListener(undefined);
     };
@@ -112,7 +107,6 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const shutDownDevice = async () => {
     if (!preview || shuttingDown) return;
     setShuttingDown(true);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       deviceEnvironment.shutdown,
@@ -126,14 +120,12 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       },
       { reportFailure: false },
     ).finally(() => setShuttingDown(false));
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       alert(mNow(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };
 
   const host = stateData?.hosts.find((candidate) => candidate.id === preview?.session.hostId);
-
   const menuItems = [
     ...(previews.length > 1
       ? previews.map((device) => ({
@@ -227,28 +219,25 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
 
   const handleMenuSelect = (id: string) => {
     if (id.startsWith("device:")) {
-      setSelectedKey(id.slice("device:".length));
-
+      const next = id.slice("device:".length);
+      setSelectedKey(next);
+      if (inspector === undefined) navigation.setParams({ deviceKey: next });
       return;
     }
-
     if (id.startsWith("retry:")) {
       const retryHostId = id.slice("retry:".length);
       void runAtomCommand(appAtomRegistry, deviceEnvironment.list, {
         environmentId,
         input: { retryHostId },
       });
-
       return;
     }
-
     switch (id) {
       case "check-device-tools":
         void runAtomCommand(appAtomRegistry, deviceEnvironment.list, {
           environmentId,
           input: { inspectOnly: true },
         });
-
         return;
       case "device-tools":
         alert(
@@ -263,28 +252,22 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               stateData?.hostStatuses[preview?.session.hostId ?? ""]?.detail ??
               ""),
         );
-
         return;
       case "reload":
         setInputConnected(false);
         setStreamAttempt((attempt) => attempt + 1);
-
         return;
       case "back":
         streamRef.current?.back();
-
         return;
       case "app-switcher":
         streamRef.current?.appSwitcher();
-
         return;
       case "rotate":
         streamRef.current?.rotate();
-
         return;
       case "shutdown":
         void shutDownDevice();
-
         return;
     }
   };
@@ -348,19 +331,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               paddingRight: insets.right + 12,
             }}
           >
-            <View
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                padding: 6,
-                borderWidth: 1,
-              }}
-              style={{
-                background: theme.glassFallback,
-                borderColor: theme.border,
-                cornerRadius: 28,
-              }}
+            <GlassSurface
+              cornerRadius={28}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
             >
               <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
               <Text
@@ -368,6 +341,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 textAlign="center"
                 layout={{ flex: 1 }}
               >
@@ -394,7 +368,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                   onSelect={handleMenuSelect}
                 />
               </RoundButton>
-            </View>
+            </GlassSurface>
           </View>
         </View>
       ) : (
@@ -405,19 +379,9 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
             alignSelf: "center",
           }}
         >
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              padding: 6,
-              borderWidth: 1,
-            }}
-            style={{
-              background: theme.glassFallback,
-              borderColor: theme.border,
-              cornerRadius: 28,
-            }}
+          <GlassSurface
+            cornerRadius={28}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
           >
             <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={onClose} />
             <RoundButton
@@ -426,7 +390,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               scheme={scheme}
               onPress={() => setControlsVisible(true)}
             />
-          </View>
+          </GlassSurface>
         </View>
       )}
     </View>
@@ -449,7 +413,6 @@ function OpenDevicePreview({
   const m = useMessages();
   const [viewer] = useState(() => `nitro-device-viewer-${++nextViewerId}-${Date.now()}`);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
-
   return access ? (
     <DeviceStreamWebView
       ref={streamRef}

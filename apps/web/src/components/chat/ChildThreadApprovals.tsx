@@ -17,7 +17,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
-import { Predicate } from "effect";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -27,7 +26,6 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
-
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
@@ -60,6 +58,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       ) : null}
       <div className="mt-2 flex flex-wrap gap-2">
         <ComposerPendingApprovalActions
+          environmentId={entry.thread.environmentId}
           requestId={approval.requestId}
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
@@ -69,13 +68,11 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
             if (!canRespond || responding) return;
             setResponding(true);
             setError(null);
-
             const result = await respond({
               environmentId: entry.thread.environmentId,
               input: { threadId: entry.thread.threadId, requestId, decision },
             });
-
-            if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setError(
                 failure instanceof Error
@@ -83,9 +80,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
                   : gt`Failed to submit approval decision.`,
               );
             }
-
             setResponding(false);
-
             return result;
           }}
         />
@@ -101,9 +96,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
 
 export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-
   if (approvals.length === 0) return null;
-
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (

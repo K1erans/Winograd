@@ -45,7 +45,6 @@ function work(id: string, fields: Partial<WorkLogEntry> = {}): TimelineEntry {
 }
 
 const prompt = message("prompt", "user");
-
 const command = (id: string, fields: Partial<WorkLogEntry> = {}) =>
   work(id, {
     itemType: "command_execution",
@@ -121,7 +120,6 @@ describe("turnDetail", () => {
       message("new", "assistant"),
       command("git"),
     ];
-
     expect(
       turnDetail(entries, undefined, knownTailId).messages.map((spoken) => spoken.fresh),
     ).toEqual(fresh);
@@ -129,14 +127,12 @@ describe("turnDetail", () => {
 });
 
 type Frame = Pick<TurnDetailSnapshot, "status" | "activity" | "messages">;
-
 const said = (id: string, finished = true, fresh = false): TurnMessage => ({
   id,
   text: id,
   finished,
   fresh,
 });
-
 const frame = (
   activity: string | null,
   messages: ReadonlyArray<TurnMessage> = [],
@@ -146,15 +142,12 @@ const frame = (
 function speak(level: ScreenReaderAnnouncements, frames: ReadonlyArray<Frame>) {
   let memory: TurnDetailMemory | null = null;
   const spoken: string[] = [];
-
   for (const next of frames) {
     const result = nextTurnDetailAnnouncement(memory, { ...next, level, tailId: null });
     memory = result.memory;
     spoken.push(...result.messages);
-
     if (result.activity !== null) spoken.push(result.activity);
   }
-
   return spoken;
 }
 

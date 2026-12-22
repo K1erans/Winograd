@@ -5,14 +5,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Predicate } from "effect";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function useRemoveThreadFromTopic() {
+  const m = useMessages();
   const removeFromTopic = useOrchestrationCommand(threadEnvironment.removeThreadFromTopic, {
     reportFailure: false,
   });

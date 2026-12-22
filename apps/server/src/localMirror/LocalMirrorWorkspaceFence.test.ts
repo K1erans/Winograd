@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Creates real symlinks and FIFOs for OS-level fencing tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Creates real symlinks and FIFOs for OS-level fencing tests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 
@@ -71,8 +71,10 @@ const testRootsAndDotfiles = Effect.gen(function* () {
     yield* Effect.promise(() => NodeFSP.realpath(root)),
   );
   const dotGit = path.join(root, ".git");
-  yield* Effect.promise(() =>
-    Promise.all([dotGit, cfg.secretsDir].map((d) => NodeFSP.mkdir(d, { recursive: true }))),
+  yield* Effect.forEach(
+    [dotGit, cfg.secretsDir],
+    (d) => Effect.promise(() => NodeFSP.mkdir(d, { recursive: true })),
+    { concurrency: "unbounded", discard: true },
   );
 
   for (const bad of [unknown, dotGit, cfg.secretsDir])
@@ -138,10 +140,10 @@ const testBareRepos = Effect.gen(function* () {
   const root = yield* mkTmp();
   const f = bindFence(fence, root);
   const bare = path.join(root, "renamed-bare");
-  yield* Effect.promise(() =>
-    Promise.all(
-      ["objects", "refs"].map((d) => NodeFSP.mkdir(path.join(bare, d), { recursive: true })),
-    ),
+  yield* Effect.forEach(
+    ["objects", "refs"],
+    (d) => Effect.promise(() => NodeFSP.mkdir(path.join(bare, d), { recursive: true })),
+    { concurrency: "unbounded", discard: true },
   );
   yield* H.wf(root, {
     "renamed-bare/HEAD": "ref: refs/heads/main\n",

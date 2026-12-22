@@ -20,7 +20,6 @@ export function isAbsolutePath(value: string): boolean {
 
 export function fileRoutePathSegments(path: string): string[] {
   const segments = path.split("/").filter((segment) => segment.length > 0);
-
   return path.startsWith("/") ? ["", ...segments] : segments;
 }
 
@@ -30,7 +29,6 @@ function isWindowsPathStyle(value: string): boolean {
 
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
-
   return parts.at(-1) ?? path;
 }
 
@@ -40,56 +38,56 @@ export function resolveWorkspaceFilePath(cwd: string, relativePath: string): str
   }
 
   const separator: "/" | "\\" = isWindowsPathStyle(cwd) ? "\\" : "/";
-
   return joinPath(cwd, relativePath, separator);
 }
 
 function normalizeRelativePath(value: string): string | null {
   const segments: string[] = [];
-
   for (const segment of value.replaceAll("\\", "/").split("/")) {
     if (segment.length === 0 || segment === ".") {
       continue;
     }
-
     if (segment === "..") {
       if (segments.length === 0) {
         return null;
       }
-
       segments.pop();
       continue;
     }
-
     segments.push(segment);
   }
-
   return segments.length > 0 ? segments.join("/") : null;
 }
 
 export function resolveFileLinkPath(
   workspaceRoot: string | null | undefined,
   targetPath: string,
+  homeDirectory?: string,
 ): string | null {
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     if (!workspaceRoot) return null;
-    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot);
-
+    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot, homeDirectory);
     return isAbsolutePath(expanded) ? expanded : null;
   }
-
-  return isAbsolutePath(targetPath) ? targetPath : normalizeRelativePath(targetPath);
+  if (isAbsolutePath(targetPath)) return targetPath;
+  const relativePath = normalizeRelativePath(targetPath);
+  if (relativePath !== null || !workspaceRoot || !targetPath.split(/[\\/]/).includes("..")) {
+    return relativePath;
+  }
+  // Above `/` there is nothing to collapse, so the result keeps its `..`.
+  const resolved = resolveMarkdownLinkPath(targetPath, workspaceRoot);
+  return resolved.split(/[\\/]/).includes("..") ? null : resolved;
 }
 
 export function resolveMarkdownFileLinkPath(
   workspaceRoot: string,
   markdownDirectory: string,
   targetPath: string,
+  homeDirectory?: string,
 ): string | null {
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
-    return resolveFileLinkPath(workspaceRoot, targetPath);
+    return resolveFileLinkPath(workspaceRoot, targetPath, homeDirectory);
   }
-
   return resolveMarkdownLinkPath(targetPath, markdownDirectory);
 }
 
@@ -98,12 +96,9 @@ export function resolveWorkspaceRelativeFilePath(
   targetPath: string,
 ): string | null {
   const resolved = resolveFileLinkPath(workspaceRoot, targetPath);
-
   if (resolved === null) return null;
   targetPath = resolved;
-
   if (!isAbsolutePath(targetPath)) return targetPath;
-
   if (!workspaceRoot) {
     return null;
   }
@@ -113,17 +108,14 @@ export function resolveWorkspaceRelativeFilePath(
   const caseInsensitive = isWindowsAbsolutePath(targetPath) || isWindowsAbsolutePath(workspaceRoot);
   const comparableTarget = caseInsensitive ? normalizedTarget.toLowerCase() : normalizedTarget;
   const comparableRoot = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
-
   if (!comparableTarget.startsWith(`${comparableRoot}/`)) {
     return null;
   }
 
   const relativePath = normalizedTarget.slice(normalizedRoot.length + 1);
-
   if (relativePath.split("/").includes("..")) {
     return null;
   }
-
   return normalizeRelativePath(relativePath);
 }
 
@@ -149,7 +141,6 @@ export function needsWorkspaceFileContents(input: {
   readonly activeMode: "preview" | "source";
 }): boolean {
   const path = input.relativePath;
-
   return (
     input.metadataKind !== "directory" &&
     path !== null &&
@@ -166,7 +157,6 @@ export function fileHeaderSubtitle(projectName: string, relativePath: string): s
     0,
     Math.max(relativePath.lastIndexOf("/"), relativePath.lastIndexOf("\\"), 0),
   );
-
   return isAbsolutePath(relativePath)
     ? parentDir
     : [projectName, parentDir].filter(Boolean).join(" · ");

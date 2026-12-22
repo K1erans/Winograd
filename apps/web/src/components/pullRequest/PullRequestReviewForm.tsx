@@ -1,12 +1,14 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
-import { msg, useGT, useMessages, select, type Msg } from "gt-react";
+import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
-import { m } from "~/i18n/messages";
-
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
@@ -25,41 +27,30 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 
-import type { ChangeRequestTermKind } from "./changeRequestTerm";
-import { Predicate } from "effect";
+import { ApprovalNote } from "./pullRequestPresentation";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
   readonly label: string | Msg;
-  readonly sent: (term: ChangeRequestTermKind) => string;
+  readonly sent: () => string | Msg;
   readonly icon: ReactNode;
 }> = [
   {
     value: "comment",
     label: msg({ context: "review verdict" })`Comment`,
-    sent: () => m(msg("Review submitted")),
+    sent: () => msg("Review submitted"),
     icon: <MessageSquareIcon className="size-3" />,
   },
   {
     value: "approve",
     label: msg({ context: "review verdict" })`Approve`,
-    sent: (term) =>
-      m(
-        msg`${select(
-          { term },
-          {
-            mr: "Merge request",
-            cr: "Change request",
-            other: "Pull request",
-          },
-        )} approved`,
-      ),
+    sent: () => msg("Review submitted"),
     icon: <CheckIcon className="size-3" />,
   },
   {
     value: "request-changes",
     label: msg("Request changes"),
-    sent: () => m(msg("Changes requested")),
+    sent: () => msg("Changes requested"),
     icon: <XCircleIcon className="size-3" />,
   },
 ];
@@ -70,8 +61,8 @@ export function PullRequestReviewForm({
   reference,
   headSha,
   completionScope,
-  term,
   verdicts,
+  approvalAdvisory,
   requestChangesSummaryRequired,
   textareaRef,
   pending,
@@ -86,8 +77,8 @@ export function PullRequestReviewForm({
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
-  term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
+  approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   pending: boolean;
@@ -103,7 +94,6 @@ export function PullRequestReviewForm({
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
   const setSummary = usePullRequestReviewStore((store) => store.setSummary);
-
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -113,72 +103,56 @@ export function PullRequestReviewForm({
     onTextChange: (text) => setSummary(reviewKey, text),
     disabled: !active || pending,
   });
-
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
   useEffect(() => {
     if (!active) cancel();
   }, [active, cancel]);
   const clearSummary = usePullRequestReviewStore((store) => store.clearSummary);
-
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
     reportFailure: false,
   });
 
   const offered = VERDICTS.filter((verdict) => verdicts.includes(verdict.value));
-
   const selectedVerdict =
     offered.find((verdict) => verdict.value === requestedVerdict) ?? offered[0];
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
-
     if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
     const submittedBody = text;
     onPendingChange(true);
-
     const result = await submitReview({
       environmentId,
-      input:
-        headSha === undefined
-          ? {
-              ...reference,
-              verdict: verdict.value,
-              body: submittedBody,
-              comments: submittedComments,
-            }
-          : {
-              ...reference,
-              expectedHeadSha: headSha,
-              verdict: verdict.value,
-              body: submittedBody,
-              comments: submittedComments,
-            },
+      input: {
+        ...reference,
+        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
+        verdict: verdict.value,
+        body: submittedBody,
+        comments: submittedComments,
+      },
     });
-
     onPendingChange(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    const messages = await getMessages();
+    if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The review could not be submitted")),
+        title: messages(msg("The review could not be submitted")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The host refused the review. Your draft is still here to try again.")),
+          messages(msg("The host refused the review. Your draft is still here to try again.")),
         ),
       });
       onRefused();
-
       return;
     }
-
     // Preserve comments and summary edits made during submission.
     removeComments(
       reviewKey,
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    toastManager.add({ type: "success", title: verdict.sent(term) });
+    toastManager.add({ type: "success", title: messages(verdict.sent()) });
     onSubmitted();
   };
 
@@ -187,7 +161,6 @@ export function PullRequestReviewForm({
     verdict === "request-changes" && requestChangesSummaryRequired
       ? summary.trim().length > 0
       : verdict === "approve" || summary.trim().length > 0 || commentCount > 0;
-
   const placeholder =
     selectedVerdict === undefined || canSubmit(selectedVerdict.value, "", comments.length)
       ? gt`Summarize your review (optional)`
@@ -197,28 +170,34 @@ export function PullRequestReviewForm({
 
   return (
     <>
-      <PullRequestMarkdownTextarea
-        ref={textareaRef}
-        completionScope={completionScope}
-        rows={3}
-        readOnly={speech.freezesEditor}
-        value={body}
-        placeholder={placeholder}
-        aria-label={gt`Review summary`}
-        onValueChange={(next) => setSummary(reviewKey, next)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-
-          if (
-            selectedVerdict !== undefined &&
-            isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
-          }
-        }}
-      />
+      <TextFieldDictationCover speech={speech}>
+        <PullRequestMarkdownTextarea
+          ref={textareaRef}
+          completionScope={completionScope}
+          rows={3}
+          readOnly={speech.freezesEditor}
+          value={body}
+          placeholder={placeholder}
+          aria-label={gt`Review summary`}
+          onValueChange={(next) => setSummary(reviewKey, next)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
+            if (
+              selectedVerdict !== undefined &&
+              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
+            }
+          }}
+        />
+      </TextFieldDictationCover>
+      {approvalAdvisory && selectedVerdict?.value === "approve" ? (
+        <p className="mt-2 text-muted-foreground text-xs">
+          <ApprovalNote />
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
         {offered.length > 1 ? (

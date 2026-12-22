@@ -1,6 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -10,6 +9,7 @@ import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
+  "HtmlRenderFileNotFoundError",
   "HtmlRenderFileTooLargeError",
   "HtmlRenderImagesNotFoundError",
   "HtmlRenderImageTooLargeError",
@@ -19,11 +19,12 @@ const INVALID_PAGE_ERRORS = new Set([
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code: Predicate.isTagged(error, "HtmlRenderLocalImagesDeniedError")
-      ? "capability_denied"
-      : INVALID_PAGE_ERRORS.has(error._tag)
-        ? "invalid_request"
-        : "orchestration_error",
+    code:
+      error._tag === "HtmlRenderLocalImagesDeniedError"
+        ? "capability_denied"
+        : INVALID_PAGE_ERRORS.has(error._tag)
+          ? "invalid_request"
+          : "orchestration_error",
     message: error.message,
   });
 
@@ -36,25 +37,21 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
 }) {
   const { limits } = yield* loadCaller();
   const localImages = limits.runtimeMode === "full-access";
-
   if (input.html !== undefined && input.path === undefined) {
     return { html: input.html, localImages };
   }
-
   if (input.path === undefined || input.html !== undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",
     });
   }
-
   if (!localImages) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Pass html instead of path: only full-access threads may pass a path.",
     });
   }
-
   return { path: input.path, localImages };
 });
 
@@ -65,7 +62,6 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
-
       const { png, ...preview } = yield* htmlRender
         .preview({
           ...source,
@@ -74,7 +70,6 @@ const handlers = {
           appearance: input.appearance,
         })
         .pipe(Effect.mapError(toFailure));
-
       return {
         ...preview,
         screenshot: {
@@ -92,11 +87,9 @@ const handlers = {
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
-
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
         .pipe(Effect.mapError(toFailure));
-
       return {
         htmlRender: reference,
         message:

@@ -1,9 +1,7 @@
-import { AssetResource, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fileChipMenu, fileChipShareSource, resolveFileChipTarget } from "./fileChipMenu";
-
-const [, MediaFileResource] = AssetResource.members;
 
 describe("resolveFileChipTarget", () => {
   it("resolves a workspace-relative link to both paths", () => {
@@ -38,7 +36,7 @@ describe("file chip downloads", () => {
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,
-      resource: MediaFileResource.make({ threadId, path }),
+      resource: { _tag: "media-file", threadId, path },
     });
   });
 });

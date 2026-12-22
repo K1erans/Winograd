@@ -11,7 +11,6 @@ import {
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
-import { Predicate } from "effect";
 
 export function resolveProviderOptionDescriptors(input: {
   readonly capabilities: ModelCapabilities | null | undefined;
@@ -20,7 +19,6 @@ export function resolveProviderOptionDescriptors(input: {
   if (!input.capabilities) {
     return [];
   }
-
   return getProviderOptionDescriptors({
     caps: input.capabilities,
     selections: withImplicitFastModeDefault(input.capabilities, input.selections),
@@ -38,11 +36,9 @@ export function withImplicitFastModeSelection(
   const capabilities = providers
     .find((provider) => provider.instanceId === selection.instanceId)
     ?.models.find((model) => model.slug === selection.model)?.capabilities;
-
   const options = capabilities
     ? withImplicitFastModeDefault(capabilities, selection.options)
     : selection.options;
-
   return options === selection.options ? selection : { ...selection, options };
 }
 
@@ -51,21 +47,18 @@ export function applyProviderOptionSelection(
   change: ProviderOptionSelection,
 ): ReadonlyArray<ProviderOptionSelection> | null {
   const descriptor = descriptors.find((candidate) => candidate.id === change.id);
-
   if (!descriptor) {
     return null;
   }
-
   if (
-    (descriptor.type === "boolean" && !Predicate.isBoolean(change.value)) ||
+    (descriptor.type === "boolean" && typeof change.value !== "boolean") ||
     (descriptor.type === "select" &&
-      (!Predicate.isString(change.value) ||
+      (typeof change.value !== "string" ||
         !descriptor.options.some((option) => option.id === change.value)))
   ) {
     return null;
   }
 
-  // SAFETY: the change was validated against this descriptor's own type and options just above.
   const nextDescriptors = descriptors.map((candidate) =>
     candidate.id === descriptor.id
       ? {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseInlineMarkdown } from "./composer-rich-text";
+import { parseInlineMarkdown } from "@t3tools/client-runtime/composer-editor/rich-text";
 
 describe("composer rich text markdown", () => {
   it("preserves unmatched markers, escaped markers, and identifiers", () => {
@@ -16,6 +16,50 @@ describe("composer rich text markdown", () => {
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }
+  });
+
+  it.each(["The key sk-****abcd stopped working", "x~~~~y", "~~~a~~~", "~~a~~~", "~~~a~~"])(
+    "keeps an unpaired delimiter run literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it.each(["x = 2*(a+b)*c", 'say*"hi"*', "signal = (7 * 2**3 * 5)**4"])(
+    "keeps a delimiter run between a letter and punctuation literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it.each([
+    ["use 2*x and ", "*this*", " one", "this", "italic"],
+    ["a**b and ", "**bold**", " here", "bold", "bold"],
+    ["x~~y and ", "~~gone~~", " ok", "gone", "strike"],
+  ] as const)(
+    "pairs a closer with the nearest opener after %j",
+    (before, styled, after, text, mark) => {
+      expect(parseInlineMarkdown(before + styled + after)).toEqual([
+        { text: before, marks: [] },
+        { text, marks: [mark] },
+        { text: after, marks: [] },
+      ]);
+    },
+  );
+
+  it("styles emphasis beside CJK punctuation and emoji as the renderer does", () => {
+    expect(parseInlineMarkdown("**重要。**请阅读。")).toEqual([
+      { text: "重要。", marks: ["bold"] },
+      { text: "请阅读。", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("*hi!*😀")).toEqual([
+      { text: "hi!", marks: ["italic"] },
+      { text: "😀", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("😀*(a)*")).toEqual([
+      { text: "😀", marks: [] },
+      { text: "(a)", marks: ["italic"] },
+    ]);
   });
 
   it("renders triple markers and nested styles", () => {
@@ -60,7 +104,6 @@ describe("composer rich text markdown", () => {
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }
-
     for (const [text, styled, mark, rest] of [
       ["_see src/a_b.ts_ now", "see src/a_b.ts", "italic", " now"],
       ["_read/write access_ now", "read/write access", "italic", " now"],
@@ -79,7 +122,6 @@ describe("composer rich text markdown", () => {
         { text: rest, marks: [] },
       ]);
     }
-
     for (const [text, first, second, mark] of [
       ["_yes_/_no_", "yes", "no", "italic"],
       ["__yes__/__no__.", "yes", "no", "bold"],
@@ -91,7 +133,6 @@ describe("composer rich text markdown", () => {
         { text: second, marks: [mark] },
       ]);
     }
-
     expect(parseInlineMarkdown("and/_or_")).toEqual([
       { text: "and/", marks: [] },
       { text: "or", marks: ["italic"] },
@@ -107,6 +148,10 @@ describe("composer rich text markdown", () => {
   it("keeps code span contents literal", () => {
     expect(parseInlineMarkdown("`**not bold**`")).toEqual([
       { text: "**not bold**", marks: ["code"] },
+    ]);
+    expect(parseInlineMarkdown("``a ` **b** `` **c**")).toEqual([
+      { text: "``a ` **b** `` ", marks: [] },
+      { text: "c", marks: ["bold"] },
     ]);
   });
 });

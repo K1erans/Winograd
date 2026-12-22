@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
   filterPullRequestActivity,
@@ -13,9 +13,21 @@ import {
   type MaintainerEditsChoice,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t3tools/client-runtime/state/pull-requests";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import type {
+  EnvironmentId,
   PullRequestActivity,
   PullRequestComment,
   PullRequestCommit,
@@ -25,8 +37,9 @@ import type {
   PullRequestReviewGuideStop,
   PullRequestStack,
   PullRequestSummary,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   createContext,
@@ -41,7 +54,7 @@ import {
 } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListDataSourceConfig,
   type ListItem,
@@ -52,12 +65,15 @@ import {
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { WebView } from "../../ui/WebView.tsx";
 import {
   SplitInspector,
   type SplitInspectorConfig,
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -68,6 +84,7 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -81,6 +98,7 @@ import {
 } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
+import { markdownWithReadOnlyTasks } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
@@ -111,7 +129,7 @@ import {
 } from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
@@ -122,7 +140,8 @@ import {
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
   type GuideNotice,
@@ -141,7 +160,16 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   loading: { readonly summary: PullRequestListEntry | PullRequestSummary | null };
-  message: { readonly icon: string; readonly title: string; readonly detail: string };
+  message: {
+    readonly icon: string;
+    readonly title: string;
+    readonly detail: string;
+    /** The provider whose missing credentials caused this, so the row offers its settings. */
+    readonly settings?: {
+      readonly environmentId: EnvironmentId;
+      readonly kind: SourceControlProviderKind;
+    };
+  };
   header: {
     readonly pr: PullRequestHeaderIdentity;
     readonly section: Section;
@@ -159,6 +187,7 @@ type Rows = {
     readonly fresh: boolean;
   };
   description: { readonly pr: PullRequestDetail };
+  artifacts: PullRequestArtifactPage;
   workflowRuns: { readonly pr: PullRequestDetail };
   filesHeading: { readonly summary: string };
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
@@ -202,6 +231,7 @@ type ScreenActions = {
   readonly setFilter: (filter: ActivityFilter) => void;
   readonly openFile: (path: string) => void;
   readonly loadMoreFiles: () => void;
+  readonly selectArtifact: (selection: PullRequestArtifactSelection) => void;
   readonly guideNoticeAction: () => void;
   readonly openGuideStop: (position: number) => void;
   readonly rewriteGuide: () => void;
@@ -212,14 +242,11 @@ const OpenFileContext = createContext<(path: string) => void>(() => {});
 
 function useScreenActions(): ScreenActions {
   const value = useContext(ActionsContext);
-
   if (value === null) throw new Error("PullRequestScreen provides its actions.");
-
   return value;
 }
 
 const FILE_ROW_PRESSABLE_LAYOUT = { paddingLeft: 16, paddingRight: 16 } as const;
-
 const FILE_ROW_INNER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -228,20 +255,16 @@ const FILE_ROW_INNER_LAYOUT = {
   paddingTop: 12,
   paddingBottom: 12,
 };
-
 const FILE_ROW_TEXT_COL_LAYOUT = { flex: 1, gap: 2 } as const;
 const SEPARATOR_HEIGHT_LAYOUT = { height: 1 } as const;
 
 const separatorStyleCache = new WeakMap<Theme, { readonly background: string }>();
-
 function separatorStyle(theme: Theme) {
   let style = separatorStyleCache.get(theme);
-
   if (style === undefined) {
     style = { background: theme.separator };
     separatorStyleCache.set(theme, style);
   }
-
   return style;
 }
 
@@ -253,7 +276,6 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
   const separator = file.path.lastIndexOf("/");
   const directory = separator < 0 ? "" : file.path.slice(0, separator);
   const fileName = separator < 0 ? file.path : file.path.slice(separator + 1);
-
   return (
     <Pressable onPress={() => openFile(file.path)} layout={FILE_ROW_PRESSABLE_LAYOUT}>
       <View layout={FILE_ROW_INNER_LAYOUT}>
@@ -263,18 +285,18 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
             {fileName}
           </Text>
           {directory === "" ? null : (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {directory}
             </Text>
           )}
           {file.previousPath ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {m(msg`Renamed from ${{ path: file.previousPath }}`)}
             </Text>
           ) : null}
         </View>
         <DiffStats additions={file.additions} deletions={file.deletions} />
-        {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.done} /> : null}
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.online} /> : null}
         <Icon name="chevron.right" size={12} color={theme.iconMuted} />
       </View>
       <View layout={SEPARATOR_HEIGHT_LAYOUT} style={separatorStyle(theme)} />
@@ -285,7 +307,6 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
 function FilesHeading(props: Rows["filesHeading"]) {
   const theme = useTheme();
   const m = useMessages();
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, gap: 4 }}>
       <View layout={{ height: 1, marginBottom: 12 }} style={{ background: theme.separator }} />
@@ -297,9 +318,158 @@ function FilesHeading(props: Rows["filesHeading"]) {
   );
 }
 
+function HtmlArtifact({
+  target,
+  number,
+  updatedAt,
+}: {
+  target: PullRequestArtifactPage["target"];
+  number: number;
+  updatedAt: string;
+}) {
+  const m = useMessages();
+  const [approved, setApproved] = useState<string | null>(null);
+  const result = useAtomValue(
+    pullRequests.artifacts({
+      ...target,
+      input: { ...target.input, html: { number, updatedAt } },
+    }),
+  );
+  const html = AsyncResult.getOrElse(result, () => null)?.html;
+  const preview = approved === html;
+  const source = useMemo(
+    () => (html === undefined ? null : { html: pullRequestArtifactDocument(html, preview) }),
+    [html, preview],
+  );
+  return (
+    <View layout={{ padding: 16, gap: 12 }}>
+      {html === undefined || source === null ? (
+        <Text>{result.waiting ? m(msg("Loading…")) : m(msg("Could not load artifacts"))}</Text>
+      ) : (
+        <>
+          <SegmentedControl
+            options={[
+              {
+                value: "source",
+                label: m(msg({ context: "file view mode, raw source text" })`Source`),
+              },
+              { value: "preview", label: m(msg({ context: "file view mode" })`Preview`) },
+            ]}
+            selected={preview ? "preview" : "source"}
+            onSelect={(mode) => setApproved(mode === "preview" ? html : null)}
+          />
+          <WebView
+            key={preview ? "preview" : "source"}
+            source={source}
+            allowedURLs={["about:blank", "about:srcdoc"]}
+            javaScriptEnabled={preview}
+            ephemeral
+            nested
+            layout={{ height: 384 }}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function Artifacts({ url, provider, revision, expanded, target }: PullRequestArtifactPage) {
+  const { selectArtifact } = useScreenActions();
+  const { page } = target.input;
+  const select = (page: number, expanded: number | null) =>
+    selectArtifact({ revision, page, expanded });
+  const atom = pullRequests.artifacts(target);
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  const data = AsyncResult.getOrElse(result, () => null);
+  const body = data?.items.find((item) => item.number === expanded)?.markdown;
+  const markdown = useMemo(() => (body ? markdownWithReadOnlyTasks(body) : body), [body]);
+  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20, gap: 12 }}>
+      {error ? (
+        <CardGroup>
+          <CardRow
+            title={m(msg("Could not load artifacts"))}
+            detail={error}
+            value={m(msg("Retry"))}
+            icon="arrow.clockwise"
+            onPress={result.waiting ? undefined : refresh}
+          />
+        </CardGroup>
+      ) : !data || !data.items.length ? (
+        <Text color={theme.secondary} fontSize={14} textAlign="center" layout={{ paddingTop: 24 }}>
+          {data ? m(msg("No artifacts for this revision")) : m(msg("Loading…"))}
+        </Text>
+      ) : null}
+      {data?.items.map((item) => {
+        const expandable = item.markdown !== null || item.htmlUpdatedAt !== undefined;
+        const open = expandable && expanded === item.number;
+        const artifactUrl = `${url}/${item.number}`;
+        const openLink = () => openUrl(artifactUrl);
+        return (
+          <CardGroup key={item.number}>
+            <CardRow
+              title={item.name}
+              icon={expandable ? "doc.text" : "arrow.up.right"}
+              detail={
+                [item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+              expanded={expandable ? open : undefined}
+              onPress={expandable ? () => select(page, open ? null : item.number) : openLink}
+            />
+            {open && item.htmlUpdatedAt !== undefined ? (
+              <HtmlArtifact
+                key={item.htmlUpdatedAt}
+                target={target}
+                number={item.number}
+                updatedAt={item.htmlUpdatedAt}
+              />
+            ) : open && markdown != null ? (
+              <View layout={{ padding: 16 }}>
+                <ForgeMarkdown text={markdown} artifactUrl={artifactUrl} />
+              </View>
+            ) : null}
+            {open ? (
+              <CardRow
+                icon="arrow.up.right"
+                title={m(msg`Open on ${{ provider: sourceControlClients.get(provider).label }}`)}
+                onPress={openLink}
+              />
+            ) : null}
+          </CardGroup>
+        );
+      })}
+      {page > 1 || data?.hasNextPage ? (
+        <View layout={{ flexDirection: "row", gap: 12 }}>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              label={m(msg("Previous"))}
+              tone="secondary"
+              enabled={page > 1}
+              onPress={() => select(page - 1, null)}
+            />
+          </View>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              label={m(msg("Next"))}
+              tone="secondary"
+              enabled={!!data?.hasNextPage}
+              onPress={() => select(page + 1, null)}
+            />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function Note(props: Rows["note"]) {
   const theme = useTheme();
-
   return (
     <Text
       fontSize={12}
@@ -317,9 +487,7 @@ function EventCommentRow(props: Rows["eventComment"]) {
   const toggleOverview = overview?.toggleExpanded;
   const key = `comment:${props.comment.id}`;
   const toggleExpanded = useCallback(() => toggleOverview?.(key), [toggleOverview, key]);
-
   if (overview === null) return null;
-
   return (
     <TimelineCommentRow
       comment={props.comment}
@@ -335,9 +503,7 @@ function EventCommentRow(props: Rows["eventComment"]) {
 
 function EventDiscussionRow(props: Rows["eventDiscussion"]) {
   const overview = useContext(OverviewContext);
-
   if (overview === null) return null;
-
   return (
     <TimelineDiscussionRow thread={props.thread} params={overview.params} nowMs={props.nowMs} />
   );
@@ -349,7 +515,6 @@ function EventCommitRow(props: Rows["eventCommit"]) {
 
 function FiltersRow(props: Rows["filters"]) {
   const { setFilter } = useScreenActions();
-
   return (
     <ActivityFilters value={props.filter} hiddenCount={props.hiddenCount} onChange={setFilter} />
   );
@@ -358,39 +523,23 @@ function FiltersRow(props: Rows["filters"]) {
 function FilesMore(props: Rows["filesMore"]) {
   const m = useMessages();
   const { loadMoreFiles } = useScreenActions();
-
   return <TextButton label={m(msg("Load more files"))} busy={props.busy} onPress={loadMoreFiles} />;
 }
 
 function AgentRow(props: Rows["agent"]) {
   const overview = useContext(OverviewContext);
-
   if (overview === null) return null;
-
   return <PullRequestAgentCard params={overview.params} pr={props.pr} />;
 }
 
 /** apps/mobile's WorkflowRunsAbout under the description: the runs about this pull request. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const overview = useContext(OverviewContext);
-
   if (overview === null) return null;
   const { params } = overview;
-
   return (
     <WorkflowRunsAbout
-      environmentId={params.environmentId}
-      item={{
-        subject: props.pr.url,
-        pullRequest: {
-          projectId: params.projectId,
-          repository: params.repository,
-          number: params.number,
-          host:
-            params.host ??
-            (URL.canParse(props.pr.url) ? new URL(props.pr.url).hostname : undefined),
-        },
-      }}
+      item={workflowRunsAboutPullRequest(params, props.pr.url)}
       headingSize={17}
       paddingHorizontal={16}
       paddingBottom={20}
@@ -400,7 +549,6 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
 
 function GuideNoticeRow(props: Rows["guideNotice"]) {
   const { guideNoticeAction } = useScreenActions();
-
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <GuideNoticeCard {...props} onAction={guideNoticeAction} />
@@ -410,13 +558,11 @@ function GuideNoticeRow(props: Rows["guideNotice"]) {
 
 function GuideStop(props: Rows["guideStop"]) {
   const { openGuideStop } = useScreenActions();
-
   return <GuideStopRow {...props} onOpen={() => openGuideStop(props.position)} />;
 }
 
 function GuideStart(props: Rows["guideStart"]) {
   const { openGuideStop, rewriteGuide } = useScreenActions();
-
   return (
     <GuideStartRow
       canRewrite={props.canRewrite}
@@ -426,12 +572,34 @@ function GuideStart(props: Rows["guideStart"]) {
   );
 }
 
+function PullRequestMessage(props: Rows["message"]) {
+  const m = useMessages();
+  const { settings, ...message } = props;
+  return (
+    <ListMessage
+      {...message}
+      {...(settings === undefined
+        ? {}
+        : {
+            actionLabel: m(msg("Open settings")),
+            onAction: () =>
+              openAppLink({
+                kind: "settings",
+                screen: { name: "SourceControlProvider", ...settings },
+              }),
+          })}
+    />
+  );
+}
+
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   loading: (left, right) => left.data.summary === right.data.summary,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
-    left.data.detail === right.data.detail,
+    left.data.detail === right.data.detail &&
+    left.data.settings?.environmentId === right.data.settings?.environmentId &&
+    left.data.settings?.kind === right.data.settings?.kind,
   header: (left, right) =>
     left.data.pr === right.data.pr &&
     left.data.section === right.data.section &&
@@ -445,6 +613,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.stack === right.data.stack &&
     left.data.fresh === right.data.fresh,
   description: (left, right) => left.data.pr === right.data.pr,
+  artifacts: (left, right) => left.data === right.data,
   workflowRuns: (left, right) => left.data.pr === right.data.pr,
   filesHeading: (left, right) => left.data.summary === right.data.summary,
   file: (left, right) =>
@@ -492,13 +661,14 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const renderers: ListRenderers<Rows> = {
   loading: ({ item }) => <PullRequestOverviewLoading summary={item.data.summary} />,
-  message: ({ item }) => <ListMessage {...item.data} />,
+  message: ({ item }) => <PullRequestMessage {...item.data} />,
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
   agent: ({ item }) => <AgentRow pr={item.data.pr} />,
   stack: ({ item }) => <PullRequestStackCard number={item.data.number} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
+  artifacts: ({ item }) => <Artifacts {...item.data} />,
   workflowRuns: ({ item }) => <WorkflowRunsRow pr={item.data.pr} />,
   filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
   file: ({ item }) => <FileRow {...item.data} />,
@@ -519,7 +689,6 @@ function guideListItems(state: GuideNoticeInput, resolve: MessageResolver): Arra
   const items: Array<ListItem<Rows>> = [];
   const { guide, stale } = reviewGuideState(state.data);
   const notice = guideNoticeState(state, resolve);
-
   if (notice.kind !== "ready")
     items.push({
       type: "guideNotice",
@@ -531,7 +700,6 @@ function guideListItems(state: GuideNoticeInput, resolve: MessageResolver): Arra
         startedAt: state.data?.run?._tag === "Running" ? state.data.run.startedAt : null,
       },
     });
-
   if (guide === null) return items;
   items.push({
     type: "guideOutline",
@@ -554,7 +722,6 @@ function guideListItems(state: GuideNoticeInput, resolve: MessageResolver): Arra
       },
     }),
   );
-
   if (guide.stops.length > 0)
     items.push({
       type: "guideStart",
@@ -568,7 +735,6 @@ function guideListItems(state: GuideNoticeInput, resolve: MessageResolver): Arra
           state.error === null,
       },
     });
-
   return items;
 }
 
@@ -591,10 +757,8 @@ function useMaintainerEdits(
   const [saving, setSaving] = useState(false);
   const [choice, setChoice] = useState<MaintainerEditsChoice | null>(null);
   const kept = maintainerEditsChoiceInForce(choice, pr?.url ?? "", pr?.observedAt, saving);
-
   if (kept !== choice) setChoice(kept);
   const value = kept?.value ?? pr?.maintainerCanModify === true;
-
   const save = async (next: boolean) => {
     if (pending.current || pr === null || !canEdit) return;
     pending.current = true;
@@ -602,28 +766,22 @@ function useMaintainerEdits(
     setSaving(true);
     setChoice({ key: pr.url, observedAt: pr.observedAt, value: next });
     const target = pullRequestTarget(params);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.update,
       { ...target, input: { ...target.input, maintainerCanModify: next } },
       { reportFailure: false },
     );
-
     pending.current = false;
     setSaving(false);
     const failure = commandError(result);
-
     if (failure !== null) {
       setChoice(previous);
       showAlert(mNow(msg("Could not save maintainer access")), failure);
-
       return;
     }
-
     appAtomRegistry.refresh(pullRequests.detail(target));
   };
-
   return {
     visible: canEdit,
     value,
@@ -645,13 +803,11 @@ export function PullRequestScreen() {
   const insets = useSafeArea("left", "right");
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequest detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
   const baseDetail = AsyncResult.getOrElse(detailResult, () => null);
-
   const pullRequestChecksSupported = useAtomValue(
     forgeEnvironmentsAtom,
     useCallback(
@@ -661,41 +817,41 @@ export function PullRequestScreen() {
       [params.environmentId],
     ),
   );
-
   const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
-
   const pr = useMemo(
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
-
-  const summary = useMemo(() => {
-    const lookup = {
-      environmentId: params.environmentId,
-      projectId: params.projectId,
-      repository: params.repository,
-      number: params.number,
-    };
-
-    return (
+  const summary = useMemo(
+    () =>
       params.initialSummary ??
-      findCachedPullRequestSummary(
-        appAtomRegistry,
-        params.host ? { ...lookup, host: params.host } : lookup,
-      )
-    );
-  }, [
-    params.environmentId,
-    params.host,
-    params.initialSummary,
-    params.number,
-    params.projectId,
-    params.repository,
-  ]);
-
+      findCachedPullRequestSummary(appAtomRegistry, {
+        environmentId: params.environmentId,
+        projectId: params.projectId,
+        repository: params.repository,
+        number: params.number,
+        ...(params.host ? { host: params.host } : {}),
+      }),
+    [
+      params.environmentId,
+      params.host,
+      params.initialSummary,
+      params.number,
+      params.projectId,
+      params.repository,
+    ],
+  );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
+  const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
+  // A PR opened from a link may have no summary, so a failed load would leave nothing to link to.
+  const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
+  const link =
+    identity ??
+    (routeLink.provider && routeLink.url
+      ? { provider: routeLink.provider, url: routeLink.url }
+      : null);
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const connected = permissions.connected;
@@ -703,17 +859,23 @@ export function PullRequestScreen() {
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
   const [chosenSection, setSection] = useState<Section>("overview");
   const guidesEnabled = useReviewGuidesEnabled(params);
-  const section = chosenSection === "guide" && !guidesEnabled ? "overview" : chosenSection;
+  const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
+  const artifacts = useMemo(
+    () => pullRequestArtifactPage(target, baseDetail, pickedArtifact),
+    [target, baseDetail, pickedArtifact],
+  );
+  const section =
+    (chosenSection === "guide" && !guidesEnabled) || (chosenSection === "artifacts" && !artifacts)
+      ? "overview"
+      : chosenSection;
   const guide = useReviewGuide(params, section === "guide");
   const stackState = usePullRequestStack(params, pr);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const visibility = useAtomValue(activityVisibility);
-
   const [view, setView] = useState({
     kind: DEFAULT_ACTIVITY_FILTER.kind,
     newestFirst: DEFAULT_ACTIVITY_FILTER.newestFirst,
   });
-
   const filter: ActivityFilter = useMemo(() => ({ ...view, ...visibility }), [view, visibility]);
   const [refreshing, setRefreshing] = useState(false);
   const diff = usePullRequestDiff(params);
@@ -726,25 +888,32 @@ export function PullRequestScreen() {
     if (!pollChecks) return;
     const checksAtom = pullRequests.checks(target);
     const timer = setInterval(() => appAtomRegistry.refresh(checksAtom), pollMs);
-
     return () => clearInterval(timer);
   }, [pollChecks, pollMs, target]);
 
   const detailError =
-    Predicate.isTagged(detailResult, "Failure") && baseDetail === null
+    detailResult._tag === "Failure" && baseDetail === null
       ? formatQueryError(detailResult.cause)
       : null;
-
+  const settingsProvider =
+    detailResult._tag === "Failure" && baseDetail === null
+      ? pullRequestAuthenticationSettingsProvider(Cause.squash(detailResult.cause))
+      : undefined;
+  const settings = useMemo(
+    () =>
+      settingsProvider === undefined
+        ? {}
+        : { settings: { environmentId: params.environmentId, kind: settingsProvider } },
+    [params.environmentId, settingsProvider],
+  );
   const activityError =
-    Predicate.isTagged(activityResult, "Failure") && activity === null
+    activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
-
   const term = changeRequestTerm(identity?.provider);
 
   const { data: guideData, canWrite: canWriteGuide, running: guideRunning } = guide;
   const { startError: guideStartError, error: guideError } = guide;
-
   const guideRows = useMemo(
     () =>
       guideListItems(
@@ -760,39 +929,32 @@ export function PullRequestScreen() {
     [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
-
     const submit = (next: Array<ListItem<Rows>>) => {
       const changed =
         rows.itemCount !== next.length ||
         next.some((item, index) => !sameListItem(rows.getItem(index), item));
-
       if (!changed) return;
-
       if (rows.itemCount > 0 && isListScrolling()) {
         let cancelled = false;
         void waitForScrollIdle().then(() => {
           if (!cancelled) rows.replaceData(next);
         });
-
         return () => {
           cancelled = true;
         };
       }
-
       rows.replaceData(next);
     };
-
     const appendChangedFiles = (
       items: Array<ListItem<Rows>>,
       changedFilesCount: number | undefined,
     ) => {
       const parsed = diff.parsed;
-
       if (parsed.kind === "files") {
         const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
         items.push({
@@ -813,14 +975,12 @@ export function PullRequestScreen() {
               .join(" · "),
           },
         });
-
         for (const file of parsed.files)
           items.push({
             type: "file",
             key: `file:${file.id}`,
             data: { file, viewed: viewed.isViewed(file.path) },
           });
-
         if (diff.nextCursor !== null)
           items.push({ type: "filesMore", key: "files-more", data: { busy: diff.pending } });
       } else {
@@ -855,16 +1015,15 @@ export function PullRequestScreen() {
                     msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
                   ),
                   detail: detailError,
+                  ...settings,
                 },
               }
             : { type: "loading", key: "loading", data: { summary: null } },
         ]);
       }
-
       const items: Array<ListItem<Rows>> = [
         { type: "header", key: "header", data: { pr: identity, section, nowMs: nowMinuteMs } },
       ];
-
       if (detailError) {
         items.push({
           type: "message",
@@ -875,6 +1034,7 @@ export function PullRequestScreen() {
               msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
             ),
             detail: detailError,
+            ...settings,
           },
         });
       } else if (section === "overview") {
@@ -889,14 +1049,12 @@ export function PullRequestScreen() {
           data: { message: activityError ?? m(msg("Loading activity…")) },
         });
       }
-
       return submit(items);
     }
 
     const items: Array<ListItem<Rows>> = [
       { type: "header", key: "header", data: { pr, section, nowMs: nowMinuteMs } },
     ];
-
     if (section === "overview") {
       if (stackState.stack !== null)
         items.push({
@@ -916,6 +1074,8 @@ export function PullRequestScreen() {
         { type: "workflowRuns", key: "workflow-runs", data: { pr } },
       );
       appendChangedFiles(items, pr.changedFiles);
+    } else if (section === "artifacts" && artifacts) {
+      items.push({ type: "artifacts", key: "artifacts", data: artifacts });
     } else if (section === "guide") {
       items.push(...guideRows);
     } else if (activity === null) {
@@ -932,7 +1092,6 @@ export function PullRequestScreen() {
         data: { filter, hiddenCount: filtered.hiddenCount },
       });
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
-
       for (const event of events) {
         if (event.kind === "comment") {
           items.push({
@@ -959,14 +1118,12 @@ export function PullRequestScreen() {
           });
         }
       }
-
       if (events.length === 0)
         items.push({
           type: "note",
           key: "empty",
           data: { message: m(msg("No activity matches these filters.")) },
         });
-
       if (filtered.activity.commentsTruncated || filtered.activity.reviewThreadsTruncated)
         items.push({
           type: "note",
@@ -974,12 +1131,13 @@ export function PullRequestScreen() {
           data: { message: m(msg("More activity is available on the provider.")) },
         });
     }
-
     return submit(items);
   }, [
     activity,
     activityError,
+    artifacts,
     detailError,
+    settings,
     diff.error,
     diff.nextCursor,
     diff.parsed,
@@ -1000,31 +1158,25 @@ export function PullRequestScreen() {
 
   useEffect(() => {
     if (embedWidth <= 0) return;
-
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
         prewarmMarkdown(pr.body, theme, m, { width: embedWidth });
       }
-
       return;
     }
-
     if (section === "activity" && activity !== null) {
       // TimelineComment sits inside a 32pt rail + 12pt gap + 24pt card horizontal padding.
       const commentWidth = Math.max(0, embedWidth - 68);
       const filtered = filterPullRequestActivity(activity, filter);
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
       let prewarmed = 0;
-
       for (const event of events) {
         if (event.kind !== "comment") continue;
-
         if (event.comment.body.trim().length === 0) continue;
         prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
           width: commentWidth,
         });
         prewarmed += 1;
-
         if (prewarmed >= 30) break;
       }
     }
@@ -1038,9 +1190,16 @@ export function PullRequestScreen() {
       pullRequests.invalidate,
       { environmentId: target.environmentId, input: { reference: target.input } },
       { reportFailure: false },
-    ).finally(() => {
+    ).finally(async () => {
       refreshPullRequest(params);
       diff.refresh();
+      if (section === "artifacts" && artifacts) {
+        const latest = await executeAtomQuery(appAtomRegistry, pullRequests.detail(target), {
+          reportFailure: false,
+        });
+        if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
+          appAtomRegistry.refresh(pullRequests.artifacts(artifacts.target));
+      }
       setRefreshing(false);
     });
   };
@@ -1050,10 +1209,8 @@ export function PullRequestScreen() {
     : action.available("reopen")
       ? ("reopen" as const)
       : null;
-
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
-  const definition = sourceControlClients.get(identity?.provider);
-
+  const definition = sourceControlClients.get(link?.provider);
   const menuItems: MenuItem[] = [
     ...(permissions.verdicts.length > 0
       ? [
@@ -1061,14 +1218,12 @@ export function PullRequestScreen() {
             id: "submit-review",
             title: m(msg("Submit review")),
             icon: "text.bubble",
-            onPress: () => {
-              const review = { ...params, mode: "review" as const };
-
-              navigation.push(
-                "PullRequestReview",
-                pr?.headSha ? { ...review, reviewedHeadSha: pr.headSha } : review,
-              );
-            },
+            onPress: () =>
+              navigation.push("PullRequestReview", {
+                ...params,
+                mode: "review",
+                ...(pr?.headSha ? { reviewedHeadSha: pr.headSha } : {}),
+              }),
           },
         ]
       : []),
@@ -1111,25 +1266,25 @@ export function PullRequestScreen() {
           },
         ]
       : []),
-    ...(identity
+    ...(link
       ? [
           {
             id: "open-on-provider",
             title: m(msg`Open on ${{ provider: definition.label }}`),
             icon: "arrow.up.right",
-            onPress: () => openUrl(identity.url),
+            onPress: () => openUrl(link.url),
           },
           {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyText(identity.url),
+            onPress: () => copyText(link.url),
           },
           {
             id: "share",
             title: m(msg("Share…")),
             icon: "square.and.arrow.up",
-            onPress: () => shareUrl(identity.url),
+            onPress: () => shareUrl(link.url),
           },
         ]
       : []),
@@ -1175,14 +1330,12 @@ export function PullRequestScreen() {
     (key: string) =>
       setExpanded((current) => {
         const next = new Set(current);
-
         if (!next.delete(key)) next.add(key);
-
         return next;
       }),
     [],
   );
-
+  const artifactsEnabled = !!artifacts;
   const overview: OverviewContextValue = useMemo(
     () => ({
       params,
@@ -1192,6 +1345,7 @@ export function PullRequestScreen() {
       action,
       section,
       selectSection: setSection,
+      artifactsEnabled,
       guidesEnabled,
       stack: stackState,
       expanded,
@@ -1201,6 +1355,7 @@ export function PullRequestScreen() {
       action,
       activity,
       expanded,
+      artifactsEnabled,
       guidesEnabled,
       params,
       permissions,
@@ -1210,12 +1365,10 @@ export function PullRequestScreen() {
       toggleExpanded,
     ],
   );
-
   const openFile = useCallback(
     (path: string) => navigation.push("PullRequestDiff", { ...params, path }),
     [navigation, params],
   );
-
   const actions: ScreenActions = useMemo(
     () => ({
       setFilter: (next) => {
@@ -1225,13 +1378,13 @@ export function PullRequestScreen() {
       },
       openFile,
       loadMoreFiles: diff.loadMore,
+      selectArtifact: setPickedArtifact,
       guideNoticeAction: () => {
         if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
         else void guide.write();
       },
       openGuideStop: (position) => {
         const written = guide.data?.guide;
-
         if (written)
           navigation.push("PullRequestGuideStop", {
             ...params,
@@ -1244,13 +1397,11 @@ export function PullRequestScreen() {
     }),
     [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
   );
-
   const refreshRef = useRef(refresh);
   useLayoutEffect(() => {
     refreshRef.current = refresh;
   });
   const onRefresh = useCallback(() => refreshRef.current(), []);
-
   const detailList = useMemo(
     () => (
       <List
@@ -1267,7 +1418,6 @@ export function PullRequestScreen() {
 
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
-
   const inspectorConfig = useMemo<SplitInspectorConfig | null>(
     () =>
       !canUseInspector
@@ -1278,58 +1428,58 @@ export function PullRequestScreen() {
               {
                 key: "files",
                 title: m(msg("Files changed")),
-                render: () => <PullRequestFilesScreen inspector={params} />,
+                render: () => <PullRequestFilesScreen inspector={{ params }} />,
               },
             ],
           },
     [canUseInspector, m, params],
   );
-
   const toggleFilesInspector = () => {
     if (split === null) return;
-
     if (split.isInspectorVisible) split.hideInspector();
     else split.showInspector();
   };
 
   return (
-    <OverviewContext.Provider value={overview}>
-      <ActionsContext.Provider value={actions}>
-        <OpenFileContext.Provider value={openFile}>
-          {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-          <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-            <NavigationBar
-              title={{
-                text: `#${params.number}`,
-                subtitle: connected
-                  ? params.repository
-                  : m(msg`${{ repository: params.repository }} · Offline`),
-              }}
-              {...(canUseInspector
-                ? {
-                    actions: {
-                      items: [
-                        {
-                          id: "files",
-                          title: m(msg("Files changed")),
-                          systemImage: "sidebar.right",
-                        },
-                      ],
-                      onSelect: toggleFilesInspector,
-                    },
-                  }
-                : {})}
-              menu={{
-                title: m(
-                  msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
-                ),
-                items: menuItems,
-              }}
-            />
-            {detailList}
-          </View>
-        </OpenFileContext.Provider>
-      </ActionsContext.Provider>
-    </OverviewContext.Provider>
+    <ForgeChangeRequest changeRequest={link}>
+      <OverviewContext.Provider value={overview}>
+        <ActionsContext.Provider value={actions}>
+          <OpenFileContext.Provider value={openFile}>
+            {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+            <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+              <NavigationBar
+                title={{
+                  text: `#${params.number}`,
+                  subtitle: connected
+                    ? params.repository
+                    : m(msg`${{ repository: params.repository }} · Offline`),
+                }}
+                {...(canUseInspector
+                  ? {
+                      actions: {
+                        items: [
+                          {
+                            id: "files",
+                            title: m(msg("Files changed")),
+                            systemImage: "sidebar.right",
+                          },
+                        ],
+                        onSelect: toggleFilesInspector,
+                      },
+                    }
+                  : {})}
+                menu={{
+                  title: m(
+                    msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
+                  ),
+                  items: menuItems,
+                }}
+              />
+              {detailList}
+            </View>
+          </OpenFileContext.Provider>
+        </ActionsContext.Provider>
+      </OverviewContext.Provider>
+    </ForgeChangeRequest>
   );
 }

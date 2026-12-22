@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests filesystem translation, two-symlink escape prevention (M5), capability probing, and retry/rollback semantics (M7/L3).
+// oxlint-disable effecttsgo/node-builtin-import -- Tests filesystem translation, two-symlink escape prevention (M5), capability probing, and retry/rollback semantics (M7/L3).
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

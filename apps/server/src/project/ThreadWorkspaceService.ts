@@ -43,6 +43,7 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
 }
 
 export const DESTINATION_UNAVAILABLE = "The destination project is unavailable.";
+const SIDE_CHAT_PROJECT_MOVE = "Side chats cannot change projects.";
 
 // Project refusals and the orchestrator's own string rejections are written for users;
 // wrapped lower-level failures are not.
@@ -84,8 +85,8 @@ export class ThreadWorkspaceService extends Context.Service<
     >;
     /**
      * Turns a Chats thread's folder into a project named `title` (default: the thread's title),
-     * in place, and moves every thread working in that folder into it. Re-running finishes a
-     * partial move. A chat still under the legacy `scratch` root is refused until a later
+     * in place, and moves the other threads in that folder with it, except side chats.
+     * Re-running finishes a partial move. A chat still under the legacy `scratch` root is refused until a later
      * start's chats-folder migration moves it.
      */
     readonly promote: (input: {
@@ -121,7 +122,9 @@ const make = Effect.gen(function* () {
         () => new ThreadWorkspaceError({ reason: "Thread not found." }),
       ),
     );
-
+    if (thread.lineage.sideChat) {
+      return yield* new ThreadWorkspaceError({ reason: SIDE_CHAT_PROJECT_MOVE });
+    }
     const project = yield* projects
       .getById(thread.projectId)
       .pipe(Effect.mapError(fail("Could not read the thread's project.")));
@@ -166,6 +169,7 @@ const make = Effect.gen(function* () {
     if (isScratch) moveSet.set(thread.id, thread);
 
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
+      if (candidate.lineage.sideChat) continue;
       if (yield* managedFolders.isScratchProject(candidate.projectId)) {
         moveSet.set(candidate.id, candidate);
       }
@@ -374,7 +378,7 @@ const make = Effect.gen(function* () {
 
   const moveRefusal: ThreadWorkspaceService["Service"]["moveRefusal"] = (threadId) =>
     movableThread(threadId).pipe(
-      Effect.as(null),
+      Effect.map((thread) => (thread.lineage.sideChat ? SIDE_CHAT_PROJECT_MOVE : null)),
       Effect.catchTags({ ThreadWorkspaceError: (error) => Effect.succeed(error.reason) }),
     );
 
@@ -383,6 +387,9 @@ const make = Effect.gen(function* () {
   )(
     function* ({ threadId, folder }) {
       const thread = yield* movableThread(threadId);
+      if (thread.lineage.sideChat) {
+        return yield* new ThreadWorkspaceError({ reason: SIDE_CHAT_PROJECT_MOVE });
+      }
       const projectId = yield* scratchProjectId;
       yield* destinationProject(projectId);
       const restored = folder !== null && (yield* isDirectory(folder));
@@ -399,6 +406,9 @@ const make = Effect.gen(function* () {
   )(
     function* ({ threadId, target }) {
       const thread = yield* movableThread(threadId);
+      if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
+        return yield* new ThreadWorkspaceError({ reason: SIDE_CHAT_PROJECT_MOVE });
+      }
 
       const projectId = yield* Match.value(target).pipe(
         Match.when({ type: "scratch" }, () => scratchProjectId),
@@ -502,29 +512,25 @@ const make = Effect.gen(function* () {
         return { projectId, cwd: repaired.workspaceRoot };
       }
 
-      const worktreePath = yield* Effect.gen(function* () {
-        if (directoryTarget?.type === "directory") {
-          return yield* fileSystem
-            .realPath(directoryTarget.path)
-            .pipe(
-              Effect.mapError(
-                fail(`The destination directory is unavailable: ${directoryTarget.path}`),
-              ),
-            );
-        }
-
-        if (!isScratch) return null;
-
-        if (
+      let worktreePath: string | null = null;
+      if (directoryTarget?.type === "directory") {
+        worktreePath = yield* fileSystem
+          .realPath(directoryTarget.path)
+          .pipe(
+            Effect.mapError(
+              fail(`The destination directory is unavailable: ${directoryTarget.path}`),
+            ),
+          );
+      } else if (isScratch) {
+        const reusable =
           thread.projectId === projectId &&
           thread.worktreePath !== null &&
-          (yield* isDirectory(thread.worktreePath))
-        ) {
-          return thread.worktreePath;
-        }
-
-        return yield* newChatsFolder(thread, projectId);
-      });
+          (yield* isDirectory(thread.worktreePath));
+        worktreePath =
+          reusable && thread.worktreePath !== null
+            ? thread.worktreePath
+            : yield* newChatsFolder(thread, projectId);
+      }
 
       yield* commitMove(thread, projectId, worktreePath);
 

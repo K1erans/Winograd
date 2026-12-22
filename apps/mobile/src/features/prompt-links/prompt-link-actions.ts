@@ -1,25 +1,29 @@
 import * as Dialog from "../../components/ui/Dialog";
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg, type M } from "gt-react-native";
 
 import {
   getComposerDraftSnapshot,
+  replaceComposerDraftAttachments,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { linkedThreadDraftAction } from "./prompt-link-model";
+import { linkedThreadDraftAction, promptLinkNotice } from "./prompt-link-model";
 
-export function showPromptLinkNotice(notice: string): void {
+export function showPromptLinkNotice(m: M, notice: string): void {
   Dialog.alert(m(msg("Prompt from a link")), notice);
+}
+
+function replaceDraftWithPrompt(draftKey: string, text: string): void {
+  replaceComposerDraftAttachments(draftKey, []);
+  setComposerDraftText(draftKey, text);
 }
 
 export async function applyLinkedPromptToThreadDraft(
   draftKey: string,
   prompt: LinkedPrompt,
-  notice: string,
 ): Promise<void> {
+  const m = await getMessages();
   try {
     await waitForComposerDraftsLoaded();
   } catch {
@@ -30,13 +34,12 @@ export async function applyLinkedPromptToThreadDraft(
 
     return;
   }
-
-  const action = linkedThreadDraftAction(getComposerDraftSnapshot(draftKey).text, prompt.text);
-
+  const notice = promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }, m);
+  const draft = getComposerDraftSnapshot(draftKey);
+  const action = linkedThreadDraftAction(draft.text, prompt.text, draft.attachments.length > 0);
   if (action !== "ask") {
-    if (action === "fill") setComposerDraftText(draftKey, prompt.text);
-    showPromptLinkNotice(notice);
-
+    if (action === "fill") replaceDraftWithPrompt(draftKey, prompt.text);
+    showPromptLinkNotice(m, notice);
     return;
   }
 
@@ -44,7 +47,7 @@ export async function applyLinkedPromptToThreadDraft(
     { text: m(msg("Keep mine")), style: "cancel" },
     {
       text: m(msg({ context: "verb, replaces the draft" })`Replace`),
-      onPress: () => setComposerDraftText(draftKey, prompt.text),
+      onPress: () => replaceDraftWithPrompt(draftKey, prompt.text),
     },
   ]);
 }

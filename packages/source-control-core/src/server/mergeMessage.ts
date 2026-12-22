@@ -18,17 +18,12 @@ const CO_AUTHOR_PREFIX = /^co-authored-by:/i;
 
 function isAgentAuthor(text: string): boolean {
   const prefix = CO_AUTHOR_PREFIX.exec(text);
-
   if (prefix === null || !text.endsWith(">")) return false;
   const emailStart = text.lastIndexOf("<");
-
   if (emailStart < prefix[0].length) return false;
   const email = text.slice(emailStart + 1, -1).toLowerCase();
-
   if (COPILOT_BOT_EMAIL.test(email)) return true;
-
   if (!AGENT_EMAILS.has(email)) return false;
-
   // GitHub's generic noreply address is also used by people; require Copilot's name.
   return (
     email !== "noreply@github.com" ||
@@ -39,15 +34,12 @@ function isAgentAuthor(text: string): boolean {
 export function removeAgentCredits(message: string): string {
   let fence: string | undefined;
   let removed = false;
-
   const lines = message.split(/(?<=\n)/).filter((rawLine) => {
     const line = rawLine.replace(/\r?\n$/, "");
-
     if (/^(?: {4}|\t)/.test(line)) return true;
     const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
     const marker = delimiter?.[1];
     const remainder = delimiter?.[2] ?? "";
-
     if (marker !== undefined) {
       if (fence === undefined) {
         if (marker[0] === "~" || !remainder.includes("`")) fence = marker;
@@ -58,32 +50,23 @@ export function removeAgentCredits(message: string): string {
       ) {
         fence = undefined;
       }
-
       return true;
     }
-
     if (fence !== undefined) return true;
     const text = line.trim().replace(/^(?:[-*]\s+)/, "");
-
     if (!isAgentAuthor(text)) {
       const footer = text.replace(
         /\[([^[\]\r\n]+)\]\(https:\/\/(?:claude\.ai|claude\.com|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)[\]]*)?\)/gi,
         "$1",
       );
-
       if (!GENERATED_BY_AGENT.test(footer)) return true;
     }
-
     removed = true;
-
     return false;
   });
-
   if (!removed) return message;
-
   while (lines.length > 1 && /^[ \t]*\r?\n?$/.test(lines.at(-1)!)) {
     lines.pop();
   }
-
   return lines.join("").replace(/\r?\n$/, "");
 }

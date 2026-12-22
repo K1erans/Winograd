@@ -9,8 +9,6 @@ import {
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
-
-// SAFETY: @react-navigation/native re-exports these from the same routers package resolved here.
 const { StackRouter, CommonActions } = requireNavigation("@react-navigation/routers") as {
   StackRouter: typeof import("@react-navigation/native").StackRouter;
   CommonActions: typeof import("@react-navigation/native").CommonActions;
@@ -22,22 +20,18 @@ describe("draft thread handoff", () => {
     const router = StackRouter({});
     const options = { routeNames: ["Home", "Thread"], routeParamList: {}, routeGetIdList: {} };
     const initial = router.getInitialState(options);
-
     const draft = router.getStateForAction(
       initial,
       CommonActions.navigate("Thread", { draft: { projectId: "project" } }),
       options,
     )!;
-
     if (!draft || draft.stale !== false) throw new Error("Draft route was not initialized");
     expect(isDraftThreadRoute(draft.routes.at(-1))).toBe(true);
-
     const submitted = router.getStateForAction(
       draft,
       CommonActions.setParams(submittedThreadParams("environment", "thread")),
       options,
     )!;
-
     expect(submitted.routes.map((route) => route.key)).toEqual(
       draft.routes.map((route) => route.key),
     );

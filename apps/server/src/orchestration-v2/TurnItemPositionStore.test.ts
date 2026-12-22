@@ -15,13 +15,11 @@ it.effect("reuses an item's position without attempting another allocation inser
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-
     const input = {
       threadId: ThreadId.make("thread:position-reuse"),
       turnItemId: TurnItemId.make("item:streaming"),
       runId: null,
     };
-
     const first = yield* positions.allocate(input);
     assert.equal(first, 1);
 
@@ -42,7 +40,6 @@ it.effect("reuses an item's position without attempting another allocation inser
       ...input,
       turnItemId: TurnItemId.make("item:next"),
     });
-
     assert.equal(next, first + 1);
     assert.equal(yield* positions.allocate(input), first);
     assert.equal(

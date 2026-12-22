@@ -23,7 +23,6 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
 ]);
-
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,15 +30,12 @@ const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const UsageDay = TrimmedNonEmptyString.check(Schema.isPattern(USAGE_DAY_PATTERN)).pipe(
   Schema.brand("UsageDay"),
 );
-
 export type UsageDay = typeof UsageDay.Type;
 
 export const UsageResolution = Schema.Literals(["day", "hour"]);
-
 export type UsageResolution = typeof UsageResolution.Type;
 
 export const UsageCostSource = Schema.Literals(["providerReported", "modelPriced", "unpriced"]);
-
 export type UsageCostSource = typeof UsageCostSource.Type;
 
 /** Sum uncached input, cache reads, and cache writes for input totals; reasoning is already included in output. */
@@ -50,7 +46,6 @@ export const UsageTokenTotals = Schema.Struct({
   outputTokens: NonNegativeInt,
   reasoningTokens: NonNegativeInt,
 });
-
 export type UsageTokenTotals = typeof UsageTokenTotals.Type;
 
 export const UsageCategoryCost = Schema.Struct({
@@ -59,7 +54,6 @@ export const UsageCategoryCost = Schema.Struct({
   cacheWrite: Schema.Number,
   output: Schema.Number,
 });
-
 export type UsageCategoryCost = typeof UsageCategoryCost.Type;
 
 export const UsageBucket = Schema.Struct({
@@ -71,6 +65,8 @@ export const UsageBucket = Schema.Struct({
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
   cacheSavingsUsd: Schema.Number,
+  /** Cached input with a known rate, even when the provider supplies the total. Absent on older servers. */
+  pricedCachedInputTokens: Schema.optional(NonNegativeInt),
   categoryCostUsd: Schema.optional(UsageCategoryCost),
   fastCostUsd: Schema.optional(Schema.Number),
   ultrafastCostUsd: Schema.optional(Schema.Number),
@@ -82,7 +78,6 @@ export const UsageBucket = Schema.Struct({
   unpricedTokens: Schema.optional(NonNegativeInt),
   sessions: NonNegativeInt,
 });
-
 export type UsageBucket = typeof UsageBucket.Type;
 
 export const UsageSourceFingerprint = Schema.Struct({
@@ -99,11 +94,9 @@ export const UsageSourceFingerprint = Schema.Struct({
    */
   physicalSourceId: Schema.optionalKey(TrimmedNonEmptyString),
 });
-
 export type UsageSourceFingerprint = typeof UsageSourceFingerprint.Type;
 
 export const UsageSourceStatus = Schema.Literals(["ok", "missing", "partial", "failed"]);
-
 export type UsageSourceStatus = typeof UsageSourceStatus.Type;
 
 export const UsageSource = Schema.Struct({
@@ -118,11 +111,9 @@ export const UsageSource = Schema.Struct({
   /** Cached response during refresh; repeat with awaitRefresh for fresh data. */
   refreshing: Schema.optionalKey(Schema.Literal(true)),
 });
-
 export type UsageSource = typeof UsageSource.Type;
 
 export const UsagePricingStatus = Schema.Literals(["fresh", "cached", "unavailable"]);
-
 export type UsagePricingStatus = typeof UsagePricingStatus.Type;
 
 export const UsagePricing = Schema.Struct({
@@ -131,7 +122,6 @@ export const UsagePricing = Schema.Struct({
   fetchedAt: Schema.NullOr(Schema.String),
   knownModels: NonNegativeInt,
 });
-
 export type UsagePricing = typeof UsagePricing.Type;
 
 /**
@@ -142,7 +132,6 @@ export const UsageModelSelector = Schema.Struct({
   provider: Schema.optional(TrimmedNonEmptyString),
   model: TrimmedNonEmptyString,
 });
-
 export type UsageModelSelector = typeof UsageModelSelector.Type;
 
 /** Keeps records matching `include` (all when omitted) and not matching `exclude`. */
@@ -150,7 +139,6 @@ export const UsageModelFilter = Schema.Struct({
   include: Schema.optional(Schema.Array(UsageModelSelector)),
   exclude: Schema.optional(Schema.Array(UsageModelSelector)),
 });
-
 export type UsageModelFilter = typeof UsageModelFilter.Type;
 
 export const UsageSummaryInput = Schema.Struct({
@@ -167,8 +155,9 @@ export const UsageSummaryInput = Schema.Struct({
   /** Reuse a completed scan covering this window when it finished within this many milliseconds. */
   maxStaleMs: Schema.optional(NonNegativeInt),
   modelFilter: Schema.optional(UsageModelFilter),
+  /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
+  ifRevision: Schema.optional(TrimmedNonEmptyString),
 });
-
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
 /** An enabled provider whose usage files T3 has not been allowed to read yet. Nothing was read. */
@@ -179,7 +168,6 @@ export const UsageAccessRequest = Schema.Struct({
   /** Folders a grant would let T3 read; empty when finding them would itself read the provider. */
   paths: Schema.Array(TrimmedNonEmptyString),
 });
-
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
 export const UsageSummary = Schema.Struct({
@@ -196,8 +184,11 @@ export const UsageSummary = Schema.Struct({
   modelFilter: Schema.optional(UsageModelFilter),
   /** Absent from servers that read every provider without asking. */
   accessRequests: Schema.optional(ForwardCompatibleArray(UsageAccessRequest)),
+  /** Content digest of this summary's bucket payload for conditional `ifRevision` re-reads. */
+  revision: Schema.optional(TrimmedNonEmptyString),
+  /** True when `ifRevision` matched `revision`; `buckets` is empty and the caller reuses cached buckets. */
+  notModified: Schema.optional(Schema.Literal(true)),
 });
-
 export type UsageSummary = typeof UsageSummary.Type;
 
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {

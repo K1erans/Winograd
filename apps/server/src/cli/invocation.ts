@@ -16,17 +16,50 @@ import {
 } from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/wino$/;
+const MAX_SYMLINK_HOPS = 40;
+
+/** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
+const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
+  launchedAs: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let current = launchedAs;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const link = yield* fs.readLink(current).pipe(Effect.option);
+    if (Option.isNone(link)) return undefined;
+    // A relative target resolves from the link's real directory, not the spelling that reached it.
+    const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
+    if (Option.isNone(realDir)) return undefined;
+    const target = path.resolve(realDir.value, link.value);
+    if (PINNED_RUNTIME_ENTRY.test(target)) {
+      return { launcher: path.join(realDir.value, path.basename(current)), target };
+    }
+    current = target;
+  }
+  return undefined;
+});
+
+/** A launcher script execs the runtime itself, so look for the script that runs it. */
+const findLauncherScript = Effect.fn("invocation.findLauncherScript")(function* (
+  launchedAs: string,
+  versionsDir: string,
+) {
+  const launcher = yield* findPosixLauncher({ launchedAs, versionsDir });
+  // None for a runtime started directly, as SSH launches do, or through a copy.
+  if (launcher === undefined) return undefined;
+  const target = yield* readPosixLauncherTarget(launcher);
+  return target === undefined ? undefined : { launcher, target };
+});
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
 /** Detection is best-effort; callers must fail closed to a plain `wino` command. */
 export function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
-
   if (path.includes("/_npx/")) {
     return "npx";
   }
-
   if (
     path.includes("/pnpm/dlx/") ||
     path.includes("/.pnpm/dlx/") ||
@@ -34,11 +67,9 @@ export function detectCliRunner(entryPath: string): CliRunner | null {
   ) {
     return "pnpm dlx";
   }
-
   if (path.includes("/.bun/install/cache/") || path.includes("/bunx-")) {
     return "bunx";
   }
-
   return null;
 }
 
@@ -47,7 +78,6 @@ const InstallManifest = Schema.Struct({
   version: Schema.String,
   bin: Schema.optionalKey(Schema.Struct({ wino: Schema.String })),
 });
-
 const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(InstallManifest));
 
 /**
@@ -56,15 +86,12 @@ const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(I
  */
 export const resolveEntryPath = Effect.gen(function* () {
   const npmLauncher = (yield* HostProcess.Environment).T3CODE_NPM_LAUNCHER_PATH?.trim();
-
   if (npmLauncher) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-
     const manifest = yield* fs
       .readFileString(path.join(path.dirname(npmLauncher), "../package.json"))
       .pipe(Effect.flatMap(decodeInstallManifest), Effect.option);
-
     if (
       Option.isSome(manifest) &&
       manifest.value.name === "wino" &&
@@ -73,9 +100,7 @@ export const resolveEntryPath = Effect.gen(function* () {
       return npmLauncher;
     }
   }
-
   if (yield* HostProcess.IsExecutable) return yield* HostProcess.ExecutablePath;
-
   return (yield* HostProcess.Arguments)[1] ?? "";
 });
 
@@ -85,53 +110,33 @@ export const resolveServerInstallation = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const entry = yield* fs.realPath(yield* resolveEntryPath);
   const runtime = PINNED_RUNTIME_ENTRY.exec(entry);
-
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
-
     if (launchedAs === undefined) return null;
-    const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
-
-    // A launcher script execs the runtime itself, so look for the script that runs it.
-    const launcher = Option.isSome(link)
-      ? launchedAs
-      : yield* findPosixLauncher({
-          launchedAs,
-          versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
-        });
-
-    // None for a runtime started directly, as SSH launches do, or through a copy.
-    if (launcher === undefined) return null;
-
-    const target = Option.isSome(link)
-      ? path.resolve(path.dirname(launcher), link.value)
-      : yield* readPosixLauncherTarget(launcher);
-
+    const isLink = yield* fs.readLink(launchedAs).pipe(Effect.isSuccess);
+    const found = isLink
+      ? yield* followLauncherSymlinks(launchedAs)
+      : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
+    if (found === undefined) return null;
+    const { launcher, target } = found;
     // Keep the home as the launcher spells it; `wino update` only repoints launchers into that spelling.
-    const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
-
+    const linked = PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
-
     return {
       kind: "t3-launcher",
       launcher,
       baseDir: linked[1] || "/",
     } satisfies ServerInstallation;
   }
-
   const match = /^(.*)\/lib\/node_modules\/wino\/(?:dist\/bin\.mjs|bin\/wino\.mjs)$/.exec(entry);
-
   if (!match) {
     const runner = detectCliRunner(entry);
-
     return runner === null
       ? null
       : ({ kind: runner === "pnpm dlx" ? "pnpm-dlx" : runner } satisfies ServerInstallation);
   }
-
   if (platform === "win32") return null;
   const prefix = match[1] || "/";
-
   if (
     prefix.includes("/node_modules/") ||
     /\/(?:Cellar|Caskroom)\//i.test(prefix) ||
@@ -140,24 +145,19 @@ export const resolveServerInstallation = Effect.gen(function* () {
     return null;
 
   const packageRoot = path.join(prefix, "lib/node_modules/wino");
-
   const manifest = yield* fs
     .readFileString(path.join(packageRoot, "package.json"))
     .pipe(Effect.flatMap(decodeInstallManifest));
-
   if (manifest.name !== "wino" || !manifest.bin) return null;
   const bin = yield* fs.realPath(path.join(packageRoot, manifest.bin.wino));
   const globalBin = yield* fs.realPath(path.join(prefix, "bin/wino"));
-
   if (globalBin !== bin || bin !== entry) return null;
-
   return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
 /** The original package spec is unavailable at startup; infer its channel from the version. */
 function suggestedPackageSpec(version: string): string {
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-
   return channel === undefined ? "wino" : `wino@${channel}`;
 }
 
@@ -167,11 +167,9 @@ function formatCliCommand(input: {
   readonly version: string;
 }): string {
   const runner = detectCliRunner(input.entryPath);
-
   if (runner === null) {
     return `wino ${input.subcommand}`;
   }
-
   return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
 }
 
@@ -197,11 +195,9 @@ export const hostShellWord = (platform: NodeJS.Platform, value: string) =>
 const resolveInstallLauncher = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
-
   if (shim && (yield* fs.exists(shim).pipe(Effect.orElseSucceed(() => false)))) {
     return Option.some(shim);
   }
-
   return (yield* HostProcess.IsExecutable)
     ? Option.some(yield* HostProcess.ExecutablePath)
     : Option.none<string>();
@@ -217,22 +213,18 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
   systemPathOnly = false,
 ) {
   const platform = yield* HostProcess.Platform;
-
   const withArgs = (prefix: string) =>
     // An empty subcommand names the root `wino` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
-
   const command = yield* resolveCliCommand(subcommand);
-
   if (command !== `wino ${subcommand}`) return { command: withArgs(command), launcher: false };
   const onPath = yield* resolveCommandPath("wino");
-
   if (onPath !== null) {
+    const path = yield* Path.Path;
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
-
-    // Windows `t3.cmd` shims are text files that never realpath to the executable they run.
+    // Windows `wino.cmd` shims are text files that never realpath to the executable they run.
     const own = shim
       ? yield* real(shim)
       : platform !== "win32" && (yield* HostProcess.IsExecutable)
@@ -242,35 +234,35 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
             ),
           )
         : null;
-
-    if (own === null || own === (yield* real(onPath))) {
-      const path = yield* Path.Path;
+    const realOnPath = own === null ? null : yield* real(onPath);
+    const launcherTarget =
+      own === null || realOnPath === null || realOnPath === own || platform === "win32"
+        ? undefined
+        : yield* readPosixLauncherTarget(realOnPath);
+    const matchesLauncher =
+      launcherTarget !== undefined &&
+      path.isAbsolute(launcherTarget) &&
+      (yield* real(launcherTarget)) === own;
+    if (own === null || realOnPath === own || matchesLauncher) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
-
       // With an empty or relative PATH entry, plain `wino` depends on the directory it runs from.
       const cwdDependent =
         platform !== "win32" &&
         searchPath.length > 0 &&
         searchPath.split(":").some((entry) => !path.isAbsolute(entry));
-
       const outsideSystemPath =
         systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
-
       if (!cwdDependent && !outsideSystemPath)
         return { command: withArgs(command), launcher: false };
       const quoted = hostShellWord(platform, path.resolve(onPath));
-
       return { command: withArgs(`${quoted} ${subcommand}`), launcher: false };
     }
   }
-
   const launcher = yield* resolveInstallLauncher;
-
   if (Option.isNone(launcher)) return { command: withArgs(command), launcher: false };
   // PowerShell runs a quoted path only through the call operator.
   const quoted = hostShellWord(platform, launcher.value);
   const call = platform === "win32" ? `& ${quoted}` : quoted;
-
   return { command: withArgs(`${call} ${subcommand}`), launcher: true };
 });
 
@@ -296,13 +288,10 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
   args: ReadonlyArray<string> = [],
 ) {
   const executablePath = yield* HostProcess.ExecutablePath;
-
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),
   );
-
   const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
-
   return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
 });
 

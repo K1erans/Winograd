@@ -7,23 +7,19 @@ import * as CodexError from "../errors.ts";
 const decodeNestedNumberPayload = Schema.decodeUnknownEffect(
   Schema.Struct({ profile: Schema.Struct({ token: Schema.Number }) }),
 );
-
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 it.effect("keeps invalid payload values only in the exact schema cause", () =>
   Effect.gen(function* () {
     const secret = "codex-schema-payload-secret";
-
     const cause = yield* decodeNestedNumberPayload({ profile: { token: secret } }).pipe(
       Effect.flip,
     );
-
     const error = CodexError.CodexAppServerRequestError.invalidPayload(
       "thread/start",
       "decode-payload",
       cause,
     );
-
     const { cause: directCause, ...directDiagnostics } = error;
 
     assert.strictEqual(directCause, cause);

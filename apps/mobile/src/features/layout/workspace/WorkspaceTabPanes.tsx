@@ -14,11 +14,9 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
-
   if (!visited.includes(props.selected)) {
     setVisited([...visited, props.selected]);
   }
-
   return (
     <View className="flex-1">
       {props.tabs.map((tab) =>
@@ -49,7 +47,6 @@ function WorkspaceTabPane<Tab extends string>(props: {
     activeRef.current = props.active;
   }, [props.active]);
   const activity = { active: props.active, isActive: () => activeRef.current };
-
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
       <View

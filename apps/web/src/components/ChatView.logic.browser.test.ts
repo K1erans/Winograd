@@ -4,7 +4,6 @@ import { shouldRefocusComposerOnWindowFocus } from "./ChatView.logic";
 
 it("keeps keyboard focus on a sidebar row on window return, but not a clicked row", async () => {
   const list = document.createElement("ul");
-
   const row = (name: string) => {
     const element = document.createElement("div");
     element.setAttribute("role", "button");
@@ -12,10 +11,8 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
     element.dataset.sidebarRow = name;
     element.textContent = name;
     list.append(element);
-
     return element;
   };
-
   const clicked = row("Clicked thread");
   const tabbed = row("Tabbed thread");
   document.body.append(list);

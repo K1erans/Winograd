@@ -21,7 +21,7 @@ type DraftThreadRouteState = {
   promotedTo?: ScopedThreadRef | null;
 };
 
-export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable";
+export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable" | "failed";
 
 export function isThreadRouteSnapshotAuthoritative(
   status: EnvironmentShellStatus | null | undefined,
@@ -41,34 +41,29 @@ export function resolveThreadRouteRenderState(input: {
   if (input.draftThreadExists || (input.serverThreadExists && !input.serverThreadDeleted)) {
     return "ready";
   }
-
   if (input.environmentUnreachable) {
     return "unreachable";
   }
-
   if (!input.bootstrapComplete) {
     return "loading";
   }
-
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
     return "missing";
   }
-
   // Shell membership can lag a new thread; its detail decides.
   const projection = Option.getOrNull(input.unlistedThreadDetail.data);
-
   if (projection === null) {
-    return "loading";
+    return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
   }
-
   return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
     ? "missing"
     : "ready";
 }
 
-export type ThreadRouteParams = { environmentId: EnvironmentId; threadId: ThreadId };
-
-export function buildThreadRouteParams(ref: ScopedThreadRef): ThreadRouteParams {
+export function buildThreadRouteParams(ref: ScopedThreadRef): {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+} {
   return {
     environmentId: ref.environmentId,
     threadId: ref.threadId,
@@ -78,9 +73,7 @@ export function buildThreadRouteParams(ref: ScopedThreadRef): ThreadRouteParams 
 /** The router keeps reserved characters encoded in location.pathname. */
 export function isThreadRoutePathname(pathname: string, ref: ScopedThreadRef): boolean {
   const parts = pathname.replace(/\/$/, "").split("/");
-
   if (parts.length !== 3 || parts[0] !== "") return false;
-
   try {
     return (
       decodeURIComponent(parts[1]!) === ref.environmentId &&
@@ -91,9 +84,9 @@ export function isThreadRoutePathname(pathname: string, ref: ScopedThreadRef): b
   }
 }
 
-export type DraftThreadRouteParams = { draftId: DraftId };
-
-export function buildDraftThreadRouteParams(draftId: DraftId): DraftThreadRouteParams {
+export function buildDraftThreadRouteParams(draftId: DraftId): {
+  draftId: DraftId;
+} {
   return { draftId };
 }
 
@@ -104,7 +97,6 @@ export function resolveThreadRouteRef(
     return null;
   }
 
-  // SAFETY: route params are the ids the app wrote into the URL; brands carry no runtime check.
   return scopeThreadRef(params.environmentId as EnvironmentId, params.threadId as ThreadId);
 }
 
@@ -112,7 +104,6 @@ export function resolveThreadRouteTarget(
   params: Partial<Record<"environmentId" | "threadId" | "draftId", string | undefined>>,
 ): ThreadRouteTarget | null {
   if (params.environmentId && params.threadId) {
-    // SAFETY: route params are the ids the app wrote into the URL; brands carry no runtime check.
     return {
       kind: "server",
       threadRef: scopeThreadRef(params.environmentId as EnvironmentId, params.threadId as ThreadId),
@@ -123,7 +114,6 @@ export function resolveThreadRouteTarget(
     return null;
   }
 
-  // SAFETY: the draft route param is the draft id the app wrote into the URL.
   return {
     kind: "draft",
     draftId: params.draftId as DraftId,
@@ -138,10 +128,8 @@ export function resolveActiveThreadRouteRef(
   if (target?.kind === "server") {
     return target.threadRef;
   }
-
   if (target?.kind !== "draft") {
     return null;
   }
-
   return draftThread?.promotedTo ?? promotedDraftRedirect;
 }

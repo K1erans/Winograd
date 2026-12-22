@@ -25,9 +25,7 @@ export function menuItemIconName(
   icon: "commit" | "push" | "pr",
 ): ComponentProps<typeof SymbolView>["name"] {
   if (icon === "commit") return "checkmark.circle";
-
   if (icon === "push") return "arrow.up.circle";
-
   return "arrow.up.right.circle";
 }
 
@@ -35,7 +33,10 @@ export function statusSummary(
   gitStatus: {
     readonly isRepo?: boolean;
     readonly hasWorkingTreeChanges?: boolean;
-    readonly workingTree?: { readonly files: readonly { readonly path: string }[] };
+    readonly workingTree?: {
+      readonly files: readonly { readonly path: string }[];
+      readonly fileCount?: number | undefined;
+    };
     readonly aheadCount?: number;
     readonly behindCount?: number;
     readonly pr?: { readonly state?: string; readonly number?: number } | null;
@@ -52,9 +53,8 @@ export function statusSummary(
   }
 
   const parts: string[] = [];
-
   if (gitStatus.hasWorkingTreeChanges) {
-    const fileCount = gitStatus.workingTree?.files.length ?? 0;
+    const fileCount = gitStatus.workingTree?.fileCount ?? gitStatus.workingTree?.files.length ?? 0;
     parts.push(
       resolve(
         msg`${plural(
@@ -69,7 +69,6 @@ export function statusSummary(
   } else {
     parts.push(resolve(msg({ context: "git working tree has no changes" })`Clean`));
   }
-
   if ((gitStatus.aheadCount ?? 0) > 0) {
     parts.push(
       resolve(
@@ -83,7 +82,6 @@ export function statusSummary(
       ),
     );
   }
-
   if ((gitStatus.behindCount ?? 0) > 0) {
     parts.push(
       resolve(
@@ -97,12 +95,10 @@ export function statusSummary(
       ),
     );
   }
-
   if (gitStatus.pr?.state === "open") {
     const term = changeRequestTermKind(
       sourceControlClients.get(gitStatus.sourceControlProvider?.kind).changeRequest,
     );
-
     parts.push(
       resolve(
         msg`${select(

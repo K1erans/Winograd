@@ -1,7 +1,7 @@
-import {
+import type {
   ToolActivityIcon,
   ToolActivityNativeAppReference,
-  type ToolActivitySource,
+  ToolActivitySource,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -13,28 +13,17 @@ import {
   normalizeMcpHttpUrl as normalizedHttpUrl,
   normalizeMcpText as normalizedDisplayName,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
-import { Predicate } from "effect";
-import type * as Types from "effect/Types";
 
 type CodexLifecycleItem = EffectCodexSchema.V2ItemCompletedNotification["item"];
 
-const [AppIdReference, DisplayNameReference] = ToolActivityNativeAppReference.members;
-const [WebsiteIcon, NativeAppIcon, ThemedLogoIcon] = ToolActivityIcon.members;
-
-// Fields are normalized and bounded before construction; presentation must never throw.
-const unchecked = { disableChecks: true } as const;
-
-// Arrays carry none of the read fields, so treating them as absent matches the previous reads.
-function asUnknownRecord<Value>(value: Value) {
-  return Predicate.isObject(value) ? value : undefined;
+function asUnknownRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
 
-function normalizedImageUrl<Value>(value: Value): string | undefined {
-  if (!Predicate.isString(value) || value.length > 4096) return undefined;
-
+function normalizedImageUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 4096) return undefined;
   try {
     const url = new URL(value);
-
     return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "data:"
       ? url.href
       : undefined;
@@ -43,10 +32,9 @@ function normalizedImageUrl<Value>(value: Value): string | undefined {
   }
 }
 
-function normalizedAppId<Value>(value: Value): string | undefined {
-  if (!Predicate.isString(value)) return undefined;
+function normalizedAppId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
   const appId = value.trim();
-
   return appId.length > 0 && appId.length <= 512 && /^[A-Za-z0-9._-]+$/u.test(appId)
     ? appId
     : undefined;
@@ -60,97 +48,78 @@ const nativeAppSourceKey = Effect.fn("CodexToolPresentation.nativeAppSourceKey")
   appId: string,
 ) {
   const key = `native-app:${appId.toLowerCase()}`;
-
   if (key.length <= 512) return key;
   const crypto = yield* Digest.Digest;
-
   const digest = Hex.encode(
     yield* crypto.digest(Digest.sha256, new TextEncoder().encode(key)).pipe(Effect.orDie),
   );
-
   return `${key.slice(0, 512 - digest.length - 1)}:${digest}`;
 });
 
-function browserDisplayName<Value>(value: Value): string | undefined {
+function browserDisplayName(value: unknown): string | undefined {
   const normalized = normalizedDisplayName(value)?.toLowerCase();
-
   if (!normalized) return undefined;
-
   if (normalized.includes("chrome") || normalized === "chromium") return "Chrome";
-
   if (normalized.includes("edge")) return "Microsoft Edge";
-
   if (normalized.includes("firefox")) return "Firefox";
-
   if (normalized.includes("safari")) return "Safari";
-
   if (normalized.includes("arc")) return "Arc";
-
   if (normalized === "iab" || normalized.includes("in-app")) return "Browser";
-
   return normalizedDisplayName(value);
 }
 
 function browserNativeAppReference(name: string): ToolActivityNativeAppReference | undefined {
   switch (name) {
     case "Chrome":
-      return DisplayNameReference.make({ displayName: "Google Chrome" }, unchecked);
+      return { _tag: "display-name", displayName: "Google Chrome" };
     case "Microsoft Edge":
     case "Firefox":
     case "Safari":
     case "Arc":
-      return DisplayNameReference.make({ displayName: name }, unchecked);
+      return { _tag: "display-name", displayName: name };
     default:
       return undefined;
   }
 }
 
 function appDisplayNameFromId(appId: string): string | undefined {
-  const knownNames = new Map([
-    ["com.apple.finder", "Finder"],
-    ["com.apple.safari", "Safari"],
-    ["com.google.chrome", "Chrome"],
-    ["com.microsoft.edgemac", "Microsoft Edge"],
-    ["org.mozilla.firefox", "Firefox"],
-    ["company.thebrowser.browser", "Arc"],
-  ]);
-
-  return knownNames.get(appId.toLowerCase());
+  const knownNames: Readonly<Record<string, string>> = {
+    "com.apple.finder": "Finder",
+    "com.apple.safari": "Safari",
+    "com.google.chrome": "Chrome",
+    "com.microsoft.edgemac": "Microsoft Edge",
+    "org.mozilla.firefox": "Firefox",
+    "company.thebrowser.browser": "Arc",
+  };
+  return knownNames[appId.toLowerCase()];
 }
 
-function nativeAppReference<Value>(value: Value): ToolActivityNativeAppReference | undefined {
+function nativeAppReference(value: unknown): ToolActivityNativeAppReference | undefined {
   const app = asUnknownRecord(value);
-
   if (app?.kind === "appId") {
     const appId = normalizedAppId(app.appId);
-
-    return appId ? AppIdReference.make({ appId }, unchecked) : undefined;
+    return appId ? { _tag: "app-id", appId } : undefined;
   }
-
   if (app?.kind === "displayName") {
     const displayName = normalizedDisplayName(app.displayName);
-
-    return displayName ? DisplayNameReference.make({ displayName }, unchecked) : undefined;
+    return displayName ? { _tag: "display-name", displayName } : undefined;
   }
-
   return undefined;
 }
 
-function themedLogoIcon<Candidate>(
-  ...candidates: ReadonlyArray<Candidate>
+function themedLogoIcon(
+  ...records: ReadonlyArray<Record<string, unknown> | undefined>
 ): ToolActivityIcon | undefined {
-  for (const candidate of candidates) {
-    const record = asUnknownRecord(candidate);
+  for (const record of records) {
     const logoUrl = normalizedImageUrl(record?.logoUrl);
-
     if (!logoUrl) continue;
     const logoUrlDark = normalizedImageUrl(record?.logoUrlDark ?? record?.logoDarkUrl);
-
-    return logoUrlDark
-      ? ThemedLogoIcon.make({ logoUrl, logoUrlDark }, unchecked)
-      : ThemedLogoIcon.make({ logoUrl }, unchecked);
+    return {
+      _tag: "themed-logo",
+      logoUrl,
+      ...(logoUrlDark ? { logoUrlDark } : {}),
+    };
   }
-
   return undefined;
 }
 
@@ -171,17 +140,14 @@ export const mcpToolPresentation = Effect.fn("CodexToolPresentation.mcpToolPrese
     const sourceMetadata = asUnknownRecord(metadata?.source);
     const appContext = asUnknownRecord(item.appContext);
     const sourceLogo = themedLogoIcon(surface, sourceMetadata, appContext);
-
     if (surface?.kind === "browserUse") {
       const screenshot = asUnknownRecord(surface.screenshot);
       const browserUse = asUnknownRecord(metadata?.browser_use);
       const openTabs = Array.isArray(surface.openTabs) ? surface.openTabs : [];
-
       const latestOpenTab = openTabs
         .toReversed()
         .map(asUnknownRecord)
         .find((tab) => normalizedHttpUrl(tab?.url) !== undefined);
-
       const selectedPage = [
         { record: screenshot, url: screenshot?.pageUrl },
         { record: browserUse, url: browserUse?.url },
@@ -189,96 +155,72 @@ export const mcpToolPresentation = Effect.fn("CodexToolPresentation.mcpToolPrese
       ]
         .map((candidate) => ({ ...candidate, pageUrl: normalizedHttpUrl(candidate.url) }))
         .find((candidate) => candidate.pageUrl !== undefined);
-
       const pageUrl = selectedPage?.pageUrl;
-
       const faviconUrl = normalizedImageUrl(
         selectedPage?.record?.faviconUrl ?? selectedPage?.record?.favIconUrl,
       );
-
       const faviconUrlDark = normalizedImageUrl(
         selectedPage?.record?.faviconUrlDark ?? selectedPage?.record?.favIconUrlDark,
       );
-
       const name =
         browserDisplayName(appContext?.appName) ??
         browserDisplayName(surface.browserFamily) ??
         browserDisplayName(surface.backend) ??
         "Browser";
-
       const nativeBrowserIcon = browserNativeAppReference(name);
-
       const sourceIcon =
         sourceLogo ??
-        (nativeBrowserIcon ? NativeAppIcon.make({ app: nativeBrowserIcon }, unchecked) : undefined);
-
+        (nativeBrowserIcon ? ({ _tag: "native-app", app: nativeBrowserIcon } as const) : undefined);
       const sourceKeyPart = normalizedSourceKeyPart(name) || "browser";
-
-      const toolSource: ToolActivitySource = sourceIcon
-        ? {
-            key: `browser-use:${sourceKeyPart}`,
-            name,
-            kind: name === "Browser" ? "browser" : "integration",
-            icon: sourceIcon,
-          }
-        : {
-            key: `browser-use:${sourceKeyPart}`,
-            name,
-            kind: name === "Browser" ? "browser" : "integration",
-          };
-
-      if (!pageUrl) return { toolSurface: "browser", toolSource };
-      const website: Types.Mutable<Parameters<typeof WebsiteIcon.make>[0]> = { pageUrl };
-
-      if (faviconUrl) website.faviconUrl = faviconUrl;
-
-      if (faviconUrlDark) website.faviconUrlDark = faviconUrlDark;
-
       return {
         toolSurface: "browser",
-        toolIcon: WebsiteIcon.make(website, unchecked),
-        toolSource,
+        ...(pageUrl
+          ? {
+              toolIcon: {
+                _tag: "website",
+                pageUrl,
+                ...(faviconUrl ? { faviconUrl } : {}),
+                ...(faviconUrlDark ? { faviconUrlDark } : {}),
+              } as const,
+            }
+          : {}),
+        toolSource: {
+          key: `browser-use:${sourceKeyPart}`,
+          name,
+          kind: name === "Browser" ? "browser" : "integration",
+          ...(sourceIcon ? { icon: sourceIcon } : {}),
+        },
       };
     }
-
     if (surface?.kind === "computerUse") {
       const app = nativeAppReference(surface.app);
       const args = asUnknownRecord(item.arguments);
-
       const argumentAppName =
         normalizedDisplayName(args?.appName) ??
         normalizedDisplayName(args?.application) ??
-        normalizedDisplayName(Predicate.isString(args?.app) ? args.app : undefined);
-
+        normalizedDisplayName(typeof args?.app === "string" ? args.app : undefined);
       const name =
         normalizedDisplayName(appContext?.appName) ??
         argumentAppName ??
         (app?._tag === "display-name" ? app.displayName : undefined) ??
         (app?._tag === "app-id" ? appDisplayNameFromId(app.appId) : undefined) ??
         "Computer Use";
-
-      const sourceIcon = sourceLogo ?? (app ? NativeAppIcon.make({ app }, unchecked) : undefined);
-
+      const sourceIcon = sourceLogo ?? (app ? ({ _tag: "native-app", app } as const) : undefined);
       const sourceKey = app
-        ? Predicate.isTagged(app, "app-id")
+        ? app._tag === "app-id"
           ? yield* nativeAppSourceKey(app.appId)
           : `native-app-name:${normalizedSourceKeyPart(app.displayName)}`
         : "computer-use";
-
-      return app
-        ? {
-            toolSurface: "computer",
-            toolIcon: NativeAppIcon.make({ app }, unchecked),
-            toolSource: sourceIcon
-              ? { key: sourceKey, name, kind: "computer", icon: sourceIcon }
-              : { key: sourceKey, name, kind: "computer" },
-          }
-        : {
-            toolSurface: "computer",
-            toolSource: sourceIcon
-              ? { key: sourceKey, name, kind: "computer", icon: sourceIcon }
-              : { key: sourceKey, name, kind: "computer" },
-          };
+      return {
+        toolSurface: "computer",
+        ...(app ? { toolIcon: { _tag: "native-app", app } as const } : {}),
+        toolSource: {
+          key: sourceKey,
+          name,
+          kind: "computer",
+          ...(sourceIcon ? { icon: sourceIcon } : {}),
+        },
+      };
     }
 
     return integrationToolPresentation({

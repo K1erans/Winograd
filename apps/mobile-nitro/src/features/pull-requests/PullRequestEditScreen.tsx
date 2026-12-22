@@ -1,7 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -30,28 +28,24 @@ export function PullRequestEditScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestEdit detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestEdit"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
-
   const canWrite = useAtomValue(
     (params.field === "comment" ? pullRequests.updateComment : pullRequests.update).permissionAtom(
       params.environmentId,
     ),
   );
-
-  const original = Match.value(params).pipe(
-    Match.when({ field: "comment" }, (commentParams) => commentParams.comment.body),
-    Match.when({ field: "title" }, () => pr?.title ?? null),
-    Match.orElse(() => pr?.body ?? null),
-  );
-
+  const original =
+    params.field === "comment"
+      ? params.comment.body
+      : params.field === "title"
+        ? (pr?.title ?? null)
+        : (pr?.body ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
-
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -59,16 +53,13 @@ export function PullRequestEditScreen() {
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
     onChangeText: setDraft,
   });
-
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-
   const allowed =
     params.field === "comment"
       ? permissions.canEditComment(params.comment)
       : permissions.canEditChangeRequest;
-
   // Name the first thing in the way, so the notice says what would actually fix it.
   const readOnlyReason =
     pr === null || allowed
@@ -82,10 +73,8 @@ export function PullRequestEditScreen() {
             : m(
                 msg`You can't edit this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
               );
-
   const unchanged = draft === null || draft === original;
   const invalid = params.field === "title" && value.trim() === "";
-
   const save = () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
@@ -124,36 +113,30 @@ export function PullRequestEditScreen() {
       inFlight.current = false;
       setBusy(false);
       const failure = commandError(result);
-
       if (failure !== null) {
         setError(failure);
-
         return;
       }
-
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
       navigation.goBack();
     });
   };
-
   const loadError =
-    Predicate.isTagged(detailResult, "Failure") && pr === null
-      ? formatQueryError(detailResult.cause)
-      : null;
-
-  const title = Match.value(params.field).pipe(
-    Match.when("title", () => m(msg("Edit title"))),
-    Match.when("body", () => m(msg("Edit description"))),
-    Match.orElse(() => m(msg("Edit comment"))),
-  );
-
+    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+  const title =
+    params.field === "title"
+      ? m(msg("Edit title"))
+      : params.field === "body"
+        ? m(msg("Edit description"))
+        : m(msg("Edit comment"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}

@@ -5,14 +5,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
 const MARKDOWN_FENCE_PATTERN = /^([ \t]*)(`{3,}(?![^`\r\n]*`)|~{3,})/;
 const LIST_MARKER_PATTERN = /[-*+]|\d{1,9}[.)]/y;
-
 // CommonMark blank lines contain only spaces and tabs.
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
-
 // Require trailing space so partial list markers cannot match during streaming.
 const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
-
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 
@@ -44,29 +41,20 @@ const EMPTY_SCAN: AssistantTextScan = {
 function trimLineEnd(text: string, start: number, end: number): string {
   while (end > start) {
     const char = text.charCodeAt(end - 1);
-
     if (char !== 32 && char !== 9 && char !== 13) break;
     end--;
   }
-
   return text.slice(start, end);
 }
 
-interface IndentPosition {
-  i: number;
-  col: number;
-}
-
 // Skips spaces and tabs from `i`, counting columns with CommonMark's 4-column tab stops.
-function skipIndent(line: string, i: number, col: number): IndentPosition {
+function skipIndent(line: string, i: number, col: number): { i: number; col: number } {
   for (; i < line.length; i++) {
     const char = line.charCodeAt(i);
-
     if (char === 32) col++;
     else if (char === 9) col += 4 - (col % 4);
     else break;
   }
-
   return { i, col };
 }
 
@@ -76,47 +64,44 @@ const leadingIndent = (line: string) => skipIndent(line, 0, 0).col;
 function matchListItemFence(line: string): { marker: string; indent: number } | null {
   let { i, col } = skipIndent(line, 0, 0);
   let matched = false;
-
   for (;;) {
     LIST_MARKER_PATTERN.lastIndex = i;
     const listMarker = LIST_MARKER_PATTERN.exec(line);
-
     if (!listMarker) break;
     const afterMarker = col + listMarker[0].length;
     ({ i, col } = skipIndent(line, i + listMarker[0].length, afterMarker));
-
     if (col === afterMarker || col - afterMarker > 4) return null;
     matched = true;
   }
-
   if (!matched) return null;
   const fence = MARKDOWN_FENCE_PATTERN.exec(line.slice(i));
-
   return fence ? { marker: fence[2]!, indent: col } : null;
+}
+
+// Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
+export function extendsPrefix(text: string, prefix: string): boolean {
+  if (prefix.length === 0) return true;
+  if (text.length < prefix.length) return false;
+  return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;
 }
 
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+  if (text === previous.text) return previous;
+  const resumed = extendsPrefix(text, previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
-
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
     if (boundary === lineStart) boundary++;
     lineStart = ++searchFrom;
   }
-
   let nextLf = text.indexOf("\n", searchFrom);
   let nextCr = text.indexOf("\r", searchFrom);
-
   for (;;) {
     let newline = nextLf === -1 ? nextCr : nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
-
     if (newline === -1) break;
     const line = trimLineEnd(text, lineStart, newline);
-
     if (text.charCodeAt(newline) === 13 && text.charCodeAt(newline + 1) === 10) newline++;
-
     if (
       openFence !== null &&
       openFence.minIndent > 0 &&
@@ -125,7 +110,6 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     ) {
       openFence = null;
     }
-
     if (
       openFence === null &&
       lineStart > 0 &&
@@ -134,15 +118,12 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     ) {
       boundary = lineStart;
     }
-
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
     const listFenceMatch = openFence === null && !fenceMatch ? matchListItemFence(line) : null;
-
     if (fenceMatch) {
       const prefix = fenceMatch[1]!;
       const indent = leadingIndent(prefix);
       const marker = fenceMatch[2]!;
-
       if (openFence === null) {
         openFence = { marker, indent, minIndent: 0 };
         titleAwaitingContent = false;
@@ -171,18 +152,13 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
       if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
         boundary = lineStart;
       }
-
       titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
-
     lineStart = newline + 1;
     searchFrom = lineStart;
-
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
-
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-
   return { text, lineStart, openFence, boundary, titleAwaitingContent };
 }
 
@@ -190,10 +166,8 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
 function readyBoundary(scan: AssistantTextScan): number {
   if (scan.openFence === null && scan.lineStart > 0 && !scan.titleAwaitingContent) {
     PARTIAL_LIST_ITEM_START_PATTERN.lastIndex = scan.lineStart;
-
     if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart;
   }
-
   return scan.boundary;
 }
 
@@ -211,42 +185,31 @@ interface StreamTrack {
   readonly text: string;
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
-  readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly held: ProviderAdapter.ProviderAdapterEvent | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
 
-interface StreamPlan {
-  readonly delivered: ProviderAdapter.ProviderAdapterV2Event | null;
-  readonly key?: string;
-  /** Recorded under `key`; null forgets the message. */
-  readonly track?: StreamTrack | null;
-}
-
-function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
+function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedMessage | null {
   if (event.type === "message.updated" && event.message.role === "assistant") return event.message;
-
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
     return event.turnItem;
-
   return null;
 }
 
 function withText(
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
-): ProviderAdapter.ProviderAdapterV2Event {
+): ProviderAdapter.ProviderAdapterEvent {
   if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
-
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
     return { ...event, turnItem: { ...event.turnItem, text } };
-
   return event;
 }
 
@@ -255,7 +218,7 @@ function withText(
  * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
  * provider that pauses mid-turn still shows everything it wrote.
  */
-export function createAssistantStreamingFilter(
+export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
@@ -263,16 +226,21 @@ export function createAssistantStreamingFilter(
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
   // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
   let nextDueAt: number | null = null;
-
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
-
     if (value.held !== null && (nextDueAt === null || value.dueAt < nextDueAt))
       nextDueAt = value.dueAt;
   };
-
   // What `filter` does with `event` at `now`: the event it delivers and the track it records.
-  const plan = (event: ProviderAdapter.ProviderAdapterV2Event, now: number): StreamPlan => {
+  const plan = (
+    event: ProviderAdapter.ProviderAdapterEvent,
+    now: number,
+  ): {
+    readonly delivered: ProviderAdapter.ProviderAdapterEvent | null;
+    readonly key?: string;
+    /** Recorded under `key`; null forgets the message. */
+    readonly track?: StreamTrack | null;
+  } => {
     if (
       event.type === "node.updated" &&
       event.node.kind === "assistant_message" &&
@@ -280,16 +248,12 @@ export function createAssistantStreamingFilter(
     )
       return { delivered: null };
     const message = streamedMessage(event);
-
     if (!message) return { delivered: event };
     const key = `${event.type}:${message.id}`;
-
     if (!message.streaming) return { delivered: event, key, track: null };
-
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,
       key,
@@ -297,20 +261,24 @@ export function createAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
+        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
+        // pending deadline while replacing the snapshot it will deliver.
+        dueAt:
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "reasoning" &&
+          previous?.held
+            ? previous.dueAt
+            : now + idleFlushMs,
         scan,
       },
     });
-
     if (previous && now - previous.at < 400) return hold();
     const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
-
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
-    if (delivered.startsWith(ready)) return hold(scan);
-
+    if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
       delivered: withText(event, ready),
       key,
@@ -323,40 +291,33 @@ export function createAssistantStreamingFilter(
       },
     };
   };
-
   return {
     filter(
-      event: ProviderAdapter.ProviderAdapterV2Event,
+      event: ProviderAdapter.ProviderAdapterEvent,
       now: number,
-    ): ProviderAdapter.ProviderAdapterV2Event | null {
+    ): ProviderAdapter.ProviderAdapterEvent | null {
       const { delivered, key, track: next } = plan(event, now);
-
       if (key !== undefined && next !== undefined) {
         if (next === null) tracks.delete(key);
         else track(key, next);
       }
-
       return delivered;
     },
     /** Whether `filter` would deliver nothing for `event` at `now`. Records nothing. */
-    holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number): boolean =>
+    holds: (event: ProviderAdapter.ProviderAdapterEvent, now: number): boolean =>
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
     /** Returns the held snapshots due by `now` and counts them as delivered. */
-    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
-      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
+      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       nextDueAt = null;
-
       for (const [key, current] of tracks) {
         const event = current.held;
-
         if (event === null) continue;
-
         if (current.dueAt > now) {
           if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
           continue;
         }
-
         due.push(event);
         tracks.set(key, {
           text: streamedMessage(event)?.text ?? current.text,
@@ -366,7 +327,6 @@ export function createAssistantStreamingFilter(
           scan: current.scan,
         });
       }
-
       return due;
     },
   };

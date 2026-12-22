@@ -5,16 +5,17 @@ import {
   type SourceControlAppSignIn,
   type SourceControlDefinition,
 } from "@t3tools/source-control-core/shared/definition";
-import type {
-  ServerSettings,
-  SourceControlAppAccessInput,
-  SourceControlProviderDiscoveryItem,
+import {
+  PullRequestUnavailableError,
+  type ServerSettings,
+  type SourceControlAppAccessInput,
+  type SourceControlProviderDiscoveryItem,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { sourceControlInstallHintText } from "./contractLabels.ts";
 
@@ -23,6 +24,7 @@ export {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
   type ChangeRequestLink,
   type ChangeRequestTerminology,
+  hostAccountsFor,
   type HostAccountChoice,
   type HostCredentialSettings,
   type ParsedChangeRequestUrl,
@@ -34,6 +36,21 @@ export {
 } from "@t3tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+
+const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
+
+export function pullRequestAuthenticationSettingsProvider(
+  failure: unknown,
+): SourceControlProviderKind | undefined {
+  if (
+    !isPullRequestUnavailable(failure) ||
+    failure.reason !== "cli-unauthenticated" ||
+    failure.provider !== "bitbucket"
+  ) {
+    return undefined;
+  }
+  return failure.provider;
+}
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */
 export function readHostCredentialSettings(
@@ -58,11 +75,8 @@ export function appSignInTargetForRemote(remoteUrl: string): {
   const provider = sourceControlClients.recognizeRemote(remoteUrl);
   const definition = provider ? sourceControlClients.find(provider.kind) : undefined;
   const appSignIn = definition?.credentials?.appSignIn;
-
   if (parsed === null || definition === undefined || appSignIn === undefined) return null;
-
   if (!appSignIn.hosts.includes(parsed.host)) return null;
-
   // The parser lowercases; keep the remote's own casing for display when it names the same path.
   const asWritten = remoteUrl
     .trim()
@@ -70,9 +84,7 @@ export function appSignInTargetForRemote(remoteUrl: string): {
     .split(/[/:]/)
     .slice(-2)
     .join("/");
-
   const repository = asWritten.toLowerCase() === parsed.path ? asWritten : parsed.path;
-
   return {
     definition,
     appSignIn,
@@ -86,38 +98,28 @@ export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryI
 /** The line under a provider's name: whether it works on this server, and what to do if not. */
 export function sourceControlProviderSummary(
   item: SourceControlProviderDiscoveryItem,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
-
   if (item.status !== "available")
     return resolve(msg`Not available on this server: ${{ hint: installHint }}`);
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);
-
   if (auth.status === "authenticated") {
     const account = Option.getOrNull(auth.account);
-
     if (account && detail) return resolve(msg`Authenticated as ${{ account }} · ${{ detail }}`);
-
     if (account) return resolve(msg`Authenticated as ${{ account }}`);
-
     if (detail) return resolve(msg`Authenticated · ${{ detail }}`);
-
     return resolve(msg("Authenticated"));
   }
-
   if (auth.status === "unauthenticated") {
     if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
-
     if (auth.accounts?.some((entry) => entry.authenticated))
       return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
-
     return resolve(
       msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
     );
   }
-
   return resolve(
     msg`Could not verify ${{ provider: item.label }}. ${{ detail: detail ?? installHint }}`,
   );
@@ -129,23 +131,19 @@ export type SourceControlHostSettings = NonNullable<SourceControlDefinition["set
 export function sourceControlHostSettingsFields(settings: SourceControlHostSettings) {
   const order = Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order ?? [];
   const position = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-
   return Object.keys(settings.fields)
     .sort((left, right) => position(left) - position(right))
     .flatMap((key) => {
       const field = settings.fields[key]!;
       const annotations = Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
       const form = annotations?.providerSettingsForm ?? {};
-
       if (form.hidden) return [];
-
       return [
         {
           key,
-          label: Predicate.isString(annotations?.title) ? annotations.title : key,
-          description: Predicate.isString(annotations?.description)
-            ? annotations.description
-            : undefined,
+          label: typeof annotations?.title === "string" ? annotations.title : key,
+          description:
+            typeof annotations?.description === "string" ? annotations.description : undefined,
           placeholder: form.placeholder,
           secret: form.control === "password",
         },

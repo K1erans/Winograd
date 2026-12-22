@@ -6,7 +6,10 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   DraftId,
@@ -15,27 +18,23 @@ import {
   type ComposerImageAttachment,
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
+import { responseContextRecord } from "../../lib/composerContextRecords";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
 const editTarget = DraftId.make("queued-edit:test");
-
 const originalModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "original-model",
 };
-
 const changedModelSelection = { ...originalModelSelection, model: "changed-model" };
-
 const originalMessage = {
   editTarget,
   threadTarget,
   originalText: "Original message",
   originalReplyTo: null,
 };
-
 const reply = responseContextRecord({
   citation: {
     version: 1,
@@ -51,7 +50,6 @@ const reply = responseContextRecord({
   itemId: TurnItemId.make("item:answer"),
   subagents: [],
 });
-
 const file: ComposerFileAttachment = {
   type: "file",
   id: "file:report",
@@ -60,7 +58,6 @@ const file: ComposerFileAttachment = {
   sizeBytes: 6,
   file: new File(["report"], "report.pdf", { type: "application/pdf" }),
 };
-
 const image: ComposerImageAttachment = {
   type: "image",
   id: "image:screen",
@@ -70,7 +67,6 @@ const image: ComposerImageAttachment = {
   file: new File(["image"], "screen.png", { type: "image/png" }),
   previewUrl: "blob:screen",
 };
-
 const uploadedFile = {
   type: "file" as const,
   id: "upload:report",
@@ -94,10 +90,8 @@ describe("queued message file edits", () => {
         uploadFiles: async () => [uploadedFile],
         readImage: async () => "data:image/png;base64,aW1hZ2U=",
       });
-
       expect(attachments.at(-1)).toEqual(uploadedFile);
       expect(attachments.length).toBe(images.length + 1);
-
       if (images.length > 0)
         expect(attachments[0]).toMatchObject({
           type: "image",
@@ -109,12 +103,10 @@ describe("queued message file edits", () => {
   it("keeps the mentions and reply of a kept edit in the thread draft", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(editTarget, "Edited message");
-
     const thread = threadContextRecord(
       scopeThreadRef(environmentId, ThreadId.make("thread:other")),
       "Other",
     );
-
     const machine = environmentContextRecord(EnvironmentId.make("environment-vps"), "vps");
     store.addThreadContexts(editTarget, [thread]);
     store.addEnvironmentContexts(editTarget, [machine]);
@@ -165,7 +157,6 @@ describe("queued message file edits", () => {
       const store = useComposerDraftStore.getState();
       store.setPrompt(editTarget, originalText);
       store.setReplyTo(editTarget, replyTo);
-
       if (modelSelection) store.setModelSelection(editTarget, modelSelection, { explicit: true });
       expect(
         recoverQueuedMessageEdit({
@@ -176,13 +167,11 @@ describe("queued message file edits", () => {
           originalModelSelection,
         }),
       ).toBe(result);
-
       if (result === "kept" && modelSelection) {
         expect(
           store.getComposerDraft(threadTarget)?.modelSelectionByProvider[modelSelection.instanceId],
         ).toEqual(modelSelection);
       }
-
       expect(store.getComposerDraft(editTarget)).toBeNull();
       expect(store.getComposerDraft(threadTarget)).toEqual(
         result === "kept" ? expect.objectContaining({ prompt: originalText, replyTo }) : null,

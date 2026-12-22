@@ -3,8 +3,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
+  openFirstPullRequestListLines,
   threadPullRequestKeyOf,
   type PullRequestListLine,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -42,23 +41,14 @@ export function useLinkedPullRequestLines(
   runtime: EnvironmentRuntimeState | null,
 ) {
   const supported = (runtime?.serverConfig ?? null) !== null;
-
   const pullRequests = useReconciledThreadPullRequests(
     thread?.environmentId ?? null,
     thread?.pullRequests ?? NO_LINKS,
   );
-
-  return useMemo(() => {
-    const chains = resolveThreadPullRequestChains(supported ? pullRequests : []);
-    const open = chains.filter((chain) => chain.layers.some(isOpenLink));
-    const done = chains.filter((chain) => !chain.layers.some(isOpenLink));
-
-    return [...pullRequestListLines(open), ...pullRequestListLines(done)];
-  }, [pullRequests, supported]);
-}
-
-function isOpenLink(link: PullRequestListLine["link"]) {
-  return link.snapshot === null || link.snapshot.state === "open";
+  return useMemo(
+    () => openFirstPullRequestListLines(supported ? pullRequests : []),
+    [pullRequests, supported],
+  );
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {
@@ -79,10 +69,8 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
   const open = snapshot === null || snapshot.state === "open";
-
   const checks =
     open && snapshot?.checksState ? pullRequestChecksStatus(snapshot.checksState) : null;
-
   const review =
     open && snapshot?.reviewDecision
       ? pullRequestListReviewStatus(
@@ -93,18 +81,14 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           messages,
         )
       : null;
-
   const watching = open && link.watch !== undefined;
   const additions = snapshot?.additions ?? 0;
   const deletions = snapshot?.deletions ?? 0;
-
   const term = changeRequestTermKind(
     (sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined))
       .changeRequest,
   );
-
   const metaLineHeight = useScaledTextRole("label").lineHeight * useWindowDimensions().fontScale;
-
   const row = (
     <Pressable
       accessibilityRole="button"
@@ -240,11 +224,8 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       </View>
     </Pressable>
   );
-
   const actions = props.actions;
-
   if (actions === null) return row;
-
   return (
     <Menu
       shouldOpenOnLongPress

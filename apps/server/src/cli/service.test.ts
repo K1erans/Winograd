@@ -6,16 +6,14 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
-
-afterEach(() => vi.restoreAllMocks());
 
 const status = {
   supported: true,
@@ -34,19 +32,16 @@ function makeTestService(
   const installOptions: Array<Parameters<BootService.BootService["Service"]["install"]>[0]> = [];
   const restarts: Array<true> = [];
   const uninstalls: Array<true> = [];
-
   const service = BootService.BootService.of({
     status: Effect.succeed(serviceStatus),
     withStopped: (operation) => operation,
     restart: Effect.sync(() => {
       restarts.push(true);
-
       return serviceStatus.installed ? restartOutcome : "skipped";
     }),
     install: (options) =>
       Effect.sync(() => {
         installOptions.push(options);
-
         return {
           program: ["/test/t3/runtime/versions/1.0.0/t3", "__service-launcher"],
           baseDir: "/test/t3",
@@ -56,55 +51,54 @@ function makeTestService(
       }),
     uninstall: Effect.sync(() => {
       uninstalls.push(true);
-
       return serviceStatus.installed;
     }),
   });
-
   return { service, installOptions, restarts, uninstalls };
 }
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+it.layer(layerTest)("service commands", (it) => {
   it.effect.each(
     (["install", "update"] as const).flatMap((command) => [
       {
         command,
         label: "a downgrade",
         status: newerServiceStatus,
-        errorTag: "BootServiceDowngradeRefusedError",
-        error: { installedVersion: "999.0.0", targetVersion: packageJson.version },
+        error: {
+          _tag: "BootServiceDowngradeRefusedError",
+          installedVersion: "999.0.0",
+          targetVersion: packageJson.version,
+        },
       },
       // This home's newer state must not ask for --allow-downgrade first.
       {
         command,
         label: "another home's service",
         status: { ...newerServiceStatus, otherBaseDir: "/srv/t3" },
-        errorTag: "BootServiceOtherBaseDirError",
-        error: { installedBaseDir: "/srv/t3" },
+        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t3" },
       },
     ]),
   )(
     "$command refuses $label before changing the service",
-    ({ command, status: serviceStatus, errorTag, error: expected }) =>
+    ({ command, status: serviceStatus, error: expected }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
         const { service, installOptions } = makeTestService(serviceStatus);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(BootService.BootService, service),
-        );
 
         const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
           command,
           "--base-dir",
           baseDir,
         ]).pipe(
+          Effect.provideService(BootService.BootService, service),
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
           Effect.flip,
         );
 
-        expect(error).toHaveProperty("_tag", errorTag);
         expect(error).toMatchObject(expected);
         expect(installOptions).toEqual([]);
       }),
@@ -125,16 +119,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
-
       const { service } = makeTestService({
         ...status,
         installed: input.installed,
         current: false,
       });
-
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, service),
-      );
 
       const [lines, up] = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "install",
@@ -144,6 +133,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
+        Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(
@@ -152,7 +142,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
-
       expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe(input.expected);
       expect(lines.map(String).filter((line) => line.includes("other devices"))).toEqual(
         input.installed ? [] : [`Run \`${up.command}\` to choose how your other devices reach it.`],
@@ -167,28 +156,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
-
-      const { service, uninstalls } = makeTestService(
-        input.otherHome
-          ? {
-              ...status,
-              installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
-              otherBaseDir: "/home/me/.t3",
-            }
-          : { ...status, installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir },
-      );
-
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(
-          BootService.BootService,
-          input.unreadable
-            ? {
-                ...service,
-                status: Effect.fail(new BootService.BootServiceInstallError({ cause: "EACCES" })),
-              }
-            : service,
-        ),
-      );
+      const { service, uninstalls } = makeTestService({
+        ...status,
+        installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
+        ...(input.otherHome ? { otherBaseDir: "/home/me/.t3" } : {}),
+      });
+      const bootService = input.unreadable
+        ? {
+            ...service,
+            status: Effect.fail(new BootService.BootServiceInstallError({ cause: "EACCES" })),
+          }
+        : service;
 
       const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "uninstall",
@@ -197,6 +175,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       ]).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(
@@ -205,7 +184,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
-
       expect(uninstalls).toEqual(input.removed);
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
     }),

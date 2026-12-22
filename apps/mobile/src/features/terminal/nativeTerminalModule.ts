@@ -3,13 +3,12 @@ import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
-import { Predicate } from "effect";
 
 const NATIVE_TERMINAL_MODULE_NAME = "T3TerminalSurface";
 
 interface ExpoGlobalWithViewConfig {
   readonly expo?: {
-    getViewConfig?: (moduleName: string, viewName?: string) => object | null | undefined;
+    getViewConfig?: (moduleName: string, viewName?: string) => unknown;
   };
 }
 
@@ -61,7 +60,6 @@ let cachedNativeTerminalSurfaceView: ComponentType<NativeTerminalSurfaceProps> |
 let nativeTerminalSurfaceViewResolutionFailed = false;
 
 function getExpoViewConfig(moduleName: string) {
-  // SAFETY: Expo installs `expo` on the global object; getViewConfig may be missing on old runtimes.
   return (globalThis as typeof globalThis & ExpoGlobalWithViewConfig).expo?.getViewConfig?.(
     moduleName,
   );
@@ -92,7 +90,6 @@ export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminal
         cause,
       }),
     );
-
     return null;
   }
 
@@ -101,14 +98,12 @@ export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminal
 
 export function getNativeTerminalHardwareKeyRevision(): number | null {
   try {
-    if (!Predicate.isFunction(requireOptionalNativeModule)) {
+    if (typeof requireOptionalNativeModule !== "function") {
       return null;
     }
-
     const module = requireOptionalNativeModule<{ readonly hardwareKeyRevision?: number }>(
       NATIVE_TERMINAL_MODULE_NAME,
     );
-
     return module?.hardwareKeyRevision ?? null;
   } catch {
     return null;
@@ -124,7 +119,6 @@ export function supportsNativeTerminalOutput(): boolean {
     const module = requireOptionalNativeModule<{ readonly outputRevision?: number }>(
       NATIVE_TERMINAL_MODULE_NAME,
     );
-
     return (module?.outputRevision ?? 0) >= 1 && hasNativeTerminalSurface();
   } catch {
     return false;

@@ -11,19 +11,14 @@ const native = {
   displayNames: Object.getOwnPropertyDescriptor(Intl, "DisplayNames"),
   pluralRules: Object.getOwnPropertyDescriptor(Intl, "PluralRules"),
 };
-
 const timeZone = process.env.TZ;
 
 function restoreIntlProperty(
   key: "DisplayNames" | "PluralRules",
   descriptor: PropertyDescriptor | undefined,
 ) {
-  if (descriptor) {
-    Object.defineProperty(Intl, key, descriptor);
-  } else {
-    // SAFETY: `Intl.DisplayNames` and `Intl.PluralRules` are configurable own properties of `Intl`; `Partial` only makes them optional so `delete` type-checks.
-    delete (Intl as Partial<typeof Intl>)[key];
-  }
+  if (descriptor) Object.defineProperty(Intl, key, descriptor);
+  else delete (Intl as Partial<typeof Intl>)[key];
 }
 
 describe("intl-polyfills", () => {
@@ -37,7 +32,6 @@ describe("intl-polyfills", () => {
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
     restoreIntlProperty("DisplayNames", native.displayNames);
     restoreIntlProperty("PluralRules", native.pluralRules);
-
     if (timeZone === undefined) delete process.env.TZ;
     else process.env.TZ = timeZone;
   });
@@ -50,9 +44,7 @@ describe("intl-polyfills", () => {
     expect(
       Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
     ).toBe(false);
-    // SAFETY: the FormatJS polyfill sets `polyfilled` on the constructor it installs; Intl's own types do not declare it.
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
-    // SAFETY: the FormatJS polyfill sets `polyfilled` on the constructor it installs; Intl's own types do not declare it.
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
@@ -65,6 +57,14 @@ describe("intl-polyfills", () => {
     process.env.TZ = "Asia/Kolkata";
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
+
+    const options = { hour: "numeric", minute: "2-digit" } as const;
+    process.env.TZ = "America/New_York";
+    new Date(Date.UTC(2026, 6, 31, 12)).toLocaleTimeString([], options);
+    process.env.TZ = "America/Santo_Domingo";
+    expect(date.toLocaleTimeString([], options)).toBe(
+      native.toLocaleTimeString.call(date, [], options),
+    );
   });
 
   it("keeps plural answers apart for rules that differ", () => {

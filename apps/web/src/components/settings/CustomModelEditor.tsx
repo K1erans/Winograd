@@ -51,20 +51,16 @@ export function CustomModelEditor({
   const m = useMessages();
   const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
   const [error, setError] = useState<string | null>(null);
-
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
     setDraft(next);
   };
-
   const presets = (driverKind ? (DESCRIPTOR_PRESETS_BY_KIND[driverKind] ?? []) : []).map((preset) =>
     resolveDescriptorPreset(preset, m),
   );
-
   const startFromCandidates = builtInModels.filter(
     (model) => (model.capabilities?.optionDescriptors?.length ?? 0) > 0,
   );
-
   const domId = (suffix: string) => `provider-instance-${instanceId}-custom-model-${suffix}`;
 
   const updateDescriptor = (key: string, patch: Partial<EditorDescriptor>) => {
@@ -83,12 +79,10 @@ export function CustomModelEditor({
       ...current,
       descriptors: current.descriptors.map((descriptor) => {
         if (descriptor.key !== descriptorKey) return descriptor;
-
         return {
           ...descriptor,
           choices: descriptor.choices.map((choice) => {
             if (choice.key === choiceKey) return { ...choice, ...patch };
-
             return patch.isDefault ? { ...choice, isDefault: false } : choice;
           }),
         };
@@ -111,15 +105,11 @@ export function CustomModelEditor({
 
   const applyPresetId = (descriptor: EditorDescriptor, value: string | null) => {
     if (value === null) return;
-
     if (value === CUSTOM_ID_VALUE) {
       updateDescriptor(descriptor.key, { id: "" });
-
       return;
     }
-
     const preset = presets.find((candidate) => candidate.id === value);
-
     if (!preset) return;
     updateDescriptor(descriptor.key, {
       id: preset.id,
@@ -134,7 +124,6 @@ export function CustomModelEditor({
   const handleStartFrom = (slug: string | null) => {
     if (slug === null || slug === START_FROM_NONE) return;
     const model = startFromCandidates.find((candidate) => candidate.slug === slug);
-
     if (!model) return;
     setError(null);
     updateDraft((current) => ({
@@ -145,13 +134,10 @@ export function CustomModelEditor({
 
   const handleSave = () => {
     const problem = validateDraft(draft, m);
-
     if (problem) {
       setError(problem);
-
       return;
     }
-
     onSave(definitionFromDraft(draft));
   };
 
@@ -179,6 +165,7 @@ export function CustomModelEditor({
         placeholder={gt({ context: "noun, display name" })`Label`}
         className="min-w-0 flex-1"
         aria-label={gt`Choice label`}
+        dir="auto"
       />
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
         <Switch
@@ -259,6 +246,7 @@ export function CustomModelEditor({
           placeholder={gt({ context: "noun, display name" })`Label`}
           className="min-w-0 flex-1"
           aria-label={gt`Option label`}
+          dir="auto"
         />
         <Select
           value={descriptor.type}
@@ -318,15 +306,12 @@ export function CustomModelEditor({
       className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           onCancel();
         }
-
         if (event.key !== "Enter" || event.repeat) return;
-
         if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
         event.preventDefault();
         handleSave();
@@ -338,6 +323,7 @@ export function CustomModelEditor({
         </label>
         <Input
           id={domId("name")}
+          dir="auto"
           size="sm"
           autoFocus
           value={draft.name}
@@ -410,7 +396,11 @@ export function CustomModelEditor({
         </div>
       </div>
 
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
 
       <div className="flex gap-2">
         <Button size="sm" variant="outline" onClick={handleSave}>

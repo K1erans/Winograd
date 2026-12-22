@@ -13,14 +13,10 @@ export function resolveProjectScripts(
   project: { id: ProjectId; scripts: readonly ProjectScript[] },
 ): readonly ProjectScript[] {
   const override = settings.projectSettingsOverrides[project.id]?.defaultProjectScripts;
-
   if (override !== undefined) return override;
-
   if (settings.projectSettingsFolded) return settings.defaultProjectScripts;
   const legacy = settings.projectScriptOverrides[project.id];
-
   if (legacy === null) return settings.defaultProjectScripts;
-
   return legacy ?? (project.scripts.length > 0 ? project.scripts : settings.defaultProjectScripts);
 }
 
@@ -44,17 +40,16 @@ export function projectScriptCwd(input: {
 export function projectScriptRuntimeEnv(
   input: ProjectScriptRuntimeEnvInput,
 ): Record<string, string> {
-  const entries: Array<[string, string]> = [["T3CODE_PROJECT_ROOT", input.project.cwd]];
-
+  const env: Record<string, string> = {
+    T3CODE_PROJECT_ROOT: input.project.cwd,
+  };
   if (input.worktreePath) {
-    entries.push(["T3CODE_WORKTREE_PATH", input.worktreePath]);
+    env.T3CODE_WORKTREE_PATH = input.worktreePath;
   }
-
   if (input.extraEnv) {
-    entries.push(...Object.entries(input.extraEnv));
+    return { ...env, ...input.extraEnv };
   }
-
-  return Object.fromEntries(entries);
+  return env;
 }
 
 export function setupProjectScript(scripts: readonly ProjectScript[]): ProjectScript | null {
@@ -69,7 +64,8 @@ export function settleProjectScript(scripts: readonly ProjectScript[]): ProjectS
  * Leading spaces omit scripts from Bash history with ignorespace/ignoreboth,
  * zsh with HIST_IGNORE_SPACE, and fish. Only the first line is prefixed, so later
  * entries from multiline input may still enter history. PowerShell/PSReadLine history is not suppressed.
+ * Lines end in CR, the byte Enter sends: PSReadLine does not run a line on a typed LF.
  */
 export function projectScriptTerminalInput(command: string): string {
-  return ` ${command}\r`;
+  return ` ${command.replace(/\r?\n/g, "\r")}\r`;
 }

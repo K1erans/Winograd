@@ -55,7 +55,6 @@ describe("PreviewPanelShell resize", () => {
     const styles = document.createElement("style");
     styles.textContent = stylesheet;
     document.head.append(styles);
-
     const panel = (open: boolean) => (
       <div style={{ width: 1000 }}>
         <PreviewPanelShell
@@ -68,7 +67,6 @@ describe("PreviewPanelShell resize", () => {
         </PreviewPanelShell>
       </div>
     );
-
     try {
       using _width = stubGlobal("innerWidth", 1000);
       await using screen = await render(panel(true));
@@ -97,6 +95,41 @@ describe("PreviewPanelShell resize", () => {
       await screen.rerender(panel(false));
       expect(content.getBoundingClientRect().width).toBe(439);
     } finally {
+      styles.remove();
+      localStorage.removeItem(storageKey);
+    }
+  });
+
+  it("clamps panel width to the row container without a synchronous clientWidth read on mount", async () => {
+    const storageKey = "test:preview-panel-clamp-width";
+    const styles = document.createElement("style");
+    styles.textContent = stylesheet;
+    document.head.append(styles);
+    const clientWidthSpy = vi.spyOn(Element.prototype, "clientWidth", "get");
+    const panel = (rowWidth: number) => (
+      <div style={{ width: rowWidth }}>
+        <PreviewPanelShell mode="inline" defaultWidth={600} widthStorageKey={storageKey} open>
+          <div role="region" aria-label="Clamped panel" />
+        </PreviewPanelShell>
+      </div>
+    );
+    try {
+      using _width = stubGlobal("innerWidth", 1280);
+      await using screen = await render(panel(800));
+      const host = screen.getByRole("separator").element().parentElement!;
+
+      // 800 - 360 (sibling column min width) = 440px cap delivered by ResizeObserver.
+      await vi.waitFor(() => {
+        expect(host.getBoundingClientRect().width).toBe(440);
+      });
+      expect(clientWidthSpy).not.toHaveBeenCalled();
+
+      await screen.rerender(panel(760));
+      await vi.waitFor(() => {
+        expect(host.getBoundingClientRect().width).toBe(400);
+      });
+    } finally {
+      clientWidthSpy.mockRestore();
       styles.remove();
       localStorage.removeItem(storageKey);
     }

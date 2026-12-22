@@ -9,16 +9,12 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|[\\/](?:tests?|__tests__)[\\/]
 
 const isEffectHookCall = (node: ESTree.CallExpression): boolean => {
   const callee = unwrapExpression(node.callee);
-
   if (Option.isNone(callee)) return false;
   const expression = callee.value;
-
   if (expression.type === "Identifier") return EFFECT_HOOKS.has(expression.name);
-
   if (expression.type === "MemberExpression" && !expression.computed) {
     return Option.exists(getPropertyName(expression.property), (name) => EFFECT_HOOKS.has(name));
   }
-
   return false;
 };
 
@@ -53,7 +49,6 @@ export default defineRule({
     if (TEST_FILE.test(context.filename) || !EFFECT_HOOK_TEXT.test(context.sourceCode.text)) {
       return {};
     }
-
     return {
       CallExpression(node) {
         if (!isEffectHookCall(node)) return;

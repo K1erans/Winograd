@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests real fs.watch events, tree scanning, and idle safety scheduler.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests real fs.watch events, tree scanning, and idle safety scheduler.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

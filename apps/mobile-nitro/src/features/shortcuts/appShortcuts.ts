@@ -1,6 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { AppShortcutItem } from "app-t3platform";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -22,7 +21,6 @@ function threadShortcutHref(thread: RecentThreadShortcut): string {
 
 function threadShortcutLabel(thread: RecentThreadShortcut, resolve: MessageResolver): string {
   const title = thread.title.trim();
-
   return title.length > 0
     ? title
     : resolve(msg({ context: "fallback name for an untitled thread" })`Thread`);
@@ -30,9 +28,8 @@ function threadShortcutLabel(thread: RecentThreadShortcut, resolve: MessageResol
 
 /** Launcher shortcuts survive updates; allowlist destinations so malformed or stale paths cannot navigate. */
 export function shortcutHref(href: string | null | undefined): string | null {
-  if (!Predicate.isString(href)) return null;
+  if (typeof href !== "string") return null;
   const trimmed = href.trim();
-
   return trimmed === NEW_TASK_SHORTCUT_HREF || THREAD_SHORTCUT_HREF_PATTERN.test(trimmed)
     ? trimmed
     : null;
@@ -46,13 +43,10 @@ export function withRecentThreadShortcut(
     (thread) =>
       thread.environmentId === opened.environmentId && thread.threadId === opened.threadId,
   );
-
   const title = opened.title.trim().length > 0 ? opened.title : (existing?.title ?? opened.title);
-
   if (current[0] === existing && existing !== undefined && existing.title === title) {
     return current;
   }
-
   return [
     { environmentId: opened.environmentId, threadId: opened.threadId, title },
     ...current.filter((thread) => thread !== existing),
@@ -73,7 +67,6 @@ export function buildAppShortcutItems(
     },
     ...recents.slice(0, MAX_RECENT_THREAD_SHORTCUTS).map((thread): AppShortcutItem => {
       const href = threadShortcutHref(thread);
-
       return {
         id: `thread:${href}`,
         title: threadShortcutLabel(thread, resolve),
@@ -111,14 +104,12 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
 
   const commit = (next: ReadonlyArray<RecentThreadShortcut>) => {
     recents = next;
-
     if (persistable) {
       saveQueue = saveQueue.then(
         () => dependencies.save(next).catch(() => undefined),
         () => undefined,
       );
     }
-
     publish(next);
   };
 
@@ -128,9 +119,7 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
   const withActive = (list: ReadonlyArray<RecentThreadShortcut>) => {
     if (active === null || !isSaved(active)) return list;
     const next = withRecentThreadShortcut(list, active);
-
     if (next !== list) persistable = true;
-
     return next;
   };
 
@@ -149,18 +138,14 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
     saved: () => saveQueue,
     recordActiveThread(next: RecentThreadShortcut | null): void {
       active = next;
-
       if (recents === null || next === null) return;
       const updated = withActive(recents);
-
       if (updated !== recents) commit(updated);
     },
     retainEnvironments(next: ReadonlySet<string>): void {
       savedEnvironmentIds = next;
-
       if (recents === null) return;
       const kept = recents.filter(isSaved);
-
       if (kept.length !== recents.length) commit(kept);
     },
     republish(): void {

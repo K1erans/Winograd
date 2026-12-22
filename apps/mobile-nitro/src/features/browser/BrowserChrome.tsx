@@ -8,20 +8,13 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
 const ROUND_BUTTON = 40;
-
-function androidGlassSurface(ink: string, scheme: "light" | "dark") {
-  return {
-    background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
-    borderWidth: 1,
-    borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
-  };
-}
 
 export type BrowserBarProps = {
   readonly url: string;
@@ -45,17 +38,17 @@ export function BrowserChrome(props: {
   readonly bar: BrowserBarProps;
   readonly children: ReactNode;
 }) {
-  const insets = useSafeArea("top", "left", "right", "bottom");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const theme = useTheme();
   const surface = props.bar.pageColor || theme.sheet;
-
   return (
     <View
       layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}
       style={{ background: surface }}
     >
       <BrowserBar {...props.bar} surface={surface} topInset={insets.top} />
-      <View layout={{ flex: 1, paddingBottom: insets.bottom }}>{props.children}</View>
+      <View layout={{ flex: 1, paddingBottom: bottomInset }}>{props.children}</View>
     </View>
   );
 }
@@ -67,7 +60,6 @@ function BrowserBar(
   const dark = isDarkThemeColor(props.surface);
   const ink = dark ? "#ffffff" : "#000000";
   const scheme = dark ? "dark" : "light";
-
   return (
     <View
       layout={{
@@ -88,11 +80,16 @@ function BrowserBar(
       <LiquidGlassView
         interactive
         colorScheme={scheme}
-        style={
-          Platform.OS === "android"
-            ? { cornerRadius: FIELD_HEIGHT / 2, ...androidGlassSurface(ink, scheme) }
-            : { cornerRadius: FIELD_HEIGHT / 2 }
-        }
+        style={{
+          cornerRadius: FIELD_HEIGHT / 2,
+          ...(Platform.OS === "android"
+            ? {
+                background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
+                borderWidth: 1,
+                borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
+              }
+            : {}),
+        }}
         layout={{
           flex: 1,
           minWidth: 0,
@@ -113,7 +110,6 @@ function BrowserBar(
             onBeforeTextChange={(edit) => {
               if (!edit.proposedText.includes("\n")) return edit.proposedText;
               props.onSubmit(edit.text);
-
               return edit.text;
             }}
             layout={{ flex: 1, height: FIELD_HEIGHT, paddingTop: 12, paddingBottom: 10 }}
@@ -123,6 +119,7 @@ function BrowserBar(
             fontSize={15}
             color={themeColorWithAlpha(ink, props.url ? 0.85 : 0.45)}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {hostOf(props.url) || m(msg("Enter a URL"))}
@@ -163,11 +160,16 @@ export function RoundButton(props: {
     <LiquidGlassView
       interactive
       colorScheme={props.scheme}
-      style={
-        Platform.OS === "android"
-          ? { cornerRadius: ROUND_BUTTON / 2, ...androidGlassSurface(props.ink, props.scheme) }
-          : { cornerRadius: ROUND_BUTTON / 2 }
-      }
+      style={{
+        cornerRadius: ROUND_BUTTON / 2,
+        ...(Platform.OS === "android"
+          ? {
+              background: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.1 : 0.06),
+              borderWidth: 1,
+              borderColor: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.14 : 0.1),
+            }
+          : {}),
+      }}
       layout={{
         width: ROUND_BUTTON,
         height: ROUND_BUTTON,
@@ -179,14 +181,12 @@ export function RoundButton(props: {
       {props.children}
     </LiquidGlassView>
   );
-
   return props.onPress ? <Pressable onPress={props.onPress}>{content}</Pressable> : content;
 }
 
 /** The ink a control on `surface` draws with. */
 export function browserInk(surface: string) {
   const dark = isDarkThemeColor(surface);
-
   return {
     ink: dark ? "#ffffff" : "#000000",
     scheme: dark ? ("dark" as const) : ("light" as const),

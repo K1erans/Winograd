@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -13,7 +14,6 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -29,17 +29,13 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import {
-  timeAgo,
-  WorkflowChip,
-  workflowQueryError,
-  workflowToneColor,
-} from "./WorkflowStepCard.tsx";
+import { WorkflowChip, workflowQueryError, workflowToneColor } from "./WorkflowStepCard.tsx";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject.tsx";
 
 const TABS = [
@@ -80,7 +76,6 @@ function FilterChip(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable
       onPress={props.onPress}
@@ -94,14 +89,14 @@ function FilterChip(props: {
       }}
       style={{
         background: props.selected ? theme.primary : theme.subtle,
-        borderColor: props.selected ? theme.primary : theme.border,
+        borderColor: props.selected ? theme.primary : theme.subtle,
         cornerRadius: 16,
       }}
     >
       <Text
         fontSize={12}
         fontWeight="medium"
-        color={props.selected ? theme.primaryForeground : theme.foreground}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -119,7 +114,6 @@ function RunRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = workflowRunState(props.node, m);
-
   return (
     <View>
       <Pressable
@@ -129,18 +123,30 @@ function RunRow(props: {
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {run.workflow}
           </Text>
           <Text fontSize={12} fontWeight="medium" color={workflowToneColor(theme, state.tone)}>
             {state.word}
           </Text>
         </View>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {run.title}
         </Text>
         {run.subject === undefined ? null : props.onOpenSubject === null ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {workflowSubjectLine(run.subject)}
           </Text>
         ) : (
@@ -148,17 +154,23 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
         )}
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {timeAgo(run.updatedAt, m)}
+            {formatCompactRelativeTime(run.updatedAt, m)}
           </Text>
         </View>
       </Pressable>
@@ -177,33 +189,27 @@ function EnvironmentRuns(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
-
   const selectedRunKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "WorkflowRun" &&
-    Predicate.isString(selectedSplitDetail.params.environmentId) &&
-    Predicate.isString(selectedSplitDetail.params.runId)
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.runId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.runId}`
       : null;
-
   const theme = useTheme();
   const m = useMessages();
   const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
   const [showSkipped, setShowSkipped] = useState(false);
   const { snapshot, tab } = props;
   const visible = listedWorkflowRuns(snapshot.runs, showSkipped);
-
   const inTab = workflowRunLists(
     groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
   )[tab];
-
   const kind = tab === "needs-you" ? props.kind : null;
-
   const listed =
     kind === null
       ? inTab
       : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
-
   return (
     <View>
       {props.label === null ? null : (
@@ -264,17 +270,16 @@ function EnvironmentRuns(props: {
  */
 export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const theme = useTheme();
+  const listBottomPadding = useListBottomPadding(28);
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
-
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
-
   const preferences = useAtomValue(preferencesAtom);
 
   const navBar = (
@@ -284,6 +289,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           ? { text: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`) }
           : forgeTitle
       }
+      railCompose={!props?.standalone}
     />
   );
 
@@ -302,20 +308,16 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
 
   const sections = environments.map((environment) => {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
-
     return {
       environment,
       snapshot: result === undefined ? null : Option.getOrNull(AsyncResult.value(result)),
       error: result?._tag === "Failure" ? workflowQueryError(result.cause, m) : null,
     };
   });
-
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
-
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
-
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(
@@ -325,15 +327,12 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           ) === candidate,
       ),
     ) ?? "all";
-
   const shown = tab ?? opening;
   const kind = shown === "needs-you" ? preferences.workflowQuestionKind : null;
-
   const kinds =
     shown === "needs-you"
       ? workflowQuestionKinds(needsYouSources(withRuns.map(({ snapshot }) => snapshot)), kind)
       : [];
-
   const pickKind = (next: string | null) => {
     setTab("needs-you");
     void savePreferences({ workflowQuestionKind: next });
@@ -353,7 +352,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           )}
         />
       ) : (
-        <ScrollPage paddingBottom={28}>
+        <ScrollPage paddingBottom={listBottomPadding}>
           {sections.flatMap(({ environment, snapshot, error }) =>
             snapshot === null && error !== null
               ? [

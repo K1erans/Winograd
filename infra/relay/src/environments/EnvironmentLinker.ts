@@ -24,7 +24,6 @@ import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
-import { Predicate } from "effect";
 
 export class EnvironmentLinkProofExpired extends Schema.TaggedError<EnvironmentLinkProofExpired>()(
   "EnvironmentLinkProofExpired",
@@ -104,11 +103,9 @@ function proofAuthorizesRequestedCapabilities(
   request: RelayEnvironmentLinkRequest,
 ): boolean {
   const scopes = new Set(proof.scopes);
-
   if (request.managedTunnelsEnabled && !scopes.has("managed_tunnels")) {
     return false;
   }
-
   return !(
     (request.notificationsEnabled || request.liveActivitiesEnabled) &&
     !scopes.has("agent_activity_notifications")
@@ -119,7 +116,6 @@ function isSecureManagedEndpoint(endpoint: RelayEnvironmentLinkProofPayload["end
   try {
     const httpUrl = new URL(endpoint.httpBaseUrl);
     const wsUrl = new URL(endpoint.wsBaseUrl);
-
     return httpUrl.protocol === "https:" && wsUrl.protocol === "wss:";
   } catch {
     return false;
@@ -137,7 +133,6 @@ function isLoopbackManagedTunnelOrigin(
   origin: RelayEnvironmentLinkProofPayload["origin"],
 ): boolean {
   const hostname = normalizeHostname(origin.localHttpHost);
-
   return (
     (hostname === "127.0.0.1" || hostname === "::1" || hostname === "localhost") &&
     Number.isInteger(origin.localHttpPort) &&
@@ -160,7 +155,6 @@ const make = Effect.gen(function* () {
     link: Effect.fn("relay.environment_linker.link")(function* (input) {
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-
       const unverified = yield* decodeRelayJwt(input.request.proof).pipe(
         Effect.mapError(
           (cause) =>
@@ -173,7 +167,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       const candidate = yield* decodeProof(unverified).pipe(
         Effect.mapError(
           (cause) =>
@@ -186,14 +179,12 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": candidate.environmentId,
         "relay.link.notifications_enabled": input.request.notificationsEnabled,
         "relay.link.live_activities_enabled": input.request.liveActivitiesEnabled,
         "relay.link.managed_tunnels_enabled": input.request.managedTunnelsEnabled,
       });
-
       if (candidate.exp <= nowSeconds) {
         return yield* new EnvironmentLinkProofExpired({
           userId: input.userId,
@@ -201,10 +192,8 @@ const make = Effect.gen(function* () {
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(candidate.exp * 1_000)),
         });
       }
-
       const issuer = `t3-env:${candidate.environmentId}`;
       const relayIssuer = normalizeRelayIssuer(config.relayIssuer);
-
       const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
         publicKey: candidate.environmentPublicKey,
         token: input.request.proof,
@@ -224,7 +213,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       if (
         verified.sub !== verified.environmentId ||
         !proofAuthorizesRequestedCapabilities(verified, input.request)
@@ -236,7 +224,6 @@ const make = Effect.gen(function* () {
           stage: "authorize_capabilities",
         });
       }
-
       if (verified.descriptor.environmentId !== verified.environmentId) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -245,7 +232,6 @@ const make = Effect.gen(function* () {
           stage: "validate_descriptor",
         });
       }
-
       const challenge = yield* relayTokens.verifyLinkChallenge({
         token: verified.challenge,
         userId: input.userId,
@@ -255,7 +241,6 @@ const make = Effect.gen(function* () {
           managedTunnelsEnabled: input.request.managedTunnelsEnabled,
         },
       });
-
       if (challenge === null) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -264,10 +249,8 @@ const make = Effect.gen(function* () {
           stage: "verify_challenge",
         });
       }
-
       const expiresAt = DateTime.make(verified.exp * 1_000);
-
-      if (Predicate.isTagged(expiresAt, "None")) {
+      if (expiresAt._tag === "None") {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
           environmentId: verified.environmentId,
@@ -275,14 +258,12 @@ const make = Effect.gen(function* () {
           stage: "validate_expiration",
         });
       }
-
       const consumedNonce = yield* proofReplay.consume({
         thumbprint: verified.environmentPublicKey,
         jti: verified.jti,
         iat: verified.iat,
         expiresAt: expiresAt.value,
       });
-
       if (!consumedNonce) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -291,14 +272,12 @@ const make = Effect.gen(function* () {
           stage: "consume_proof_nonce",
         });
       }
-
       const consumedChallenge = yield* proofReplay.consume({
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
         expiresAt: expiresAt.value,
       });
-
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -307,7 +286,6 @@ const make = Effect.gen(function* () {
           stage: "consume_challenge_nonce",
         });
       }
-
       if (input.request.managedTunnelsEnabled && !isLoopbackManagedTunnelOrigin(verified.origin)) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -316,14 +294,12 @@ const make = Effect.gen(function* () {
           stage: "validate_origin",
         });
       }
-
       // The account bearer alone must not move an active link, its tunnel and its trusted key to
       // another key. Unlinking first releases the tunnel.
       const existing = yield* links.getForUser({
         userId: input.userId,
         environmentId: verified.environmentId,
       });
-
       if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -332,7 +308,6 @@ const make = Effect.gen(function* () {
           stage: "validate_existing_link",
         });
       }
-
       // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
       // name. Finish the teardown before any new link, publish-only too: once that link is active
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
@@ -340,13 +315,11 @@ const make = Effect.gen(function* () {
       if (existing === null) {
         const key = { userId: input.userId, environmentId: verified.environmentId };
         const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
-
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
           target: leftover,
           forceDisconnect: true,
         });
-
         if (!removed) {
           return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
             ...key,
@@ -355,7 +328,6 @@ const make = Effect.gen(function* () {
           });
         }
       }
-
       // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
       if (existing !== null && !input.request.managedTunnelsEnabled) {
         yield* managedEndpointProvider
@@ -373,7 +345,6 @@ const make = Effect.gen(function* () {
             Effect.ignore,
           );
       }
-
       const provisioned = input.request.managedTunnelsEnabled
         ? yield* managedEndpointProvider.provision({
             userId: input.userId,
@@ -381,9 +352,7 @@ const make = Effect.gen(function* () {
             origin: verified.origin,
           })
         : null;
-
       const endpoint = provisioned?.endpoint ?? verified.endpoint;
-
       // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
       if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
         return yield* new EnvironmentLinkProofInvalid({
@@ -393,7 +362,6 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
-
       const environmentCredential = yield* transactions
         .withTransaction(
           links.upsert({ ...input, proof: verified, endpoint }).pipe(
@@ -416,7 +384,6 @@ const make = Effect.gen(function* () {
               : cause,
           ),
         );
-
       return {
         environmentId: verified.environmentId,
         endpoint,

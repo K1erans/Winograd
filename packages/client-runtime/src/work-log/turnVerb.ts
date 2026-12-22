@@ -1,4 +1,4 @@
-import { mFallback, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 interface TurnVerb {
   readonly working: string | Msg;
@@ -78,14 +78,14 @@ function turnVerb(runId: string | null): TurnVerb {
   return TURN_VERBS[hash % TURN_VERBS.length]!;
 }
 
-export function workingTurnLabel(runId: string | null, resolve: M = mFallback) {
+export function workingTurnLabel(runId: string | null, resolve: M = mSource) {
   return resolve(turnVerb(runId).working);
 }
 
 export function workedTurnLabel(
   runId: string | null,
   duration: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const verb = turnVerb(runId);
 

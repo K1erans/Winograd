@@ -46,7 +46,6 @@ export function resolveReadyManagedEndpoint(input: {
   ) {
     return null;
   }
-
   return managedEndpointForHostname(input.allocation.hostname);
 }
 
@@ -249,7 +248,6 @@ const make = Effect.gen(function* () {
       input: ReserveManagedEndpointAllocationInput,
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
-
       const inserted = yield* (
         db
           .insert(relayManagedEndpointAllocations)
@@ -281,7 +279,6 @@ const make = Effect.gen(function* () {
       );
 
       const allocation = inserted[0];
-
       if (allocation === undefined) {
         return yield* new ManagedEndpointAllocationPersistenceError({
           operation: "reserve",
@@ -363,7 +360,6 @@ const make = Effect.gen(function* () {
       input: MarkManagedEndpointReadyInput,
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
-
       return yield* db
         .update(relayManagedEndpointAllocations)
         .set({
@@ -397,7 +393,6 @@ const make = Effect.gen(function* () {
       input: EnableManagedEndpointRecoveryInput,
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
-
       return yield* db
         .update(relayManagedEndpointAllocations)
         .set({
@@ -447,7 +442,6 @@ const make = Effect.gen(function* () {
         if (tunnelNames.length === 0) {
           return [];
         }
-
         const batches = Array.from(
           { length: Math.ceil(tunnelNames.length / MANAGED_ENDPOINT_ALLOCATION_LOOKUP_BATCH_SIZE) },
           (_, index) =>
@@ -456,7 +450,6 @@ const make = Effect.gen(function* () {
               (index + 1) * MANAGED_ENDPOINT_ALLOCATION_LOOKUP_BATCH_SIZE,
             ),
         );
-
         const results = yield* Effect.forEach(
           batches,
           (batch) =>
@@ -511,7 +504,6 @@ const make = Effect.gen(function* () {
               ),
           { concurrency: 1 },
         );
-
         return results.flat();
       },
     ),
@@ -519,18 +511,12 @@ const make = Effect.gen(function* () {
       input: ClaimManagedEndpointReleaseInput,
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
-
       const claimed = yield* db
         .update(relayManagedEndpointAllocations)
-        .set(
-          input.markReleased === true
-            ? {
-                generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
-                tunnelReleasedAt: now,
-                updatedAt: now,
-              }
-            : { generation: sql`${relayManagedEndpointAllocations.generation} + 1` },
-        )
+        .set({
+          generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
+          ...(input.markReleased === true ? { tunnelReleasedAt: now, updatedAt: now } : {}),
+        })
         .where(
           and(
             whereAllocation(input),
@@ -553,7 +539,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       return claimed;
     }),
     withClaimedTunnel: Effect.fn("relay.managed_endpoint_allocations.with_claimed_tunnel")(
@@ -570,7 +555,6 @@ const make = Effect.gen(function* () {
             tunnelId: input.tunnelId,
             cause,
           });
-
         return yield* db.$client
           .withTransaction(
             db
@@ -626,7 +610,6 @@ const make = Effect.gen(function* () {
             ),
           )
       );
-
       return claimed;
     }),
     removeClaimed: Effect.fn("relay.managed_endpoint_allocations.remove_claimed")(function* (

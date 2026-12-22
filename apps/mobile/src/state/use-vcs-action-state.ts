@@ -12,6 +12,7 @@ import { msg, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
+import { useAppForeground } from "../lib/appState";
 import { appAtomRegistry } from "./atom-registry";
 import { vcsActionManager } from "./vcs";
 
@@ -70,7 +71,6 @@ export function showGitActionResult({
   const key = gitActionResultKey(threadRef);
   const results = new Map(appAtomRegistry.get(gitActionResultsAtom));
   const previous = results.get(key);
-
   if (previous !== undefined) clearTimeout(previous.timer);
   results.set(key, {
     notification,
@@ -84,7 +84,6 @@ export function dismissGitActionResult(threadRef: ScopedThreadRef | null): void 
   const key = gitActionResultKey(threadRef);
   const results = appAtomRegistry.get(gitActionResultsAtom);
   const entry = results.get(key);
-
   if (entry === undefined) return;
   clearTimeout(entry.timer);
   const next = new Map(results);
@@ -116,9 +115,7 @@ function formatElapsedSeconds(
 ): string | null {
   if (ms === null) return null;
   const elapsed = Math.max(0, Math.floor((nowMs - ms) / 1000));
-
   if (elapsed < 2) return null;
-
   return resolve(msg`Running for ${{ elapsed: String(elapsed) }}s`);
 }
 
@@ -128,7 +125,6 @@ export function useGitActionProgress(
   threadRef: ScopedThreadRef | null,
 ): GitActionProgress {
   const threadFolderState = useVcsActionState(target);
-
   const repositoryCwd = useAtomValue(repositoryGitActionAtom, (action) =>
     action !== null &&
     threadRef !== null &&
@@ -137,24 +133,21 @@ export function useGitActionProgress(
       ? action.cwd
       : null,
   );
-
   const repositoryState = useVcsActionState({
     environmentId: threadRef?.environmentId ?? null,
     cwd: repositoryCwd,
   });
-
   const actionState = repositoryState.isRunning ? repositoryState : threadFolderState;
   const resultKey = threadRef === null ? null : gitActionResultKey(threadRef);
-
   const result = useAtomValue(gitActionResultsAtom, (results) =>
     resultKey === null ? undefined : results.get(resultKey)?.notification,
   );
-
   const resolve = useMessages();
+  const foreground = useAppForeground();
 
   // Only a running action shows elapsed time, so only it subscribes to the second tick.
   const nowMs = useSyncExternalStore(
-    actionState.isRunning ? secondTick.subscribe : subscribeNever,
+    actionState.isRunning && foreground ? secondTick.subscribe : subscribeNever,
     secondTick.getSnapshot,
   );
 
@@ -166,7 +159,6 @@ export function useGitActionProgress(
         nowMs,
         resolve,
       );
-
     return {
       phase: "running",
       label: vcsActionLabelText(actionState, resolve),

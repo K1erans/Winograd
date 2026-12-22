@@ -15,9 +15,8 @@ import {
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { MuseSettings } from "../settings.ts";
-import { createMuseEnvironment } from "./sdk.ts";
+import { makeMuseEnvironment } from "./sdk.ts";
 import * as MuseUsageHome from "./MuseUsageHome.ts";
-import { Predicate } from "effect";
 
 const Entry = Schema.Struct({
   schema_version: Schema.Literal(1),
@@ -48,30 +47,25 @@ const Entry = Schema.Struct({
     }),
   }),
 });
-
 const decodeEntry = Schema.decodeUnknownOption(Entry);
-const decodeJsonEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 
-type UsageEntry = typeof Entry.Type;
-
-function toUsageRecords(entry: UsageEntry): readonly UsageRecord[] {
+function parseRecord(parsed: unknown): readonly UsageRecord[] {
+  const decoded = decodeEntry(parsed);
+  if (Option.isNone(decoded)) return [];
+  const entry = decoded.value;
   if (!Number.isSafeInteger(entry.recorded_at) || entry.recorded_at < 0) return [];
   const { event } = entry.payload;
   const { usage } = event;
   const input = tokenCount(usage.input_tokens);
-
   const cachedInputTokens = Math.min(
     input,
     tokenCount(usage.cache_read_tokens ?? usage.cached_input_tokens ?? usage.cached_tokens),
   );
-
   const cacheCreationTokens = Math.min(
     input - cachedInputTokens,
     tokenCount(usage.cache_write_tokens),
   );
-
   const outputTokens = tokenCount(usage.output_tokens);
-
   const totals = {
     // Muse's cache counters are subsets of input; reasoning is a subset of output.
     uncachedInputTokens: input - cachedInputTokens - cacheCreationTokens,
@@ -80,14 +74,12 @@ function toUsageRecords(entry: UsageEntry): readonly UsageRecord[] {
     outputTokens,
     reasoningTokens: Math.min(outputTokens, tokenCount(usage.reasoning_tokens)),
   };
-
   if (totalTokens(totals) === 0) return [];
-
   return [
     {
       provider: "muse",
       timestampMs: Math.trunc(entry.recorded_at / 1_000),
-      model: Predicate.isString(event.model) ? event.model : event.model.model_id,
+      model: typeof event.model === "string" ? event.model : event.model.model_id,
       sessionId: entry.stream.id,
       totals,
       reportedCostUsd: null,
@@ -112,15 +104,15 @@ export const museUsageFormat: TranscriptUsageFormat<unknown> = {
   },
   usageMarkers: ['"model_completed"', '"automated_review_completed"'],
   parseLine: (line) => {
-    const decoded = decodeJsonEntry(line);
-
-    return Option.isNone(decoded) ? [] : toUsageRecords(decoded.value);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    return parseRecord(parsed);
   },
-  parseProjected: (projected) => {
-    const decoded = decodeEntry(projected);
-
-    return Option.isNone(decoded) ? [] : toUsageRecords(decoded.value);
-  },
+  parseProjected: parseRecord,
 };
 
 export const museUsageReader: ProviderUsageReader<
@@ -137,24 +129,19 @@ export const museUsageReader: ProviderUsageReader<
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
     const usageHome = yield* MuseUsageHome.MuseUsageHome;
-
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       Object.entries(environment).flatMap(([name, value]) =>
         value === undefined ? [] : [{ name, value, sensitive: false }],
       ),
       yield* HostProcess.Environment,
     );
-
     const binaryPath = expandHomePath(config?.binaryPath ?? "muse", home);
-
     const museHome = yield* usageHome.resolve({
       binaryPath,
-      environment: providerProbeEnvironment(createMuseEnvironment(processEnvironment)),
+      environment: providerProbeEnvironment(makeMuseEnvironment(processEnvironment)),
       awaitRefresh,
     });
-
     if (Option.isNone(museHome)) return [{ dir: binaryPath, refreshing: true }];
-
     return museHome.value
       ? [{ dir: path.join(museHome.value, "sessions"), fileName: "session.jsonl" }]
       : [];

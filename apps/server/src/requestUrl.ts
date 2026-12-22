@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:net IP classification to validate loopback proxy trust for X-Forwarded-Proto.
 import * as NodeNet from "node:net";
 
 import * as Option from "effect/Option";

@@ -1,4 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import {
+  pullRequestProjectRefKey,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+  pullRequestProjectQueries,
+  type PullRequestHostAvailability,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   boundPullRequestFilters,
@@ -13,7 +20,6 @@ import {
   type PullRequestListResult,
   type PullRequestListState,
 } from "@t3tools/contracts";
-import type { Types } from "effect";
 import { useEffect, useState } from "react";
 
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
@@ -28,24 +34,17 @@ import {
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
-  pullRequestProjectRefKey,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   sortPullRequestGroups,
   withDiffStat,
-  type EnvironmentPullRequestEntry,
-  type MergedPullRequestList,
   type PullRequestDiffStats,
   type PullRequestGroup,
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
 import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
-import {
-  pullRequestProjectQueries,
-  type PullRequestHostAvailability,
-} from "./pullRequestProjectAssignment.logic";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 
@@ -61,18 +60,7 @@ export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
 }
 
-interface LinkedPullRequestSelection {
-  readonly environmentId: EnvironmentId;
-  readonly repository: string;
-  readonly number: number;
-  readonly projectId: ProjectId;
-  url?: string;
-  revealUrl?: string;
-  host?: string;
-}
-
 const SEARCH_DEBOUNCE_MS = 250;
-
 const UNREACHABLE_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
   "offline",
   "reconnecting",
@@ -88,42 +76,33 @@ export function usePullRequestScope(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
-
   const capableEnvironments = environments
     .filter((environment) => environment.serverConfig !== null)
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
-
   const scopedEnvironmentId =
     capableEnvironments.find((environment) => environment.environmentId === search.environmentId)
       ?.environmentId ?? null;
-
   const knownEnvironmentIds = new Set(environments.map((environment) => environment.environmentId));
-
   const environmentIds = capableEnvironments
     .filter(
       (environment) =>
         scopedEnvironmentId === null || environment.environmentId === scopedEnvironmentId,
     )
     .map((environment) => environment.environmentId);
-
   const environmentKey = pullRequestEnvironmentSetKey(environmentIds);
   const capabilityKnown = environments.some((environment) => environment.serverConfig !== null);
   const pullRequestsSupported = environmentIds.length > 0;
-
   const projects = allProjects.filter(
     (project) => !project.isScratch && environmentIds.includes(project.environmentId),
   );
-
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-
   const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
   const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
 
   const selectedHost = search.selectedHost ?? search.host;
-
   // A named server still connecting is kept named rather than falling back: falling back while it
   // is merely not ready yet would resolve the project against whatever other server has answered,
   // which can be the wrong one where two servers share a project id.
@@ -132,7 +111,6 @@ export function usePullRequestScope(
     knownEnvironmentIds,
     scopedEnvironmentId,
   );
-
   const projectForRepository =
     search.repository === undefined
       ? undefined
@@ -143,14 +121,11 @@ export function usePullRequestScope(
           scopedProjectId,
           scopedEnvironmentId,
         });
-
   const linkedProjectId = resolveProjectScope(search.selectedProjectId, projects, projectsKnown);
-
   const selectedProject =
     linkedProjectId === undefined && search.repository !== undefined
       ? projectForRepository
       : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
-
   const queryEnvironmentIds = resolveQueryEnvironmentIds(
     environmentIds,
     projects,
@@ -158,13 +133,11 @@ export function usePullRequestScope(
     scopedProjectId,
     projectsKnown,
   );
-
   const unreachable = new Set(
     environments.flatMap((environment) =>
       UNREACHABLE_PHASES.has(environment.connection.phase) ? [environment.environmentId] : [],
     ),
   );
-
   const queriesFor = (
     availability?: PullRequestHostAvailability,
   ): ReadonlyArray<{
@@ -172,63 +145,46 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
-
     if (!projectsKnown || scopedProjectId !== undefined) return plain;
-
     return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
   };
-
   const environmentQueries = queriesFor(hostAvailability);
   // What the page reads once a refresh forgets host reads; refresh must refetch these too.
   const preferredEnvironmentQueries = queriesFor();
-
   const assignmentKey = environmentQueries
     .map(({ environmentId, projectIds }) => `${environmentId}#${projectIds?.join("+") ?? "*"}`)
     .join("|");
-
   // The URL is user-controlled and stands in for the PR link until detail loads.
   const selectedLink = search.selectedUrl
     ? sourceControlClients.parseChangeRequestUrl(search.selectedUrl)?.link
     : undefined;
-
   const selectedUrl =
     selectedLink !== undefined &&
     selectedLink.number === search.number &&
     selectedLink.repository.toLowerCase() === search.repository?.toLowerCase()
       ? search.selectedUrl
       : undefined;
-
-  let linkedSelection: LinkedPullRequestSelection | null = null;
-
-  if (search.repository && search.number && selectedProject) {
-    linkedSelection = {
-      environmentId: selectedProject.environmentId,
-      repository: search.repository,
-      number: search.number,
-      projectId: selectedProject.id,
-    };
-
-    if (selectedUrl) {
-      linkedSelection.url = selectedUrl;
-      linkedSelection.revealUrl = selectedUrl;
-    }
-
-    if (selectedHost) linkedSelection.host = selectedHost;
-  }
-
+  const linkedSelection =
+    search.repository && search.number && selectedProject
+      ? {
+          environmentId: selectedProject.environmentId,
+          repository: search.repository,
+          number: search.number,
+          projectId: selectedProject.id,
+          ...(selectedUrl ? { url: selectedUrl, revealUrl: selectedUrl } : {}),
+          ...(selectedHost ? { host: selectedHost } : {}),
+        }
+      : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-
     for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
       const kind = project.repositoryIdentity?.provider;
-
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
       const entry = byHost.get(host) ?? { host, kind, projectKeys: [] };
       entry.projectKeys.push(pullRequestProjectRefKey(project.environmentId, project.id));
       byHost.set(host, entry);
     }
-
     return [...byHost.values()];
   })();
 
@@ -259,34 +215,25 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that sends the typed query after SEARCH_DEBOUNCE_MS
   useEffect(() => {
     const timer = window.setTimeout(() => setSentQuery(typedQuery), SEARCH_DEBOUNCE_MS);
-
     return () => window.clearTimeout(timer);
   }, [typedQuery]);
   const typedParsed = parsePullRequestQuery(typedQuery);
   const sentParsed = parsePullRequestQuery(sentQuery);
 
-  const menuFilters: Types.Mutable<PullRequestListFilters> = {};
-
-  if (search.draft) menuFilters.draft = search.draft;
-
-  if (search.review) menuFilters.review = search.review;
-
-  if (search.checks) menuFilters.checks = search.checks;
-
-  if (search.author) menuFilters.author = search.author;
-
-  if (search.labels) menuFilters.labels = search.labels.map((label) => [label]);
-
+  const menuFilters = {
+    ...(search.draft ? { draft: search.draft } : {}),
+    ...(search.review ? { review: search.review } : {}),
+    ...(search.checks ? { checks: search.checks } : {}),
+    ...(search.author ? { author: search.author } : {}),
+    ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
+  };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-
   const filters = boundPullRequestFilters(
     combinePullRequestFilters(menuFilters, sentParsed.filters),
   );
-
   const hasFilters = Object.keys(filters).length > 0;
   const localFilters = combinePullRequestFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
-
   return {
     sentQuery,
     submitQuery: (query: string) => setSentQuery(query.trim()),
@@ -311,7 +258,6 @@ function mergePullRequestHosts<
 ) {
   const byHost = new Map(incoming.map((e) => [e.host.toLowerCase(), e] as const));
   const seen = new Set(base.map((e) => e.host.toLowerCase()));
-
   return [
     ...base.flatMap(
       (e) =>
@@ -366,14 +312,11 @@ export function usePullRequestDisplayGroups({
     readonly hosts: PullRequestListResult["providers"];
     readonly refined?: ReadonlySet<string> | undefined;
   }>({ scope: hostScopeKey, source: null, complete: false, hosts: [] });
-
   const sameScope = hostsState.scope === hostScopeKey;
   const complete = !host && allHostsAnswered && !!answered?.providers.length;
   const nextComplete = (sameScope && hostsState.complete) || complete;
-
   const dirty =
     answered && (hostsState.source !== answered || hostsState.complete !== nextComplete);
-
   if (!sameScope || dirty) {
     const reset = !sameScope || complete;
     const providers = answered?.providers ?? [];
@@ -386,12 +329,9 @@ export function usePullRequestDisplayGroups({
       refined: new Set([...prevRefined, ...(answered?.refinedProjectKeys ?? [])]),
     });
   }
-
   const { hosts, refined } = sameScope ? hostsState : { hosts: [], refined: undefined };
-
   const hostEntries =
     sameScope && hostsState.complete ? hosts : mergePullRequestHosts(expectedHosts, hosts, refined);
-
   const displayGroups = (() => {
     const enriched = groups.map((group) => {
       const overridden = applyPullRequestOverrides(
@@ -400,7 +340,6 @@ export function usePullRequestDisplayGroups({
         pullRequestEntryKey,
         state,
       );
-
       return {
         ...group,
         entries:
@@ -417,7 +356,6 @@ export function usePullRequestDisplayGroups({
             : overridden,
       };
     });
-
     return sortPullRequestGroups(
       enriched,
       sort,
@@ -428,10 +366,8 @@ export function usePullRequestDisplayGroups({
       involvement,
     );
   })();
-
   const shownCount = displayGroups.reduce((count, group) => count + group.entries.length, 0);
   const hostActionsOf = pullRequestHostActions(hosts);
-
   const closeSweepRows = new Map(
     displayGroups.flatMap((group) =>
       group.entries.map(
@@ -439,7 +375,6 @@ export function usePullRequestDisplayGroups({
       ),
     ),
   );
-
   const listedPullRequestsBySurface = new Map(
     displayGroups.flatMap((group) =>
       group.entries.map((entry) => [pullRequestListEntryId(entry), entry] as const),

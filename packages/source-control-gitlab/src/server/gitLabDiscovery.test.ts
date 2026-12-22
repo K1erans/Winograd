@@ -24,11 +24,9 @@ it.effect("reports a signed-in host when glab's default host is signed out", () 
     const defaultHostOnly = `gitlab.gnome.org
   x gitlab.gnome.org: API call failed: GET https://gitlab.gnome.org/api/v4/user: 401 {message: 401 Unauthorized}
 `;
-
     const allHosts = `gitlab.com
   ✓ Logged in to gitlab.com as gitlab-user (/home/user/.config/glab-cli/config.yml)
 ${defaultHostOnly}`;
-
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
@@ -43,7 +41,6 @@ ${defaultHostOnly}`;
           ),
       },
     });
-
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
@@ -54,11 +51,9 @@ it.effect("sends the environment token only to glab's default host while probing
   Effect.gen(function* () {
     const withheld = { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" };
     const probes: Array<readonly [string, unknown]> = [];
-
     const process: Parameters<typeof probeSourceControlProvider>[0]["process"] = {
       run: ({ args, env }) => {
         if (args[0] !== "--version") probes.push([args.join(" "), env]);
-
         return Effect.succeed(
           processOutput("", {
             stderr: "No GitLab instances have been authenticated with glab.\n",
@@ -67,7 +62,6 @@ it.effect("sends the environment token only to glab's default host while probing
         );
       },
     };
-
     const remoteUrl = "https://self-hosted.example.test/group/project.git";
     const remote = parseGitRemoteHost(remoteUrl);
     assert.ok(remote);
@@ -113,7 +107,6 @@ self-hosted.example.test
     const remote = parseGitRemoteHost(scenario.remoteUrl);
     assert.ok(remote);
     const asked: Array<ReadonlyArray<string>> = [];
-
     const verdict = yield* refineUnknownRemoteProvider({
       specs: [GitLabSourceControlProvider.discovery],
       cwd: "/repo",
@@ -125,7 +118,6 @@ self-hosted.example.test
       process: {
         run: ({ command, args }) => {
           asked.push([command, ...args]);
-
           return Effect.succeed(
             processOutput(scenario.stdout, {
               exitCode: ChildProcessSpawner.ExitCode(scenario.exitCode),
@@ -134,9 +126,8 @@ self-hosted.example.test
         },
       },
     });
-
     assert.deepStrictEqual(asked, [["glab", "auth", "status", "--hostname", scenario.host]]);
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );

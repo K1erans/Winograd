@@ -1,6 +1,6 @@
-import * as Predicate from "effect/Predicate";
 import { type SwipeAction, SwipeActionsView } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { flattenMenu, type MenuEntry } from "./ContextMenu.tsx";
@@ -50,6 +50,7 @@ export type SwipeActionSpec = {
   readonly accessibilityLabel: string;
   readonly systemImage: string;
   readonly tone: "primary" | "secondary" | "danger";
+  readonly fullSwipe?: "dismiss" | "close" | "none";
   readonly menu?: { readonly title?: string; readonly items: ReadonlyArray<MenuEntry> };
 };
 
@@ -59,15 +60,17 @@ const flattenedMenus = new WeakMap<ReadonlyArray<MenuEntry>, ReturnType<typeof f
 function flattenedSwipeMenu(menu: SwipeActionSpec["menu"]) {
   if (menu === undefined) return emptyMenu;
   const cached = flattenedMenus.get(menu.items);
-
   if (cached !== undefined) return cached;
   const items = flattenMenu(menu.items);
   flattenedMenus.set(menu.items, items);
-
   return items;
 }
 
 function toneColors(theme: Theme, tone: SwipeActionSpec["tone"]) {
+  // Android's color fills the whole swiped row, so its quieter tones are solid too.
+  if (Platform.OS === "android" && tone !== "primary") {
+    return { fill: tone === "danger" ? theme.danger : theme.muted, iconColor: theme.screen };
+  }
   switch (tone) {
     case "primary":
       return { fill: theme.primary, iconColor: theme.primaryForeground };
@@ -87,12 +90,14 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
     ...toneColors(theme, action.tone),
     menu: flattenedSwipeMenu(action.menu),
     menuTitle: action.menu?.title ?? "",
+    fullSwipe: action.fullSwipe ?? "dismiss",
   }));
 }
 
 /**
- * apps/mobile's thread row swipe, native: dragging the children left reveals `actions`, and a full
- * swipe fires the first. `resetKey` snaps the row closed when a recycled cell shows other content.
+ * A native row swipe. iOS reveals `actions` as a trailing tray, like apps/mobile, and a full swipe
+ * follows the first action's setting. Android swipes like Gmail: left runs the first action, right
+ * the second, each over its own color. `resetKey` snaps a recycled row closed.
  * An `onAction` that resolves false (the action failed) slides the row back.
  */
 export function SwipeActions(
@@ -108,18 +113,16 @@ export function SwipeActions(
   },
 ) {
   const theme = useTheme();
-  const lazy = Predicate.isFunction(props.actions);
+  const lazy = typeof props.actions === "function";
   const stateRef = useRef({ onAction: props.onAction, actions: props.actions, theme });
   useLayoutEffect(() => {
     stateRef.current = { onAction: props.onAction, actions: props.actions, theme };
   });
-
   const ref = useCallback(
     (view: SwipeActionsView | null) => {
       if (view === null) return;
       view.setOnAction((id) => {
         const result = stateRef.current.onAction(id);
-
         if (!(result instanceof Promise)) return;
         result.then(
           (succeeded) => {
@@ -128,15 +131,12 @@ export function SwipeActions(
           () => view.close(),
         );
       });
-
       if (lazy) {
         view.setActionProvider(() => {
           const { actions, theme: currentTheme } = stateRef.current;
-
-          return toNativeActions(Predicate.isFunction(actions) ? actions() : actions, currentTheme);
+          return toNativeActions(typeof actions === "function" ? actions() : actions, currentTheme);
         });
       }
-
       return () => {
         if (lazy) view.setActionProvider(undefined);
         view.setOnAction(undefined);
@@ -144,14 +144,13 @@ export function SwipeActions(
     },
     [lazy],
   );
-
   return (
     <NativeSwipeActions
       {...(props.layout === undefined ? {} : { layout: props.layout })}
       {...(props.style === undefined ? {} : { style: props.style })}
       {...(lazy
         ? { hasActions: props.hasActions ?? true }
-        : { actions: toNativeActions(props.actions, theme) })}
+        : { actions: toNativeActions(props.actions as ReadonlyArray<SwipeActionSpec>, theme) })}
       compact={props.compact ?? false}
       actionsBackground={props.background}
       labelColor={theme.muted}

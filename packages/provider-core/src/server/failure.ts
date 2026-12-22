@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
@@ -19,7 +21,6 @@ import * as Option from "effect/Option";
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
-import { Predicate } from "effect";
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
@@ -47,45 +48,29 @@ const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
 const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large\b/u;
-
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
-interface ProviderFailureCategory {
-  readonly summary: string;
-  readonly guidance: string;
-}
-
-const PROVIDER_FAILURE_CATEGORIES = new Map<string, ProviderFailureCategory>([
-  [
-    "ProviderAdapterTurnStartError",
-    {
-      summary: "The provider could not start this turn",
-      guidance: "Retry the turn; if it keeps failing, check the provider setup and server logs.",
-    },
-  ],
-  [
-    "ProviderAdapterEventStreamError",
-    {
-      summary: "The provider event stream closed unexpectedly",
-      guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
-    },
-  ],
-  [
-    "ProviderAdapterOpenSessionError",
-    {
-      summary: "The provider session could not be opened",
-      guidance: "Check that the provider is installed and signed in, then retry the turn.",
-    },
-  ],
-  [
-    "ProviderAdapterResumeThreadError",
-    {
-      summary: "The provider conversation could not be resumed",
-      guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
-    },
-  ],
-]);
+const PROVIDER_FAILURE_CATEGORIES: Partial<
+  Record<string, { readonly summary: string; readonly guidance: string }>
+> = {
+  ProviderAdapterTurnStartError: {
+    summary: "The provider could not start this turn",
+    guidance: "Retry the turn; if it keeps failing, check the provider setup and server logs.",
+  },
+  ProviderAdapterEventStreamError: {
+    summary: "The provider event stream closed unexpectedly",
+    guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
+  },
+  ProviderAdapterOpenSessionError: {
+    summary: "The provider session could not be opened",
+    guidance: "Check that the provider is installed and signed in, then retry the turn.",
+  },
+  ProviderAdapterResumeThreadError: {
+    summary: "The provider conversation could not be resumed",
+    guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
+  },
+};
 
 // macOS privacy protection (TCC) refuses a CLI the project folder with EPERM.
 const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
@@ -94,8 +79,8 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  * What to do after a provider CLI exits on its own. Only recognises the
  * output; the output itself stays out of the message.
  */
-export function providerProcessExitGuidance(output: string | undefined): string {
-  return output !== undefined && PERMISSION_DENIED_OUTPUT.test(output)
+export function providerProcessExitGuidance(output: unknown): string {
+  return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow Winograd under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
 }
@@ -112,49 +97,42 @@ const OPENCODE_GOAL_LENGTH_REJECTION =
 const CODEX_ACCESS_REQUIREMENT_REJECTION =
   /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})(?:\([^`]{0,512}\)| \{[^`]{0,512}\})?` is not in the allowed set /u;
 
+// Codex 0.177+ checks access against managed `allowed_permission_profiles` instead.
+const CODEX_PERMISSION_PROFILE_REJECTION =
+  /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
+
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
-
-const isProviderAdapterFailureReason = (value: string): value is ProviderAdapterFailureReason =>
-  Object.hasOwn(PROVIDER_FAILURE_REASONS, value);
-
-interface CuratedCauseMessages {
-  readonly known: string | undefined;
-  readonly category: string | undefined;
-}
 
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error T3 raised itself;
  * `category` is the generic message of the innermost provider wrapper seen.
  */
-function curatedCauseMessages(cause: unknown): CuratedCauseMessages {
+function curatedCauseMessages(cause: unknown): {
+  readonly known: string | undefined;
+  readonly category: string | undefined;
+} {
   const seen = new Set<unknown>();
-  let category: ProviderFailureCategory | undefined;
+  let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
-
   const categoryMessage = () => {
     if (category === undefined) return undefined;
-
     return reason
       ? `${category.summary}: ${reason}. ${category.guidance}`
       : `${category.summary}. ${category.guidance}`;
   };
-
   for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
     seen.add(cause);
-
     try {
       if (Cause.isCause(cause)) {
         cause = Cause.squash(cause);
         continue;
       }
-
-      if (!Predicate.isObject(cause)) break;
-      const tag = cause._tag;
-
+      if (typeof cause !== "object") break;
+      const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
@@ -184,69 +162,61 @@ function curatedCauseMessages(cause: unknown): CuratedCauseMessages {
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
           const rejection = stringField(cause, "message");
-
           if (
-            cause.method === "thread/goal/set" &&
+            (cause as Record<string, unknown>).method === "thread/goal/set" &&
             rejection !== undefined &&
             CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)
           ) {
             return { known: `Codex rejected the goal: ${rejection}.`, category: categoryMessage() };
           }
-
           const access =
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);
-
           if (access !== null) {
             return {
               known: `Codex's managed requirements do not allow \`${access[1]}\` \`${access[2]}\`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.`,
               category: categoryMessage(),
             };
           }
-
+          const profile =
+            rejection === undefined ? null : CODEX_PERMISSION_PROFILE_REJECTION.exec(rejection);
+          if (profile !== null) {
+            return {
+              known: `Codex's managed requirements do not allow the \`${profile[1]}\` permission profile, which this thread's access mode uses. Switch the thread to an access mode the policy allows.`,
+              category: categoryMessage(),
+            };
+          }
           break;
         }
-
         case "CommandExecutionError": {
           // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
           const rejection = stringField(cause, "message");
-
-          if (cause.command !== "goal" || rejection === undefined) {
+          if ((cause as Record<string, unknown>).command !== "goal" || rejection === undefined) {
             break;
           }
-
           if (OPENCODE_GOAL_LENGTH_REJECTION.test(rejection)) {
             return {
               known: `OpenCode rejected the goal: ${rejection} Shorten it and send /goal again.`,
               category: categoryMessage(),
             };
           }
-
           if (rejection === "No paused goal to resume.") {
             return { known: "OpenCode has no paused goal to resume.", category: categoryMessage() };
           }
-
           break;
         }
-
         case "AcpProcessExitedError":
         case "CodexAppServerProcessExitedError": {
           const exit = `provider process exited${processExitStatus(cause)}`;
           const stage = category === undefined ? `The ${exit}` : `${category.summary}: the ${exit}`;
-
-          const guidance = providerProcessExitGuidance(
-            Predicate.isString(cause.stderr) ? cause.stderr : undefined,
-          );
-
+          const guidance = providerProcessExitGuidance((cause as Record<string, unknown>).stderr);
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
           };
         }
-
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
-          if (cause.code !== -32000) break;
-
+          if ((cause as Record<string, unknown>).code !== -32000) break;
           return {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
@@ -259,46 +229,36 @@ function curatedCauseMessages(cause: unknown): CuratedCauseMessages {
             category: categoryMessage(),
           };
         case "ProviderAdapterProtocolError": {
-          const typedReason = cause.reason;
-
+          const typedReason = (cause as Record<string, unknown>).reason;
           if (
             category !== undefined &&
-            Predicate.isString(typedReason) &&
-            isProviderAdapterFailureReason(typedReason)
+            typeof typedReason === "string" &&
+            Object.hasOwn(PROVIDER_FAILURE_REASONS, typedReason)
           ) {
-            reason ??= PROVIDER_FAILURE_REASONS[typedReason];
+            reason ??= PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
           }
-
           break;
         }
       }
-
-      if (Predicate.isString(tag) && PROVIDER_FAILURE_CATEGORIES.has(tag)) {
-        category = PROVIDER_FAILURE_CATEGORIES.get(tag);
+      if (typeof tag === "string" && Object.hasOwn(PROVIDER_FAILURE_CATEGORIES, tag)) {
+        category = PROVIDER_FAILURE_CATEGORIES[tag];
         reason = undefined;
       }
-
-      cause = cause.cause;
+      cause = (cause as Record<string, unknown>).cause;
     } catch {
       break;
     }
   }
-
   return { known: undefined, category: categoryMessage() };
 }
 
 // Only the structured status; stderr and the spawner cause can carry provider output.
-interface ProcessExitFields {
-  readonly signal?: unknown;
-  readonly code?: unknown;
-}
-
-function processExitStatus({ signal, code }: ProcessExitFields): string {
-  if (Predicate.isString(signal) && /^SIG[A-Z0-9]{1,16}$/u.test(signal)) {
+function processExitStatus(exited: object): string {
+  const { signal, code } = exited as Record<string, unknown>;
+  if (typeof signal === "string" && /^SIG[A-Z0-9]{1,16}$/u.test(signal)) {
     return ` after signal ${signal}`;
   }
-
-  return Predicate.isNumber(code) && Number.isSafeInteger(code) ? ` with code ${code}` : "";
+  return typeof code === "number" && Number.isSafeInteger(code) ? ` with code ${code}` : "";
 }
 
 /**
@@ -310,13 +270,11 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
   return curatedCauseMessages(cause).known;
 }
 
-function stringField(cause: unknown, key: "message" | "code"): string | undefined {
-  if (!Predicate.isObject(cause)) return undefined;
-
+function stringField(value: unknown, key: "message" | "code"): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
   try {
-    const candidate = cause[key];
-
-    return Predicate.isString(candidate) ? candidate : undefined;
+    const candidate = (value as Record<string, unknown>)[key];
+    return typeof candidate === "string" ? candidate : undefined;
   } catch {
     return undefined;
   }
@@ -325,14 +283,12 @@ function stringField(cause: unknown, key: "message" | "code"): string | undefine
 function redactUrl(match: string): string {
   const trailing = /[),.;!?]+$/u.exec(match)?.[0] ?? "";
   const candidate = trailing.length === 0 ? match : match.slice(0, -trailing.length);
-
   try {
     const url = new URL(candidate);
     url.username = "";
     url.password = "";
     url.search = "";
     url.hash = "";
-
     return `${url.toString()}${trailing}`;
   } catch {
     return "[REDACTED_URL]";
@@ -341,7 +297,6 @@ function redactUrl(match: string): string {
 
 function replaceUnsafeControlCharacters(value: string): string {
   const sanitized: Array<string> = [];
-
   for (const character of value) {
     const codePoint = character.codePointAt(0) ?? 0;
     sanitized.push(
@@ -353,7 +308,6 @@ function replaceUnsafeControlCharacters(value: string): string {
         : character,
     );
   }
-
   return sanitized.join("");
 }
 
@@ -375,16 +329,14 @@ function redactProviderFailureText(value: string): string {
 
 function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
-
   if (redacted.length <= maxLength) return redacted;
-  let end = Math.max(0, maxLength - 1);
-  const finalCodeUnit = redacted.charCodeAt(end - 1);
-
-  if (finalCodeUnit >= 0xd800 && finalCodeUnit <= 0xdbff) {
-    end -= 1;
+  const limit = Math.max(0, maxLength - 1);
+  let prefix = "";
+  for (const { segment } of graphemeSegmenter().segment(redacted)) {
+    if (prefix.length + segment.length > limit) break;
+    prefix += segment;
   }
-
-  return `${redacted.slice(0, end)}…`;
+  return `${prefix}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
@@ -399,38 +351,30 @@ export function makeProviderFailure(input: {
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
-
   const requestTooLarge =
     input.message !== undefined &&
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
-
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
-
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
-
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
-
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
-  const failure = {
+  return {
     class: input.class ?? "unknown",
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-  };
-
-  const withResetAt =
-    input.class === "usage_limit" &&
+    ...(input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
-      ? { ...failure, resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
-      : failure;
-
-  return verificationUrl === undefined ? withResetAt : { ...withResetAt, verificationUrl };
+      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
+      : {}),
+    ...(verificationUrl === undefined ? {} : { verificationUrl }),
+  };
 }
 
 export function makeProviderFailureTurnItem(input: {
@@ -448,54 +392,30 @@ export function makeProviderFailureTurnItem(input: {
   readonly retryStartedAt?: DateTime.Utc;
   readonly occurredAt: DateTime.Utc;
 }): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
-  return input.retry === undefined
-    ? {
-        id:
-          input.id ??
-          IdAllocator.derive.turnItemFromProviderItem({
-            driver: input.driver,
-            nativeItemId: `terminal-failure:${input.providerTurnId}`,
-          }),
-        threadId: input.threadId,
-        runId: input.runId,
-        nodeId: input.nodeId,
-        providerThreadId: input.providerThreadId,
-        providerTurnId: input.providerTurnId,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: input.itemOrdinal,
-        status: "failed",
-        title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
-        startedAt: input.retryStartedAt ?? input.occurredAt,
-        completedAt: input.occurredAt,
-        updatedAt: input.occurredAt,
-        type: "error",
-        failure: input.failure,
-      }
-    : {
-        id:
-          input.id ??
-          IdAllocator.derive.turnItemFromProviderItem({
-            driver: input.driver,
-            nativeItemId: `terminal-failure:${input.providerTurnId}`,
-          }),
-        threadId: input.threadId,
-        runId: input.runId,
-        nodeId: input.nodeId,
-        providerThreadId: input.providerThreadId,
-        providerTurnId: input.providerTurnId,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: input.itemOrdinal,
-        status: "failed",
-        title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
-        startedAt: input.retryStartedAt ?? input.occurredAt,
-        completedAt: input.occurredAt,
-        updatedAt: input.occurredAt,
-        type: "error",
-        failure: input.failure,
-        retry: input.retry,
-      };
+  return {
+    id:
+      input.id ??
+      IdAllocator.derive.turnItemFromProviderItem({
+        driver: input.driver,
+        nativeItemId: `terminal-failure:${input.providerTurnId}`,
+      }),
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: input.nodeId,
+    providerThreadId: input.providerThreadId,
+    providerTurnId: input.providerTurnId,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.itemOrdinal,
+    status: "failed",
+    title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
+    startedAt: input.retryStartedAt ?? input.occurredAt,
+    completedAt: input.occurredAt,
+    updatedAt: input.occurredAt,
+    type: "error",
+    failure: input.failure,
+    ...(input.retry === undefined ? {} : { retry: input.retry }),
+  };
 }
 
 /**
@@ -525,7 +445,6 @@ export function makeProviderRetryTurnItem(input: {
 }): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
   const completed = input.status !== "running";
   let title = "Provider retry";
-
   if (input.status === "completed") {
     title = "Provider recovered";
   } else if (input.status === "failed") {
@@ -533,7 +452,6 @@ export function makeProviderRetryTurnItem(input: {
   } else if (input.status === "interrupted" || input.status === "cancelled") {
     title = "Provider retry stopped";
   }
-
   return {
     id:
       input.id ??

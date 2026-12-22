@@ -19,14 +19,13 @@ export const allowedHosts = Config.String(ALLOWED_HOSTS_ENV).pipe(
 
 export class WebhookAddressRejected extends Schema.TaggedError<WebhookAddressRejected>()(
   "WebhookAddressRejected",
-  { message: Schema.String },
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 // The IANA special-purpose ranges that are not globally reachable. An IPv6 address must also be
 // in global unicast (2000::/3), which leaves out every form that embeds an IPv4 address. Two
 // lists, because a list checks an IPv4 address against its IPv4-mapped IPv6 rules too.
 const notGlobalV4 = new NodeNet.BlockList();
-
 for (const [network, prefix] of [
   ["0.0.0.0", 8],
   ["10.0.0.0", 8],
@@ -46,13 +45,9 @@ for (const [network, prefix] of [
 ] as const) {
   notGlobalV4.addSubnet(network, prefix, "ipv4");
 }
-
 const globalUnicastV6 = new NodeNet.BlockList();
-
 globalUnicastV6.addSubnet("2000::", 3, "ipv6");
-
 const notGlobalV6 = new NodeNet.BlockList();
-
 for (const [network, prefix] of [
   ["2001::", 23],
   ["2001:db8::", 32],
@@ -64,9 +59,7 @@ for (const [network, prefix] of [
 
 export const isGloballyRoutable = (address: string): boolean => {
   const family = NodeNet.isIP(address);
-
   if (family === 4) return !notGlobalV4.check(address, "ipv4");
-
   return (
     family === 6 && globalUnicastV6.check(address, "ipv6") && !notGlobalV6.check(address, "ipv6")
   );
@@ -88,12 +81,9 @@ const resolveAll = (host: string) =>
  */
 export const make = (hosts: ReadonlyArray<string>) => {
   const allowed = new Set(hosts.map((host) => host.trim().toLowerCase()));
-
   const check = Effect.fn("McpWebhookTransport.check")(function* (url: URL) {
     const host = hostOf(url);
-
     if (allowed.has(host)) return;
-
     const addresses =
       NodeNet.isIP(host) !== 0
         ? [host]
@@ -102,19 +92,17 @@ export const make = (hosts: ReadonlyArray<string>) => {
             // does not cover it, so a slow resolver counts as no answer.
             Effect.timeout("5 seconds"),
             Effect.mapError(
-              () => new WebhookAddressRejected({ message: `${host} could not be resolved` }),
+              (cause) =>
+                new WebhookAddressRejected({ message: `${host} could not be resolved`, cause }),
             ),
           )).map((resolved) => resolved.address);
-
     if (addresses.length === 0 || !addresses.every(isGloballyRoutable)) {
       return yield* new WebhookAddressRejected({ message: `${host} is not a public address` });
     }
   });
-
   const lookup: NodeNet.LookupFunction = (hostname, lookupOptions, callback) => {
     NodeDns.lookup(hostname, { ...lookupOptions, all: true }, (error, addresses) => {
       if (error !== null) return callback(error, "");
-
       if (
         !allowed.has(hostname.toLowerCase()) &&
         (addresses.length === 0 ||
@@ -127,14 +115,11 @@ export const make = (hosts: ReadonlyArray<string>) => {
           "",
         );
       }
-
       if (lookupOptions.all === true) return callback(null, addresses);
       const [first] = addresses;
-
       return callback(null, first!.address, first!.family);
     });
   };
-
   return {
     check,
     allowsPlaintext: (url: URL) => allowed.has(hostOf(url)),

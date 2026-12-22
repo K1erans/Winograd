@@ -7,7 +7,6 @@ import {
   PullRequestListFilters,
   PullRequestListState,
 } from "@t3tools/contracts";
-import { Predicate, type Types } from "effect";
 
 export const PullRequestListSort = Schema.Literals([
   "ready",
@@ -18,7 +17,6 @@ export const PullRequestListSort = Schema.Literals([
   "largest",
   "smallest",
 ]);
-
 export type PullRequestListSort = typeof PullRequestListSort.Type;
 
 export interface PullRequestListPreferences {
@@ -54,15 +52,12 @@ export function boundPullRequestFilterText(value: string): string {
   if (value.length <= TEXT_MAX) return value;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let end = 0;
-
   for (const { index, segment } of filterTextGraphemes.segment(value)) {
     if (index + segment.length > TEXT_MAX) break;
     end = index + segment.length;
   }
-
   return value.slice(0, end);
 }
-
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,
@@ -81,9 +76,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
 const decodePullRequestListPreferences = Schema.decodeUnknownOption(
   PullRequestListPreferencesSchema,
 );
-
 const PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY = "t3.pullRequests.preferences";
-
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
 function resolvePreferenceStorage(
@@ -93,36 +86,24 @@ function resolvePreferenceStorage(
 }
 
 export function pullRequestListPreferences(
-  search: PullRequestListPreferences | Schema.Schema.Type<typeof PullRequestListPreferencesSchema>,
+  search: PullRequestListPreferences | typeof PullRequestListPreferencesSchema.Type,
 ): PullRequestListPreferences {
-  const preferences: Types.Mutable<PullRequestListPreferences> = {
+  return {
     involvement: search.involvement,
     state: search.state,
+    ...(search.environmentId ? { environmentId: search.environmentId } : {}),
+    ...(search.projectId ? { projectId: search.projectId } : {}),
+    ...(search.host ? { host: boundPullRequestFilterText(search.host) } : {}),
+    ...(search.q ? { q: boundPullRequestFilterText(search.q) } : {}),
+    ...(search.draft ? { draft: search.draft } : {}),
+    ...(search.review ? { review: search.review } : {}),
+    ...(search.checks ? { checks: search.checks } : {}),
+    ...(search.author ? { author: boundPullRequestFilterText(search.author) } : {}),
+    ...(search.labels?.length
+      ? { labels: search.labels.slice(0, LABELS_MAX).map(boundPullRequestFilterText) }
+      : {}),
+    ...(search.sort && search.sort !== "ready" ? { sort: search.sort } : {}),
   };
-
-  if (search.environmentId) preferences.environmentId = search.environmentId;
-
-  if (search.projectId) preferences.projectId = search.projectId;
-
-  if (search.host) preferences.host = boundPullRequestFilterText(search.host);
-
-  if (search.q) preferences.q = boundPullRequestFilterText(search.q);
-
-  if (search.draft) preferences.draft = search.draft;
-
-  if (search.review) preferences.review = search.review;
-
-  if (search.checks) preferences.checks = search.checks;
-
-  if (search.author) preferences.author = boundPullRequestFilterText(search.author);
-
-  if (search.labels?.length) {
-    preferences.labels = search.labels.slice(0, LABELS_MAX).map(boundPullRequestFilterText);
-  }
-
-  if (search.sort && search.sort !== "ready") preferences.sort = search.sort;
-
-  return preferences;
 }
 
 export function readPullRequestListPreferences(
@@ -132,11 +113,9 @@ export function readPullRequestListPreferences(
     const raw = resolvePreferenceStorage(storage)?.getItem(
       PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY,
     );
-
     if (!raw) return DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
     const decoded = decodePullRequestListPreferences(JSON.parse(raw));
-
-    return Predicate.isTagged(decoded, "Some")
+    return decoded._tag === "Some"
       ? pullRequestListPreferences(decoded.value)
       : DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
   } catch {

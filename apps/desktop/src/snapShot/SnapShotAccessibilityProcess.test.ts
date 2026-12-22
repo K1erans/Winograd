@@ -8,14 +8,14 @@ const forkMock = vi.hoisted(() =>
       _path: string,
       _args: ReadonlyArray<string>,
       _options: { env?: NodeJS.ProcessEnv; execPath?: string },
-    ) => NodeEvents.EventEmitter
+    ) => unknown
   >(),
 );
 
 vi.mock("node:child_process", () => ({ fork: forkMock }));
 
 import {
-  createSnapShotAccessibilityProcessPool,
+  makeSnapShotAccessibilityProcessPool,
   startSnapShotAccessibilityProcess,
 } from "./SnapShotAccessibilityProcess.ts";
 
@@ -24,9 +24,7 @@ const makeWorker = () =>
     kill: vi.fn(() => true),
     send: vi.fn(),
   });
-
 let worker = makeWorker();
-
 const request = {
   active: {
     title: "Zoom Meeting",
@@ -63,7 +61,7 @@ it("replaces a warm helper that exits before capture", async () => {
     .mockReturnValueOnce(exitedWorker)
     .mockReturnValueOnce(captureWorker)
     .mockReturnValueOnce(replacementWorker);
-  const pool = createSnapShotAccessibilityProcessPool("accessibility.cjs");
+  const pool = makeSnapShotAccessibilityProcessPool("accessibility.cjs");
 
   pool.warm();
   exitedWorker.emit("exit", 1);

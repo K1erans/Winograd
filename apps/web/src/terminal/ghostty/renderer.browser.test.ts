@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { GhosttyCell, GhosttySnapshot } from "./core";
-import { renderGhosttySnapshot } from "./renderer";
+import type { GhosttyCell, GhosttySnapshot } from "@t3tools/terminal-ghostty/core";
+import { renderGhosttySnapshot } from "@t3tools/terminal-ghostty/renderer";
 
 const background = { r: 255, g: 255, b: 255 };
 
@@ -23,11 +23,9 @@ const blank: GhosttyCell = {
 function pixelsOffBackground(context: CanvasRenderingContext2D): number {
   const { data } = context.getImageData(0, 0, context.canvas.width, context.canvas.height);
   let count = 0;
-
   for (let index = 0; index < data.length; index += 4) {
     if (data[index] !== 255 || data[index + 1] !== 255 || data[index + 2] !== 255) count += 1;
   }
-
   return count;
 }
 
@@ -37,10 +35,8 @@ function scaledContext(scale: number): CanvasRenderingContext2D {
   canvas.width = Math.round(40 * scale);
   canvas.height = Math.round(60 * scale);
   const context = canvas.getContext("2d");
-
   if (!context) throw new Error("2D canvas unavailable");
   context.setTransform(scale, 0, 0, scale, 0, 0);
-
   return context;
 }
 
@@ -58,7 +54,6 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     ["block", 1],
   ])("erases a %s cursor completely when it blinks off", (_name, cursorStyle) => {
     const context = scaledContext(scale);
-
     const snapshot: GhosttySnapshot = {
       cols: 3,
       rows: 3,
@@ -78,7 +73,6 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
         wrapsToNext: false,
       })),
     };
-
     const options = { ...layout, context, snapshot };
 
     renderGhosttySnapshot({ ...options, forceFull: true, cursorOn: true });

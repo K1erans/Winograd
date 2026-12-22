@@ -1,9 +1,10 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
+  homeWidgetIdFromToolItem,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -15,13 +16,14 @@ describe("compactDynamicToolOutput", () => {
   it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
     const metadata = { threadId: "thread-1", messageId: "message-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
-
     for (const value of [
       { ...metadata, response: "Private response body" },
       { structuredContent: JSON.parse(json), content: "Ignored alternative body" },
       [{ type: "text", text: json }],
       { content: [{ text: { text: json } }], isError: false },
       json,
+      ` \t\n${json}`,
+      JSON.stringify(json),
     ]) {
       expect(compactDynamicToolOutput(value)).toEqual(metadata);
     }
@@ -29,12 +31,10 @@ describe("compactDynamicToolOutput", () => {
 
   it("keeps a send_to_user message up to its limit, even in 3-byte characters", () => {
     const longest = "界".repeat(SEND_TO_USER_MAX_LENGTH);
-
     for (const sentMessage of ["Draft:\n\n> Hi Sam,", longest]) {
       const json = JSON.stringify({ sentMessage, message: "Shown to the user." });
       expect(compactDynamicToolOutput([{ type: "text", text: json }])).toEqual({ sentMessage });
     }
-
     expect(compactDynamicToolOutput({ sentMessage: `${longest}界` })).toBeUndefined();
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
@@ -53,11 +53,18 @@ describe("compactDynamicToolOutput", () => {
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
   });
 
+  it("keeps a saved widget's id through the server's compaction and the client's", () => {
+    const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
+    const toolName = "mcp__t3-code__t3_widget_set";
+    const wire = compactDynamicToolOutput({ content }, toolName);
+    expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
+  });
+
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {
     for (const failure of [
       { isError: true },
       { is_error: true },
-      new OrchestratorMcpFailure({ code: "invalid_request", message: "Private error" }),
+      { _tag: "OrchestratorMcpFailure" },
       { error: { message: "Private error" } },
     ]) {
       expect(
@@ -67,23 +74,21 @@ describe("compactDynamicToolOutput", () => {
         }),
       ).toEqual({ isError: true, threadId: "thread-1" });
     }
-
     expect(compactDynamicToolOutput("Private plain text")).toBeUndefined();
     expect(compactDynamicToolOutput({ result: { body: "Private result" } })).toBeUndefined();
   });
 
   it("bounds parsing and envelope scanning while preserving an outer failure marker", () => {
     const oversizedJson = JSON.stringify({ threadId: "hidden", body: "😄".repeat(5_000) });
-
     for (const content of [
       "x".repeat(1_000_000),
       oversizedJson,
+      [{ text: "a".repeat(16_370) }, { text: JSON.stringify({ threadId: "hidden" }) }],
       Array.from({ length: 33 }, () => ({ text: JSON.stringify({ threadId: "hidden" }) })),
       { content: { content: { content: { content: { threadId: "too-deep" } } } } },
     ]) {
       expect(compactDynamicToolOutput({ isError: true, content })).toEqual({ isError: true });
     }
-
     expect(compactDynamicToolOutput({ threadId: "known", body: "x".repeat(1_000_000) })).toEqual({
       threadId: "known",
     });
@@ -105,6 +110,8 @@ describe("toolOutputIndicatesFailure", () => {
       "A parameter cannot be found that matches parameter name",
       "<exited with exit code 2>",
       "Exited with exit code 1",
+      "Command exited with code 1.",
+      "exit with code 2",
       "exit code: 127",
       "clean exit first, then ExIt CoDe: 3",
     ])
@@ -116,6 +123,9 @@ describe("toolOutputIndicatesFailure", () => {
       "Done",
       "exit code: 0",
       "Exited with exit code 0",
+      "Command exited with code 0.",
+      "exit with code\n2\n",
+      "243:  // A backend started while another server holds this home's lock can only exit with code 78.",
       "cannot find path",
       "is not recognized",
       "exit",
@@ -127,14 +137,20 @@ describe("toolOutputIndicatesFailure", () => {
   });
 });
 
+describe("commandIndicatesFailure", () => {
+  it("reads a failure at the end of long output without an exit code", () => {
+    const log = "compiling module\n".repeat(4_000);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
+  });
+});
+
 describe("toolOutputImages", () => {
   const mcpImage = { type: "image", data: "AAAA", mimeType: "image/png" };
-
   const claudeImage = {
     type: "image",
     source: { type: "base64", media_type: "image/JPEG", data: "BBBB" },
   };
-
   const text = { type: "text", text: "{}" };
 
   it("finds images in each place providers store them, in order", () => {

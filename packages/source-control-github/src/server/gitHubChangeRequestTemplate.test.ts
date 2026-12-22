@@ -12,7 +12,12 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
 
-const TEMPLATE_DIRECTORIES = [".github/PULL_REQUEST_TEMPLATE"] as const;
+const TEMPLATE_DIRECTORIES = [
+  ".github/PULL_REQUEST_TEMPLATE",
+  ".github/Pull_Request_Template",
+  ".GITHUB/PULL_REQUEST_TEMPLATE",
+  "Docs/Pull_Request_Template",
+] as const;
 
 const layerPrTemplateDetectionTest = Layer.merge(
   TestSourceControlHost.layerWithRealGit(),
@@ -22,7 +27,6 @@ const layerPrTemplateDetectionTest = Layer.merge(
 const runGit = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const { git } = yield* SourceControlHost.SourceControlHost;
-
     return yield* git.execute({
       operation: "PrTemplateDetection.test.runGit",
       cwd,
@@ -40,7 +44,6 @@ const runWithTempDirectory = <A, E, R>(
       yield* runGit(cwd, ["init", "--initial-branch=main"]);
       yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
       yield* runGit(cwd, ["config", "user.name", "Test User"]);
-
       return yield* test(cwd);
     }),
   ).pipe(Effect.provide(layerPrTemplateDetectionTest));
@@ -52,7 +55,6 @@ const writeTemplate = (cwd: string, relativePath: string, contents: string) =>
     const templatePath = path.join(cwd, relativePath);
     yield* fileSystem.makeDirectory(path.dirname(templatePath), { recursive: true });
     yield* fileSystem.writeFileString(templatePath, contents);
-
     return templatePath;
   });
 
@@ -65,7 +67,6 @@ const commitTemplates = (cwd: string) =>
 const detectTemplate = (cwd: string, treeish = "HEAD") =>
   Effect.gen(function* () {
     const { git } = yield* SourceControlHost.SourceControlHost;
-
     return yield* GitHubChangeRequestTemplate.detect(cwd, treeish, git.execute);
   });
 
@@ -107,11 +108,9 @@ it.effect.skipIf(!symlinksSupported)(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-
         const outsideDirectory = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-pr-template-outside-",
         });
-
         const outsideTemplate = path.join(outsideDirectory, "secret.md");
         yield* fileSystem.writeFileString(outsideTemplate, "LOCAL_SECRET_SENTINEL");
         const escapedTemplatePath = path.join(cwd, ".github", "pull_request_template.md");
@@ -140,11 +139,9 @@ it.effect.each(["docs/PuLl_ReQuEsT_TeMpLaTe.Md"])(
         yield* runGit(cwd, ["config", "color.grep", "always"]);
         yield* writeTemplate(cwd, relativePath, "committed template");
         yield* writeTemplate(cwd, "nested/README.md", "project");
-
         for (let index = 0; index < 600; index += 1) {
           yield* writeTemplate(cwd, `docs/${index}-${"a".repeat(180)}.md`, "guide");
         }
-
         yield* commitTemplates(cwd);
         yield* writeTemplate(cwd, relativePath, "uncommitted template");
 
@@ -154,4 +151,31 @@ it.effect.each(["docs/PuLl_ReQuEsT_TeMpLaTe.Md"])(
         );
       }),
     ),
+);
+
+it.effect("ignores nested and empty files across differently-cased template directories", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".GITHUB/PULL_REQUEST_TEMPLATE/only.txt", "only template");
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/nested/ignored.md", "nested");
+      yield* writeTemplate(cwd, ".github/pull_request_template/empty.md", "");
+      yield* writeTemplate(cwd, "docs/pull_request_template/fallback.md", "fallback");
+      yield* commitTemplates(cwd);
+
+      assert.strictEqual(Option.getOrUndefined(yield* detectTemplate(cwd)), "only template");
+    }),
+  ),
+);
+
+it.effect("treats templates split across differently-cased directory variants as ambiguous", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/a.md", "first");
+      yield* writeTemplate(cwd, ".github/pull_request_template/b.txt", "second");
+      yield* writeTemplate(cwd, "docs/pull_request_template/fallback.md", "fallback");
+      yield* commitTemplates(cwd);
+
+      assert.isTrue(Option.isNone(yield* detectTemplate(cwd)));
+    }),
+  ),
 );

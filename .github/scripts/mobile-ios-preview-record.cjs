@@ -3,9 +3,7 @@ const { readFileSync } = require("node:fs");
 function readClient(value, now = Date.now()) {
   try {
     const record = JSON.parse(value);
-
-    return Object.prototype.toString.call(record?.link) === "[object String]" &&
-      Date.parse(record.expiresAt) > now
+    return typeof record?.link === "string" && Date.parse(record.expiresAt) > now
       ? record.link
       : "";
   } catch {
@@ -15,11 +13,9 @@ function readClient(value, now = Date.now()) {
 
 function createRecord(link, profile) {
   const expiration = /<key>ExpirationDate<\/key>\s*<date>([^<]+)<\/date>/.exec(profile)?.[1];
-
   if (!expiration || !Number.isFinite(Date.parse(expiration))) {
     throw new Error("The provisioning profile has no valid ExpirationDate.");
   }
-
   return JSON.stringify({ link, expiresAt: new Date(expiration).toISOString() });
 }
 

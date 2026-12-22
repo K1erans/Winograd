@@ -9,7 +9,6 @@ import * as Settings from "../serverSettings.ts";
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
-
     return SecretResolverCore.layer({
       drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
       secretProviders: serverSettings.getSettings.pipe(

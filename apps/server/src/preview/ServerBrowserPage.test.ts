@@ -1,4 +1,3 @@
-import type { PreviewAutomationSnapshot } from "@t3tools/contracts";
 import {
   chromium,
   type Browser,
@@ -17,32 +16,22 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeVM from "node:vm";
+
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
-type Double<T> = {
-  readonly [K in keyof T]?: T[K] extends (...args: never) => void
-    ? (...args: never) => void
-    : Double<T[K]>;
-};
-
-// SAFETY: each double implements every member its scenario's code path calls, and nothing reads the rest.
-const fake = <T>(value: Double<T>): T => value as T;
-
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
-
   const stalledSnapshot = async (options: {
     readonly stalled?: "metrics";
-    readonly page?: Double<Page>;
+    readonly page?: Partial<Record<keyof Page, unknown>>;
     readonly advanceMs: number;
   }) => {
     vi.useFakeTimers();
-
     try {
       const frame = {};
-
-      const page = fake<Page>({
+      const page = {
         viewportSize: () => ({ width: 1280, height: 800 }),
         mainFrame: () => frame,
         frames: () => [frame],
@@ -55,23 +44,17 @@ describe("snapshot deadline diagnostics", () => {
         }),
         ariaSnapshot: async () => "",
         ...options.page,
-      });
-
-      const cdp = fake<CDPSession>({
+      } as unknown as Page;
+      const cdp = {
         send: async (method: string) => {
           if (options.stalled === "metrics") return never();
-
           if (method === "Page.captureScreenshot") return { data: "" };
-
           if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
-
           if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
-
           if (method === "Runtime.evaluate") return { result: { value: [] } };
           throw new Error(`Unexpected command: ${method}`);
         },
-      });
-
+      } as unknown as CDPSession;
       const captured = ServerBrowserPage.snapshot({
         page,
         cdp,
@@ -79,10 +62,8 @@ describe("snapshot deadline diagnostics", () => {
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
-      }).catch((cause: unknown) => cause);
-
+      }).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(options.advanceMs);
-
       return await captured;
     } finally {
       vi.useRealTimers();
@@ -100,26 +81,21 @@ describe("snapshot deadline diagnostics", () => {
 describe("server browser capture deadlines", () => {
   it("releases control after an unanswered capture and ignores its late reply", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-
     try {
       const captured = Promise.withResolvers<{ data: string }>();
-
       const send = vi.fn(async (method: string) =>
         method === "Page.captureScreenshot"
           ? captured.promise
           : { result: { value: "still responsive" } },
       );
-
-      const cdp = fake<CDPSession>({ send });
+      const cdp = { send } as unknown as CDPSession;
       const control = new SessionControl("agent");
       let outcome: unknown;
-
       const capture = control
         .agent("agent", () => ServerBrowserPage.captureViewport(cdp, { format: "png" }))
         .catch((cause: unknown) => {
           outcome = cause;
         });
-
       const evaluation = control.agent("agent", () =>
         ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
       );
@@ -176,37 +152,29 @@ describe("server browser element refs", () => {
       networkEntries: [],
       actionTimeline: [],
     });
-
-  const locators = (tree: PreviewAutomationSnapshot["accessibilityTree"]) => {
-    expect(tree).toBeTypeOf("string");
-
+  const locators = (tree: unknown) => {
+    expect(typeof tree).toBe("string");
     return Array.from(
       String(tree).matchAll(/\[ref=([^\]]+)\]/g),
       (match) => `aria-ref=${match[1]}`,
     );
   };
-
-  const buttonLocator = (tree: PreviewAutomationSnapshot["accessibilityTree"], name: string) => {
+  const buttonLocator = (tree: unknown, name: string) => {
     const line = String(tree)
       .split("\n")
       .find((line) => line.includes(`button "${name}"`));
-
     const locator = locators(line)[0];
     expect(locator).toBeDefined();
-
     return locator!;
   };
-
   const repeatedRows = `<ul>${Array.from({ length: 5 }, (_, i) => `<li>row ${i + 1}<button data-testid="delete-row" onclick="this.parentElement.remove()">delete</button></li>`).join("")}</ul>`;
 
   it("clicks the fifth repeated delete control without touching row one", async () => {
     await page.setContent(repeatedRows);
     const result = await takeSnapshot();
-
     const buttons = String(result.accessibilityTree)
       .split("\n")
       .filter((line) => line.includes('button "delete"'));
-
     expect(buttons).toHaveLength(5);
     await ServerBrowserPage.click(page, { locator: locators(buttons[4])[0]!, timeoutMs: 1_000 });
     expect(await page.locator("li").allTextContents()).toEqual([
@@ -221,11 +189,9 @@ describe("server browser element refs", () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
     );
-
     const dialog = new Promise<import("playwright-core").Dialog>((resolve) =>
       page.once("dialog", resolve),
     );
-
     await ServerBrowserPage.click(page, {
       locator: buttonLocator((await takeSnapshot()).accessibilityTree, "Confirm"),
       timeoutMs: 1_000,
@@ -259,28 +225,71 @@ describe("server browser element refs", () => {
     );
     await page.frameLocator("iframe").getByRole("textbox").waitFor();
     const result = await takeSnapshot();
-
     const line = String(result.accessibilityTree)
       .split("\n")
       .find((line) => line.includes('textbox "child"'));
-
     const locator = locators(line)[0]!;
     await ServerBrowserPage.type(page, { locator, text: "inside iframe", clear: true });
     expect(await page.frameLocator("iframe").getByRole("textbox").inputValue()).toBe(
       "inside iframe",
     );
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
+
+    // Non-US characters use insertText, so there is no keyup to wait for after input.
+    await page
+      .frameLocator("iframe")
+      .getByRole("textbox")
+      .evaluate((field) =>
+        field.setAttribute("oninput", "parent.document.querySelector('input').focus()"),
+      );
+    await expect(ServerBrowserPage.type(page, { locator, text: "📖draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.frameLocator("iframe").getByRole("textbox").inputValue()).toBe(
+      "inside iframe📖",
+    );
+    expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
+  });
+
+  it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
+    await page.route("http://widget.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<div role=textbox aria-label=Ask contenteditable><p><br></p></div><output></output>
+          <script>document.querySelector("div").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();document.querySelector("output").textContent=e.target.innerText.trim()}}</script>`,
+      }),
+    );
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="http://widget.example/"></iframe>',
+      }),
+    );
+    await page.goto("http://parent.test/");
+    const widget = page.frameLocator("iframe");
+    await widget.getByRole("textbox").waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
+
+    await widget.locator("p").click();
+    await ServerBrowserPage.type(page, { text: "hello" });
+    await ServerBrowserPage.type(page, { locator: paragraph, text: " world" });
+    await ServerBrowserPage.press(page, { key: "Enter" });
+    expect(await widget.locator("output").textContent()).toBe("hello world");
+
+    // Once the frame loses focus, typing without a target must not reach back into it.
+    await page.locator("iframe").blur();
+    await expect(ServerBrowserPage.type(page, { text: "!" })).rejects.toThrow(
+      "not an enabled text field",
+    );
   });
 
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
     );
-
     const keys = (selector: string) =>
-      // SAFETY: the page script above gives both fields a string `keys` property.
-      page.locator(selector).evaluate((field) => (field as typeof field & { keys: string }).keys);
-
+      page.locator(selector).evaluate((field) => (field as unknown as { keys: string }).keys);
     await ServerBrowserPage.type(page, { locator: "#a", text: "girona42" });
     expect(await keys("#a")).toBe("girona42");
     await ServerBrowserPage.type(page, { locator: "#b", text: "girona42", clear: true });
@@ -303,6 +312,58 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
     expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
     expect(await page.locator("#sent").inputValue()).toBe("");
+  });
+
+  it("clears just the targeted paragraph while the editor holds focus", async () => {
+    await page.setContent("<div contenteditable><p id=p>old</p><p>keep</p><input value=old></div>");
+    await ServerBrowserPage.type(page, { locator: "#p", clear: true, text: "new" });
+    expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
+    await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
+    expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it("stops typing when clearing the target or typing a character moves focus", async () => {
+    await page.setContent(
+      `<label for=a>Title</label><input id=a value=old oninput="b.focus()"><input id=b value=keep onkeydown="this.value+=event.key">`,
+    );
+    await expect(
+      ServerBrowserPage.type(page, { locator: "text=Title", clear: true, text: "draft" }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringContaining("0 of 5"),
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    expect(await page.locator("#a").inputValue()).toBe("");
+    await page.locator("#a").focus();
+    // Only the first key re-checks focus; later keys learn of the blur asynchronously, so a slow
+    // runner can count blocked keys as sent. The field values show what really landed.
+    await expect(ServerBrowserPage.type(page, { text: "draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringMatching(/Sent [1-5] of 5/),
+    });
+    expect(await page.locator("#a").inputValue()).toBe("d");
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    // Focus can move during the last keydown, before the browser inserts the character.
+    await page.setContent(`<input id=a onkeydown="b.focus()"><input id=b value=keep>`);
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+    await ServerBrowserPage.type(page, { text: "!" });
+    expect(await page.locator("#b").inputValue()).toContain("!");
+
+    // The last keydown can also remove the field, so its character never arrives.
+    await page.setContent(
+      `<input id=a onkeydown="this.remove()"><script>keys="";onkeypress=e=>keys+=e.key</script>`,
+    );
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.evaluate("keys")).toBe("");
+    await page.setContent(`<input id=a oninput="if(this.value==='xy')this.remove()">`);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "xy" });
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
@@ -374,24 +435,52 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
-  it.each(["aria-ref=e1"])(
-    "does not allow native refs to bypass generation validation (%s)",
-    async (locator) => {
-      await page.setContent("<button>continue</button>");
-      await takeSnapshot();
-      await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
-    },
-  );
+  it("does not allow native refs to bypass generation validation", async () => {
+    await page.setContent("<button>continue</button>");
+    await takeSnapshot();
+    await expect(ServerBrowserPage.click(page, { locator: "aria-ref=e1" })).rejects.toThrow(
+      /stale/,
+    );
+  });
+
+  it.each([
+    ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],
+    [
+      '<option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option>',
+      "Room  1",
+    ],
+  ])("selects the named option, not an earlier look-alike (%s)", async (options, name) => {
+    await page.setContent(`<select>${options}</select>`);
+    await ServerBrowserPage.select(page, { selector: "select", values: [name] });
+    expect(await page.evaluate("document.querySelector('select').selectedIndex")).toBe(1);
+  });
+
+  it("keeps a resolved option exact while waiting for another that loads later", async () => {
+    // The option list adds "late" only once it has been read, so the lookup always misses it.
+    await page.setContent(`
+      <select multiple><option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option></select>
+      <script>
+        const select = document.querySelector("select");
+        const options = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "options").get;
+        Object.defineProperty(select, "options", {
+          get() {
+            setTimeout(() => options.call(select).length === 2 && select.append(new Option("Later", "late")));
+            return options.call(this);
+          },
+        });
+      </script>`);
+    await expect(
+      ServerBrowserPage.select(page, { selector: "select", values: ["Room  1", "late"] }),
+    ).resolves.toEqual({ selected: ["b", "late"] });
+  });
 
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
-
     const result = await ServerBrowserPage.evaluate(
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
     );
-
     expect(result).toBe("Ready");
   });
 
@@ -401,7 +490,6 @@ describe("server browser element refs", () => {
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
     );
-
     expect(result).toBe(1);
   });
 
@@ -409,11 +497,9 @@ describe("server browser element refs", () => {
     let posts = 0;
     await page.route("http://preview.test/**", (route) => {
       if (route.request().method() === "POST") posts++;
-
       return route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" });
     });
     await page.goto("http://preview.test/");
-
     const evaluation = ServerBrowserPage.evaluate(
       cdp,
       {
@@ -422,7 +508,6 @@ describe("server browser element refs", () => {
       },
       5_000,
     );
-
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
   });
@@ -466,7 +551,6 @@ describe("server browser snapshot screenshot", () => {
   const screenshotOf = async (html: string) => {
     const page = await context.newPage();
     await page.setContent(html);
-
     const input = {
       page,
       cdp: await context.newCDPSession(page),
@@ -476,17 +560,14 @@ describe("server browser snapshot screenshot", () => {
       networkEntries: [],
       actionTimeline: [],
     };
-
     const { screenshot, fullScreenshot } = await ServerBrowserPage.snapshot(input);
-
     // The server has no DOM types, so the decoder runs as page source.
     const points = [
       [0.15, 0.75],
       [0.85, 0.25],
       [0.85, 0.75],
     ];
-
-    const pixels = await page.evaluate<Array<[number, number, number, number]>>(`(async () => {
+    const pixels = (await page.evaluate(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(screenshot.data)}), (char) => char.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
       const canvas = document.createElement("canvas");
@@ -497,11 +578,9 @@ describe("server browser snapshot screenshot", () => {
       return ${JSON.stringify(points)}.map(([x, y]) =>
         Array.from(context.getImageData(x * bitmap.width, y * bitmap.height, 1, 1).data),
       );
-    })()`);
-
+    })()`)) as Array<[number, number, number, number]>;
     return { screenshot, fullScreenshot, pixels, input };
   };
-
   const colorOf = ([red, green, blue]: readonly [number, number, number, number]) =>
     blue - red > 100 ? "blue" : red - blue > 100 ? "red" : `rgb(${red}, ${green}, ${blue})`;
 
@@ -537,8 +616,7 @@ describe("server browser drag", () => {
     const timedOut = new Error("locator.dragTo: Timeout 30000ms exceeded.");
     const box = { x: 0, y: 0, width: 20, height: 20 };
     const targetBox = Promise.withResolvers<typeof box>();
-
-    const page = fake<Page>({
+    const page = {
       locator: (selector: string) =>
         selector === "#card"
           ? {
@@ -547,28 +625,22 @@ describe("server browser drag", () => {
               dragTo: () => Promise.reject(timedOut),
             }
           : { boundingBox: () => targetBox.promise },
-    });
-
+    } as unknown as Page;
     const unobserved: Array<unknown> = [];
-    const onUnhandled = (cause: unknown) => unobserved.push(cause);
+    const onUnhandled = (reason: unknown) => unobserved.push(reason);
     process.on("unhandledRejection", onUnhandled);
-
     try {
       let finished = false;
-
       const settled = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }).then(
         () => null,
-        (cause: unknown) => cause,
+        (error: unknown) => error,
       );
-
       void settled.then(() => (finished = true));
-
       // Two macrotask turns: Node reports a rejection nobody observed after the first.
       for (let turn = 0; turn < 2; turn++) {
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Node emits unhandledRejection only between macrotasks; no promise can mark that point.
         await new Promise((resolve) => setImmediate(resolve));
       }
-
       expect(finished).toBe(false);
       targetBox.resolve(box);
 
@@ -584,8 +656,7 @@ describe("server browser click", () => {
   it("clicks a target the page replaced while it was being scrolled into view", async () => {
     let scrolls = 0;
     const clicks: Array<unknown> = [];
-
-    const page = fake<Page>({
+    const page = {
       locator: () => ({
         // Playwright resolves the node once; a page re-rendering it detaches that node.
         scrollIntoViewIfNeeded: async () => {
@@ -594,19 +665,90 @@ describe("server browser click", () => {
           }
         },
         boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
-        click: async (options?: { readonly timeout?: number }) => {
+        click: async (options: unknown) => {
           clicks.push(options);
         },
         count: async () => 1,
       }),
       once: () => {},
       off: () => {},
-    });
+    } as unknown as Page;
 
     await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
       x: 10,
       y: 10,
     });
     expect(clicks).toHaveLength(1);
+  });
+});
+
+describe("recording encoder cursor", () => {
+  it("glides the agent cursor to its target and rings the click on arrival", async () => {
+    let now = 0;
+    const drawn: Array<{
+      readonly at: number;
+      readonly kind: "cursor" | "ring";
+      readonly x: number;
+    }> = [];
+    const context = {
+      drawImage: () => {},
+      fillRect: () => {},
+      save: () => {},
+      restore: () => {},
+      scale: () => {},
+      fill: () => {},
+      stroke: () => {},
+      beginPath: () => {},
+      translate: (x: number) => drawn.push({ at: now, kind: "cursor", x: x + 2 }),
+      arc: (x: number) => drawn.push({ at: now, kind: "ring", x }),
+    };
+    class FakeRecorder {
+      static isTypeSupported = () => true;
+      stream = { getTracks: () => [] };
+      onstart = () => {};
+      start() {
+        this.onstart();
+      }
+    }
+    const sandbox = NodeVM.createContext({
+      Uint8Array,
+      Blob,
+      Promise,
+      Math,
+      Path2D: function Path2D() {},
+      MediaRecorder: FakeRecorder,
+      performance: { now: () => now },
+      setInterval: () => 0,
+      clearInterval: () => {},
+      createImageBitmap: async () => ({ width: 100, height: 100, close: () => {} }),
+      document: {
+        createElement: () => ({ getContext: () => context, captureStream: () => ({}) }),
+      },
+      window: {} as {
+        __t3Recorder?: {
+          frame(data: string, width: number): Promise<boolean>;
+          cursor(x: number, y: number, click: boolean): void;
+        };
+      },
+    });
+    NodeVM.runInContext(ServerBrowserPage.recordingEncoderScript(30), sandbox);
+    const recorder = sandbox.window.__t3Recorder!;
+    await recorder.frame("", 100);
+    recorder.cursor(0, 0, false);
+    now = 1000;
+    recorder.cursor(80, 0, false);
+    const glide = ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS;
+    const at = (time: number, kind: "cursor" | "ring") =>
+      drawn.findLast((entry) => entry.at === time && entry.kind === kind)?.x;
+
+    now = 1000 + glide / 2;
+    recorder.cursor(80, 0, true);
+    expect(at(now, "cursor")).toBeCloseTo(70);
+    expect(at(now, "ring")).toBeUndefined();
+
+    now = 1000 + glide + 100;
+    recorder.cursor(80, 0, false);
+    expect(at(now, "cursor")).toBe(80);
+    expect(at(now, "ring")).toBe(80);
   });
 });

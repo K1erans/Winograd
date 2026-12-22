@@ -25,7 +25,6 @@ process.stdout.write("\x1b[?1h\x1b=\x1b[?1$p");
 `;
 
 const READY = "\x1b[?1;1$y";
-
 // Keypad keys as a browser reports them with NumLock off: the physical digit, the navigation key.
 const KEYPAD = [
   { code: "Numpad8", key: "ArrowUp" },
@@ -39,16 +38,13 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "keypad-probe.mjs": PROBE });
     const thread = await t3.thread({ project, title: "Keypad", messages: ["hello"] });
-
     const read = (file: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-
           return yield* fs.readFileString(`${project}/${file}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
-
     await t3.open(thread);
 
     await screen.getByRole("button", "Toggle terminal drawer").tap();
@@ -61,7 +57,6 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
-
           return read("shell-ready");
         },
         { timeout: 30_000 },
@@ -76,16 +71,13 @@ test(
     // The e2e keyboard cannot press a keypad key with NumLock off, so send the events Chromium reports.
     await browser.evaluate((keys) => {
       const input = document.activeElement;
-
       if (!input) throw new Error("Terminal input lost focus");
-
       for (const init of keys) {
         for (const type of ["keydown", "keyup"]) {
           const options = { ...init, location: 3, bubbles: true, cancelable: true };
           input.dispatchEvent(new KeyboardEvent(type, options));
         }
       }
-
       return null;
     }, KEYPAD);
     await browser.keyboard.type("x");

@@ -10,31 +10,43 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
-import { environmentSession } from "./server.ts";
+import { environmentSession, serverEnvironment } from "./server.ts";
 
 export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRuntime);
 
 // A number, so a device state read that leaves the thread's previews as they were re-renders nothing.
 const threadDevicePreviewCountAtom = Atom.family((key: string) => {
-  // SAFETY: the only caller builds `key` with JSON.stringify([environmentId, threadId]) in useThreadDevicePreviewCount, so parsing it yields that same pair.
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-
   return Atom.make((get) => {
     const state = AsyncResult.getOrElse(
       get(deviceEnvironment.state({ environmentId, input: {} })),
       () => null,
     );
-
     return (state?.sessions ?? []).filter((session) => session.threadId === threadId).length;
   }).pipe(Atom.withLabel(`nitro-thread-device-count:${key}`));
 });
 
+const noDevicePreviewsAtom = Atom.make(0);
+
+/** Whether the environment has device previews enabled. */
+export function useDeviceSupportEnabled(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings.enableDeviceSupport === true,
+  );
+}
+
 /** How many device previews belong to the thread. */
-export function useThreadDevicePreviewCount(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): number {
-  return useAtomValue(threadDevicePreviewCountAtom(JSON.stringify([environmentId, threadId])));
+export function useThreadDevicePreviewCount(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled: boolean;
+}): number {
+  return useAtomValue(
+    input.enabled
+      ? threadDevicePreviewCountAtom(JSON.stringify([input.environmentId, input.threadId]))
+      : noDevicePreviewsAtom,
+  );
 }
 
 // Hub tickets are single use, so each viewer resolves its own access: a new viewer
@@ -46,7 +58,6 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
         const prepared = Option.getOrNull(
           get(environmentSession.preparedConnectionValueAtom(environmentId)),
         );
-
         return prepared === null
           ? Effect.never
           : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" });
@@ -61,21 +72,17 @@ export function useDeviceHubAccess(environmentId: EnvironmentId, hostId: string,
   const atom = deviceHubAccessAtom(environmentId)(viewer);
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
-  const failure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null;
-
+  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
   const error =
     failure === null
       ? null
       : failure instanceof Error
         ? (errorDisplayMessage(failure, m) ?? failure.message)
         : String(failure);
-
   const data = AsyncResult.getOrElse(result, () => null);
-
   const access =
     data !== null && error === null && Option.isSome(prepared)
       ? { ...data, query: { ...data.query, hostId } }
       : null;
-
   return { access, error, refresh };
 }

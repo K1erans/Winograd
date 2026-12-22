@@ -69,11 +69,8 @@ function file(
     `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${patchBody}`,
     { cacheKeyPrefix: name },
   )[0]!.files[0]!;
-
   fileDiff.type = type;
-
   if (prevName) fileDiff.prevName = prevName;
-
   return {
     fileDiff,
     filePath: name,
@@ -110,17 +107,13 @@ function click(label: string) {
   const button = Array.from(container.querySelectorAll("button")).find(
     (node) => node.textContent === label,
   );
-
   if (!button) throw new Error(`Missing button: ${label}`);
-
   return act(() => button.click());
 }
 
 function editor() {
   const textarea = container.querySelector("textarea");
-
   if (!textarea) throw new Error("Comment editor is not available");
-
   return textarea;
 }
 
@@ -139,25 +132,29 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
     range = defaultRange;
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   };
-
   reset();
   range = nextRange;
   container = document.createElement("div");
-
   return { [Symbol.dispose]: reset };
 }
 
 describe("diff comment drafts", () => {
-  it("keeps the text and selected line through refresh and a provisional lazy patch", async () => {
+  it("keeps the text and quoted line through refresh and a provisional lazy patch", async () => {
     using _drafts = setup();
     const original = file("shared.ts", 1, "rename-pure", "old.ts");
     await using screen = await render(view([original]), { container });
     await click("Comment on shared.ts");
     await typeComment("Keep this draft");
-    const refreshed = file("shared.ts", 2, "rename-pure", "old.ts");
+    const refreshed = file(
+      "shared.ts",
+      2,
+      "rename-pure",
+      "old.ts",
+      "@@ -1 +1,2 @@\n-old\n+inserted\n+new\n",
+    );
     await screen.rerender(view([refreshed], "refreshed"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
 
     await screen.rerender(
       view([], "loading", [
@@ -167,13 +164,14 @@ describe("diff comment drafts", () => {
     expect(container.querySelector("textarea")).toBeNull();
     await screen.rerender(view([refreshed], "loaded"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
     await click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
       expect.objectContaining({
         filePath: "shared.ts",
         text: "Keep this draft",
-        selection: { ...range, endSide: "additions" },
+        diff: expect.stringContaining("+new"),
+        selection: { start: 2, end: 2, side: "additions", endSide: "additions" },
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");

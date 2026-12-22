@@ -44,7 +44,7 @@ export class DesktopAppUpdate extends Context.Service<
       reportProgress: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
-      trackSwitch?: DesktopTelemetryReceiver.DesktopTrackSwitch,
+      target?: DesktopTelemetryReceiver.DesktopUpdateTarget,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
     /** Success stops the server; returns only on installation failure or timeout. */
     readonly commit: (
@@ -61,7 +61,6 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
   const inFlight = yield* Ref.make(false);
 
   const available = config.mode === "desktop" && config.desktopTelemetryControlFd !== undefined;
-
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -76,7 +75,6 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     trackSwitch: boolean,
   ) {
     const lastStage = yield* Ref.make<ServerSelfUpdateProgressStage | null>(null);
-
     const emitStage = (
       stage: ServerSelfUpdateProgressStage | null,
     ): Effect.Effect<void, ServerSelfUpdateError> =>
@@ -108,49 +106,39 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
       ),
       Stream.runHead,
     );
-
     if (Option.isNone(terminal)) {
       return yield* failWith("The desktop app stopped reporting its update.");
     }
 
     const report = terminal.value;
-
     if (report.outcome === "ready-to-install") {
       yield* emitStage("installing");
-
       const targetVersion =
         report.state.downloadedVersion ??
         report.state.availableVersion ??
         report.state.currentVersion;
-
       yield* Effect.logInfo("Desktop app update prepared for install.", {
         targetVersion,
       });
       yield* Ref.set(inFlight, false);
-
       return {
         targetVersion,
         method: "desktop-app" as const,
         desktopUpdateToken: report.preparedRequestId ?? requestId,
       };
     }
-
     if (report.outcome === "up-to-date") {
       // A switch's host already on the newest build of its track only saved the track.
       if (trackSwitch) {
         yield* Ref.set(inFlight, false);
-
         return { targetVersion: report.state.currentVersion, method: "desktop-app" as const };
       }
-
       return yield* failWith(
         `The Winograd desktop app on this machine is already up to date on ${report.state.currentVersion}.`,
       );
     }
-
     const reason = report.reason ?? report.state.message ?? "The desktop app update failed.";
     const mismatch = report.state.trackMismatch;
-
     if (mismatch !== undefined && reason === report.state.message) {
       return yield* new ServerSelfUpdateError({
         reason,
@@ -160,18 +148,16 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
         },
       });
     }
-
     return yield* failWith(reason);
   });
 
   const run: DesktopAppUpdate["Service"]["run"] = Effect.fn("desktopUpdate.desktopAppUpdate.run")(
-    function* (reportProgress, trackSwitch) {
+    function* (reportProgress, target) {
       if (!available) {
         return yield* failWith(
           "This server was not started by the Winograd desktop app, so it cannot drive a desktop update.",
         );
       }
-
       if (yield* Ref.getAndSet(inFlight, true)) {
         return yield* failWith("A desktop app update is already in progress.");
       }
@@ -185,22 +171,20 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
                 failWith("Could not generate a desktop update request id.", error),
               ),
             );
-
           // Subscribe before requesting to catch fast reports.
           const { changes } = yield* receiver.desktopUpdates;
           yield* receiver
-            .requestDesktopUpdate(requestId, trackSwitch)
+            .requestDesktopUpdate(requestId, target)
             .pipe(
               Effect.mapError((error) =>
                 failWith("Could not reach the Winograd desktop app on this machine.", error),
               ),
             );
-
           return yield* consumeReports(
             requestId,
             changes,
             reportProgress,
-            trackSwitch !== undefined,
+            target?.channel !== undefined,
           ).pipe(
             Effect.onInterrupt(() => receiver.cancelDesktopUpdate(requestId).pipe(Effect.ignore)),
           );
@@ -221,16 +205,13 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     if (!available) {
       return yield* failWith("This server cannot commit a desktop app update.");
     }
-
     const terminal = yield* Effect.scoped(
       Effect.gen(function* () {
         const { latest, changes } = yield* receiver.desktopUpdates;
-
         const reports = Option.match(latest, {
           onNone: () => changes,
           onSome: (report) => Stream.concat(Stream.make(report), changes),
         });
-
         yield* Effect.uninterruptible(
           receiver.commitDesktopUpdate(requestId).pipe(
             Effect.mapError((error) =>
@@ -239,7 +220,6 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
             Effect.tap(() => onHandoffAccepted()),
           ),
         );
-
         return yield* reports.pipe(
           Stream.filter((report) => report.requestId === requestId && report.outcome === "failed"),
           Stream.runHead,
@@ -251,11 +231,9 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
         );
       }),
     );
-
     if (Option.isNone(terminal)) {
       return yield* failWith("The desktop app stopped reporting the install.");
     }
-
     return yield* failWith(
       terminal.value.reason ??
         terminal.value.state.message ??

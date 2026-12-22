@@ -1,8 +1,9 @@
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { resolveHour12 } from "~/timestampFormat";
 
 const NOTIFICATION_PREFERENCES = [
   ["notifyOnApproval", msg("approvals")],
@@ -20,14 +21,13 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
       : device.iosMajorVersion === null
         ? "iOS"
         : `iOS ${device.iosMajorVersion}`;
-
   return `${platform}${device.appVersion ? ` · Winograd ${device.appVersion}` : ""}`;
 }
 
 /** Components pass `useMessages()` so the detail follows a language switch. */
 export function mobileClientNotificationDetail(
   device: RelayClientDeviceRecord,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!device.notifications.enabled) {
     return resolve(msg("Push notifications are disabled on this device."));
@@ -36,7 +36,6 @@ export function mobileClientNotificationDetail(
   const enabledPreferences = NOTIFICATION_PREFERENCES.flatMap(([preference, label]) =>
     device.notifications[preference] ? [resolve(label)] : [],
   );
-
   return enabledPreferences.length > 0
     ? resolve(msg`Alerts enabled for ${{ alerts: enabledPreferences.join(", ") }}.`)
     : resolve(msg("Push notifications are enabled, but no alert types are selected."));
@@ -46,14 +45,18 @@ export function mobileClientUpdatedAtLabel(
   updatedAt: string,
   locale: string | undefined,
   timestampFormat: TimestampFormat,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const date = new Date(updatedAt);
-
-  if (Number.isNaN(date.getTime())) return resolve(msg("Update time unavailable"));
-  const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
-
-  if (timestampFormat !== "locale") options.hour12 = timestampFormat === "12-hour";
-
-  return resolve(msg`Updated ${{ date: new Intl.DateTimeFormat(locale, options).format(date) }}`);
+  return Number.isNaN(date.getTime())
+    ? resolve(msg("Update time unavailable"))
+    : resolve(
+        msg`Updated ${{
+          date: new Intl.DateTimeFormat(locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+            hour12: resolveHour12(timestampFormat),
+          }).format(date),
+        }}`,
+      );
 }

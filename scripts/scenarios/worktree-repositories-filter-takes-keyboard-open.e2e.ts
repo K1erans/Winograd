@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const AUTHOR = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
 
@@ -46,7 +46,7 @@ test(
       }),
     );
 
-    const added = await runPromise(createState(T3_HOME).cli(["project", "add", folder]));
+    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
 
     if (!projectId) throw new Error("The fixture project was not added.");

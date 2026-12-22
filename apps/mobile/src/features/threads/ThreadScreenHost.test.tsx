@@ -5,30 +5,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
 
-interface FakeScreenProps {
-  readonly selectedThreadFeed?: ReadonlyArray<string>;
-  readonly onSendMessage?: () => string;
-}
-
 const screen = vi.hoisted(() => ({
   renders: 0,
-  // SAFETY: an empty seed widened to the values tests assign later.
-  props: null as FakeScreenProps | null,
+  props: null as null | Record<string, unknown>,
 }));
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
 }));
-
 vi.mock("./ThreadDetailScreen", () => ({
-  ThreadDetailScreen: (props: FakeScreenProps) => {
+  ThreadDetailScreen: (props: Record<string, unknown>) => {
     screen.renders += 1;
     screen.props = props;
-
     return null;
   },
 }));
@@ -39,14 +30,16 @@ function Controller(props: {
   readonly onSendMessage: () => string;
   readonly threadId?: string;
 }) {
-  // SAFETY: the host only forwards these props; the mocked screen reads the feed and send handler.
-  const screenProps: ThreadDetailScreenProps = {
-    selectedThread: { environmentId: "env", id: props.threadId ?? "a" },
-    selectedThreadFeed: props.feed,
-    onSendMessage: props.onSendMessage,
-  } as never;
-
-  return <ThreadScreenBinding header={<h1>{props.title}</h1>} {...screenProps} />;
+  return (
+    <ThreadScreenBinding
+      header={<h1>{props.title}</h1>}
+      {...({
+        selectedThread: { environmentId: "env", id: props.threadId ?? "a" },
+        selectedThreadFeed: props.feed,
+        onSendMessage: props.onSendMessage,
+      } as unknown as ThreadDetailScreenProps)}
+    />
+  );
 }
 
 describe("ThreadScreenHost", () => {
@@ -56,7 +49,6 @@ describe("ThreadScreenHost", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-
     const render = (title: string, feed: ReadonlyArray<string>, reply: string) =>
       act(() =>
         root.render(
@@ -73,7 +65,7 @@ describe("ThreadScreenHost", () => {
     // A new handler and an equal feed array keep the screen as it is.
     render("First", ["a", "b"], "second");
     expect(screen.renders).toBe(1);
-    const onSendMessage = screen.props!.onSendMessage!;
+    const onSendMessage = screen.props?.onSendMessage as () => string;
     expect(onSendMessage()).toBe("second");
 
     // A header-only change updates the header without the screen.
@@ -92,7 +84,6 @@ describe("ThreadScreenHost", () => {
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     const root = createRoot(document.createElement("div"));
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-
     const render = (threadId: string, reply: string) =>
       act(() =>
         root.render(
@@ -103,11 +94,11 @@ describe("ThreadScreenHost", () => {
       );
 
     render("a", "from a");
-    const sendOnA = screen.props!.onSendMessage!;
+    const sendOnA = screen.props!.onSendMessage as () => string;
     // A send awaiting input on thread A must not run thread B's handler once B is shown.
     render("b", "from b");
     expect(sendOnA()).toBe("from a");
-    const sendOnB = screen.props!.onSendMessage!;
+    const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
   });
 });

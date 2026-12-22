@@ -48,30 +48,26 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
-
+  // Checks and downloads keep the previous offer in state until they finish, so judge it only afterwards.
+  if (state.status === "downloading" || state.status === "checking") {
+    return { action: "wait" };
+  }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   // The feed may have a replacement by now, so only refuse after this request's own check.
   if (offersNotAppliedVersion(state)) {
     if (attempts.checks === 0) {
       return { action: "check" };
     }
-
     return {
       action: "done",
       outcome: "failed",
       reason: `Update ${state.notAppliedVersion} did not apply on this machine. Retry it from the desktop app there.`,
     };
   }
-
   // Match install admission, including retained downloads after unrelated background or earlier install errors.
   if (isInstallableDesktopUpdateState(state)) {
     return { action: "install" };
   }
-
-  if (state.status === "downloading" || state.status === "checking") {
-    return { action: "wait" };
-  }
-
   if (state.status === "available") {
     if (attempts.downloads >= MAX_REMOTE_UPDATE_DOWNLOADS) {
       return {
@@ -80,31 +76,25 @@ export function nextRemoteDesktopUpdateStep(
         reason: state.message ?? "The desktop app failed to download the update.",
       };
     }
-
     return { action: "download" };
   }
-
   // Background up-to-date/error states are stale until this request has issued its own check.
   if (state.status === "up-to-date") {
     if (attempts.checks === 0) {
       return { action: "check" };
     }
-
     return { action: "done", outcome: "up-to-date" };
   }
-
   if (state.status === "error") {
     if (attempts.checks === 0) {
       return { action: "check" };
     }
-
     return {
       action: "done",
       outcome: "failed",
       reason: state.message ?? "The desktop app update failed.",
     };
   }
-
   if (attempts.checks >= MAX_REMOTE_UPDATE_CHECKS) {
     return {
       action: "done",
@@ -112,13 +102,11 @@ export function nextRemoteDesktopUpdateStep(
       reason: "The desktop app did not report an update result.",
     };
   }
-
   return { action: "check" };
 }
 
 /** Blank reasons fail encoding and drop the terminal report, forcing the server to time out. */
 export function normalizeRemoteUpdateReason(reason: string | undefined): string | undefined {
   const trimmed = reason?.trim();
-
   return trimmed ? trimmed : undefined;
 }

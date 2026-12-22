@@ -14,7 +14,6 @@ export function ProcessSignalActions({
   onSignal: (signal: ServerProcessSignal) => void;
 }) {
   const gt = useGT();
-
   return (
     <div className="flex items-center justify-end gap-1.5">
       <SharedTooltipTrigger

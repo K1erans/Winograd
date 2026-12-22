@@ -1,8 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
-import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
@@ -31,17 +29,14 @@ export function ThreadBrowserFloat(props: {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
   const { tabs, loaded } = useThreadServerBrowserTabs(props);
   const [tabId, setTabId] = useState<string | null>(null);
-
   // The reveal requests already seen, so only a tab revealed after the first list pops the player.
   const [seen, setSeen] = useState<{
     readonly tabs: ReadonlyArray<PreviewSessionSnapshot>;
     readonly reveals: ReadonlyMap<string, string | undefined>;
   } | null>(null);
-
   if (loaded && seen?.tabs !== tabs) {
     setSeen({ tabs, reveals: new Map(tabs.map((tab) => [tab.tabId, tab.revealRequest?.id])) });
     const previous = seen?.reveals;
-
     const opened =
       previous === undefined
         ? undefined
@@ -52,16 +47,12 @@ export function ThreadBrowserFloat(props: {
                 ? previous.get(tab.tabId) !== tab.revealRequest.id
                 : !previous.has(tab.tabId)),
           );
-
     if (opened !== undefined) setTabId(opened.tabId);
   }
-
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
-
   if (!tab || !focused) return null;
-
   return (
     <FloatingBrowserPlayer
       environmentId={props.environmentId}
@@ -87,17 +78,14 @@ function FloatingBrowserPlayer(props: {
 }) {
   const theme = useTheme();
   const insets = useSafeArea("top", "right");
-
   const prepared = useAtomValue(
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
-
-  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const aspect = Math.min(Math.max(viewport ? viewport.width / viewport.height : 16 / 10, 0.5), 2);
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
   const height = Math.round(width / aspect);
-
   return (
     <View
       layout={{
@@ -122,7 +110,7 @@ function FloatingBrowserPlayer(props: {
             threadId={props.threadId}
             tabId={props.tab.tabId}
             pdfUri={
-              Predicate.isTagged(props.tab.navStatus, "Success")
+              props.tab.navStatus._tag === "Success"
                 ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
                 : null
             }

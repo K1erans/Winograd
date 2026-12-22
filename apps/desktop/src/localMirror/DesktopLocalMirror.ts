@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns the bundled Electron UtilityProcess worker relative to __dirname.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns the bundled Electron UtilityProcess worker relative to __dirname.
 import * as NodePath from "node:path";
 
 import Electron from "electron";

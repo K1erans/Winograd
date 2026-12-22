@@ -3,7 +3,6 @@ import { isWindowsDrivePath } from "./path.ts";
 export type CloneProtocol = "ssh" | "https";
 
 const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/;
-
 // Userinfo may contain `@`; the last one before the first slash separates the host.
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
@@ -16,14 +15,11 @@ function parseCloneUrl(url: string): {
   scp: boolean;
 } | null {
   const trimmed = url.trim();
-
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-
   if (ssh)
     return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
   const https = HTTPS_URL.exec(trimmed);
-
   if (https)
     return {
       protocol: "https",
@@ -33,9 +29,7 @@ function parseCloneUrl(url: string): {
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
-
   if (scp) return { protocol: "ssh", host: scp[1]!, path: scp[2]!, customPort: false, scp: true };
-
   return null;
 }
 
@@ -48,10 +42,8 @@ function parseCloneUrl(url: string): {
 export function withoutRemoteUrlCredentials(url: string): string {
   const trimmed = url.trimStart();
   const helper = /^([a-z][a-z0-9+.-]*::)([\s\S]*)$/i.exec(trimmed);
-
   if (helper) return helper[1]! + withoutRemoteUrlCredentials(helper[2]!);
   const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)([\s\S]*)$/i.exec(trimmed);
-
   if (!parts) return trimmed;
   const [, scheme = "", authority = "", path = ""] = parts;
   // Userinfo may contain `@`, `#` and `?`; the last `@` before the first slash separates the host.
@@ -60,16 +52,13 @@ export function withoutRemoteUrlCredentials(url: string): string {
   const address = authority.slice(at + 1) + path;
   // Git reaches these schemes over SSH (`get_protocol` in connect.c compares them exactly).
   const ssh = scheme === "ssh://" || scheme === "git+ssh://" || scheme === "ssh+git://";
-
   if (!ssh) return `${scheme}${address.replace(/\?[^#]*/, "")}`;
   const user = login?.split(":", 1)[0] ?? "";
-
   return `${scheme}${user ? `${user}@` : ""}${address}`;
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
   const trimmed = url.trim();
-
   return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
 }
 
@@ -84,45 +73,52 @@ export function cloneUrlProtocol(url: string): CloneProtocol | null {
  */
 export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): string | null {
   const parsed = parseCloneUrl(url);
-
   if (!parsed) return null;
-
   if (parsed.protocol === protocol) return url.trim();
-
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
-
   // SCP treats a raw URL query or fragment as part of the host or repository path.
   if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
-
   // Azure's transports use different hosts and put the repository marker in
   // different positions; changing only the scheme produces an invalid clone URL.
   if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "ssh.dev.azure.com") {
-    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(parsed.path);
-
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/*$/.exec(parsed.path);
     return azure ? `https://dev.azure.com/${azure[1]}/${azure[2]}/_git/${azure[3]}` : null;
   }
-
   if (parsed.protocol === "https" && parsed.host.toLowerCase() === "dev.azure.com") {
-    const azure = /^([^/?#]+)\/([^/?#]+)\/_git\/([^/?#]+)$/.exec(parsed.path);
-
-    return azure ? `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2]}/${azure[3]}` : null;
+    const azure = /^([^/?#]+)\/(?:([^/?#]+)\/)?_git\/([^/?#]+)\/*$/.exec(parsed.path);
+    return azure
+      ? `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2] ?? azure[3]}/${azure[3]}`
+      : null;
   }
-
+  // Legacy organizations: `{org}@vs-ssh.visualstudio.com:v3/{org}/{project}/{repo}` over SSH,
+  // `https://{org}.visualstudio.com/[DefaultCollection/][{project}/]_git/{repo}` over HTTPS.
+  if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "vs-ssh.visualstudio.com") {
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/*$/.exec(parsed.path);
+    return azure ? `https://${azure[1]}.visualstudio.com/${azure[2]}/_git/${azure[3]}` : null;
+  }
+  const legacyAzure = /^([^.]+)\.visualstudio\.com$/i.exec(parsed.host);
+  if (parsed.protocol === "https" && legacyAzure) {
+    const azure = /^(?:([^/?#]+)\/)?_git\/([^/?#]+)\/*$/i.exec(
+      parsed.path.replace(/^DefaultCollection\//i, ""),
+    );
+    const org = legacyAzure[1];
+    return azure
+      ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1] ?? azure[2]}/${azure[2]}`
+      : null;
+  }
   // Bitbucket Cloud serves SSH only from `ssh.bitbucket.org` and HTTPS only from `bitbucket.org`.
   const host = /^(?:(?:alt)?ssh\.)?bitbucket\.org$/i.test(parsed.host)
     ? protocol === "ssh"
       ? "ssh.bitbucket.org"
       : "bitbucket.org"
     : parsed.host;
-
   // SCP paths are literal; URI paths use percent escapes.
   try {
     if (protocol === "ssh") return `git@${host}:${decodeURIComponent(parsed.path)}`;
-
     const path = parsed.scp
       ? parsed.path.split("/").map(encodeURIComponent).join("/")
-      : parsed.path.replaceAll("#", "%23").replaceAll("?", "%3F");
-
+      : // Git sends an ssh:// path's space, `#`, `?` and lone `%` as typed.
+        parsed.path.replace(/%(?![\da-f]{2})|[#? ]/gi, encodeURIComponent);
     return `https://${host}/${path}`;
   } catch {
     return null;
@@ -136,17 +132,14 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
  */
 export function withoutScpQuery(path: string): string {
   const withoutSeparatedQuery = path.replace(/(?<=\/)\?[^/?=]+=.*$/, "");
-
   if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
 
   const query =
     /^(.*?\.git\/*)\?[^/?=]+=/i.exec(path) ?? /^(.*?[^/?])\?(?:ref|branch|view)=/.exec(path);
-
   return query ? query[1]! : path.replace(/\?[^/]*\/*$/, "");
 }
 
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
-
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
 
@@ -156,32 +149,25 @@ const WINDOWS_DEVICE_NAME =
  */
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
-
   if (!parsed) return null;
-
   let repositoryPath = parsed.scp
     ? withoutScpQuery(parsed.path)
     : parsed.protocol === "ssh"
       ? // Git sends `#` in an ssh:// path and keeps a `%` that starts no escape as typed.
         parsed.path.split("?", 1)[0]!.replace(/%(?![\da-f]{2})/gi, "%25")
       : parsed.path.split(/[?#]/, 1)[0]!;
-
   try {
     if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
   } catch {
     return null;
   }
-
   const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
   const last = segments.at(-1)!;
-
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
-
   if (
     segments.length < 2 ||
     segments.some((s) => s === "" || UNSAFE_SEGMENT.test(s) || WINDOWS_DEVICE_NAME.test(s))
   )
     return null;
-
   return segments.join("/");
 }

@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -16,13 +17,10 @@ import {
   type PullRequestListResult,
   type PullRequestListStatsInput,
 } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react-native";
-import { compareTimestamps } from "../../lib/time";
-import { m, type MessageResolver } from "../../i18n/messages";
-import { type Types } from "effect";
+import { mSource, msg, plural, part } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const PR_LIST_PAGE_SIZE = 30;
-
 export {
   DEFAULT_PR_LIST_CONTROLS,
   distinctIgnoringCase,
@@ -31,6 +29,7 @@ export {
   pullRequestFilterChoices,
   pullRequestLabelColor,
   pullRequestLabelColors,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListKey,
   pullRequestListRowsAreEqual,
@@ -83,33 +82,28 @@ export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
  * to refresh: one can still be fresh and would otherwise answer the row's next read with the old
  * counts.
  */
-export interface PullRequestStatsUpdate {
-  readonly cache: PullRequestStatsCache;
-  readonly refresh: readonly PullRequestListStatsInput[];
-}
-
 export function withListedPullRequests(
   cache: PullRequestStatsCache,
   entries: readonly Pick<
     PullRequestListEntry,
     "projectId" | "host" | "repository" | "number" | "updatedAt"
   >[],
-): PullRequestStatsUpdate {
+): {
+  readonly cache: PullRequestStatsCache;
+  readonly refresh: readonly PullRequestListStatsInput[];
+} {
   const moved = entries.filter(
     (entry) => cache.updatedAt.get(pullRequestStatKey(entry)) !== entry.updatedAt,
   );
-
   if (!moved.length) return { cache, refresh: [] };
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
   const updatedAt = new Map(cache.updatedAt);
   const refresh = new Set<PullRequestListStatsInput>();
-
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
     const legacy = pullRequestStatKey({ ...entry, host: undefined });
     const query = readPullRequestStat(answeredBy, entry);
-
     if (query) refresh.add(query);
     stats.delete(key);
     stats.delete(legacy);
@@ -117,7 +111,6 @@ export function withListedPullRequests(
     answeredBy.delete(legacy);
     updatedAt.set(key, entry.updatedAt);
   }
-
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
 }
 
@@ -128,12 +121,10 @@ export function withAnsweredPullRequestStats(
 ): PullRequestStatsCache {
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
-
   for (const row of answered) {
     stats.set(pullRequestStatKey(row), row);
     answeredBy.set(pullRequestStatKey(row), input);
   }
-
   return { ...cache, stats, answeredBy };
 }
 
@@ -153,21 +144,15 @@ export function withShownPullRequestStats(
       stats.map((row) => [`${environmentId}:${pullRequestStatKey(row)}`, row] as const),
     ),
   );
-
   if (!shown.size) return entries;
   let changed = false;
-
   const next = entries.map((entry) => {
     const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
-
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
-
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
-
     return { ...entry, additions: stat.additions, deletions: stat.deletions };
   });
-
   return changed ? next : entries;
 }
 
@@ -178,18 +163,14 @@ export function mergeEnvironmentPullRequestPages(
   const localSearchHosts = new Set<string>();
   const entries: EnvironmentPullRequestListEntry[] = [];
   const errors = [];
-
   for (const { environmentId, pages } of sources) {
     entries.push(...pages.entries.map((entry) => ({ ...entry, environmentId })));
-
     for (const [host, viewer] of Object.entries(pages.head.viewers))
       viewers[`${environmentId} ${host}`] = viewer;
-
     for (const provider of pages.head.providers)
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
     errors.push(...pages.head.errors.map((error) => ({ ...error, environmentId })));
   }
-
   return {
     entries,
     viewers,
@@ -204,15 +185,12 @@ export function mergePullRequestListEntries(
   incoming: readonly PullRequestListEntry[],
 ) {
   const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
-
   for (const entry of incoming) {
     const key = pullRequestListKey(entry);
     const held = entries.get(key);
-
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
-
-  return [...entries.values()].sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt));
+  return sortByUpdatedAtDesc([...entries.values()]);
 }
 
 export interface PullRequestListPages {
@@ -229,7 +207,6 @@ export function pullRequestListHead(
   head: PullRequestListResult,
 ): PullRequestListPages {
   if (previous?.head === head) return previous;
-
   return previous?.continued
     ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
     : {
@@ -258,7 +235,6 @@ export function patchPullRequestListEntry(
   observedAt: number,
 ): PullRequestListPages | null {
   const pages = shownPullRequestListPages(recorded, head);
-
   return (
     pages && {
       ...pages,
@@ -276,19 +252,14 @@ export function pullRequestListInput(
   query: string,
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
-
-  const input: Types.Mutable<PullRequestListInput> = {
+  return {
     state: controls.state,
     involvement: controls.involvement,
     filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
+    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+    ...(parsed.text ? { query: parsed.text } : {}),
   };
-
-  if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
-
-  if (parsed.text) input.query = parsed.text;
-
-  return input;
 }
 
 export function nextPullRequestListInput(
@@ -297,7 +268,6 @@ export function nextPullRequestListInput(
 ): PullRequestListInput | null {
   if (Object.keys(pages.nextCursors).length)
     return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
-
   return pages.truncated && pages.limit < 500
     ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, 500) }
     : null;
@@ -320,7 +290,7 @@ export function appendPullRequestListPage(
 
 export function pullRequestListReviewStatus(
   entry: Pick<PullRequestListEntry, "reviewDecision" | "viewerReviewRequested">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (entry.reviewDecision === "changes-requested")
     return {
@@ -329,7 +299,6 @@ export function pullRequestListReviewStatus(
       icon: "person.fill.xmark",
       tint: "accent-danger-foreground",
     } as const;
-
   if (entry.reviewDecision === "approved")
     return {
       label: resolve(msg({ context: "review status badge" })`Approved`),
@@ -337,7 +306,6 @@ export function pullRequestListReviewStatus(
       icon: "person.fill.checkmark",
       tint: "accent-adaptive-emerald-600-400",
     } as const;
-
   if (entry.viewerReviewRequested)
     return {
       label: resolve(msg("Your review")),
@@ -345,7 +313,6 @@ export function pullRequestListReviewStatus(
       icon: "person.badge.clock",
       tint: "accent-warning-foreground",
     } as const;
-
   if (entry.reviewDecision === "review-required")
     return {
       label: resolve(msg({ context: "review status badge: review required" })`Review`),
@@ -353,13 +320,12 @@ export function pullRequestListReviewStatus(
       icon: "person.badge.clock",
       tint: "accent-icon-muted",
     } as const;
-
   return null;
 }
 
 export function pullRequestListDiffStatsLabel(
   entry: Pick<PullRequestListEntry, "additions" | "deletions">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return resolve(
     msg`${plural(

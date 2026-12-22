@@ -10,7 +10,6 @@ describe("observeTimelineRun", () => {
     queued: false,
     messageId: MessageId.make("existing-message"),
   };
-
   const next = {
     ...existing,
     runId: RunId.make("new-run"),

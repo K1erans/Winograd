@@ -2,9 +2,7 @@ import type {
   DesktopTelemetryRequestDesktopUpdate,
   DesktopUpdateRemoteOutcome,
   DesktopUpdateState,
-  DesktopUpdateStatusReport,
 } from "@t3tools/contracts";
-import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -15,7 +13,6 @@ import * as Ref from "effect/Ref";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as Scope from "effect/Scope";
-import type * as Types from "effect/Types";
 import * as Stream from "effect/Stream";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -44,14 +41,11 @@ interface PreparedUpdate {
   readonly expiresAt: number;
 }
 
-type CommitClaim = Data.TaggedEnum<{
-  invalid: {};
-  failed: { readonly prepared: PreparedUpdate };
-  committing: {};
-  claimed: { readonly prepared: PreparedUpdate };
-}>;
-
-const CommitClaim = Data.taggedEnum<CommitClaim>();
+type CommitClaim =
+  | { readonly _tag: "invalid" }
+  | { readonly _tag: "failed"; readonly prepared: PreparedUpdate }
+  | { readonly _tag: "committing" }
+  | { readonly _tag: "claimed"; readonly prepared: PreparedUpdate };
 
 export const listen: Effect.Effect<
   void,
@@ -65,7 +59,6 @@ export const listen: Effect.Effect<
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const activeRequestIdRef = yield* Ref.make(Option.none<string>());
-
   const requestControlRef = yield* Ref.make<{
     readonly active: Option.Option<{
       readonly requestId: string;
@@ -73,43 +66,36 @@ export const listen: Effect.Effect<
     }>;
     readonly cancelledBeforeStart: ReadonlyArray<string>;
   }>({ active: Option.none(), cancelledBeforeStart: [] });
-
   const preparedUpdateRef = yield* Ref.make(Option.none<PreparedUpdate>());
 
   const publishReport = (
     state: DesktopUpdateState,
     terminal?: {
       readonly outcome: DesktopUpdateRemoteOutcome;
-      readonly reason?: string | undefined;
+      readonly reason?: string;
       readonly preparedRequestId?: string;
     },
     explicitRequestId?: string,
   ): Effect.Effect<void> => {
     const reason = normalizeRemoteUpdateReason(terminal?.reason);
-
     return Ref.get(activeRequestIdRef).pipe(
-      Effect.flatMap((activeRequestId) => {
-        // The report schema uses optional keys, which reject an explicit undefined.
-        const report: Types.Mutable<DesktopUpdateStatusReport> = {
+      Effect.flatMap((requestId) =>
+        publisher.publishUpdateReport({
           version: 1,
           type: "desktopUpdateStatus",
+          ...(explicitRequestId !== undefined
+            ? { requestId: explicitRequestId }
+            : Option.isSome(requestId)
+              ? { requestId: requestId.value }
+              : {}),
+          ...(terminal === undefined ? {} : { outcome: terminal.outcome }),
+          ...(terminal?.preparedRequestId === undefined
+            ? {}
+            : { preparedRequestId: terminal.preparedRequestId }),
+          ...(reason ? { reason } : {}),
           state,
-        };
-
-        const requestId = explicitRequestId ?? Option.getOrUndefined(activeRequestId);
-
-        if (requestId !== undefined) report.requestId = requestId;
-
-        if (terminal !== undefined) report.outcome = terminal.outcome;
-
-        if (terminal?.preparedRequestId !== undefined) {
-          report.preparedRequestId = terminal.preparedRequestId;
-        }
-
-        if (reason) report.reason = reason;
-
-        return publisher.publishUpdateReport(report);
-      }),
+        }),
+      ),
     );
   };
 
@@ -122,7 +108,6 @@ export const listen: Effect.Effect<
       ) {
         return [false, prepared] as const;
       }
-
       return [
         true,
         Option.some({ ...prepared.value, status: "failed" as const, failureReason: reason }),
@@ -142,14 +127,12 @@ export const listen: Effect.Effect<
         Effect.gen(function* () {
           yield* publishReport(state);
           const prepared = yield* Ref.get(preparedUpdateRef);
-
           if (
             Option.isSome(prepared) &&
             prepared.value.status === "committing" &&
             state.errorContext === "install"
           ) {
             const reason = state.message ?? "The desktop app failed to install the update.";
-
             if (yield* recordPreparedFailure(prepared.value.requestId, reason)) {
               yield* publishReport(state, { outcome: "failed", reason }, prepared.value.requestId);
             }
@@ -163,7 +146,6 @@ export const listen: Effect.Effect<
     Effect.scoped(
       Effect.gen(function* () {
         const cancellation = yield* Deferred.make<void>();
-
         const shouldStart = yield* Ref.modify(requestControlRef, (control) => {
           if (control.cancelledBeforeStart.includes(request.requestId)) {
             return [
@@ -176,7 +158,6 @@ export const listen: Effect.Effect<
               },
             ] as const;
           }
-
           return [
             true,
             {
@@ -185,14 +166,12 @@ export const listen: Effect.Effect<
             },
           ] as const;
         });
-
         if (!shouldStart) return;
 
         const now = yield* Clock.currentTimeMillis;
         // One snapshot decides both clearing and reuse, so a replacement download landing between
         // two reads cannot report a stale preparation as busy.
         const state = yield* updates.getState;
-
         const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
           Option.isSome(current) &&
           current.value.status === "prepared" &&
@@ -201,7 +180,6 @@ export const listen: Effect.Effect<
             ? ([Option.none<typeof current.value>(), Option.none()] as const)
             : ([current, current] as const),
         );
-
         if (Option.isSome(prepared) && prepared.value.status !== "failed") {
           if (
             prepared.value.status === "prepared" &&
@@ -214,10 +192,8 @@ export const listen: Effect.Effect<
               { outcome: "ready-to-install", preparedRequestId: prepared.value.requestId },
               request.requestId,
             );
-
             return;
           }
-
           yield* publishReport(
             state,
             {
@@ -226,16 +202,13 @@ export const listen: Effect.Effect<
             },
             request.requestId,
           );
-
           return;
         }
-
         yield* Ref.set(activeRequestIdRef, Option.some(request.requestId));
         yield* logInfo("remote update requested", {
           requestId: request.requestId,
           channel: request.channel,
         });
-
         // A switch saves its track first, so the step machine never sees the old track's offer.
         // The saved track is the user's intent and stays even if this request fails: a track saved
         // toward Stable never offers an older build outside a guarded switch.
@@ -243,7 +216,6 @@ export const listen: Effect.Effect<
           // A reinstall restarts every backend, but the requesting server checked only its own
           // database. A WSL backend keeps its own, so cross tracks only where all can be checked.
           const current = yield* updates.getState;
-
           if (
             desktopUpdateChannelOf(current.currentVersion) !== request.channel &&
             (yield* backends.list).length > 1
@@ -257,10 +229,8 @@ export const listen: Effect.Effect<
               },
               request.requestId,
             );
-
             return;
           }
-
           const switched = yield* Effect.raceFirst(
             updates.setChannel(request.channel, { minimumVersion: request.targetVersion }).pipe(
               Effect.as(true),
@@ -279,28 +249,23 @@ export const listen: Effect.Effect<
             ),
             Deferred.await(cancellation).pipe(Effect.as(false)),
           );
-
           if (!switched) return;
           // A host already running the target only needed its track saved; installing a newer
           // build here would restart it without the dialog having said so.
           const state = yield* updates.getState;
-
           if (request.targetVersion === state.currentVersion) {
             yield* publishReport(state, { outcome: "up-to-date" }, request.requestId);
-
             return;
           }
         }
-
         const { latest, changes } = yield* updates.subscribe;
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
-        const retries = yield* Queue.unbounded<DesktopUpdateState>();
-
-        const retryLater = (state: DesktopUpdateState) =>
+        const retries = yield* Queue.unbounded<void>();
+        const retryLater = () =>
           Effect.sleep(ACTION_RETRY_DELAY).pipe(
-            Effect.andThen(Queue.offer(retries, state)),
+            Effect.andThen(Queue.offer(retries, undefined)),
             Effect.asVoid,
             Effect.forkScoped,
           );
@@ -311,12 +276,35 @@ export const listen: Effect.Effect<
           request.channel !== undefined &&
           request.targetVersion !== undefined &&
           desktopUpdateChannelOf(state.currentVersion) !== request.channel;
-
+        const behindTarget = (version: string | null) => {
+          const target = request.targetVersion;
+          if (target === undefined || version === null) return false;
+          // A stable client can update a nightly host without switching tracks. As in
+          // the fleet planner, compare only the core version across tracks.
+          return desktopUpdateChannelOf(version) === desktopUpdateChannelOf(target)
+            ? compareSemverVersions(version, target) < 0
+            : compareSemverVersions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
+                0;
+        };
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
-          const next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
-
+          let next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          // A retry can run during a feed check, or before the download releases its reservation.
+          if (next.action === "install" && (yield* updates.isActionActive)) {
+            yield* retryLater();
+            return false;
+          }
+          if (next.action === "install" && behindTarget(state.downloadedVersion)) {
+            next =
+              attempts.checks === 0
+                ? { action: "check" }
+                : {
+                    action: "done",
+                    outcome: "failed",
+                    reason: `The desktop app found no build of ${request.targetVersion}.`,
+                  };
+          }
           switch (next.action) {
             case "wait":
               return false;
@@ -326,18 +314,16 @@ export const listen: Effect.Effect<
                 Effect.flatMap((result) => {
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
-                    return offersNotAppliedVersion(result.state)
-                      ? Queue.offer(retries, result.state).pipe(Effect.asVoid)
+                    return offersNotAppliedVersion(result.state) ||
+                      behindTarget(result.state.downloadedVersion)
+                      ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
                   }
-
                   attempts = { ...attempts, checks: attempts.checks - 1 };
-
-                  return retryLater(state);
+                  return retryLater();
                 }),
                 Effect.forkScoped,
               );
-
               return false;
             case "download":
               attempts = { ...attempts, downloads: attempts.downloads + 1 };
@@ -345,23 +331,12 @@ export const listen: Effect.Effect<
                 Effect.flatMap((result) => {
                   if (result.accepted) return Effect.void;
                   attempts = { ...attempts, downloads: attempts.downloads - 1 };
-
-                  return retryLater(state);
+                  return retryLater();
                 }),
                 Effect.forkScoped,
               );
-
               return false;
             case "install": {
-              // The download event fires before its action releases the
-              // updater reservation. Wait until the prepared install can
-              // be committed by the client in a separate RPC.
-              if (yield* updates.isActionActive) {
-                yield* retryLater(state);
-
-                return false;
-              }
-
               if (state.downloadedVersion === null) {
                 yield* publishReport(
                   state,
@@ -371,45 +346,51 @@ export const listen: Effect.Effect<
                   },
                   request.requestId,
                 );
-
                 return true;
               }
-
-              yield* Ref.set(
-                preparedUpdateRef,
-                Option.some({
-                  requestId: request.requestId,
-                  channel: request.channel,
-                  targetVersion: request.targetVersion,
-                  downloadedVersion: state.downloadedVersion,
-                  status: "prepared",
-                  expiresAt:
-                    (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL),
-                }),
+              const downloadedVersion = state.downloadedVersion;
+              const expiresAt =
+                (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL);
+              // Check cancellation inside Ref.modify so a cancel completing before raceFirst
+              // subscribes or before this write cannot leave a stale prepared entry.
+              const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
+                Deferred.isDoneUnsafe(cancellation)
+                  ? ([false, current] as const)
+                  : ([
+                      true,
+                      Option.some({
+                        requestId: request.requestId,
+                        channel: request.channel,
+                        targetVersion: request.targetVersion,
+                        downloadedVersion,
+                        status: "prepared" as const,
+                        expiresAt,
+                      }),
+                    ] as const),
               );
+              if (!prepared) return true;
               yield* publishReport(state, { outcome: "ready-to-install" }, request.requestId);
               yield* logInfo("remote update prepared", { requestId: request.requestId });
-
               return true;
             }
-
             case "done": {
               // A switch that leaves the host on its old track, or below its checked release, did
               // not reach it; a track-only host already at the release is done.
               const done =
                 request.targetVersion !== undefined &&
                 next.outcome === "up-to-date" &&
-                (crossing(state) ||
-                  compareSemverVersions(state.currentVersion, request.targetVersion) < 0)
+                (crossing(state) || behindTarget(state.currentVersion))
                   ? {
                       outcome: "failed" as const,
                       reason: `The desktop app found no build of ${request.targetVersion}.`,
                     }
                   : next;
-
               yield* publishReport(
                 state,
-                { outcome: done.outcome, reason: done.reason },
+                {
+                  outcome: done.outcome,
+                  ...(done.reason === undefined ? {} : { reason: done.reason }),
+                },
                 request.requestId,
               );
               yield* logInfo("remote update finished", {
@@ -417,7 +398,6 @@ export const listen: Effect.Effect<
                 outcome: done.outcome,
                 reason: done.reason ?? null,
               });
-
               return true;
             }
           }
@@ -427,7 +407,7 @@ export const listen: Effect.Effect<
           Effect.gen(function* () {
             if (yield* step(latest)) return;
             yield* Stream.merge(changes, Stream.fromQueue(retries)).pipe(
-              Stream.mapEffect(step),
+              Stream.mapEffect(() => updates.getState.pipe(Effect.flatMap(step))),
               Stream.takeUntil((done) => done),
               Stream.runDrain,
             );
@@ -471,7 +451,6 @@ export const listen: Effect.Effect<
         ) {
           return [Option.some(control.active.value.signal), control] as const;
         }
-
         return [
           Option.none<Deferred.Deferred<void>>(),
           {
@@ -485,19 +464,15 @@ export const listen: Effect.Effect<
           },
         ] as const;
       });
-
       if (Option.isSome(activeSignal)) {
         yield* Deferred.succeed(activeSignal.value, undefined);
       }
-
       const matchedPrepared = yield* Ref.modify(preparedUpdateRef, (prepared) => {
         if (Option.isNone(prepared) || prepared.value.requestId !== cancellation.requestId) {
           return [false, prepared] as const;
         }
-
         return [true, prepared.value.status === "prepared" ? Option.none() : prepared] as const;
       });
-
       if (matchedPrepared) {
         yield* Ref.update(requestControlRef, (control) => {
           return {
@@ -515,7 +490,6 @@ export const listen: Effect.Effect<
     Effect.gen(function* () {
       const current = yield* updates.getState;
       const now = yield* Clock.currentTimeMillis;
-
       const claim = yield* Ref.modify(
         preparedUpdateRef,
         (prepared): readonly [CommitClaim, Option.Option<PreparedUpdate>] => {
@@ -524,25 +498,21 @@ export const listen: Effect.Effect<
             prepared.value.requestId !== commit.requestId ||
             (prepared.value.status === "prepared" && prepared.value.expiresAt <= now)
           ) {
-            return [CommitClaim.invalid(), prepared] as const;
+            return [{ _tag: "invalid" as const }, prepared] as const;
           }
-
           if (prepared.value.status === "failed") {
-            return [CommitClaim.failed({ prepared: prepared.value }), prepared] as const;
+            return [{ _tag: "failed" as const, prepared: prepared.value }, prepared] as const;
           }
-
           if (prepared.value.status === "committing") {
-            return [CommitClaim.committing(), prepared] as const;
+            return [{ _tag: "committing" as const }, prepared] as const;
           }
-
           return [
-            CommitClaim.claimed({ prepared: prepared.value }),
+            { _tag: "claimed" as const, prepared: prepared.value },
             Option.some({ ...prepared.value, status: "committing" as const }),
           ] as const;
         },
       );
-
-      if (CommitClaim.$is("invalid")(claim)) {
+      if (claim._tag === "invalid") {
         yield* publishReport(
           yield* updates.getState,
           {
@@ -551,11 +521,9 @@ export const listen: Effect.Effect<
           },
           commit.requestId,
         );
-
         return;
       }
-
-      if (CommitClaim.$is("failed")(claim)) {
+      if (claim._tag === "failed") {
         yield* publishReport(
           current,
           {
@@ -564,28 +532,20 @@ export const listen: Effect.Effect<
           },
           commit.requestId,
         );
-
         return;
       }
-
-      if (CommitClaim.$is("committing")(claim)) {
+      if (claim._tag === "committing") {
         return;
       }
-
       yield* Ref.set(activeRequestIdRef, Option.some(commit.requestId));
-
       if (current.downloadedVersion !== claim.prepared.downloadedVersion) {
         const reason = "This desktop update is no longer prepared.";
-
         if (yield* recordPreparedFailure(commit.requestId, reason)) {
           yield* publishReport(current, { outcome: "failed", reason }, commit.requestId);
         }
-
         return;
       }
-
       const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
-
       if (
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&
@@ -595,17 +555,13 @@ export const listen: Effect.Effect<
         yield* logInfo("remote update commit joining an in-progress install", {
           requestId: commit.requestId,
         });
-
         return;
       }
-
       if (!result.accepted || result.failed) {
         const reason = result.state.message ?? "The desktop app could not start the install.";
-
         if (yield* recordPreparedFailure(commit.requestId, reason)) {
           yield* publishReport(result.state, { outcome: "failed", reason }, commit.requestId);
         }
-
         return;
       }
       // Installation kills this backend; only transport loss followed by the target version proves handoff.

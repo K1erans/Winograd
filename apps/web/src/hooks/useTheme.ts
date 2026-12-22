@@ -25,10 +25,8 @@ import {
   type ThemeHalves,
   type ThemePreferenceMode,
 } from "../themePalette";
-import { Predicate } from "effect";
 
 type Theme = ThemePreference;
-
 type ThemeSnapshot = {
   theme: Theme;
   resolvedTheme: ThemeAppearance;
@@ -42,7 +40,6 @@ type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "t3code:theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
-
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
   resolvedTheme: "light",
@@ -56,44 +53,34 @@ export function readThemeHalves(): ThemeHalves | null {
   return readStoredThemeHalves();
 }
 
-export interface RawThemeHalves {
-  light?: string;
-  dark?: string;
-}
-
 /** Capture before setTheme clears the mix; unresolved published ids may still be valid. */
-export function readThemeHalvesRaw(): RawThemeHalves {
+export function readThemeHalvesRaw(): { light?: string; dark?: string } {
   if (typeof window === "undefined") return {};
-
   return readStoredThemeHalvesRaw();
 }
 
-function readStoredThemeHalves(): ThemeHalves | null {
+function readStoredThemeHalves(onReadFailure?: () => void): ThemeHalves | null {
   if (typeof window === "undefined") return null;
-
   try {
     return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
   } catch {
+    onReadFailure?.();
     return null;
   }
 }
 
 // Pruning unresolved published palettes would erase their halves when merging.
-function readStoredThemeHalvesRaw(): RawThemeHalves {
+function readStoredThemeHalvesRaw(): { light?: string; dark?: string } {
   try {
     const value: unknown = JSON.parse(
       window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
     );
-
-    if (!Predicate.isObjectOrArray(value)) return {};
-    const halves: RawThemeHalves = {};
-
+    if (value === null || typeof value !== "object") return {};
+    const halves: { light?: string; dark?: string } = {};
     for (const appearance of ["light", "dark"] as const) {
-      const themeId = Predicate.hasProperty(value, appearance) ? value[appearance] : undefined;
-
-      if (Predicate.isString(themeId)) halves[appearance] = themeId;
+      const themeId = (value as Record<string, unknown>)[appearance];
+      if (typeof themeId === "string") halves[appearance] = themeId;
     }
-
     return halves;
   } catch {
     return {};
@@ -139,35 +126,32 @@ const isDesktopThemeSyncError = Schema.is(DesktopThemeSyncError);
 
 let listeners: Array<() => void> = [];
 let lastSnapshot: ThemeSnapshot | null = null;
-let snapshotStale = true;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
-let lastAppliedTheme: Omit<ThemeSnapshot, "resolvedTheme"> | null = null;
-let themeStorageReadFailure: ThemeStorageError | null = null;
+let lastAppliedTheme: ThemeSnapshot | null = null;
+let loggedThemeReadFailure = false;
 
 function emitChange() {
-  snapshotStale = true;
-
   for (const listener of listeners) listener();
 }
 
 function getSystemDark() {
   return (
     typeof window !== "undefined" &&
-    Predicate.isFunction(window.matchMedia) &&
+    typeof window.matchMedia === "function" &&
     window.matchMedia(MEDIA_QUERY).matches
   );
 }
 
-function readStoredFollowSystem(theme: Theme): boolean {
+function readStoredFollowSystem(theme: Theme, onReadFailure?: () => void): boolean {
   if (typeof window === "undefined") return theme === "system";
 
   try {
     const raw = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
-
     if (raw === "true") return true;
-
     if (raw === "false") return false;
-  } catch {}
+  } catch {
+    onReadFailure?.();
+  }
 
   return theme === "system";
 }
@@ -176,23 +160,25 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
   return value === "light" || value === "dark" || value === "system";
 }
 
-export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode {
+export function readAppearanceModePreference(
+  theme: Theme,
+  onReadFailure?: () => void,
+): ThemePreferenceMode {
   if (typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
-
       if (isThemePreferenceMode(raw)) return raw;
-    } catch {}
+    } catch {
+      onReadFailure?.();
+    }
   }
 
-  if (readStoredFollowSystem(theme)) return "system";
-
+  if (readStoredFollowSystem(theme, onReadFailure)) return "system";
   return getThemePreferenceMode(theme) ?? "light";
 }
 
 function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): void {
   if (typeof window === "undefined") return;
-
   try {
     window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, appearanceMode);
   } catch (cause) {
@@ -207,7 +193,6 @@ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): voi
 export function readThemePreference(): Theme {
   if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
   let raw: string | null;
-
   try {
     raw = window.localStorage.getItem(STORAGE_KEY);
   } catch (cause) {
@@ -217,20 +202,16 @@ export function readThemePreference(): Theme {
       cause,
     });
   }
-
   if (raw !== null && isKnownThemePreference(raw)) {
     return canonicalThemePreference(raw);
   }
-
   return DEFAULT_THEME_SNAPSHOT.theme;
 }
 
 function writeThemePreference(theme: Theme): void {
   if (typeof window === "undefined") return;
-
   try {
     window.localStorage.setItem(STORAGE_KEY, theme);
-    themeStorageReadFailure = null;
   } catch (cause) {
     throw new ThemeStorageError({
       operation: "write",
@@ -241,14 +222,15 @@ function writeThemePreference(theme: Theme): void {
   }
 }
 
-function getStored(): Theme {
-  if (themeStorageReadFailure !== null) {
-    return DEFAULT_THEME_SNAPSHOT.theme;
-  }
-
+function getStored(onReadFailure?: () => void): Theme {
   try {
-    return readThemePreference();
+    const theme = readThemePreference();
+    loggedThemeReadFailure = false;
+    return theme;
   } catch (cause) {
+    onReadFailure?.();
+    if (loggedThemeReadFailure) return DEFAULT_THEME_SNAPSHOT.theme;
+    loggedThemeReadFailure = true;
     const error = isThemeStorageError(cause)
       ? cause
       : new ThemeStorageError({
@@ -256,21 +238,17 @@ function getStored(): Theme {
           storageKey: STORAGE_KEY,
           cause,
         });
-
-    themeStorageReadFailure = error;
     console.error(error.message, {
       operation: error.operation,
       storageKey: error.storageKey,
       ...safeErrorLogAttributes(error),
     });
-
     return DEFAULT_THEME_SNAPSHOT.theme;
   }
 }
 
 function ensureThemeColorMetaTag(): HTMLMetaElement {
   let element = document.querySelector<HTMLMetaElement>(DYNAMIC_THEME_COLOR_SELECTOR);
-
   if (element) {
     return element;
   }
@@ -279,13 +257,11 @@ function ensureThemeColorMetaTag(): HTMLMetaElement {
   element.name = THEME_COLOR_META_NAME;
   element.setAttribute("data-dynamic-theme-color", "true");
   document.head.append(element);
-
   return element;
 }
 
 function normalizeThemeColor(value: string | null | undefined): string | null {
   const normalizedValue = value?.trim().toLowerCase();
-
   if (
     !normalizedValue ||
     normalizedValue === "transparent" ||
@@ -309,80 +285,52 @@ function resolveBrowserChromeSurface(): HTMLElement {
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
   const rootStyles = getComputedStyle(document.documentElement);
-
   const themeChromeColor = document.documentElement.dataset.themeId
     ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))
     : null;
-
   const surfaceColor = normalizeThemeColor(
     getComputedStyle(resolveBrowserChromeSurface()).backgroundColor,
   );
-
   const fallbackColor = normalizeThemeColor(getComputedStyle(document.body).backgroundColor);
   const backgroundColor = themeChromeColor ?? surfaceColor ?? fallbackColor;
-
   if (!backgroundColor) return;
 
   document.documentElement.style.backgroundColor = backgroundColor;
   document.body.style.backgroundColor = backgroundColor;
-
   const themeColorMetas = document.querySelectorAll<HTMLMetaElement>(
     `meta[name="${THEME_COLOR_META_NAME}"]`,
   );
-
   if (themeColorMetas.length === 0) {
     ensureThemeColorMetaTag().setAttribute("content", backgroundColor);
-
     return;
   }
-
   for (const element of themeColorMetas) {
     element.setAttribute("content", backgroundColor);
   }
 }
 
-function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview = true } = {}) {
+function applyTheme(
+  snapshot: ThemeSnapshot,
+  { suppressTransitions = false, preservePreview = true } = {},
+) {
   if (typeof document === "undefined" || typeof window === "undefined") return;
-
   if (preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
     return;
   }
-
-  const appearanceMode = readAppearanceModePreference(theme);
-  const followSystem = appearanceMode === "system";
-  const systemDark = followSystem ? getSystemDark() : false;
-  const themeHalves = readStoredThemeHalves();
-
-  if (
-    lastAppliedTheme?.theme === theme &&
-    lastAppliedTheme.systemDark === systemDark &&
-    lastAppliedTheme.followSystem === followSystem &&
-    lastAppliedTheme.appearanceMode === appearanceMode &&
-    themeHalvesSignature(lastAppliedTheme.themeHalves) === themeHalvesSignature(themeHalves)
-  ) {
-    syncDesktopTheme(theme, followSystem, appearanceMode);
-
+  const { theme, resolvedTheme, themeHalves } = snapshot;
+  if (lastAppliedTheme === snapshot) {
+    syncDesktopTheme(snapshot);
     return;
   }
 
   if (suppressTransitions) {
     document.documentElement.classList.add("no-transitions");
   }
-
-  const resolvedAppearance = resolveThemeAppearance(
-    theme,
-    systemDark,
-    followSystem,
-    appearanceMode,
-    themeHalves,
-  );
-
-  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedAppearance), resolvedAppearance);
-  document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
-  lastAppliedTheme = { theme, systemDark, followSystem, appearanceMode, themeHalves };
+  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedTheme), resolvedTheme);
+  document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+  lastAppliedTheme = snapshot;
   syncBrowserChromeTheme();
-  syncDesktopTheme(theme, followSystem, appearanceMode);
-
+  syncDesktopTheme(snapshot);
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
     void document.documentElement.offsetHeight;
@@ -406,17 +354,16 @@ async function syncDesktopThemePreference(
   }
 }
 
-function syncDesktopTheme(
-  theme: Theme,
-  followSystem?: boolean,
-  appearanceMode?: ThemePreferenceMode,
-) {
+function syncDesktopTheme({
+  theme,
+  followSystem,
+  appearanceMode,
+  themeHalves: halves,
+}: ThemeSnapshot) {
   if (typeof window === "undefined") return;
   const bridge = window.desktopBridge;
-  const halves = readStoredThemeHalves();
   const desktopTheme = resolveDesktopTheme(theme, followSystem, appearanceMode, halves);
-
-  if (!bridge || !Predicate.isFunction(bridge.setTheme) || lastDesktopTheme === desktopTheme) {
+  if (!bridge || typeof bridge.setTheme !== "function" || lastDesktopTheme === desktopTheme) {
     return;
   }
 
@@ -426,12 +373,10 @@ function syncDesktopTheme(
       const error = isDesktopThemeSyncError(cause)
         ? cause
         : new DesktopThemeSyncError({ theme, cause });
-
       console.error(error.message, {
         theme: error.theme,
         ...safeErrorLogAttributes(error),
       });
-
       if (lastDesktopTheme === desktopTheme) {
         lastDesktopTheme = null;
       }
@@ -440,20 +385,39 @@ function syncDesktopTheme(
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
-  applyTheme(getStored());
+  let failed = false;
+  const initial = readSnapshot({
+    onReadFailure: () => {
+      failed = true;
+    },
+  });
+  applyTheme(initial);
+  // Missing preferences are valid. Only retry a failed startup read, once.
+  if (failed) {
+    requestAnimationFrame(() => {
+      if (lastSnapshot !== initial) return;
+      const recovered = readSnapshot();
+      if (recovered === initial) return;
+      applyTheme(recovered);
+      emitChange();
+    });
+  }
 }
 
 function getSnapshot(): ThemeSnapshot {
   if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT;
+  return lastSnapshot ?? readSnapshot();
+}
 
-  // Cache localStorage reads until signalled; useTheme calls this every render.
-  if (!snapshotStale && lastSnapshot) return lastSnapshot;
-  snapshotStale = false;
-  const theme = getStored();
-  const appearanceMode = readAppearanceModePreference(theme);
+// Paint and notify subscribers from the same storage read.
+function readSnapshot({
+  onReadFailure,
+  theme = getStored(onReadFailure),
+}: { onReadFailure?: () => void; theme?: Theme } = {}): ThemeSnapshot {
+  const appearanceMode = readAppearanceModePreference(theme, onReadFailure);
   const followSystem = appearanceMode === "system";
   const systemDark = followSystem ? getSystemDark() : false;
-  const themeHalves = readStoredThemeHalves();
+  const themeHalves = readStoredThemeHalves(onReadFailure);
 
   const resolvedTheme = resolveThemeAppearance(
     theme,
@@ -462,7 +426,6 @@ function getSnapshot(): ThemeSnapshot {
     appearanceMode,
     themeHalves,
   );
-
   if (
     lastSnapshot &&
     lastSnapshot.theme === theme &&
@@ -476,7 +439,6 @@ function getSnapshot(): ThemeSnapshot {
   }
 
   lastSnapshot = { theme, resolvedTheme, systemDark, followSystem, appearanceMode, themeHalves };
-
   return lastSnapshot;
 }
 
@@ -485,31 +447,23 @@ function getServerSnapshot() {
 }
 
 function handleSystemAppearanceChange() {
-  const storedTheme = getStored();
-
-  if (readAppearanceModePreference(storedTheme) === "system") {
-    applyTheme(storedTheme, { suppressTransitions: true });
-  }
-
+  applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
 }
 
 function handleStorageChange(e: StorageEvent) {
-  if (e.key === STORAGE_KEY) {
-    themeStorageReadFailure = null;
-    applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
-  } else if (e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY) {
-    applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
-  } else if (e.key === THEME_APPEARANCE_MODE_STORAGE_KEY || e.key === THEME_HALVES_STORAGE_KEY) {
-    applyTheme(getStored(), { suppressTransitions: true });
+  if (
+    e.key === STORAGE_KEY ||
+    e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY ||
+    e.key === THEME_APPEARANCE_MODE_STORAGE_KEY ||
+    e.key === THEME_HALVES_STORAGE_KEY
+  ) {
+    applyTheme(readSnapshot(), { suppressTransitions: true });
     emitChange();
   } else if (e.key === CUSTOM_THEMES_STORAGE_KEY || e.key === null) {
-    if (e.key === null) themeStorageReadFailure = null;
     invalidateCustomThemes();
     lastAppliedTheme = null;
-    applyTheme(getStored(), { suppressTransitions: true });
+    applyTheme(readSnapshot(), { suppressTransitions: true });
     emitChange();
   }
 }
@@ -518,22 +472,25 @@ let removeWindowListeners: (() => void) | null = null;
 
 function subscribe(listener: () => void): () => void {
   if (typeof window === "undefined") return () => {};
-
   listeners.push(listener);
 
   if (!removeWindowListeners) {
-    const mq = Predicate.isFunction(window.matchMedia) ? window.matchMedia(MEDIA_QUERY) : null;
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
     mq?.addEventListener("change", handleSystemAppearanceChange);
     window.addEventListener("storage", handleStorageChange);
     removeWindowListeners = () => {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
     };
+    // Changes made while nothing listened (e.g. since first paint) fired no event.
+    const previous = lastSnapshot;
+    const next = readSnapshot();
+    applyTheme(next, { suppressTransitions: true });
+    if (next !== previous) emitChange();
   }
 
   return () => {
     listeners = listeners.filter((l) => l !== listener);
-
     if (listeners.length === 0) {
       removeWindowListeners?.();
       removeWindowListeners = null;
@@ -550,7 +507,6 @@ export function getThemeSnapshot(): ThemeSnapshot {
 export function subscribeRenderedAppearance(listener: () => void): () => void {
   const unsubscribeTheme = subscribe(listener);
   const unsubscribePreview = subscribeToThemePreview(listener);
-
   return () => {
     unsubscribeTheme();
     unsubscribePreview();
@@ -563,26 +519,22 @@ export function getRenderedAppearance(): ThemeAppearance {
 
 export function useRenderedAppearance() {
   const { resolvedTheme } = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-
   const previewAppearance = useSyncExternalStore(
     subscribeToThemePreview,
     getThemePreviewAppearance,
     () => null,
   );
-
   return previewAppearance ?? resolvedTheme;
 }
 
 export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
-
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
     // A whole theme replaces the mix; retain it to restore on a failed preference write.
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
-
     try {
       writeThemePreference(next);
     } catch (cause) {
@@ -591,7 +543,6 @@ export function setTheme(next: Theme): boolean {
           window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, previousHalvesRaw);
         } catch {}
       }
-
       throw cause;
     }
   } catch (cause) {
@@ -603,26 +554,23 @@ export function setTheme(next: Theme): boolean {
           theme: next,
           cause,
         });
-
     console.error(error.message, {
       operation: error.operation,
       storageKey: error.storageKey,
       theme: next,
       ...safeErrorLogAttributes(error),
     });
-
     return false;
   }
-
-  applyTheme(next, { suppressTransitions: true });
+  applyTheme(readSnapshot({ theme: canonicalThemePreference(next) }), {
+    suppressTransitions: true,
+  });
   emitChange();
-
   return true;
 }
 
 export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): boolean {
   if (typeof window === "undefined") return false;
-
   try {
     writeAppearanceModePreference(nextAppearanceMode);
   } catch (cause) {
@@ -633,33 +581,25 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
           storageKey: THEME_APPEARANCE_MODE_STORAGE_KEY,
           cause,
         });
-
     console.error(error.message, {
       operation: error.operation,
       storageKey: error.storageKey,
       ...safeErrorLogAttributes(error),
     });
-
     return false;
   }
-
-  themeStorageReadFailure = null;
-  applyTheme(getStored(), { suppressTransitions: true });
+  applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
-
   return true;
 }
 
 function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
   if (typeof window === "undefined") return false;
-
   try {
     const current = readStoredThemeHalvesRaw();
-    const next: RawThemeHalves = { ...current };
-
+    const next: { light?: string; dark?: string } = { ...current };
     if (themeId === null) delete next[appearance];
     else next[appearance] = themeId;
-
     if (next.light === undefined && next.dark === undefined) {
       window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
     } else {
@@ -671,25 +611,20 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
       storageKey: THEME_HALVES_STORAGE_KEY,
       cause,
     });
-
     console.error(error.message, {
       operation: error.operation,
       storageKey: error.storageKey,
       ...safeErrorLogAttributes(error),
     });
-
     return false;
   }
-
-  applyTheme(getStored(), { suppressTransitions: true });
+  applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
-
   return true;
 }
 
 function clearThemeHalves(): boolean {
   if (typeof window === "undefined") return false;
-
   try {
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
   } catch (cause) {
@@ -698,26 +633,22 @@ function clearThemeHalves(): boolean {
       storageKey: THEME_HALVES_STORAGE_KEY,
       cause,
     });
-
     console.error(error.message, {
       operation: error.operation,
       storageKey: error.storageKey,
       ...safeErrorLogAttributes(error),
     });
-
     return false;
   }
-
-  applyTheme(getStored(), { suppressTransitions: true });
+  applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
-
   return true;
 }
 
 export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
-  applyTheme(getStored(), { suppressTransitions: true, preservePreview });
+  applyTheme(readSnapshot(), { suppressTransitions: true, preservePreview });
   emitChange();
 }
 
@@ -727,13 +658,11 @@ export function useTheme() {
 
   const setFollowSystem = (nextFollowSystem: boolean): boolean => {
     const currentMode = readAppearanceModePreference(theme);
-
     const nextMode = nextFollowSystem
       ? "system"
       : currentMode === "system"
         ? (getThemePreferenceMode(theme) ?? "light")
         : currentMode;
-
     return setAppearanceMode(nextMode);
   };
 

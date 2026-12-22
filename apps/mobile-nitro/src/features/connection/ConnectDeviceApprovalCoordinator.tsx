@@ -7,9 +7,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
+  type AuthPairingLink,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";
@@ -17,7 +17,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { m } from "../../i18n/messages.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { loadPreferences, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -35,7 +35,6 @@ import {
  */
 export function ConnectDeviceApprovalCoordinator() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-
   const connected = [...presentations.entries()].flatMap(([environmentId, presentation]) =>
     presentation.connection.phase === "connected" && presentation.serverConfig != null
       ? [
@@ -48,7 +47,6 @@ export function ConnectDeviceApprovalCoordinator() {
         ]
       : [],
   );
-
   return (
     <>
       {connected.map((environment) => (
@@ -69,9 +67,7 @@ function ManagedHostWatchers(props: {
   readonly approvalRequired: boolean;
 }) {
   const managed = useEnvironmentScope(props.environmentId, AuthAccessWriteScope);
-
   if (!managed) return null;
-
   return (
     <Fragment>
       {props.approvalRequired ? (
@@ -103,21 +99,12 @@ const announcedHosts = new Map<
   }
 >();
 
-const loadSeenThrough = async () => {
-  try {
-    await loadPreferences();
-
-    return readPreferences().connectDevicesSeenThrough;
-  } catch {
-    return null;
-  }
-};
+const readSeenThrough = () => readPreferences().connectDevicesSeenThrough;
 
 const markConnectDevicesSeen = (
   hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
 ) => {
   const current = readPreferences().connectDevicesSeenThrough;
-
   return savePreferences({
     connectDevicesSeenThrough: {
       ...current,
@@ -135,10 +122,9 @@ const markConnectDevicesSeen = (
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
-    const seen = await loadSeenThrough();
-
-    if (seen === null) return answer("done");
-
+    // Every host's watcher registers in the same commit; merge after all of them have.
+    await Promise.resolve();
+    const seen = readSeenThrough();
     const notice = mergeUnseenConnectDevices(
       [...announcedHosts].flatMap(([environmentId, host]) =>
         host.announce
@@ -152,12 +138,9 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
           : [],
       ),
     );
-
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
-
     if (!firstHost || firstDevice === undefined) return answer("done");
-
     const choice = await showAlert(
       notice.hosts.length === 1
         ? m(msg`New device signed in to ${{ environment: firstHost.label }}`)
@@ -199,7 +182,6 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
             ),
       [{ title: m(msg("OK")), style: "default" }],
     );
-
     if (choice === 0) {
       await markConnectDevicesSeen(notice.hosts);
       answer("done");
@@ -217,16 +199,13 @@ function NewConnectDeviceWatcher(props: {
   const accessResult = useAtomValue(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
   );
-
   const access = AsyncResult.getOrElse(accessResult, () => null);
   const devices = access?.type === "snapshot" ? access.payload.connectDevices : undefined;
-
   const latestRef = useRef({
     environmentId: props.environmentId,
     environmentLabel: props.environmentLabel,
     announce: props.announce,
   });
-
   useEffect(() => {
     latestRef.current = {
       environmentId: props.environmentId,
@@ -240,25 +219,18 @@ function NewConnectDeviceWatcher(props: {
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
-      const seen = await loadSeenThrough();
-
-      if (seen === null || announcedHosts.get(environmentId)?.devices !== devices) return;
-      const seenThrough = seen[environmentId];
+      const seenThrough = readSeenThrough()[environmentId];
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
-
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
-
         return;
       }
-
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);
     })();
   }, [devices]);
 
   useEffect(() => {
     const environmentId = props.environmentId;
-
     return () => {
       announcedHosts.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
@@ -284,26 +256,18 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
       { title: m(msg("Deny")), style: "destructive" },
       { title: m(msg("Approve")), style: "default" },
     ]);
-
     if (choice !== 0 && choice !== 1) {
       answer("later");
-
       return;
     }
-
     const action = choice === 1 ? prompt.approve : prompt.deny;
-
     const failure =
       choice === 1 ? m(msg("Could not approve the device")) : m(msg("Could not deny the device"));
-
     const outcome = await action();
-
     if (outcome === "done" || !watchedEnvironments.has(prompt.environmentId)) {
       answer("done");
-
       return;
     }
-
     if (outcome === "gone") {
       await showAlert(
         m(msg("Request no longer waiting")),
@@ -311,16 +275,13 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
         [{ title: m(msg("OK")), style: "default" }],
       );
       answer("done");
-
       return;
     }
-
     const retryChoice = await showAlert(
       failure,
       m(msg("The request is still waiting. Try again.")),
       [{ title: m(msg("OK")), style: "default" }],
     );
-
     if (retryChoice === 0) {
       answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
     } else {
@@ -336,7 +297,6 @@ function EnvironmentApprovalWatcher(props: {
   const accessResult = useAtomValue(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
   );
-
   const access = AsyncResult.getOrElse(accessResult, () => null);
   const pairingLinks = access?.type === "snapshot" ? access.payload.pairingLinks : undefined;
   const latestLabel = useRef(props.environmentLabel);
@@ -347,7 +307,6 @@ function EnvironmentApprovalWatcher(props: {
   useEffect(() => {
     const environmentId = props.environmentId;
     watchedEnvironments.add(environmentId);
-
     return () => {
       watchedEnvironments.delete(environmentId);
       approvalPrompts.drop((prompt) => prompt.environmentId === environmentId);
@@ -357,13 +316,11 @@ function EnvironmentApprovalWatcher(props: {
   useEffect(() => {
     if (pairingLinks === undefined) return;
     const environmentId = props.environmentId;
-
     const prompts = connectDeviceApprovalPrompts({
       environmentLabel: latestLabel.current,
-      pairingLinks,
+      pairingLinks: pairingLinks as ReadonlyArray<AuthPairingLink>,
       shownIds: approvalPrompts.known,
     });
-
     approvalPrompts.offer(
       prompts.map((prompt) => ({
         ...prompt,
@@ -375,11 +332,7 @@ function EnvironmentApprovalWatcher(props: {
             { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
             { reportFailure: false },
           ).then((result) =>
-            !Predicate.isTagged(result, "Success")
-              ? "failed"
-              : result.value.approved
-                ? "done"
-                : "gone",
+            result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
           ),
         deny: () =>
           runAtomCommand(
@@ -388,11 +341,7 @@ function EnvironmentApprovalWatcher(props: {
             { environmentId, input: { id: prompt.pairingLinkId } },
             { reportFailure: false },
           ).then((result) =>
-            !Predicate.isTagged(result, "Success")
-              ? "failed"
-              : result.value.revoked
-                ? "done"
-                : "gone",
+            result._tag !== "Success" ? "failed" : result.value.revoked ? "done" : "gone",
           ),
       })),
     );

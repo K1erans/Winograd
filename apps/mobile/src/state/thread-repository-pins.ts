@@ -26,7 +26,6 @@ function updatePins(
   appAtomRegistry.update(pinsByThreadAtom, (current) => {
     const pinned = current[key] ?? NO_PINS;
     const next = change(pinned);
-
     return next === pinned ? current : { ...current, [key]: next };
   });
 }

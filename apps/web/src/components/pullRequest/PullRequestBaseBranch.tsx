@@ -38,9 +38,7 @@ function PullRequestBaseFreshnessWarning({
   const gt = useGT();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const [open, setOpen] = useState(false);
-
   if (hidden && open) setOpen(false);
-
   const summary =
     freshness.behindBy === null
       ? gt`This branch is out-of-date with ${{ baseBranch }}.`
@@ -51,7 +49,6 @@ function PullRequestBaseFreshnessWarning({
             other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commits.`,
           },
         )}`;
-
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -117,7 +114,6 @@ export function PullRequestBaseBranch({
   readonly iconClassName?: string;
 }) {
   const gt = useGT();
-
   const label = (
     <>
       {stacked ? (
@@ -128,7 +124,6 @@ export function PullRequestBaseBranch({
       </code>
     </>
   );
-
   if (freshness) {
     return (
       <PullRequestBaseFreshnessWarning
@@ -144,7 +139,6 @@ export function PullRequestBaseBranch({
       </PullRequestBaseFreshnessWarning>
     );
   }
-
   return (
     <SharedTooltipTrigger
       render={

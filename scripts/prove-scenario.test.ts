@@ -13,38 +13,18 @@ const report = (
       {
         titlePath: ["Tab reaches the submit button"],
         attempts: [
-          error === undefined
-            ? {
-                status,
-                steps: [
-                  { api: "app.open", label: "/pair#token=secret", status: "passed" },
-                  {
-                    api: "expect.toBeFocused",
-                    label: "Continue",
-                    status: error ? "failed" : "passed",
-                  },
-                ],
-                artifacts: [
-                  { kind: "screenshot", path: "tab/attempt-1/screenshots/001-after-tab.png" },
-                  { kind: "video", path: "tab/attempt-1/video/video.webm" },
-                ],
-              }
-            : {
-                status,
-                steps: [
-                  { api: "app.open", label: "/pair#token=secret", status: "passed" },
-                  {
-                    api: "expect.toBeFocused",
-                    label: "Continue",
-                    status: error ? "failed" : "passed",
-                  },
-                ],
-                error,
-                artifacts: [
-                  { kind: "screenshot", path: "tab/attempt-1/screenshots/001-after-tab.png" },
-                  { kind: "video", path: "tab/attempt-1/video/video.webm" },
-                ],
-              },
+          {
+            status,
+            steps: [
+              { api: "app.open", label: "/pair#token=secret", status: "passed" },
+              { api: "expect.toBeFocused", label: "Continue", status: error ? "failed" : "passed" },
+            ],
+            ...(error === undefined ? {} : { error }),
+            artifacts: [
+              { kind: "screenshot", path: "tab/attempt-1/screenshots/001-after-tab.png" },
+              { kind: "video", path: "tab/attempt-1/video/video.webm" },
+            ],
+          },
         ],
       },
     ],
@@ -53,7 +33,6 @@ const report = (
 
 const passed = report(0);
 const failed = report(1, { code: "ASSERTION_FAILED", message: "expected: focused" });
-
 // The control the scenario clicks is missing: the scenario is broken, the bug is not shown.
 const brokenScenario = report(1, { code: "LOCATOR_NOT_FOUND", message: "no node" });
 
@@ -82,7 +61,6 @@ describe("prove-scenario", () => {
       readSide("bbbbbbbbbbbb", "/out/head/results", row.head),
       (path) => path,
     );
-
     expect(proof).toMatchObject({ failsOnBase: row.failsOnBase, passesOnHead: row.passesOnHead });
     expect(proof.verdict).toMatch(row.verdict);
   });

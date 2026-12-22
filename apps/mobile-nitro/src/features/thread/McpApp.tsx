@@ -19,11 +19,11 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
-import type * as Types from "effect/Types";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
@@ -34,6 +34,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -41,9 +42,14 @@ import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
+import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
+import { openThreadLink } from "./MessageMarkdown.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -53,7 +59,6 @@ const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 function inlineHeight(height: number | undefined): number | undefined {
   if (height === undefined || !Number.isFinite(height)) return undefined;
-
   return Math.min(INLINE_MAX_HEIGHT, clampMcpAppHeight(height));
 }
 
@@ -63,7 +68,6 @@ const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
   const error = squashAtomCommandFailure(result);
-
   return new McpAppHostRefusal({
     message:
       error instanceof Error && error.message.trim() !== "" ? error.message : "Request failed.",
@@ -80,12 +84,10 @@ function storedToolCall(
   item: { readonly type: string; readonly input?: unknown; readonly output?: unknown } | null,
 ) {
   if (item?.type !== "dynamic_tool") return undefined;
-  const result = Predicate.hasProperty(item.output, "result") ? item.output.result : undefined;
-
+  const output = item.output as { readonly result?: unknown } | undefined;
   return {
     arguments: item.input,
-    // SAFETY: dynamic_tool items store the CallToolResult the MCP server returned for the app.
-    result: result as McpAppCallToolResult | undefined,
+    result: output?.result as McpAppCallToolResult | undefined,
   };
 }
 
@@ -95,27 +97,16 @@ function hostVersion(): string {
 
 function CenteredNote(props: { readonly text: string; readonly bordered?: boolean }) {
   const theme = useTheme();
-
   return (
     <View
-      layout={
-        props.bordered === true
-          ? {
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingLeft: 16,
-              paddingRight: 16,
-              borderWidth: 1,
-            }
-          : {
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingLeft: 16,
-              paddingRight: 16,
-            }
-      }
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingLeft: 16,
+        paddingRight: 16,
+        ...(props.bordered === true ? { borderWidth: 1 } : {}),
+      }}
       style={props.bordered === true ? { borderColor: theme.border, cornerRadius: 8 } : undefined}
     >
       <Text fontSize={14} color={theme.muted} textAlign="center">
@@ -153,7 +144,6 @@ export function McpAppFrame(props: {
   // Equal app content keeps its reference so the live document keeps its host; a different app
   // needs a new document even when its asset URL is unchanged.
   const [app, setApp] = useState(props.app);
-
   if (!mcpAppReferencesEqual(app, props.app)) {
     setApp(props.app);
     setHeight(INLINE_MAX_HEIGHT);
@@ -163,10 +153,10 @@ export function McpAppFrame(props: {
     setBridgeMissing(false);
     setDocumentIdentity(newDocumentIdentity());
   }
-
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
+  const insets = useSafeArea("left", "right", "top");
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
   const htmlTheme = useHtmlRenderTheme();
@@ -180,14 +170,8 @@ export function McpAppFrame(props: {
     renderIntent: "mcp-app" as const,
     mcpAppDocumentId: documentIdentity.id,
   };
-
   const asset = useAssetUrlState(props.environmentId, resource);
-
-  if (
-    source === null &&
-    Predicate.isTagged(asset, "Success") &&
-    asset.mcpAppDocumentProof !== undefined
-  ) {
+  if (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     setSource({
       html: mcpAppRelayDocument(
         asset.url,
@@ -197,17 +181,12 @@ export function McpAppFrame(props: {
       ),
     });
   }
-
   // Only a server that binds the app to its document gives it a bridge.
   const unsupported =
     bridgeMissing ||
-    (source === null &&
-      Predicate.isTagged(asset, "Success") &&
-      asset.mcpAppDocumentProof === undefined);
-
+    (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
   const [generation, setGeneration] = useState(0);
   const [crashed, setCrashed] = useState(false);
-
   // Every document gets a new identity, so its proof and secret never outlive it.
   const reopenDocument = () => {
     setLoaded(false);
@@ -217,26 +196,20 @@ export function McpAppFrame(props: {
     setBridgeMissing(false);
     setDocumentIdentity(newDocumentIdentity());
   };
-
   const restart = () => {
     if (generation > 0) {
       setCrashed(true);
-
       return;
     }
-
     reopenDocument();
     setGeneration(1);
   };
-
   const returnedFromFullscreen = useEffectEvent(() => {
     reopenDocument();
     setPresentedFullscreen(false);
   });
-
   useEffect(() => {
     if (!presentedFullscreen) return;
-
     return navigation.addListener("focus", () => returnedFromFullscreen());
   }, [navigation, presentedFullscreen]);
 
@@ -244,16 +217,13 @@ export function McpAppFrame(props: {
     environmentId: props.environmentId,
     input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
   });
-
   const toolInfo = useAtomValue(
     mcpAppEnvironment.toolInfoQuery({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
     }),
   );
-
   const toolDefinition = AsyncResult.isSuccess(toolInfo) ? toolInfo.value.tool : undefined;
-
   // Read per message, so the host and its session are not rebuilt.
   const conversation = useAtomValue(
     environmentThreadShells.threadShellAtom({
@@ -261,17 +231,22 @@ export function McpAppFrame(props: {
       threadId: props.conversationThreadId,
     }),
   );
-
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
-
-  const live = { awaitingUser, theme: htmlTheme, props, insets, toolDefinition, navigation };
+  const live = {
+    awaitingUser,
+    theme: htmlTheme,
+    props,
+    insets,
+    toolDefinition,
+    navigation,
+    openInspectorPreview,
+  };
   const latest = useRef(live);
   const [host, setHost] = useState<McpAppHost | null>(null);
   useEffect(() => {
     const previous = latest.current;
     latest.current = live;
-
     if (
       previous.theme !== live.theme ||
       previous.insets !== live.insets ||
@@ -287,12 +262,10 @@ export function McpAppFrame(props: {
   // reaches it; a completed call can arrive under a new revision, a new atom.
   useEffect(() => {
     if (host === null) return;
-
     return appAtomRegistry.subscribe(
       detailAtom,
       (result) => {
         const call = AsyncResult.isSuccess(result) ? storedToolCall(result.value.item) : undefined;
-
         if (call !== undefined) host.setToolCall(call);
       },
       { immediate: true },
@@ -309,29 +282,23 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
-
     const scope = () => {
       const { environmentId, threadId, itemId } = latest.current.props;
-
       return { environmentId, input: { threadId, itemId } };
     };
-
     const run = <W, A, E>(
       command: Parameters<typeof runAtomCommand<W, A, E>>[1],
       input: W,
     ): Promise<A> =>
       runAtomCommand(appAtomRegistry, command, input, { reportFailure: false }).then((result) => {
-        if (!Predicate.isTagged(result, "Success")) throw commandFailure(result);
-
+        if (result._tag !== "Success") throw commandFailure(result);
         return result.value;
       });
-
     const hostContext = (): McpAppHostContext => {
       const current = latest.current;
       const isFullscreen = current.props.displayMode === "fullscreen";
       const insets: EdgeInsets = current.insets;
-
-      const context: Types.Mutable<McpAppHostContext> = {
+      return {
         theme: current.theme.appearance,
         styles: { variables: mcpAppStyleVariables(current.theme.variables) },
         displayMode: isFullscreen ? "fullscreen" : "inline",
@@ -351,15 +318,11 @@ export function McpAppFrame(props: {
         safeAreaInsets: isFullscreen
           ? { top: 0, right: insets.right, bottom: 0, left: insets.left }
           : { top: 0, right: 0, bottom: 0, left: 0 },
+        ...(current.toolDefinition === undefined
+          ? {}
+          : { toolInfo: { tool: current.toolDefinition } }),
       };
-
-      if (current.toolDefinition !== undefined) {
-        context.toolInfo = { tool: current.toolDefinition };
-      }
-
-      return context;
     };
-
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
@@ -367,18 +330,14 @@ export function McpAppFrame(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-
         const info = await run(mcpAppEnvironment.toolInfo, {
           environmentId,
           input: { ...input, name },
         });
-
         requireCurrentDocument();
-
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
-
         if (
           !info.readOnly &&
           !(await confirm(
@@ -389,9 +348,7 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
-
         requireCurrentDocument();
-
         return run(mcpAppEnvironment.callTool, {
           environmentId,
           input: { ...input, name, arguments: args },
@@ -399,7 +356,6 @@ export function McpAppFrame(props: {
       },
       readResource: ({ uri: resourceUri }) => {
         const { environmentId, input } = scope();
-
         return run(mcpAppEnvironment.readResource, {
           environmentId,
           input: { ...input, uri: resourceUri },
@@ -416,9 +372,36 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
-
         requireCurrentDocument();
-
+        const { environmentId, conversationThreadId } = latest.current.props;
+        const link = parseThreadLinkHref(url);
+        if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
+          openThreadLink(
+            latest.current.navigation,
+            { environmentId, threadId: conversationThreadId },
+            link,
+          );
+          return;
+        }
+        const loopback = readEnvironmentPreviewTunnelOff(environmentId)
+          ? null
+          : loopbackUrlForDevice(url);
+        if (loopback !== null) {
+          if (latest.current.openInspectorPreview !== null) {
+            latest.current.openInspectorPreview({
+              type: "localPreview",
+              environmentId,
+              url: loopback,
+            });
+          } else {
+            openLocalPreview(
+              latest.current.navigation,
+              { environmentId, threadId: conversationThreadId },
+              loopback,
+            );
+          }
+          return;
+        }
         if (!(await t3Platform().openURL(url))) {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
@@ -433,19 +416,15 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
-
         requireCurrentDocument();
-
         const result = await sendMessage({
           environmentId: latest.current.props.environmentId,
           threadId: latest.current.props.conversationThreadId,
           text,
           followUp: "queue",
         });
-
         if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });
-
-        if (!Predicate.isTagged(result, "Success")) throw commandFailure(result);
+        if (result._tag !== "Success") throw commandFailure(result);
       },
       updateModelContext: async (context) => {
         const { environmentId, input } = scope();
@@ -460,7 +439,6 @@ export function McpAppFrame(props: {
       },
       requestDisplayMode: async (mode) => {
         const current = latest.current.props;
-
         // receive dispatches synchronously; read activation before awaiting teardown.
         if (
           mode === "fullscreen" &&
@@ -470,20 +448,15 @@ export function McpAppFrame(props: {
         ) {
           return current.displayMode ?? "inline";
         }
-
         if (mode === "fullscreen" && current.displayMode !== "fullscreen") {
           await documentHost.teardown();
-
           // A crash restart or reload during the wait already replaced this document.
           if (currentHost.current?.host !== documentHost) return "inline";
           const navigation = latest.current.navigation;
-
           if (latest.current.awaitingUser || !navigation.isFocused()) {
             reopenDocument();
-
             return "inline";
           }
-
           setPresentedFullscreen(true);
           navigation.navigate("McpApp", {
             environmentId: current.environmentId,
@@ -493,23 +466,17 @@ export function McpAppFrame(props: {
             revision: current.revision,
             title: app.server,
           });
-
           return "fullscreen";
         }
-
         if (mode === "inline" && current.displayMode === "fullscreen") {
           await documentHost.teardown();
-
           if (currentHost.current?.host === documentHost) current.onExitFullscreen?.();
-
           return "inline";
         }
-
         return current.displayMode ?? "inline";
       },
       downloadFile: async (files) => {
         const names = files.map((file) => file.name).join(", ");
-
         if (
           !(await confirm(
             mNow(msg`Save a file from ${{ server: app.server }}?`),
@@ -519,34 +486,26 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
-
         for (const file of files) {
           requireCurrentDocument();
           let bytes: Uint8Array | undefined;
-
-          if (Predicate.isTagged(file, "embedded")) {
+          if (file._tag === "embedded") {
             bytes = file.bytes;
           } else {
             const { environmentId, input } = scope();
-
             const read = await run(mcpAppEnvironment.readResource, {
               environmentId,
               input: { ...input, uri: file.uri },
             });
-
             bytes = mcpResourceBytes(read.contents[0]);
           }
-
           if (bytes === undefined) {
             throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });
           }
-
           if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
-
           requireCurrentDocument();
-
           if (!(await shareFile(bytes, file.name))) {
             throw new McpAppHostRefusal({ message: "The file was not saved." });
           }
@@ -556,7 +515,6 @@ export function McpAppFrame(props: {
         const current = latest.current.props;
         void documentHost.teardown().then(() => {
           if (currentHost.current?.host !== documentHost) return;
-
           if (current.displayMode === "fullscreen") current.onExitFullscreen?.();
           else setClosed(true);
         });
@@ -564,14 +522,11 @@ export function McpAppFrame(props: {
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;
         const next = inlineHeight(size.height);
-
         if (next !== undefined) setHeight(next);
       },
     });
-
     setHost(documentHost);
     currentHost.current = { id: documentIdentity.id, host: documentHost };
-
     return () => {
       if (currentHost.current?.host === documentHost) currentHost.current = null;
       // An unmount cannot wait: the request goes out before the view does.
@@ -583,7 +538,6 @@ export function McpAppFrame(props: {
 
   // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
   const framed = app.prefersBorder === true && !fullscreen && !unsupported;
-
   const frame = fullscreen
     ? { flex: 1 }
     : {
@@ -659,42 +613,34 @@ export function McpAppFrame(props: {
           onLoadError={() => setCrashed(true)}
           onMessage={(data) => {
             let envelope: unknown;
-
             try {
               envelope = JSON.parse(data);
             } catch {
               return;
             }
-
             if (!Predicate.isObject(envelope) || envelope.secret !== documentIdentity.relaySecret) {
               return;
             }
-
             const current = currentHost.current;
-
             if (current?.id !== documentIdentity.id) return;
             const documentHost = current.host;
             const message = envelope.message;
-
             if (
               Predicate.isObject(message) &&
               (message.t3 === "navigated" || message.t3 === "unlinked")
             ) {
               currentHost.current = null;
               documentHost.dispose();
-
               if (message.t3 === "navigated") setNavigatedAway(true);
               else setBridgeMissing(true);
-
               return;
             }
-
             userActive.current = envelope.active === true;
             documentHost.receive(message);
             userActive.current = false;
           }}
         />
-      ) : Predicate.isTagged(asset, "Failure") || crashed ? (
+      ) : asset._tag === "Failure" || crashed ? (
         <CenteredNote text={m(msg`Unable to load the ${{ server: app.server }} app`)} />
       ) : null}
       {source !== null && !loaded && !crashed && !navigatedAway && !unsupported ? (
@@ -726,18 +672,15 @@ export function TimelineMcpApp(props: {
   readonly app: McpAppReference;
 }) {
   const width = useTimelineEmbedWidth();
-
   return <McpAppFrame {...props} width={width} />;
 }
 
 function useIsFocused(): boolean {
   const navigation = useNavigation();
-
   return useSyncExternalStore(
     (onChange) => {
       const offFocus = navigation.addListener("focus", onChange);
       const offBlur = navigation.addListener("blur", onChange);
-
       return () => {
         offFocus();
         offBlur();
@@ -753,18 +696,14 @@ function descendsFrom(
   ancestorId: ThreadId,
 ): boolean {
   let current: string | null = threadId;
-
   for (let depth = 0; depth < 64 && current !== null; depth += 1) {
     if (current === ancestorId) return true;
-
     const shell: EnvironmentThreadShell | null = appAtomRegistry.get(
       environmentThreadShells.threadShellAtom({ environmentId, threadId: ThreadId.make(current) }),
     );
-
     if (shell?.lineage.relationshipToParent !== "fork") return false;
     current = shell.lineage.parentThreadId;
   }
-
   return false;
 }
 
@@ -776,75 +715,63 @@ export function McpAppScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: detailScreens registers this component only as the McpApp screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["McpApp"];
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const screen = useScreenSize();
   const focused = useIsFocused();
-
   const conversationThreadId =
     params.conversationThreadId !== undefined &&
     descendsFrom(params.environmentId, params.conversationThreadId, params.threadId)
       ? params.conversationThreadId
       : params.threadId;
-
   const detail = useAtomValue(
     orchestrationEnvironment.turnItem({
       environmentId: params.environmentId,
-      input:
-        params.revision === undefined
-          ? { threadId: params.threadId, itemId: params.itemId }
-          : { threadId: params.threadId, itemId: params.itemId, revision: params.revision },
+      input: {
+        threadId: params.threadId,
+        itemId: params.itemId,
+        ...(params.revision === undefined ? {} : { revision: params.revision }),
+      },
     }),
   );
-
   const item = AsyncResult.isSuccess(detail) ? detail.value.item : undefined;
   // One reference per app; refetches must not rebuild the host.
   const derived = item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
   const [app, setApp] = useState(derived);
-
   if (derived?.attachmentId !== app?.attachmentId) setApp(derived);
-
   const conversation = useAtomValue(
     environmentThreadShells.threadShellAtom({
       environmentId: params.environmentId,
       threadId: conversationThreadId,
     }),
   );
-
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
-
   const exitPending = useRef(false);
-
   const onClose = () => {
     if (navigation.isFocused()) {
       navigation.goBack();
-
       return;
     }
-
     // Wait for focus; an exit under another screen must not pop that screen.
     if (exitPending.current) return;
     exitPending.current = true;
-
     const unsubscribe = navigation.addListener("focus", () => {
       unsubscribe();
       navigation.goBack();
     });
   };
-
   // A request for the user is server state with no local handler to react in.
   useEffect(() => {
     if (awaitingUser && focused && !exitPending.current) navigation.goBack();
   }, [awaitingUser, focused, navigation]);
 
   const width = Math.max(0, screen.width);
-  const height = Math.max(0, screen.height - insets.top - insets.bottom);
-
+  const height = Math.max(0, screen.height - insets.top - bottomInset);
   return (
     <View
-      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: bottomInset }}
       style={{ background: theme.screen }}
     >
       {app === undefined ? (

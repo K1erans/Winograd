@@ -20,7 +20,6 @@ import { terminalEnvironment } from "./terminal";
 import { useEnvironmentScope } from "./session";
 
 type LegacyTerminalSessionState = TerminalSessionState & { readonly buffer: string };
-
 const EMPTY_LEGACY_TERMINAL_SESSION_STATE: LegacyTerminalSessionState = {
   ...EMPTY_TERMINAL_SESSION_STATE,
   buffer: "",
@@ -33,7 +32,6 @@ export function useAttachedTerminalSession(input: {
 }): LegacyTerminalSessionState {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
   const canOperate = useEnvironmentScope(input.environmentId, AuthTerminalOperateScope);
-
   const attach = useEnvironmentQuery(
     input.environmentId !== null && input.terminal !== null
       ? canOperate
@@ -49,7 +47,6 @@ export function useAttachedTerminalSession(input: {
           : null
       : null,
   );
-
   const metadata = useEnvironmentQuery(
     input.environmentId === null || !canRead
       ? null
@@ -58,7 +55,6 @@ export function useAttachedTerminalSession(input: {
           input: null,
         }),
   );
-
   const output = attach.data?.output ?? EMPTY_TERMINAL_BUFFER_STATE.output;
   const materializeBuffer = input.materializeBuffer ?? true;
   // Older installed binaries are fed this as initialBuffer; clearing it would recreate their emulator.
@@ -68,19 +64,16 @@ export function useAttachedTerminalSession(input: {
     if (input.environmentId === null || input.terminal === null) {
       return EMPTY_LEGACY_TERMINAL_SESSION_STATE;
     }
-
     const summary =
       metadata.data?.find(
         (terminal) =>
           terminal.threadId === input.terminal?.threadId &&
           terminal.terminalId === input.terminal?.terminalId,
       ) ?? null;
-
     const state = {
       ...combineTerminalSessionState(summary, attach.data ?? EMPTY_TERMINAL_BUFFER_STATE),
       buffer,
     };
-
     return attach.error === null ? state : { ...state, error: attach.error, status: "error" };
   }, [attach.data, attach.error, buffer, input.environmentId, input.terminal, metadata.data]);
 }
@@ -90,7 +83,6 @@ export function useKnownTerminalSessions(input: {
   readonly threadId: ThreadId | null;
 }) {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
-
   const metadata = useEnvironmentQuery(
     input.environmentId === null || !canRead
       ? null
@@ -99,12 +91,10 @@ export function useKnownTerminalSessions(input: {
           input: null,
         }),
   );
-
   const sessions = useMemo((): ReadonlyArray<KnownTerminalSession> | null => {
     if (input.environmentId === null || metadata.data === null || metadata.error !== null) {
       return null;
     }
-
     return metadata.data
       .filter((summary) => input.threadId === null || summary.threadId === input.threadId)
       .map((summary) => ({
@@ -121,6 +111,5 @@ export function useKnownTerminalSessions(input: {
         }),
       );
   }, [input.environmentId, input.threadId, metadata.data, metadata.error]);
-
   return { sessions, isPending: metadata.isPending, error: metadata.error };
 }

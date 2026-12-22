@@ -9,15 +9,12 @@ import {
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
-import type { AssetUrlState } from "~/assets/assetUrls";
 
 const DOCUMENT_PROOF = "document-proof";
 
 const sizeChanged = (height: number) =>
   `parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: ${height} } }, "*");`;
-
 const REPLACEMENT_URL = `data:text/html,${encodeURIComponent("<p>App documentation</p>")}`;
-
 // Served as the server serves an app: the document bootstrap is its first script.
 const NAVIGATING_APP_HTML = injectMcpAppDocumentBootstrap(
   `<script>
@@ -39,52 +36,32 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-interface FakeAsset {
-  html: string;
-  proof: string | undefined;
-}
-
-const asset = vi.hoisted((): FakeAsset => ({
-  html: "",
-  proof: undefined,
-}));
-
-const commands = vi.hoisted(() => ({ labels: new Array<string>() }));
-
+const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
+const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
 };
 
-vi.mock(import("~/state/use-atom-command"), async () => {
-  const { AsyncResult } = await import("effect/reactivity");
+vi.mock(import("~/state/use-atom-command"), () => ({
+  useAtomCommand: ((command: { readonly label: string }) => async () => {
+    commands.labels.push(command.label);
+    return {
+      _tag: "Success",
+      value: { callable: true, readOnly: true, content: [], contents: [] },
+    };
+  }) as never,
+}));
 
-  return {
-    // SAFETY: the frame only awaits the command and reads its success value, which this stub supplies.
-    useAtomCommand: ((command: { readonly label: string }) => async () => {
-      commands.labels.push(command.label);
-
-      return AsyncResult.success({ callable: true, readOnly: true, content: [], contents: [] });
-    }) as never,
-  };
-});
-
-vi.mock(import("~/assets/longLivedAssetUrls"), async () => {
-  const { Data } = await import("effect");
-  const AssetUrlState = Data.taggedEnum<AssetUrlState>();
-
-  return {
-    useLongLivedAssetUrl: () => {
-      const url = `data:text/html,${encodeURIComponent(asset.html)}`;
-      const expiresAt = Date.now() + 60 * 60_000;
-
-      return asset.proof === undefined
-        ? AssetUrlState.Success({ url, expiresAt })
-        : AssetUrlState.Success({ url, expiresAt, mcpAppDocumentProof: asset.proof });
-    },
-  };
-});
+vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: `data:text/html,${encodeURIComponent(asset.html)}`,
+    ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
+    expiresAt: Date.now() + 60 * 60_000,
+  }),
+}));
 
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
@@ -92,7 +69,6 @@ import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 describe("McpAppFrame", () => {
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
-
     const element = () => (
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -109,9 +85,7 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />
     );
-
     await using screen = await render(element());
-    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
@@ -128,7 +102,6 @@ describe("McpAppFrame", () => {
 
   it("reports an unsupported server before mounting the app", async () => {
     setup("<p>Saved app</p>", null);
-
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -159,7 +132,6 @@ describe("McpAppFrame", () => {
 
   it("frames an app that requests a border without shrinking its height", async () => {
     setup(NAVIGATING_APP_HTML);
-
     const renderFrame = (prefersBorder: boolean) => (
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -177,9 +149,7 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />
     );
-
     await using screen = await render(renderFrame(true));
-    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
@@ -191,7 +161,6 @@ describe("McpAppFrame", () => {
 
   it("answers an app whose document carries the bootstrap", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
-
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -208,8 +177,6 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />,
     );
-
-    // SAFETY: McpAppFrame gives only its `<iframe>` the title "<server> app", so the "Demo app" element is an HTMLIFrameElement.
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "777px" });
     await vi.waitFor(() =>
@@ -220,6 +187,127 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
+  });
+
+  it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
+    const target = "https://app.t3.codes/threads/environment/other-thread";
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "link", method: "ui/open-link", params: { url: ${JSON.stringify(target)} } }, "*");
+  else if (event.data?.id === "init") ${sizeChanged(200)}
+  else if (event.data?.id === "link") parent.postMessage({ answered: event.data }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+    const answered = new Promise((resolve) =>
+      addEventListener("message", (event) => event.data?.answered && resolve(event.data.answered)),
+    );
+    // A tap inside the app: the frame has focus and the page has user activation.
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    try {
+      frame.contentWindow!.postMessage("tap", "*");
+      await answered;
+      expect(open).not.toHaveBeenCalledWith(target, expect.anything(), expect.anything());
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+      open.mockRestore();
+    }
+  });
+
+  it("refuses unreachable loopback links and reports open failures instead of resolving", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (typeof event.data?.tap === "string") {
+    parent.postMessage({ jsonrpc: "2.0", id: event.data.id, method: "ui/open-link", params: { url: event.data.tap } }, "*");
+  } else if (event.data?.id === "init") {
+    ${sizeChanged(200)}
+  } else if (event.data?.id) {
+    parent.postMessage({ answered: event.data }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+    const tap = (id: string, url: string) =>
+      new Promise<{ readonly result?: unknown; readonly error?: { readonly message?: string } }>(
+        (resolve) => {
+          const onMessage = (event: MessageEvent) => {
+            if (event.data?.answered?.id !== id) return;
+            removeEventListener("message", onMessage);
+            resolve(event.data.answered);
+          };
+          addEventListener("message", onMessage);
+          frame.contentWindow!.postMessage({ id, tap: url }, "*");
+        },
+      );
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    try {
+      const loopbackReply = await tap("loopback", "http://127.0.0.1:4978/#/f/123");
+      expect(open).not.toHaveBeenCalled();
+      expect(loopbackReply.error?.message).toContain("localhost:4978");
+
+      const blockedReply = await tap("blocked", "https://example.com/docs");
+      expect(open).toHaveBeenCalledWith("", "_blank");
+      expect(blockedReply.error?.message).toBe("Unable to open link.");
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+      open.mockRestore();
+    }
   });
 });
 
@@ -232,7 +320,6 @@ describe("McpApp document link", () => {
     const stop = vi.fn();
     const deliver = vi.fn();
     const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
-
     try {
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -256,7 +343,6 @@ describe("McpApp document link", () => {
     const frame = document.createElement("iframe");
     const stop = vi.fn();
     const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop);
-
     try {
       frame.dispatchEvent(new Event("load"));
       vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);

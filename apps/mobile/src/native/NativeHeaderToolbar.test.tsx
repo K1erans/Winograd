@@ -11,9 +11,8 @@ type HeaderOptions = {
 
 const harness = vi.hoisted(() => ({
   params: { path: ["first", "guide.pdf"] },
-  // SAFETY: every HeaderOptions field is optional, so an empty object is a valid value.
   appliedOptions: {} as HeaderOptions,
-  renderedItems: new Array<NativeStackHeaderItem>(),
+  renderedItems: [] as NativeStackHeaderItem[],
   setOptionsCalls: 0,
 }));
 
@@ -22,18 +21,15 @@ const harness = vi.hoisted(() => ({
 vi.mock("@react-navigation/native", async () => {
   // vi.mock factories run before the file's imports.
   const { createContext, use } = await vi.importActual<typeof import("react")>("react");
-
   const navigation = {
     setOptions(options: HeaderOptions) {
       harness.setOptionsCalls += 1;
-      const previous = harness.appliedOptions;
-      const next = { ...previous, ...options };
+      const previous: Record<string, unknown> = harness.appliedOptions;
+      const next: Record<string, unknown> = { ...previous, ...options };
       harness.appliedOptions = next;
-      const previousValues = new Map(Object.entries(previous));
-
       if (
         Object.keys(next).length === Object.keys(previous).length &&
-        Object.entries(next).every(([key, value]) => previousValues.get(key) === value)
+        Object.keys(next).every((key) => next[key] === previous[key])
       )
         return;
       harness.renderedItems =
@@ -43,9 +39,7 @@ vi.mock("@react-navigation/native", async () => {
         [];
     },
   };
-
   const navigationContext = createContext<typeof navigation | undefined>(navigation);
-
   return {
     // Outside a workspace tab slot the header writes to the route's navigation.
     NavigationRouteContext: createContext(undefined),
@@ -79,7 +73,6 @@ it.each(["left"] as const)(
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot(document.createElement("div"));
     const onPress = vi.fn();
-
     const render = (path: string) =>
       act(() =>
         root!.render(
@@ -101,27 +94,20 @@ it.each(["left"] as const)(
 
     render("first/guide.pdf");
     const [button, menu] = harness.renderedItems;
-
     if (button?.type !== "button" || menu?.type !== "menu") {
       throw new Error("Expected the native button and menu");
     }
-
     const [action, submenu] = menu.menu.items;
-
     if (action?.type !== "action" || submenu?.type !== "submenu") {
       throw new Error("Expected the direct action and submenu");
     }
-
     const nested = submenu.items[0];
-
     if (nested?.type !== "action") throw new Error("Expected the nested action");
-
     const press = () => {
       button.onPress?.();
       action.onPress?.();
       nested.onPress?.();
     };
-
     press();
     expect(onPress.mock.calls).toEqual([
       ["button", "first/guide.pdf"],
@@ -149,20 +135,16 @@ it("isolates toolbar handlers and ignores retained actions after their toolbar u
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(document.createElement("div"));
   const onPress = vi.fn();
-
   const toolbar = (id: string, value: string) => (
     <NativeHeaderToolbar key={id}>
       <NativeHeaderToolbar.Button label={id} onPress={() => onPress(id, value)} />
     </NativeHeaderToolbar>
   );
-
   act(() => root!.render([toolbar("first", "initial")]));
   const first = harness.renderedItems[0];
-
   if (first?.type !== "button") throw new Error("Expected the first native button");
   act(() => root!.render([toolbar("first", "initial"), toolbar("second", "initial")]));
   const second = harness.renderedItems[0];
-
   if (second?.type !== "button") throw new Error("Expected the second native button");
 
   act(() => root!.render([toolbar("first", "updated"), toolbar("second", "updated")]));

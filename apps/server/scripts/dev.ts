@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off - Standalone Node watch launcher.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- Standalone Node watch launcher.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -6,7 +6,6 @@ import * as NodePath from "node:path";
 
 const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";
-
 const packageDirs = [
   serverDir,
   ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
@@ -28,9 +27,7 @@ const changedPaths = new Map<string, NodeFS.WatchEventType>();
 const isWrittenSinceStart = ([path, event]: [string, NodeFS.WatchEventType]) => {
   try {
     const stats = NodeFS.statSync(path);
-
     if (stats.isDirectory()) return event === "rename" && NodeFS.lstatSync(path).isDirectory();
-
     return Math.max(stats.mtimeMs, stats.ctimeMs) >= startedAt;
   } catch {
     return true;
@@ -47,13 +44,10 @@ const start = () => {
   child.on("error", (error) => console.error(error));
   child.on("exit", (code, signal) => {
     child = undefined;
-
     if (stopping) {
       process.exitCode = code ?? (signal === null ? 1 : 128 + NodeOS.constants.signals[signal]);
-
       return;
     }
-
     if (restartPending) return start();
     console.log(
       `[dev] '${entry}' exited (${signal ?? code}). Waiting for file changes before restarting...`,
@@ -65,10 +59,8 @@ const flush = () => {
   debounce = undefined;
   const [changed] = [...changedPaths].find(isWrittenSinceStart) ?? [];
   changedPaths.clear();
-
   if (changed === undefined || stopping || restartPending) return;
   console.log(`[dev] Restarting '${entry}': ${NodePath.relative(serverDir, changed)} changed`);
-
   if (!child) return start();
   restartPending = true;
   child.kill("SIGTERM");
@@ -81,37 +73,29 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
 const linux = NodeOS.platform() === "linux";
-
 // Linux recursive watches stay on a replaced directory's old inode, so watch each directory
 // itself and reattach a child whenever its name is renamed.
 const watchSrc = (src: string, nested = false): { close(): void } | undefined => {
   const children = new Map<string, { close(): void }>();
   let watcher: NodeFS.FSWatcher | undefined;
   const close = () => [watcher, ...children.values()].forEach((handle) => handle?.close());
-
   const attach = (name: string) => {
     children.get(name)?.close();
     children.delete(name);
     const child = watchSrc(NodePath.join(src, name), true);
-
     if (child) children.set(name, child);
   };
-
   try {
     if (nested && !NodeFS.lstatSync(src, { throwIfNoEntry: false })?.isDirectory()) return;
     watcher = NodeFS.watch(src, { recursive: !linux }, (event, name) => {
       if (linux && name && event === "rename") attach(name);
       onChange(name ? NodePath.join(src, name) : src, event);
     });
-
     for (const name of linux ? NodeFS.readdirSync(src) : []) attach(name);
-
     return { close };
   } catch (error) {
     close();
-
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-
     if (linux && error instanceof Error && "code" in error && error.code === "ENOTDIR") return;
     throw error;
   }
@@ -122,11 +106,9 @@ const watchSrc = (src: string, nested = false): { close(): void } | undefined =>
 const watchers = packageDirs.flatMap((dir) => {
   const src = NodePath.join(dir, "src");
   let srcWatcher = watchSrc(src);
-
   return [
     NodeFS.watch(dir, (event, name) => {
       if (name === "package.json") onChange(NodePath.join(dir, name), event);
-
       if (name !== "src" || event !== "rename") return;
       srcWatcher?.close();
       srcWatcher = watchSrc(src);
@@ -139,16 +121,11 @@ const watchers = packageDirs.flatMap((dir) => {
 const stop = (signal: NodeJS.Signals) => {
   stopping = true;
   clearTimeout(debounce);
-
   for (const watcher of watchers) watcher.close();
-
   if (child) child.kill(signal);
 };
-
 process.on("SIGINT", () => stop("SIGINT"));
-
 process.on("SIGTERM", () => stop("SIGTERM"));
-
 process.on("SIGHUP", () => stop("SIGTERM"));
 
 start();

@@ -19,7 +19,7 @@ export class PullRequestUrlInvalidError extends Schema.TaggedError<PullRequestUr
   {},
 ) {
   override get message(): string {
-    return "This is not a recognised pull request URL. Pass repository and number instead.";
+    return "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.";
   }
 }
 
@@ -73,23 +73,24 @@ export interface ResolvedTarget {
   readonly url: string;
 }
 
-interface ProjectHostAndProvider {
+function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {
   readonly host: string | null;
   readonly kind: SourceControlProviderKind | null;
-}
-
-function projectHostAndProvider(
-  project: OrchestrationProjectShell | undefined,
-): ProjectHostAndProvider {
+} {
   const identity = project?.repositoryIdentity;
   const kind = identity?.provider ?? null;
-
   if (!identity || kind === null) return { host: null, kind: null };
-
   return {
     host: sourceControlDefinitions.changeRequestHost(identity, kind),
     kind,
   };
+}
+
+// A known forge's change request URLs all parse, so anything else on its host is not one.
+function hasKnownForge(host: string, project: OrchestrationProjectShell | undefined): boolean {
+  if (sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind !== "unknown") return true;
+  const projectHost = projectHostAndProvider(project);
+  return projectHost.kind !== "unknown" && projectHost.host?.toLowerCase() === host;
 }
 
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
@@ -98,54 +99,72 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
 ) {
   if (input.url !== undefined) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link;
-
     if (parsed === undefined) {
-      return yield* new PullRequestUrlInvalidError({});
+      const url = URL.parse(input.url);
+      if (
+        url === null ||
+        (url.protocol !== "https:" && url.protocol !== "http:") ||
+        hasKnownForge(url.host.toLowerCase(), project) ||
+        input.repository === undefined ||
+        input.number === undefined
+      ) {
+        return yield* new PullRequestUrlInvalidError({});
+      }
+      return {
+        ...normalizeThreadPullRequestKey({
+          host: url.host,
+          repository: input.repository,
+          number: input.number,
+        }),
+        url: input.url,
+      } satisfies ResolvedTarget;
     }
-
     return {
       ...normalizeThreadPullRequestKey(parsed),
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
   }
-
-  if (input.repository === undefined || input.number === undefined) {
+  // A bare number names a PR in the project's own repository.
+  const projectHost = projectHostAndProvider(project);
+  const onProjectHost =
+    input.host === undefined ||
+    projectHost.host === null ||
+    URL.parse(`https://${input.host}`)?.hostname ===
+      URL.parse(`https://${projectHost.host}`)?.hostname;
+  const inputRepository =
+    input.repository ??
+    (project?.repositoryIdentity != null && onProjectHost
+      ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
+      : undefined);
+  if (inputRepository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }
-
   // Azure DevOps tools name the project's repository by its bare name, which no URL can be built
   // from, so it is read as the project's full repository path.
   const own =
-    project?.repositoryIdentity == null || input.repository.includes("/")
+    project?.repositoryIdentity == null || inputRepository.includes("/")
       ? null
       : pullRequestSyncKey(
           {
             projectId: project.id,
             host: input.host,
-            repository: input.repository,
+            repository: inputRepository,
             number: input.number,
           },
           project.repositoryIdentity,
         );
-
-  const projectHost = projectHostAndProvider(project);
   const host = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
-
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-
-  const repository = (own?.repository ?? input.repository).toLowerCase();
+  const repository = (own?.repository ?? inputRepository).toLowerCase();
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;
-
   const kind =
     sourceControlDefinitions.findByPublicHost(host)?.kind ??
     (recognizedKind === "gitcafe" ? recognizedKind : projectHost.kind);
-
   const definition = kind === null ? null : sourceControlDefinitions.get(kind);
-
   const url =
     definition?.changeRequestUrl({
       host,
@@ -153,14 +172,12 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       number: input.number,
       remoteUrl: project?.repositoryIdentity?.locator.remoteUrl,
     }) ?? null;
-
   if (url === null) {
     // A known forge returns no URL when the repository is not in its shape.
     return yield* definition === null || definition.kind === "unknown"
       ? new PullRequestUrlUnavailableError({})
       : new PullRequestRepositoryInvalidError({});
   }
-
   return {
     ...normalizeThreadPullRequestKey({ host, repository, number: input.number, url }),
     url: canonicalizeGitCafePullRequestUrl(url),

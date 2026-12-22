@@ -11,7 +11,6 @@ test(
   async ({ t3, app, screen }) => {
     await t3.project("inherited-shortcuts");
     const keybindingsPath = `${T3_HOME}/userdata/keybindings.json`;
-
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(keybindingsPath)),
     );
@@ -33,11 +32,9 @@ test(
         .waitFor();
 
       await search.fill("Chat: New");
-
       const unchanged = screen.getByRole("button", "Edit shortcut for Chat: New: Ctrl+N", {
         exact: true,
       });
-
       await unchanged.waitFor();
       await screen.getByRole("button", "Edit shortcut for Chat: New: Ctrl+Shift+O").tap();
       await screen.getByRole("textbox", "Keybinding for Chat: New", { exact: true }).press("F8");

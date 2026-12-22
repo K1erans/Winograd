@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 // The agent forks via the shared CJS module at call time; replace it to stub the helper on every platform.
 const requireCjs = NodeModule.createRequire(import.meta.url);
 const childProcess: typeof import("node:child_process") = requireCjs("child_process");
-
 const {
   WindowsPtyAgent,
 }: {
@@ -14,7 +13,6 @@ const {
     prototype: { _getConsoleProcessList(this: { _innerPid: number }): Promise<number[]> };
   };
 } = requireCjs("node-pty/lib/windowsPtyAgent.js");
-
 const originalFork = childProcess.fork;
 
 const SHELL_PID = 4242;
@@ -23,13 +21,10 @@ function getConsoleProcessList(
   driveHelper: (helper: NodeEvents.EventEmitter) => void,
 ): Promise<number[]> {
   const helper = Object.assign(new NodeEvents.EventEmitter(), { kill: () => true });
-  // SAFETY: the console-list helper only listens for messages on, and kills, its forked child.
   childProcess.fork = (() => {
     queueMicrotask(() => driveHelper(helper));
-
     return helper;
-  }) as never;
-
+  }) as unknown as typeof childProcess.fork;
   return WindowsPtyAgent.prototype._getConsoleProcessList.call({ _innerPid: SHELL_PID });
 }
 
@@ -44,7 +39,6 @@ describe("node-pty console process list helper", () => {
       helper.emit("exit", 0, null);
       helper.emit("close", 0, null);
     });
-
     expect(list).toEqual([SHELL_PID, 5001, 5002]);
   });
 
@@ -53,7 +47,6 @@ describe("node-pty console process list helper", () => {
       helper.emit("exit", 1, null);
       helper.emit("close", 1, null);
     });
-
     expect(list).toEqual([SHELL_PID]);
   });
 });

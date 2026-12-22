@@ -1,24 +1,20 @@
 import type { PullRequestListFilters } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import * as Predicate from "effect/Predicate";
-import type * as Types from "effect/Types";
 
-const REVIEW_VALUES = new Map<string, PullRequestListFilters["review"]>([
-  ["approved", "approved"],
-  ["changes_requested", "changes-requested"],
-  ["changes-requested", "changes-requested"],
-  ["required", "review-required"],
-  ["review-required", "review-required"],
-  ["none", "none"],
-]);
-
-const CHECKS_VALUES = new Map<string, PullRequestListFilters["checks"]>([
-  ["success", "passing"],
-  ["passing", "passing"],
-  ["failure", "failing"],
-  ["failing", "failing"],
-]);
-
+const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {
+  approved: "approved",
+  changes_requested: "changes-requested",
+  "changes-requested": "changes-requested",
+  required: "review-required",
+  "review-required": "review-required",
+  none: "none",
+};
+const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
+  success: "passing",
+  passing: "passing",
+  failure: "failing",
+  failing: "failing",
+};
 // GitHub's own PR search qualifiers the list cannot apply: dropped, not read as namespaced
 // labels, so a pasted GitHub query keeps its results. `label:team:x` still reaches such labels.
 const IGNORED_QUALIFIERS = new Set(
@@ -33,6 +29,7 @@ const IGNORED_QUALIFIERS = new Set(
 // `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
 const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
 const QUERY_TOKEN = new RegExp(String.raw`(?:[^\s"]|${QUOTED})+`, "g");
+const QUOTED_PHRASE = new RegExp(String.raw`^${QUOTED}$`);
 const QUOTED_OR_STRAY_QUOTE = new RegExp(String.raw`${QUOTED}|"`, "g");
 const LIST_ITEM = new RegExp(String.raw`(?:[^,"]|${QUOTED})+`, "g");
 const MAX_QUALIFIER_VALUES = 10;
@@ -62,87 +59,65 @@ function authorKey(login: string): string {
 
 function boundedNames(names: ReadonlyArray<string>): string[] {
   return uniqueBy(
-    names.flatMap((name) => {
-      const bounded = boundedText(name, MAX_QUALIFIER_LENGTH);
-
-      return bounded.length > 0 ? [bounded] : [];
-    }),
+    names.map((name) => boundedText(name, MAX_QUALIFIER_LENGTH)).filter((name) => name.length > 0),
     labelKey,
   ).slice(0, MAX_QUALIFIER_VALUES);
 }
 
-interface ParsedPullRequestQuery {
+export function parsePullRequestQuery(raw: string): {
   readonly text: string;
   readonly filters: PullRequestListFilters;
-}
-
-export function parsePullRequestQuery(raw: string): ParsedPullRequestQuery {
+} {
   const text: string[] = [];
   const labels: string[][] = [];
   const excludedLabels: string[] = [];
-  // `null` once two different logins are named: GitHub ORs them, the contract carries one.
+  // `null` once two different logins are named: GitHub ORs them, the contract carries one, so
+  // the parse names no author but keeps the key to still outrank the menu's.
   let author: string | null | undefined;
   let draft: PullRequestListFilters["draft"];
   let review: PullRequestListFilters["review"];
   let checks: PullRequestListFilters["checks"];
-
   for (const [token] of raw.matchAll(QUERY_TOKEN)) {
     const qualifier = /^(-?)([A-Za-z][A-Za-z0-9_-]*):(.*)$/.exec(token);
     const value = qualifier === null ? "" : qualifierValue(qualifier[3] ?? "");
     const negated = qualifier?.[1] === "-";
     const qualifierKey = value.length === 0 ? "" : (qualifier?.[2]?.toLowerCase() ?? "");
-
     switch (qualifierKey) {
       case "label": {
         const names = boundedNames(splitQualifierList(qualifier?.[3] ?? ""));
-
         if (names.length === 0) break;
-
         if (negated) excludedLabels.push(...names);
         else labels.push(names);
         continue;
       }
-
       case "author": {
         if (negated) continue;
-        const login = boundedText(value, MAX_QUALIFIER_LENGTH);
-
+        // `@me` stays as typed: without a known viewer it reaches GitHub, which reads it as you.
+        const login = boundedText(value.replace(/^@(?!me$)(?=[^\s@])/iu, ""), MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
         continue;
       }
-
       case "draft":
         if (value.toLowerCase() !== "true" && value.toLowerCase() !== "false") break;
         draft = (value.toLowerCase() === "true") !== negated ? "only" : "hide";
         continue;
       case "review": {
         const key = value.toLowerCase();
-
-        const decision = REVIEW_VALUES.get(key);
-
-        if (decision === undefined) break;
-
+        if (!Object.hasOwn(REVIEW_VALUES, key)) break;
         // The list has no "not" for a scalar filter, so a negated one is dropped, not searched.
-        if (!negated) review = decision;
+        if (!negated) review = REVIEW_VALUES[key];
         continue;
       }
-
       case "status":
       case "checks": {
         const key = value.toLowerCase();
-
         // GitHub's `status:pending` has no list filter; dropped like other GitHub-only qualifiers.
         if (qualifierKey === "status" && key === "pending") continue;
-
-        const state = CHECKS_VALUES.get(key);
-
-        if (state === undefined) break;
-
-        if (!negated) checks = state;
+        if (!Object.hasOwn(CHECKS_VALUES, key)) break;
+        if (!negated) checks = CHECKS_VALUES[key];
         continue;
       }
-
       // GitHub's own scope qualifier; only is:draft maps to a filter.
       case "is":
         if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
@@ -151,13 +126,10 @@ export function parsePullRequestQuery(raw: string): ParsedPullRequestQuery {
         break;
       default:
         if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
-
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
-
-        if (!value.startsWith("/")) {
+        if (!value.startsWith("/") && !/^[A-Za-z]:\\/.test(token)) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
-
           const names = boundedNames(
             splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)
               .map((name, index) =>
@@ -165,49 +137,40 @@ export function parsePullRequestQuery(raw: string): ParsedPullRequestQuery {
               )
               .filter((name, index) => index > 0 || name !== namespace),
           );
-
           if (names.length === 0) break;
-
           if (negated) excludedLabels.push(...names);
           else labels.push(names);
           continue;
         }
     }
-
-    text.push(token);
+    // Hosts search the text as words or quote it whole, so a phrase's own quotes would be searched.
+    const words = QUOTED_PHRASE.test(token) ? qualifierValue(token) : token;
+    if (words.length > 0) text.push(words);
   }
-
-  const filters: Types.Mutable<PullRequestListFilters> = {};
-
-  if (labels.length > 0) {
-    filters.labels = uniqueBy(labels, labelGroupKey).slice(0, MAX_QUALIFIER_VALUES);
-  }
-
-  if (excludedLabels.length > 0) {
-    filters.excludedLabels = uniqueBy(excludedLabels, labelKey).slice(0, MAX_QUALIFIER_VALUES);
-  }
-
-  if (Predicate.isString(author)) filters.author = author;
-
-  if (draft !== undefined) filters.draft = draft;
-
-  if (review !== undefined) filters.review = review;
-
-  if (checks !== undefined) filters.checks = checks;
-
-  return { text: boundedText(text.join(" "), MAX_TEXT_LENGTH), filters };
+  return {
+    text: boundedText(text.join(" "), MAX_TEXT_LENGTH),
+    filters: {
+      ...(labels.length === 0
+        ? {}
+        : { labels: uniqueBy(labels, labelGroupKey).slice(0, MAX_QUALIFIER_VALUES) }),
+      ...(excludedLabels.length === 0
+        ? {}
+        : { excludedLabels: uniqueBy(excludedLabels, labelKey).slice(0, MAX_QUALIFIER_VALUES) }),
+      ...(author === undefined ? {} : { author: author ?? undefined }),
+      ...(draft === undefined ? {} : { draft }),
+      ...(review === undefined ? {} : { review }),
+      ...(checks === undefined ? {} : { checks }),
+    },
+  };
 }
 
 function uniqueBy<T>(values: ReadonlyArray<T>, key: (value: T) => string): T[] {
   const byKey = new Map<string, T>();
-
   for (const value of values) if (!byKey.has(key(value))) byKey.set(key(value), value);
-
   return [...byKey.values()];
 }
 
 const labelKey = (name: string) => name.trim().toLowerCase();
-
 const labelGroupKey = (group: ReadonlyArray<string>) =>
   JSON.stringify([...new Set(group.map(labelKey))].sort());
 
@@ -220,36 +183,41 @@ export function combinePullRequestFilters(
   typed: PullRequestListFilters,
 ): PullRequestListFilters {
   const labels = uniqueBy([...(menuFilters.labels ?? []), ...(typed.labels ?? [])], labelGroupKey);
-
   const excludedLabels = uniqueBy(
     [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
     labelKey,
   );
-
-  const merged = { ...menuFilters, ...typed };
-  const withLabels = labels.length === 0 ? merged : { ...merged, labels };
-
-  return excludedLabels.length === 0 ? withLabels : { ...withLabels, excludedLabels };
+  const { author, ...rest } = { ...menuFilters, ...typed };
+  return {
+    ...rest,
+    ...(author === undefined ? {} : { author }),
+    ...(labels.length === 0 ? {} : { labels }),
+    ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
+  };
 }
 
 /** Cuts combined filters to what a list request carries; the client still applies the rest. */
 export function boundPullRequestFilters(filters: PullRequestListFilters): PullRequestListFilters {
-  const withLabels = filters.labels
-    ? { ...filters, labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) }
-    : filters;
-
-  return filters.excludedLabels
-    ? { ...withLabels, excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
-    : withLabels;
+  return {
+    ...filters,
+    ...(filters.labels ? { labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) } : {}),
+    ...(filters.excludedLabels
+      ? { excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
+      : {}),
+  };
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
 const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
-
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 function menuAuthor(author: string | undefined): string | undefined {
   return author !== undefined && authorKey(author) === "me" ? "me" : author;
+}
+
+/** Two different typed authors apply as either one, which the menu's single author cannot show. */
+export function typedAuthorsConflict(typed: PullRequestListFilters): boolean {
+  return "author" in typed && typed.author === undefined;
 }
 
 export function pullRequestMenuFilters(
@@ -258,7 +226,7 @@ export function pullRequestMenuFilters(
 ): PullRequestListFilters {
   return {
     ...menuFilters,
-    author: menuAuthor(typed.author ?? menuFilters.author),
+    author: menuAuthor("author" in typed ? typed.author : menuFilters.author),
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -267,39 +235,35 @@ export function pullRequestMenuFilters(
 
 /**
  * Picking another menu value takes the matching typed qualifier out of the query: left in, it
- * would keep outranking whatever the menu stores.
+ * would keep outranking whatever the menu stores. A reset replaces every menu qualifier, including
+ * a stored author hidden behind two conflicting typed ones.
  */
 export function applyPullRequestFilterChange(
   query: string,
   menuFilters: PullRequestListFilters,
   next: PullRequestListFilters,
+  reset = false,
 ) {
   const typed = parsePullRequestQuery(query).filters;
   const shown = pullRequestMenuFilters(typed, menuFilters);
-
   const changed = (key: MenuQualifier) =>
-    (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
-
-  const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
-
+    reset || (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
+  // Not just `typed`: two different typed authors parse to no author, yet still need replacing.
+  const replaced = MENU_QUALIFIERS.filter(changed);
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
-
     return replaced.some((key) => filters[key] !== undefined);
   };
-
+  const cuts = [...query.matchAll(QUERY_TOKEN)].filter((match) => removes(match[0]));
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:
-      replaced.length === 0
+      cuts.length === 0
         ? query
-        : [...query.matchAll(QUERY_TOKEN)]
+        : cuts
             .reduceRight(
               (rest, match) =>
-                removes(match[0])
-                  ? rest.slice(0, match.index) +
-                    rest.slice(match.index + match[0].length).trimStart()
-                  : rest,
+                rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart(),
               query,
             )
             .trim(),

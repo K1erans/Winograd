@@ -4,18 +4,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 
-interface ProviderState {
-  providers: ServerProvider[];
-}
-
-const state = vi.hoisted((): ProviderState => ({ providers: [] }));
-
+const state = vi.hoisted(() => ({ providers: [] as ServerProvider[] }));
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: () => state.providers,
 }));
-
-vi.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
+vi.mock("../../state/server", () => ({
+  primaryServerProvidersAtom: {},
+  primaryServerProvidersIgnoringCheckedAtAtom: {},
+}));
 
 const checkedAt = "2026-10-19T03:00:00.000Z";
 

@@ -18,7 +18,6 @@ import { SettingsScreen } from "./components/SettingsScreen";
 export function LanguageSettingsSection() {
   const gt = useGT();
   const language = useLanguagePreference();
-
   return (
     <SettingsSection>
       <SettingsRow
@@ -40,7 +39,6 @@ export function SettingsLanguageRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const language = useLanguagePreference();
-
   const options = [
     { language: SYSTEM_LANGUAGE, label: gt`System default` },
     ...SUPPORTED_LOCALES.map((locale) => ({ language: locale, label: nativeLanguageName(locale) })),

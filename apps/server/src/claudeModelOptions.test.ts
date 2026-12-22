@@ -44,14 +44,12 @@ describe("compileClaudeModelSelection", () => {
         selection("claude-opus-5-5", [{ id: "effort", value: "ultracode" }]),
       ),
     ).toMatchObject({ effort: "xhigh", settings: { ultracode: true } });
-
     const legacyTurnedOff = compileClaudeModelSelection(
       selection("claude-opus-5-5", [
         { id: "effort", value: "ultracode" },
         { id: "ultracode", value: false },
       ]),
     );
-
     expect(legacyTurnedOff.effort).toBe("xhigh");
     expect(legacyTurnedOff.settings.ultracode).toBe(false);
     expect(
@@ -85,7 +83,6 @@ describe("compileClaudeModelSelection", () => {
           settings: { alwaysThinkingEnabled: thinking },
         });
       }
-
       const unconfigured = compileClaudeModelSelection(selection(model, []));
       expect(unconfigured.effort).toBeUndefined();
       expect(unconfigured.settings).toEqual({});

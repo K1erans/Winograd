@@ -3,11 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 
-// SAFETY: threadAllowsProviderSwitch only reads the projection fields each fixture supplies.
-const projectionFixture = <Fields>(fields: Fields): OrchestrationV2ThreadProjection =>
-  fields as OrchestrationV2ThreadProjection;
-
-// SAFETY: threadAllowsProviderSwitch only reads latestRun, latestUserMessageAt and runtime.status.
 const startedThread = {
   latestRun: { id: "run-1" },
   latestUserMessageAt: "2026-06-01T00:00:00.000Z",
@@ -15,7 +10,7 @@ const startedThread = {
 } as never;
 
 function projectionWithSession(supportsProviderSwitchingViaHandoff: boolean) {
-  return projectionFixture({
+  return {
     thread: { id: "thread", activeProviderThreadId: "provider-thread" },
     runs: [],
     providerThreads: [
@@ -28,7 +23,7 @@ function projectionWithSession(supportsProviderSwitchingViaHandoff: boolean) {
         capabilities: { sessions: { supportsProviderSwitchingViaHandoff } },
       },
     ],
-  });
+  } as unknown as OrchestrationV2ThreadProjection;
 }
 
 describe("threadAllowsProviderSwitch", () => {

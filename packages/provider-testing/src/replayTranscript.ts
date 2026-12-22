@@ -6,10 +6,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Predicate } from "effect";
 
 export class ProviderReplayNdjsonLineParseError extends Schema.TaggedError<ProviderReplayNdjsonLineParseError>()(
   "ProviderReplayNdjsonLineParseError",
@@ -47,36 +45,27 @@ export const ProviderReplayNdjsonParseError = Schema.Union([
   ProviderReplayNdjsonMissingHeaderError,
   ProviderReplayNdjsonEmptyError,
 ]);
-
 export type ProviderReplayNdjsonParseError = typeof ProviderReplayNdjsonParseError.Type;
 
 export type ProviderReplayTranscriptMetadata = Omit<ProviderReplayTranscript, "entries">;
 
 const REPLAY_TRANSCRIPT_WORKSPACE_PLACEHOLDER = "<workspace>";
-const decodeReplayJson = Schema.decodeUnknownOption(Schema.Json);
 
-function materializeWorkspacePlaceholder(value: Schema.Json, workspace: string): Schema.Json {
+function materializeWorkspacePlaceholder(value: unknown, workspace: string): unknown {
   if (value === REPLAY_TRANSCRIPT_WORKSPACE_PLACEHOLDER) {
     return workspace;
   }
-
   if (Array.isArray(value)) {
     return value.map((entry) => materializeWorkspacePlaceholder(entry, workspace));
   }
-
-  if (
-    value === null ||
-    Predicate.isString(value) ||
-    Predicate.isNumber(value) ||
-    Predicate.isBoolean(value)
-  ) {
+  if (typeof value !== "object" || value === null) {
     return value;
   }
-
   return Object.fromEntries(
-    Object.entries(value).flatMap(([key, entry]) =>
-      entry === undefined ? [] : [[key, materializeWorkspacePlaceholder(entry, workspace)]],
-    ),
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      materializeWorkspacePlaceholder(entry, workspace),
+    ]),
   );
 }
 
@@ -86,27 +75,20 @@ export function materializeReplayTranscriptWorkspace(
 ): ProviderReplayTranscript {
   return {
     ...transcript,
-    entries: transcript.entries.map((entry) => {
-      if (entry.type !== "expect_outbound") {
-        return entry;
-      }
-
-      const decoded = decodeReplayJson(entry.frame);
-
-      return {
-        ...entry,
-        frame: Option.isSome(decoded)
-          ? materializeWorkspacePlaceholder(decoded.value, workspace)
-          : entry.frame,
-      };
-    }),
+    entries: transcript.entries.map((entry) =>
+      entry.type === "expect_outbound"
+        ? {
+            ...entry,
+            frame: materializeWorkspacePlaceholder(entry.frame, workspace),
+          }
+        : entry,
+    ),
   };
 }
 
 const decodeReplayRecord = Schema.decodeUnknownSync(
   Schema.fromJsonString(ProviderReplayNdjsonRecord),
 );
-
 const decodeTranscript = Schema.decodeUnknownSync(ProviderReplayTranscript);
 
 function parseReplayRecord(
@@ -128,7 +110,6 @@ function metadataFromHeader(
   header: ProviderReplayTranscriptHeader,
 ): ProviderReplayTranscriptMetadata {
   const { type: _type, ...metadata } = header;
-
   return metadata;
 }
 
@@ -147,7 +128,6 @@ export function decodeProviderReplayNdjson(
     }
 
     const firstRecord = yield* parseReplayRecord(lines[0]!.line, lines[0]!.lineNumber);
-
     const metadata =
       firstRecord.type === "transcript_start" ? metadataFromHeader(firstRecord) : fallbackMetadata;
 
@@ -156,14 +136,12 @@ export function decodeProviderReplayNdjson(
     }
 
     const entries: Array<ProviderReplayEntry> = [];
-
     if (firstRecord.type !== "transcript_start") {
       entries.push(firstRecord);
     }
 
     for (const { line, lineNumber } of lines.slice(1)) {
       const record = yield* parseReplayRecord(line, lineNumber);
-
       if (record.type === "transcript_start") {
         return yield* new ProviderReplayNdjsonLineParseError({
           lineNumber,
@@ -171,7 +149,6 @@ export function decodeProviderReplayNdjson(
           cause: "transcript_start is only valid as the first replay record",
         });
       }
-
       entries.push(record);
     }
 
@@ -189,6 +166,5 @@ export const readProviderReplayTranscript = Effect.fn("readProviderReplayTranscr
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const text = yield* fs.readFileString(yield* path.fromFileUrl(file));
-
   return yield* decodeProviderReplayNdjson(text);
 });

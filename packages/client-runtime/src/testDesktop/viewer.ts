@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Browser and mobile WebView media run outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Browser and mobile WebView media run outside the Effect runtime.
 import * as Predicate from "effect/Predicate";
 import type { DesktopInput } from "@t3tools/contracts";
 import type { DesktopServerStats } from "@t3tools/contracts/desktop-media";

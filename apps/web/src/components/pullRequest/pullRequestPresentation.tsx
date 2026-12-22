@@ -22,12 +22,13 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
@@ -55,28 +56,32 @@ export function PullRequestLabelChip({
   children?: ReactNode;
 }) {
   const color = pullRequestLabelColor(label.color);
-
   const badge = (
     <Badge
       size={size}
       variant={color ? "label" : "secondary"}
       className={cn("min-w-0 max-w-40 shrink justify-start", className)}
       {...(focusable && label.description ? { tabIndex: 0 } : {})}
-      // SAFETY: CSSProperties omits custom properties; the label variant colors itself from --label.
       {...(color ? { style: { "--label": color } as CSSProperties } : {})}
     >
-      <span className="truncate">{label.name}</span>
+      <span className="truncate" dir={textDirection(label.name)}>
+        {label.name}
+      </span>
       {label.description ? <span className="sr-only">: {label.description}</span> : null}
       {children}
     </Badge>
   );
-
   if (!label.description) return badge;
-
   return <SharedTooltipTrigger render={badge} label={label.description} />;
 }
 
-function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
+export function ApprovalNote() {
+  return (
+    <T>Without write access, your approval is visible but doesn't count toward required reviews.</T>
+  );
+}
+
+export function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
   switch (decision) {
     case "approved":
       return {
@@ -101,19 +106,21 @@ function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
 
 export function PullRequestReviewDecisionGlyph({
   decision,
+  labeled = false,
 }: {
   decision: PullRequestReviewDecision;
+  labeled?: boolean;
 }) {
   const m = useMessages();
   const presentation = reviewDecisionPresentation(decision);
-
   return (
     <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
+      render={<span className="inline-flex shrink-0 items-center gap-1" />}
+      disabled={labeled}
       label={m(presentation.label)}
     >
       <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-      <span className="sr-only">{m(presentation.label)}</span>
+      <span className={labeled ? undefined : "sr-only"}>{m(presentation.label)}</span>
     </SharedTooltipTrigger>
   );
 }
@@ -123,11 +130,10 @@ export function resolvePullRequestState(
     readonly state: PullRequestState;
     readonly isDraft: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): PullRequestStatePresentation {
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
   const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
-
   return { ...presentation, label: resolve(presentation.label) };
 }
 
@@ -137,19 +143,18 @@ export interface PullRequestConflictPresentation {
   readonly Icon: PullRequestGlyphIcon;
 }
 
-function resolvePullRequestConflict(
+export function resolvePullRequestConflict(
   input: {
     readonly state: PullRequestState;
     readonly isDraft: boolean;
-    readonly mergeability: PullRequestMergeability | undefined;
-    readonly baseBranch: string | undefined;
+    readonly mergeability?: PullRequestMergeability;
+    readonly baseBranch?: string;
   },
   resolve: MessageResolver,
 ): PullRequestConflictPresentation | null {
   if (input.state !== "open" || input.isDraft || input.mergeability !== "conflicting") {
     return null;
   }
-
   return {
     label: input.baseBranch
       ? resolve(msg`Conflicts with ${{ baseBranch: input.baseBranch }}`)
@@ -170,7 +175,6 @@ export function PullRequestStateGlyph({
 }) {
   const m = useMessages();
   const presentation = resolvePullRequestState({ state, isDraft }, m);
-
   return (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -199,11 +203,16 @@ export function PullRequestConflictGlyph({
   className?: string;
 }) {
   const m = useMessages();
-
-  const presentation = resolvePullRequestConflict({ state, isDraft, mergeability, baseBranch }, m);
-
+  const presentation = resolvePullRequestConflict(
+    {
+      state,
+      isDraft,
+      ...(mergeability === undefined ? {} : { mergeability }),
+      ...(baseBranch === undefined ? {} : { baseBranch }),
+    },
+    m,
+  );
   if (presentation === null) return null;
-
   return (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -269,7 +278,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 
 export function pullRequestCheckStatusLabel(
   check: Pick<PullRequestCheck, "status" | "url">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return isWorkflowApprovalCheck(check)
     ? resolve(msg("Awaiting approval"))
@@ -278,7 +287,6 @@ export function pullRequestCheckStatusLabel(
 
 export function PullRequestCheckStatusIcon({ status }: { status: PullRequestCheckStatus }) {
   const presentation = CHECK_STATUS_PRESENTATION[status];
-
   return (
     <presentation.Icon
       aria-hidden
@@ -310,10 +318,9 @@ const CHECKS_STATE_PRESENTATION = {
 
 export function pullRequestChecksStatePresentation(
   state: PullRequestChecksState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const presentation = CHECKS_STATE_PRESENTATION[state];
-
   return { ...presentation, label: resolve(presentation.label) };
 }
 
@@ -322,11 +329,8 @@ export function pullRequestChecksState(
 ): PullRequestChecksState | null {
   if (checks.length === 0) return null;
   const statuses = new Set(checks.map((check) => check.status));
-
   if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
-
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
-
   return statuses.has("success") ? "passing" : null;
 }
 
@@ -394,13 +398,12 @@ export function pullRequestReviewOutcomeRingClassName(
   stale = false,
 ): string {
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
-
   return stale ? presentation.staleRingClassName : presentation.ringClassName;
 }
 
 export function pullRequestReviewOutcomeStaleLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].staleLabel);
 }
@@ -413,7 +416,6 @@ export function PullRequestReviewOutcomeIcon({
   className?: string;
 }) {
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
-
   return (
     <presentation.Icon
       aria-hidden
@@ -431,7 +433,6 @@ export function PullRequestReviewOutcomeAvatarBadge({
   stale?: boolean;
 }) {
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
-
   return (
     <presentation.Icon
       aria-hidden
@@ -447,7 +448,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
 
 export function pullRequestReviewOutcomeLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].label);
 }
@@ -461,7 +462,6 @@ export function PullRequestReviewOutcomeBadge({
 }) {
   const m = useMessages();
   const presentation = REVIEW_OUTCOME_PRESENTATION[outcome];
-
   return (
     <Badge size="sm" variant={presentation.badgeVariant} className={className}>
       <span className="inline-flex items-baseline gap-1">
@@ -482,7 +482,6 @@ export function PullRequestActorAvatar({
   const login = actor?.login ?? "ghost";
   const avatarUrl = actor?.avatarUrl ?? null;
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-
   return avatarUrl === null || failedAvatarUrl === avatarUrl ? (
     <span
       aria-hidden
@@ -523,7 +522,6 @@ export function PullRequestActorLabel({
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
   const login = actor?.login ?? "ghost";
-
   const label = (
     <span className={cn("flex min-w-0 items-baseline", variant === "label" && "gap-1.5")}>
       <PullRequestActorAvatar actor={actor} className="self-center" />
@@ -532,11 +530,8 @@ export function PullRequestActorLabel({
       </span>
     </span>
   );
-
   const placement = cn("flex min-w-0 shrink", className);
-
   if (!tooltip) return <span className={placement}>{label}</span>;
-
   return (
     <SharedTooltipTrigger
       render={
@@ -573,22 +568,32 @@ export function PullRequestActorLabel({
 }
 
 export function PullRequestDiffStat({
+  formatCount = formatDiffCount,
   additions,
   deletions,
   className,
 }: {
+  formatCount?: typeof formatDiffCount;
   additions: number;
   deletions: number;
   className?: string;
 }) {
+  const gt = useGT();
   if (additions === 0 && deletions === 0) {
     return null;
   }
-
   return (
-    <span className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}>
-      <span className="text-diff-addition-foreground">+{formatDiffCount(additions)}</span>
-      <span className="text-diff-deletion">-{formatDiffCount(deletions)}</span>
+    <span
+      role="group"
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
+    >
+      <span aria-hidden="true" className="text-diff-addition-foreground">
+        +{formatCount(additions)}
+      </span>
+      <span aria-hidden="true" className="text-diff-deletion">
+        -{formatCount(deletions)}
+      </span>
     </span>
   );
 }
@@ -605,7 +610,6 @@ export function PullRequestMetaLine({
   className?: string;
 }) {
   const segments = Children.toArray(children);
-
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
       {segments.flatMap((segment, index) =>
@@ -629,13 +633,11 @@ export function PullRequestMetaLine({
 /** The short label beside the checks icon; null when every check passed. */
 export function pullRequestChecksCountLabel(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
-
   const failed = count(["failure", "cancelled"]);
-
   if (failed > 0) {
     return resolve(
       msg`${plural(
@@ -647,9 +649,7 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-
   const awaitingAction = count(["action-required"]);
-
   if (awaitingAction > 0) {
     return resolve(
       msg`${plural(
@@ -661,9 +661,7 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-
   const running = count(["pending"]);
-
   if (running > 0) {
     return resolve(
       msg`${plural(
@@ -675,28 +673,23 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-
   return null;
 }
 
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const actionRequired = checks.filter((check) => check.status === "action-required");
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
   const otherActionRequired = actionRequired.length - workflowApprovalRequired;
-
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
-
   const pending = checks.filter((check) => check.status === "pending").length;
   const passed = checks.filter((check) => check.status === "success").length;
-
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
-
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
     return resolve(
       msg`${plural(
@@ -714,7 +707,6 @@ export function summarizePullRequestChecks(
       )} awaiting action`,
     );
   }
-
   if (workflowApprovalRequired > 0) {
     return resolve(
       msg`${plural(
@@ -726,7 +718,6 @@ export function summarizePullRequestChecks(
       )}`,
     );
   }
-
   if (otherActionRequired > 0) {
     return resolve(
       msg`${plural(
@@ -738,9 +729,7 @@ export function summarizePullRequestChecks(
       )}`,
     );
   }
-
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
-
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

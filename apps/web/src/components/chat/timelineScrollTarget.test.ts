@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 class ScrollElement extends EventTarget {
+  readonly nodeType = 1;
   scrollTop = 0;
   scrollHeight = 100;
   clientHeight = 100;
@@ -13,10 +14,9 @@ class ScrollElement extends EventTarget {
     super();
   }
 
-  contains(target: EventTarget | null): boolean {
+  contains(target: ScrollElement): boolean {
     return (
-      target instanceof ScrollElement &&
-      (target === this || (target.parentElement !== null && this.contains(target.parentElement)))
+      target === this || (target.parentElement !== null && this.contains(target.parentElement))
     );
   }
 }
@@ -27,7 +27,7 @@ function targetsTimeline(
   deltaY: number,
   wheel?: { deltaX: number; shiftKey: boolean },
 ) {
-  return isTimelineScrollTarget(target, timeline, deltaY, wheel);
+  return isTimelineScrollTarget(target, timeline as unknown as HTMLElement, deltaY, wheel);
 }
 
 function setup() {
@@ -37,21 +37,18 @@ function setup() {
     clientHeight: 500,
     scrollTop: 1000,
   });
-
   const group = Object.assign(new ScrollElement(timeline), {
     overflowY: "auto",
     scrollHeight: 300,
     scrollTop: 80,
   });
-
   return { timeline, group, content: new ScrollElement(group) };
 }
 
 beforeEach(() => {
-  vi.stubGlobal("Element", ScrollElement);
+  vi.stubGlobal("Node", { ELEMENT_NODE: 1 });
   vi.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
 });
-
 afterEach(() => vi.unstubAllGlobals());
 
 describe("timeline scroll targets", () => {

@@ -27,10 +27,8 @@ function thread(
     ...state,
   };
 }
-
 const login = (state?: Partial<BackgroundThreadSnapshot>) =>
   thread("env:login", "Fix login redirect", state);
-
 const docs = (state?: Partial<BackgroundThreadSnapshot>) =>
   thread("env:docs", "Update docs", state);
 
@@ -42,14 +40,11 @@ function speak(
 ) {
   let memory: BackgroundThreadMemory = new Map();
   const spoken: string[] = [];
-
   for (const frame of frames) {
     const result = nextBackgroundThreadAnnouncement(memory, frame.threads, frame.open ?? null);
     memory = result.memory;
-
     if (result.announcement !== null) spoken.push(result.announcement);
   }
-
   return spoken;
 }
 

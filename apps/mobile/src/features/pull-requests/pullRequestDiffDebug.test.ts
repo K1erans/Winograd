@@ -1,11 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ View: () => null }));
-
 vi.mock("expo", () => ({ requireNativeView: vi.fn() }));
-
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 
 import {
@@ -13,10 +10,7 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { createReviewDiffHighlightScheduler } from "../review/reviewDiffHighlightScheduler";
-import type {
-  NativeReviewDiffDebugPayload,
-  NativeReviewDiffViewProps,
-} from "../diffs/nativeReviewDiffSurface";
+import type { NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface";
 
 it.each([true])(
   "starts warm highlighting at the declared file without a JS jump (iOS: %s)",
@@ -27,21 +21,15 @@ it.each([true])(
     const scheduler = createReviewDiffHighlightScheduler(sourceRequest);
     const scrollToFile = vi.fn(async () => {});
     const loadMore = vi.fn();
-
     const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = ({ nativeEvent }) => {
-      if (nativeEvent.message === "visible-range") {
-        // SAFETY: every visible-range event this test emits carries numeric row indexes.
+      if (nativeEvent.message === "visible-range")
         scheduler.update({
           firstRowIndex: nativeEvent.firstRowIndex as number,
           lastRowIndex: nativeEvent.lastRowIndex as number,
         });
-      }
     };
-
     let lastShownRowIndex = 999;
-
-    const emit = (nativeEvent: NativeReviewDiffDebugPayload) =>
-      // SAFETY: the debug handler only reads `nativeEvent` from the synthetic event.
+    const emit = (nativeEvent: Record<string, unknown>) =>
       handlePullRequestDiffDebugEvent({ nativeEvent } as Parameters<typeof onDebug>[0], {
         rowCount: 1000,
         lastShownRowIndex,
@@ -54,7 +42,6 @@ it.each([true])(
         onDebug,
         loadMore,
       });
-
     try {
       const position = pullRequestDiffInitialPosition("last-file", -1);
       emit({ message: "rows-decoded", rows: 1000 });

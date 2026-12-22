@@ -10,7 +10,6 @@ const environmentId = EnvironmentId.make("primary");
 const existingProjectId = ProjectId.make("project-existing");
 const createdProjectId = ProjectId.make("project-created");
 const threadId = ThreadId.make("thread-1");
-
 const request = {
   version: 1,
   requestId: "request-1",
@@ -39,12 +38,10 @@ function dependencies(
 describe("desktop app activation", () => {
   it("waits for a created project before it opens the thread", async () => {
     const order: string[] = [];
-
     const deps = dependencies({
       findProject: () => null,
       createProject: vi.fn(async () => {
         order.push("create");
-
         return createdProjectId;
       }),
       waitForProject: vi.fn(async () => {
@@ -52,7 +49,6 @@ describe("desktop app activation", () => {
       }),
       openThread: vi.fn(async () => {
         order.push("open-thread");
-
         return { threadId };
       }),
     });

@@ -1,6 +1,7 @@
 import {
   type DisabledSkills,
   type DisabledSkillsProjectOverride,
+  type McpServerConfig,
   type McpServerProjectOverrides,
   type McpServers,
   type ModelSelection,
@@ -18,9 +19,6 @@ import {
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
-import type * as Types from "effect/Types";
-
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
@@ -39,7 +37,6 @@ export interface ResolvedProjectSettings<Settings extends ServerSettings = Serve
 
 const EMPTY_OVERRIDES: ProjectSettingsOverrides = {};
 
-// SAFETY: built from every project-scoped key, so the record is total.
 const ENVIRONMENT_SOURCES: ProjectSettingSources = Object.fromEntries(
   PROJECT_SCOPED_SERVER_SETTING_KEYS.map((key) => [key, "environment"]),
 ) as Record<ProjectScopedServerSettingKey, ProjectSettingSource>;
@@ -51,7 +48,6 @@ export function hasProjectSettingsOverrides(
     // Forward-compatible decoding can leave a present undefined, which is not an override.
     if (Object.values(entry).some((value) => value !== undefined)) return true;
   }
-
   return false;
 }
 
@@ -79,7 +75,6 @@ export function resolveProjectSettings(
   projectFile?: T3ProjectFile | null,
 ): ResolvedProjectSettings {
   const resolved = resolveProjectOverrides(settings, projectId, project);
-
   return projectFile === undefined ? resolved : applyProjectFile(resolved, projectFile);
 }
 
@@ -87,69 +82,34 @@ function applyProjectFile(
   resolved: ResolvedProjectSettings,
   projectFile: T3ProjectFile | null,
 ): ResolvedProjectSettings {
-  let effective: Types.Mutable<ServerSettings> | null = null;
+  let effective: Record<string, unknown> | null = null;
   let sources: Record<ProjectScopedServerSettingKey, ProjectSettingSource> | null = null;
-
-  const applyFileBacked = <K extends ProjectFileBackedSettingKey>(
-    target: Types.Mutable<ServerSettings>,
-    key: K,
-  ) => {
-    const { value, source } = resolveProjectFileBackedSetting(key, null, projectFile);
-    target[key] = value;
-
-    return source;
-  };
-
-  // SAFETY: Object.keys of a const record yields exactly its declared keys.
   for (const key of Object.keys(PROJECT_FILE_BACKED_SETTINGS) as ProjectFileBackedSettingKey[]) {
     if (resolved.settings[key] !== null) continue;
+    const { value, source } = resolveProjectFileBackedSetting(key, null, projectFile);
     effective ??= { ...resolved.settings };
     sources ??= { ...resolved.sources };
-    sources[key] = applyFileBacked(effective, key);
+    effective[key] = value;
+    sources[key] = source;
   }
-
   return effective === null || sources === null
     ? resolved
-    : { ...resolved, settings: effective, sources };
-}
-
-export interface ProjectFileBackedResolution<K extends ProjectFileBackedSettingKey> {
-  value: ResolvedServerSettings[K];
-  source: ProjectSettingSource;
+    : { ...resolved, settings: effective as ServerSettings, sources };
 }
 
 export function resolveProjectFileBackedSetting<K extends ProjectFileBackedSettingKey>(
   key: K,
   setting: ServerSettings[K],
   projectFile: T3ProjectFile | null,
-): ProjectFileBackedResolution<K> {
+): { value: ResolvedServerSettings[K]; source: ProjectSettingSource } {
   if (setting !== null) {
-    // SAFETY: ResolvedServerSettings[K] is ServerSettings[K] without null, which was just excluded.
     return { value: setting as ResolvedServerSettings[K], source: "environment" };
   }
-
   const { field, builtIn } = PROJECT_FILE_BACKED_SETTINGS[key];
-  // SAFETY: each file-backed key maps to the t3.json field that stores the same setting type.
   const fromFile = projectFile?.[field] as ResolvedServerSettings[K] | undefined;
-
   return fromFile === undefined
-    ? // SAFETY: each key's builtIn default is declared with the resolved setting's type.
-      { value: builtIn as ResolvedServerSettings[K], source: "environment" }
+    ? { value: builtIn as ResolvedServerSettings[K], source: "environment" }
     : { value: fromFile, source: "t3.json" };
-}
-
-function legacyProjectOverrides(project: LegacyProjectSettingsFields) {
-  const overrides: Types.Mutable<ProjectSettingsOverrides> = {};
-
-  if (project.defaultModelSelection != null) {
-    overrides.defaultModelSelection = project.defaultModelSelection;
-  }
-
-  if (project.defaultThreadEnvMode != null) {
-    overrides.defaultThreadEnvMode = project.defaultThreadEnvMode;
-  }
-
-  return overrides;
 }
 
 function resolveProjectOverrides(
@@ -158,29 +118,30 @@ function resolveProjectOverrides(
   project?: LegacyProjectSettingsFields | null,
 ): ResolvedProjectSettings {
   const stored = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
-
   const overrides: ProjectSettingsOverrides =
     project == null || settings.projectSettingsFolded
       ? (stored ?? EMPTY_OVERRIDES)
-      : { ...legacyProjectOverrides(project), ...stored };
-
+      : {
+          ...(project.defaultModelSelection != null
+            ? { defaultModelSelection: project.defaultModelSelection }
+            : {}),
+          ...(project.defaultThreadEnvMode != null
+            ? { defaultThreadEnvMode: project.defaultThreadEnvMode }
+            : {}),
+          ...stored,
+        };
   if (Object.keys(overrides).length === 0) {
     return { settings, sources: ENVIRONMENT_SOURCES, overrides: EMPTY_OVERRIDES };
   }
-
   const sources: Record<ProjectScopedServerSettingKey, ProjectSettingSource> = {
     ...ENVIRONMENT_SOURCES,
   };
-
-  const effective: Types.Mutable<ServerSettings> = { ...settings };
-
+  const effective: Record<string, unknown> = { ...settings };
   for (const key of PROJECT_SCOPED_SERVER_SETTING_KEYS) {
     if (!Object.hasOwn(overrides, key)) continue;
     const value = overrides[key];
-
     // Forward-compatible decoding can leave a present undefined, which is not an override.
     if (value === undefined) continue;
-
     // Sparse per-name overrides: the project adds to and switches the
     // environment's entries instead of replacing the whole value, so a server
     // or skill added to the environment later still reaches the project.
@@ -189,7 +150,6 @@ function resolveProjectOverrides(
       sources[key] = "project";
       continue;
     }
-
     if (key === "disabledSkills") {
       effective[key] = mergeProjectDisabledSkills(
         settings.disabledSkills,
@@ -198,63 +158,49 @@ function resolveProjectOverrides(
       sources[key] = "project";
       continue;
     }
-
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
+      (key === "textGenerationModelSelection" ||
+        key === "sourceControlWriterModelSelection" ||
+        key === "reviewGuideModelSelection" ||
+        key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
       !(
-        key === "textGenerationModelSelection"
+        key === "textGenerationModelSelection" || key === "sourceControlWriterModelSelection"
           ? resolveTextGenerationSelectionEnabled
           : resolveProjectProviderInstanceEnabled
-      )(
-        settings,
-        projectId,
-        // SAFETY: both selection keys hold ModelSelection | null, and null was excluded above.
-        (value as ModelSelection).instanceId,
-      )
+      )(settings, projectId, (value as ModelSelection).instanceId)
     ) {
       continue;
     }
-
     // Clients resolve a hidden model to the catalog's first visible one, so a
     // hidden project default would silently pick a model nobody chose.
     // Custom models stay visible even when listed as hidden, as in the clients.
     if (key === "defaultModelSelection" && value !== null) {
-      // SAFETY: defaultModelSelection holds ModelSelection | null, and null was excluded above.
       const { instanceId, model } = value as ModelSelection;
-      const config = settings.providerInstances[instanceId]?.config;
-
-      const customModels = Predicate.hasProperty(config, "customModels")
-        ? config.customModels
-        : undefined;
-
+      const config = settings.providerInstances[instanceId]?.config as
+        | { customModels?: unknown }
+        | undefined;
       if (
         settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) &&
-        !readCustomModelEntries(customModels).some((entry) => entry.slug === model)
+        !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model)
       ) {
         continue;
       }
     }
-
-    // SAFETY: a project override stores the same type as the server setting it overrides.
-    effective[key] = value as never;
+    effective[key] = value;
     sources[key] = "project";
   }
-
-  const textGeneration = effective.textGenerationModelSelection;
-
+  const textGeneration = effective.textGenerationModelSelection as ModelSelection;
   if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {
     const fallback = fallbackTextGenerationModelSelection(
       settings.providerInstances,
       (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
-      { defaultModelSelection: effective.defaultModelSelection },
+      { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
     );
-
     if (fallback !== null) effective.textGenerationModelSelection = fallback;
   }
-
-  return { settings: effective, sources, overrides };
+  return { settings: effective as ServerSettings, sources, overrides };
 }
 
 /**
@@ -268,20 +214,16 @@ function mergeProjectMcpServers(
   project: McpServerProjectOverrides | undefined,
 ): McpServers {
   if (project === undefined) return environment;
-  const merged = { ...environment };
-
+  const merged: Record<string, McpServerConfig> = { ...environment };
   for (const [name, entry] of Object.entries(project)) {
     if (entry.transport !== undefined) {
       merged[name] = { enabled: entry.enabled, transport: entry.transport };
       continue;
     }
-
     const inherited = Object.hasOwn(environment, name) ? environment[name] : undefined;
-
     if (inherited !== undefined) merged[name] = { ...inherited, enabled: entry.enabled };
   }
-
-  return merged;
+  return merged as McpServers;
 }
 
 /**
@@ -294,12 +236,10 @@ export function mergeProjectDisabledSkills(
 ): DisabledSkills {
   if (project === undefined) return environment;
   const disabled = new Map(environment.map((name) => [name.toLowerCase(), name]));
-
   for (const [name, off] of Object.entries(project)) {
     if (off) disabled.set(name.toLowerCase(), disabled.get(name.toLowerCase()) ?? name);
     else disabled.delete(name.toLowerCase());
   }
-
   return [...disabled.values()].sort();
 }
 
@@ -311,7 +251,6 @@ export function resolveNewThreadEnvMode(input: {
   readonly projectHasThreads: boolean;
 }): ThreadEnvMode {
   const configured = input.projectSettings.settings.defaultThreadEnvMode;
-
   if (
     configured === "local" ||
     input.projectHasThreads ||
@@ -321,17 +260,14 @@ export function resolveNewThreadEnvMode(input: {
   ) {
     return configured;
   }
-
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);
   const separator = isWindowsAbsolutePath(root) ? "\\" : "/";
   const prefix = root.endsWith(separator) ? root : `${root}${separator}`;
-
   const isNewProjectFolder =
     folder.startsWith(prefix) &&
     folder.length > prefix.length &&
     !folder.slice(prefix.length).includes(separator);
-
   return isNewProjectFolder ? "local" : configured;
 }
 
@@ -350,12 +286,9 @@ export function clearProjectSettingsOverrides(
   keys: readonly ProjectScopedServerSettingKey[],
 ): ProjectSettingsOverrides | null {
   const current = settings.projectSettingsOverrides[projectId];
-
   if (current === undefined) return null;
   const next = { ...current };
-
   for (const key of keys) delete next[key];
-
   return Object.keys(next).length === 0 ? null : next;
 }
 
@@ -364,9 +297,7 @@ export function resolveWorktreeCleanup(
   projectId: ProjectId | null,
 ): WorktreeCleanupRules {
   const policy = resolveProjectSettings(settings, projectId).settings.worktreeCleanup;
-
   if (policy?.mode === "custom") return policy.rules;
-
   if (policy?.mode === "off")
     return {
       worktreeKeepWhen: settings.storageCleanup.worktreeKeepWhen,
@@ -376,7 +307,6 @@ export function resolveWorktreeCleanup(
       worktreeOnDelete: false,
       worktreeUnchanged: false,
     };
-
   const {
     worktreeKeepWhen,
     worktreeAfterDays,
@@ -385,7 +315,6 @@ export function resolveWorktreeCleanup(
     worktreeOnDelete,
     worktreeUnchanged,
   } = settings.storageCleanup;
-
   return {
     worktreeKeepWhen,
     worktreeAfterDays,

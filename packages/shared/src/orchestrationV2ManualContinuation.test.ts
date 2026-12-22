@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunAttemptId, RunId } from "@t3tools/contracts";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2ThreadProjection,
+  RunAttemptId,
+  RunId,
 } from "@t3tools/contracts";
 
 import { unsentManualContinuationSource } from "./orchestrationV2ManualContinuation.ts";
@@ -12,48 +13,29 @@ import { unsentManualContinuationSource } from "./orchestrationV2ManualContinuat
 // The source only reads id/manualContinuationOfRunId on runs, runId+attemptOrdinal+reason+id
 // on attempts, and runAttemptId on turns, so the fixtures carry just those fields.
 const run = (id: string, manualContinuationOfRunId?: string) =>
-  // SAFETY: the function under test reads only id and manualContinuationOfRunId from runs.
-  ({
-    id: RunId.make(id),
-    manualContinuationOfRunId:
-      manualContinuationOfRunId === undefined ? undefined : RunId.make(manualContinuationOfRunId),
-  }) as OrchestrationV2Run;
+  ({ id, manualContinuationOfRunId }) as unknown as OrchestrationV2Run;
 
-const attempt = (
-  id: string,
-  runId: string,
-  ordinal: number,
-  reason: OrchestrationV2RunAttempt["reason"] = "initial",
-) =>
-  // SAFETY: the function under test reads only id, runId, attemptOrdinal, and reason from attempts.
-  ({
-    id: RunAttemptId.make(id),
-    runId: RunId.make(runId),
-    attemptOrdinal: ordinal,
-    reason,
-  }) as OrchestrationV2RunAttempt;
+const attempt = (id: string, runId: string, ordinal: number, reason = "initial") =>
+  ({ id, runId, attemptOrdinal: ordinal, reason }) as unknown as OrchestrationV2RunAttempt;
 
 const turn = (runAttemptId: string | null) =>
-  // SAFETY: the function under test reads only runAttemptId and promptDropped from turns.
-  ({
-    runAttemptId: runAttemptId === null ? null : RunAttemptId.make(runAttemptId),
-  }) as OrchestrationV2ProviderTurn;
+  ({ runAttemptId: runAttemptId as RunAttemptId | null }) as OrchestrationV2ProviderTurn;
 
 const projection = (
   runs: OrchestrationV2Run[],
   attempts: OrchestrationV2RunAttempt[],
   providerTurns: OrchestrationV2ProviderTurn[],
-): Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns"> => ({
-  runs,
-  attempts,
-  providerTurns,
-});
+) =>
+  ({ runs, attempts, providerTurns }) as Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns"
+  >;
 
 describe("unsentManualContinuationSource", () => {
   it("returns the source run when it never had an accepted attempt", () => {
     const source = run("src");
     expect(
-      unsentManualContinuationSource(run("r2", RunId.make("src")), projection([source], [], [])),
+      unsentManualContinuationSource(run("r2", "src" as RunId), projection([source], [], [])),
     ).toBe(source);
   });
 
@@ -61,7 +43,7 @@ describe("unsentManualContinuationSource", () => {
     const a1 = attempt("a1", "src", 1);
     expect(
       unsentManualContinuationSource(
-        run("r2", RunId.make("src")),
+        run("r2", "src" as RunId),
         projection([run("src")], [a1], [turn("a1")]),
       ),
     ).toBeUndefined();
@@ -73,7 +55,7 @@ describe("unsentManualContinuationSource", () => {
     const a2 = attempt("a2", "src", 2, "steering_restart");
     expect(
       unsentManualContinuationSource(
-        run("r2", RunId.make("src")),
+        run("r2", "src" as RunId),
         projection([source], [a1, a2], [turn("a1")]),
       ),
     ).toBe(source);
@@ -84,7 +66,7 @@ describe("unsentManualContinuationSource", () => {
     const a2 = attempt("a2", "src", 2);
     expect(
       unsentManualContinuationSource(
-        run("r2", RunId.make("src")),
+        run("r2", "src" as RunId),
         projection([run("src")], [a1, a2], [turn("a2")]),
       ),
     ).toBeUndefined();
@@ -92,9 +74,9 @@ describe("unsentManualContinuationSource", () => {
 
   it("walks a chain of manual continuations until a source that never delivered", () => {
     const root = run("root");
-    const mid = run("mid", RunId.make("root"));
+    const mid = run("mid", "root" as RunId);
     expect(
-      unsentManualContinuationSource(run("r3", RunId.make("mid")), projection([root, mid], [], [])),
+      unsentManualContinuationSource(run("r3", "mid" as RunId), projection([root, mid], [], [])),
     ).toBe(root);
   });
 
@@ -104,7 +86,7 @@ describe("unsentManualContinuationSource", () => {
     const dropped = { ...turn("a1"), promptDropped: true as const };
     expect(
       unsentManualContinuationSource(
-        run("r2", RunId.make("src")),
+        run("r2", "src" as RunId),
         projection([source], [a1], [dropped]),
       ),
     ).toBe(source);

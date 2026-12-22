@@ -5,14 +5,6 @@ import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./cla
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;
 
-// `model_scoped` is newer than the pinned SDK typings, so it rides in through a spread.
-const fableAndGhostModelScoped = {
-  model_scoped: [
-    { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
-    { display_name: "Ghost", utilization: null, resets_at: null },
-  ],
-};
-
 describe("claudeUsageResponseToLimits", () => {
   it("maps the session, weekly, and model-scoped weekly windows", () => {
     expect(
@@ -24,7 +16,12 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
-            ...fableAndGhostModelScoped,
+            ...({
+              model_scoped: [
+                { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
+                { display_name: "Ghost", utilization: null, resets_at: null },
+              ],
+            } as object),
             extra_usage: {
               is_enabled: false,
               monthly_limit: null,
@@ -58,7 +55,7 @@ describe("claudeUsageResponseToLimits", () => {
           {
             id: "seven_day_fable",
             kind: "weekly",
-            label: "Weekly · Fable",
+            label: "Fable",
             usedPercent: 73,
             windowDurationMins: 10080,
             resetsAt: "2026-07-24T08:59:00.000Z",
@@ -89,7 +86,6 @@ describe("claudeUsageResponseToLimits", () => {
       },
     },
   };
-
   const monthlyWindow = {
     id: "monthly_spend",
     kind: "monthly",
@@ -104,7 +100,6 @@ describe("claudeUsageResponseToLimits", () => {
         windows: [monthlyWindow],
       },
     );
-
     const response = {
       ...enterpriseResponse,
       rate_limits: {
@@ -117,7 +112,6 @@ describe("claudeUsageResponseToLimits", () => {
         },
       },
     };
-
     expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
       {
         id: "five_hour",

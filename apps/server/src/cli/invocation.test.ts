@@ -31,7 +31,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     const path = yield* Path.Path;
     const bin = yield* fs.makeTempDirectoryScoped();
     yield* fs.writeFileString(path.join(bin, "wino"), "#!/bin/sh\n", { mode: 0o755 });
-
     return bin;
   });
 
@@ -62,7 +61,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       const shim = path.join(home, ".local bin", "wino");
       yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
       yield* fs.writeFileString(shim, "#!/bin/sh\n", { mode: 0o755 });
-
       const desktop = {
         node: "/tmp/.mount_T3abc/t3code",
         entry: "/tmp/.mount_T3abc/resources/app.asar/apps/server/dist/bin.mjs",
@@ -101,6 +99,36 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         }),
       ).toBe("sudo /opt/wino/wino browser setup");
 
+      // The POSIX install script execs the versioned runtime instead of symlinking it.
+      const runtime = path.join(home, "data/runtime/versions/1.0.0/wino");
+      const otherRuntime = path.join(home, "data/runtime/versions/0.9.0/wino");
+      const runtimeAlias = path.join(home, ".t3/runtime/versions/1.0.0/wino");
+      const installBin = path.join(home, "install-bin");
+      yield* fs.makeDirectory(path.dirname(runtime), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(otherRuntime), { recursive: true });
+      yield* fs.makeDirectory(installBin, { recursive: true });
+      yield* fs.writeFileString(runtime, "", { mode: 0o755 });
+      yield* fs.writeFileString(otherRuntime, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(home, "data"), path.join(home, ".t3"));
+      const installLauncher = path.join(installBin, "wino");
+      const installed = { node: runtime, entry: runtime, executable: true, path: installBin };
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(runtimeAlias), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" wino browser setup');
+      const launcherAlias = path.join(home, "launcher-alias");
+      yield* fs.makeDirectory(launcherAlias, { recursive: true });
+      yield* fs.symlink(installLauncher, path.join(launcherAlias, "wino"));
+      expect(yield* rootCommand({ ...installed, path: launcherAlias })).toBe(
+        'sudo env "PATH=$PATH" wino browser setup',
+      );
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(otherRuntime), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+      yield* fs.writeFileString(installLauncher, posixLauncherScript("./wino"), { mode: 0o755 });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+
       // A global npm launcher runs the downloaded executable; PATH's `wino` is that launcher.
       const prefix = path.join(home, "npm");
       const npmLauncher = path.join(prefix, "lib/node_modules/wino/bin/wino.mjs");
@@ -138,7 +166,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const executable = path.join(root, ".t3/runtime/versions/1.0.0/wino");
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "");
-
       for (const [relative, kind] of [
         ["npm/_npx/hash/node_modules/wino/dist/bin.mjs", "npx"],
         ["npm/_npx/hash/node_modules/wino/bin/wino.mjs", "npx"],
@@ -153,7 +180,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           `{"name":"wino","version":"${packageJson.version}","bin":{"wino":"./bin/wino.mjs"}}`,
         );
         const launchedBy = entry.endsWith("wino.mjs");
-
         const installation = yield* resolveServerInstallation.pipe(
           Effect.provideService(HostProcess.Arguments, [launchedBy ? executable : "node", entry]),
           Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -163,7 +189,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
             launchedBy ? { T3CODE_NPM_LAUNCHER_PATH: entry } : {},
           ),
         );
-
         expect(installation).toEqual({ kind });
       }
     }),
@@ -185,13 +210,11 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         path.join(packageRoot, "package.json"),
         '{"name":"wino","version":"0.0.45","bin":{"wino":"./dist/bin.mjs"}}',
       );
-
       const resolve = resolveServerInstallation.pipe(
         Effect.provideService(HostProcess.Arguments, ["node", entry]),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provideService(HostProcess.Platform, "linux"),
       );
-
       expect(yield* resolve).toBeNull();
       yield* fs.symlink(entry, globalBin);
       expect(yield* resolve).toEqual({ kind: "npm-global", prefix });
@@ -221,7 +244,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.makeDirectory(path.join(root, "shadow-dir/wino"), { recursive: true });
       yield* fs.makeDirectory(path.join(root, "shadow-file"));
       yield* fs.writeFileString(path.join(root, "shadow-file/wino"), "");
-
       const resolve = (invokedAs: string, PATH = "shadow-dir:shadow-file:bin") =>
         resolveServerInstallation.pipe(
           Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -232,7 +254,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           Effect.provideService(HostProcess.HomeDirectory, root),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
-
       const baseDir = path.join(root, ".t3");
 
       expect(yield* resolve("wino")).toEqual({ kind: "t3-launcher", launcher, baseDir });
@@ -252,6 +273,42 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         launcher,
         baseDir,
       });
+    }),
+  );
+
+  it.effect("follows an alias that links to the launcher symlink", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const baseDir = path.join(root, ".t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/wino");
+      const launcher = path.join(root, "real/bin/wino");
+      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+      yield* fs.makeDirectory(path.join(root, "alias"));
+      yield* fs.makeDirectory(path.join(root, "loop"));
+      yield* fs.writeFileString(executable, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, "data/t3"), baseDir);
+      // `..` in a relative target counts from the link's real directory, not the one PATH named.
+      yield* fs.symlink("../../.t3/runtime/versions/1.0.0/wino", launcher);
+      yield* fs.symlink(path.dirname(launcher), path.join(root, "bin"));
+      yield* fs.symlink("../bin/wino", path.join(root, "alias/wino"));
+      yield* fs.symlink("b", path.join(root, "loop/a"));
+      yield* fs.symlink("a", path.join(root, "loop/b"));
+      const resolve = (invokedAs: string) =>
+        resolveServerInstallation.pipe(
+          Effect.provideService(HostProcess.ExecutablePath, executable),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, invokedAs),
+          Effect.provideService(HostProcess.WorkingDirectory, root),
+          Effect.provideService(HostProcess.Environment, { PATH: "alias" }),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+      expect(yield* resolve("wino")).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve(path.join(root, "loop/a"))).toBeNull();
     }),
   );
 });

@@ -9,7 +9,6 @@ import { resolveSettingsScope } from "./settingsScope";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
-
 const environments = [
   { environmentId: laptopId, label: "Laptop" },
   { environmentId: serverId, label: "Server" },

@@ -18,7 +18,6 @@ function setup() {
 function image(screen: Screen) {
   const img = screen.container.querySelector("img");
   expect(img).not.toBeNull();
-
   return img!;
 }
 
@@ -29,7 +28,6 @@ async function failDecode(screen: Screen) {
     img.dispatchEvent(new Event("error"));
   });
   await act(() => vi.dynamicImportSettled());
-
   return img;
 }
 
@@ -42,11 +40,9 @@ it.each([
     setup();
     using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
     using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
-
     await using screen = await render(
       <AttachmentImage src="https://environment.test/photo" name={name} mimeType={mimeType} />,
     );
-
     expect(decodeImagePreview).not.toHaveBeenCalled();
     await failDecode(screen);
     expect(image(screen).getAttribute("src")).toBe("blob:jpeg");

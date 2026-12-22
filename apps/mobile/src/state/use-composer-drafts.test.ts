@@ -56,7 +56,7 @@ const composerDraftFileMocks = vi.hoisted(() => {
     getDocument() {
       return document;
     },
-    setDocument<Document>(value: Document) {
+    setDocument(value: unknown) {
       document = JSON.stringify(value);
     },
     setReadError(error: Error | null) {
@@ -98,9 +98,7 @@ const composerDraftFileMocks = vi.hoisted(() => {
 
       async text() {
         await readBarrier;
-
         if (readError) throw readError;
-
         return document;
       }
 
@@ -112,18 +110,15 @@ const composerDraftFileMocks = vi.hoisted(() => {
         if (writeError) {
           throw writeError;
         }
-
         if (nextWriteBarrier) {
           const barrier = nextWriteBarrier;
           nextWriteBarrier = null;
-
           return barrier.then(() => {
             document = value;
             writes.push(value);
             onWrite?.();
           });
         }
-
         document = value;
         writes.push(value);
         onWrite?.();
@@ -138,7 +133,6 @@ const composerAttachmentCleanupMocks = vi.hoisted(() => ({
 }));
 
 const pickMedia = vi.hoisted(() => vi.fn());
-
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: pickMedia }));
 
 const incomingShareStorageMocks = vi.hoisted(() => ({
@@ -159,14 +153,10 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
-
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
-
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
-
 vi.mock("./session", () => ({ environmentSession: {} }));
-
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
   executeAtomQuery: () => {
@@ -205,6 +195,7 @@ import {
   composerCloudDraftsAtom,
   createNewTaskDraft,
   createComposerDraftContextHistory,
+  findLocalComposerClipboardAttachment,
   setComposerDraftContext,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
@@ -222,6 +213,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
+  cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
   setComposerDraftAttachmentUpload,
@@ -265,23 +257,17 @@ function modelReconciliationHarness(
   initialStatus: EnvironmentShellStatus = "live",
 ) {
   const tasks: Array<() => void> = [];
-
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
-
       return () => {};
     },
   });
-
   onTestFinished(() => registry.dispose());
-
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
-
   const selectedThreadId = ThreadId.make("another-selected-thread");
-
   const initialSnapshot: OrchestrationV2ShellSnapshot = {
     ...v2ShellSnapshot,
     threads: [
@@ -289,16 +275,13 @@ function modelReconciliationHarness(
       { ...v2ThreadShell, id: selectedThreadId },
     ],
   };
-
   const shellStateAtom = Atom.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
     snapshot: Option.some(initialSnapshot),
     status: initialStatus,
   });
-
   const shellResultAtom = Atom.map(shellStateAtom, AsyncResult.success);
   const snapshotAtom = createEnvironmentSnapshotAtom(() => shellResultAtom)(environmentId);
-
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map([
@@ -317,16 +300,16 @@ function modelReconciliationHarness(
       ],
     ]),
   });
-
   const noPendingThreadIdsAtom = Atom.make((): ReadonlySet<ThreadId> => new Set());
-
   const shells = createEnvironmentThreadShellAtoms({
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => snapshotAtom,
+    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+    threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     hiddenThreadTagsAtom: () => Atom.make(null),
+    threadGroupsEnabledAtom: () => Atom.make(true),
   });
-
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
   onTestFinished(registry.mount(selectedShell));
   onTestFinished(
@@ -339,7 +322,6 @@ function modelReconciliationHarness(
     }),
   );
   flush();
-
   return {
     flush,
     setStatus(status: EnvironmentShellStatus) {
@@ -380,25 +362,20 @@ describe("mobile composer drafts", () => {
         sizeBytes: 10,
         fileUri: "file:///notes.txt",
       };
-
       const image = { ...file, id: "photo", name: "photo.png", mimeType: "image/png" };
       const video = { ...file, id: "video", name: "clip.mp4", mimeType: "video/mp4" };
       const legacy = { text: "Review these", attachments: [file, image, video] };
-
-      const document = archived
-        ? {
-            schemaVersion: 1,
-            drafts: archived ? {} : { thread: legacy },
-            signedOutDrafts: { account: { drafts: { thread: legacy }, queuedMessages: [] } },
-          }
-        : { schemaVersion: 1, drafts: archived ? {} : { thread: legacy } };
-
+      const document = {
+        schemaVersion: 1,
+        drafts: archived ? {} : { thread: legacy },
+        ...(archived
+          ? { signedOutDrafts: { account: { drafts: { thread: legacy }, queuedMessages: [] } } }
+          : {}),
+      };
       const decoded = decodePersistedComposerState(document);
-
       const restored = archived
         ? decoded.cloudDrafts.signedOut.account?.drafts.thread
         : decoded.drafts.thread;
-
       expect(restored?.text).toBe("Review these [notes.txt](t3-context://v1/file/legacy-file) ");
       expect(restored?.attachments).toEqual(legacy.attachments);
       expect(restored?.context?.records).toEqual([
@@ -418,35 +395,29 @@ describe("mobile composer drafts", () => {
     "restores deleted file chips and releases undo history (uploaded: %s)",
     async (uploaded) => {
       const key = "environment:undo-file";
-
-      const localFile = {
+      const file = {
         type: "file" as const,
         id: "undo-file",
         name: "notes.txt",
         mimeType: "text/plain",
         sizeBytes: 1,
         fileUri: "file:///documents/t3-composer-attachments/undo-file.txt",
+        ...(uploaded
+          ? {
+              uploadedAttachmentId: "pending-upload",
+              uploadEnvironmentId: EnvironmentId.make("environment"),
+            }
+          : {}),
       };
-
-      const file = uploaded
-        ? {
-            ...localFile,
-            uploadedAttachmentId: "pending-upload",
-            uploadEnvironmentId: EnvironmentId.make("environment"),
-          }
-        : localFile;
-
       appendComposerDraftAttachments(key, [file], { appendReference: true });
       const original = getComposerDraftSnapshot(key);
       const history = createComposerDraftContextHistory();
-
       const changeText = (text: string) => {
         const restored = history.restore(text, getComposerDraftSnapshot(key));
         setComposerDraftText(key, text);
         setComposerDraftContext(key, restored.context);
         appendComposerDraftAttachments(key, restored.attachments, { restore: true });
       };
-
       try {
         changeText("");
         expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
@@ -458,10 +429,14 @@ describe("mobile composer drafts", () => {
           { ...file, uploadedAttachmentId: undefined, uploadEnvironmentId: undefined },
         ]);
         changeText("");
+        const environmentId = EnvironmentId.make("environment");
+        expect(
+          findLocalComposerClipboardAttachment([environmentId], environmentId, "pending-upload")
+            ?.id,
+        ).toBe(file.id);
       } finally {
         history.dispose();
       }
-
       await releaseUnusedComposerAttachmentFiles([file]);
       expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file.fileUri);
     },
@@ -521,7 +496,6 @@ describe("mobile composer drafts", () => {
     const environmentId = EnvironmentId.make("environment-1");
     const threadId = ThreadId.make("thread-1");
     const key = `${environmentId}:${threadId}`;
-
     const pick: ModelSelection = {
       instanceId: ProviderInstanceId.make("codex-secondary"),
       model: "gpt-5.5",
@@ -530,12 +504,10 @@ describe("mobile composer drafts", () => {
         { id: "fastMode", value: true },
       ],
     };
-
     updateComposerDraftSettings(key, { modelSelection: pick });
     const before = getComposerDraftSnapshot(key);
     const h = modelReconciliationHarness(environmentId, threadId);
     expect(getComposerDraftSnapshot(key)).toEqual(before);
-
     for (const modelSelection of [
       { ...pick, instanceId: ProviderInstanceId.make("codex") },
       { ...pick, model: "gpt-5.4" },
@@ -551,14 +523,12 @@ describe("mobile composer drafts", () => {
       h.update({ modelSelection });
       expect(getComposerDraftSnapshot(key)).toEqual(before);
     }
-
     h.update({ modelSelection: { ...pick, options: pick.options!.toReversed() } });
     expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
   });
 
   it("drops chips and records for attachments a replace no longer keeps", () => {
     const key = "new-task:draft-1";
-
     const kept = {
       type: "file" as const,
       id: "kept-file",
@@ -567,7 +537,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 1,
       fileUri: "file:///kept.txt",
     };
-
     const dropped = {
       type: "file" as const,
       id: "dropped-file",
@@ -576,7 +545,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 1,
       fileUri: "file:///dropped.txt",
     };
-
     appendComposerDraftAttachments(key, [kept, dropped], { appendReference: true });
 
     const before = getComposerDraftSnapshot(key);
@@ -606,7 +574,6 @@ describe("mobile composer drafts", () => {
         cleanup.resolve();
       });
       const key = "environment-1:remove-context-files";
-
       const file = {
         id: "file-1",
         type: "file" as const,
@@ -615,7 +582,6 @@ describe("mobile composer drafts", () => {
         sizeBytes: 4,
         fileUri: `file:///${name}`,
       };
-
       const image = {
         ...file,
         id: "image-1",
@@ -625,13 +591,10 @@ describe("mobile composer drafts", () => {
         fileUri: "file:///image.png",
         previewUri: "file:///image.png",
       };
-
       appendComposerDraftAttachments(key, [file, image], { appendReference: true });
-
       const fileLink = formatComposerContextReference(
         getComposerDraftSnapshot(key).context!.records[0]!,
       );
-
       setComposerDraftText(key, `${fileLink} ${fileLink}`);
       expect(getComposerDraftSnapshot(key).attachments).toEqual([file, image]);
       setComposerDraftText(key, fileLink);
@@ -659,15 +622,12 @@ describe("mobile composer drafts", () => {
         sizeBytes: 40_000,
         fileUri: "file:///paste.txt",
       };
-
       setComposerDraftText(key, "before selected after");
       const insertion = captureComposerDraftInsertion(key, { start: 7, end: 15 });
       const write = Promise.withResolvers<typeof file>();
-
       const pending = write.promise.then((attachment) =>
         appendComposerDraftAttachments(key, [attachment], { appendReference: true, insertion }),
       );
-
       rememberComposerDraftSelection(key, insertion.text, { start: 0, end: 6 });
       rememberComposerDraftSelection("another-draft", "unrelated", { start: 0, end: 9 });
       write.resolve(file);
@@ -688,7 +648,6 @@ describe("mobile composer drafts", () => {
       fileUri: "file:///photo.png",
       previewUri: "file:///photo.png",
     };
-
     const pickedImage = {
       id: "picked-image",
       type: "file" as const,
@@ -697,7 +656,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: "file:///scan.jpg",
     };
-
     const video = {
       id: "clip",
       type: "file" as const,
@@ -706,7 +664,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: "file:///clip.mp4",
     };
-
     const notes = {
       id: "notes",
       type: "file" as const,
@@ -715,7 +672,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: "file:///notes.txt",
     };
-
     const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {
@@ -742,7 +698,6 @@ describe("mobile composer drafts", () => {
   it("moves none of a question's images when the thread draft has no room for every chip", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
-
     const records = Array.from({ length: 199 }, (_, index) => ({
       version: 1 as const,
       kind: "terminal" as const,
@@ -754,17 +709,13 @@ describe("mobile composer drafts", () => {
       lineEnd: 1,
       text: "Build failed",
     }));
-
     const threadKey = "environment-1:full-context-thread";
-
     const thread = {
       text: records.map(formatComposerContextReference).join(" "),
       attachments: [],
       context: { version: 1 as const, records },
     };
-
     appAtomRegistry.set(composerDraftsAtom, { [threadKey]: thread });
-
     const images = ["shade", "tint"].map((id) => ({
       id,
       type: "image" as const,
@@ -774,7 +725,6 @@ describe("mobile composer drafts", () => {
       fileUri: `file:///${id}.png`,
       previewUri: `file:///${id}.png`,
     }));
-
     const questionKey = "environment-1:question-draft";
     appendComposerDraftAttachments(questionKey, images);
 
@@ -796,11 +746,9 @@ describe("mobile composer drafts", () => {
     const cleanup = Promise.withResolvers<void>();
     composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
       cleanup.resolve();
-
       return undefined;
     });
     const key = "environment-1:replace-file";
-
     const files = Array.from({ length: 100 }, (_, index) => ({
       id: `file-${index}`,
       type: "file" as const,
@@ -809,14 +757,12 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: `file:///notes-${index}.txt`,
     }));
-
     appendComposerDraftAttachments(key, files, { appendReference: true });
     const firstLink = "[notes-0.txt](t3-context://v1/file/file-0)";
     const insertion = captureComposerDraftInsertion(key, { start: 0, end: firstLink.length });
     expect(countComposerDraftAttachmentsAfterSelection(key, insertion)).toBe(99);
     expect(getComposerDraftAfterSelection(key, insertion).context?.records).toHaveLength(99);
     const replacement = { ...files[0]!, id: "replacement", fileUri: "file:///replacement.txt" };
-
     if (kind === "attachment") {
       expect(
         appendComposerDraftAttachments(key, [replacement], { appendReference: true, insertion }),
@@ -832,7 +778,6 @@ describe("mobile composer drafts", () => {
         mimeType: replacement.mimeType,
         sizeBytes: replacement.sizeBytes,
       };
-
       expect(
         insertComposerDraftContext(
           key,
@@ -856,7 +801,6 @@ describe("mobile composer drafts", () => {
         insertion,
       );
     }
-
     const draft = getComposerDraftSnapshot(key);
     expect(draft.attachments.map((file) => file.id)).not.toContain("file-0");
     expect(draft.attachments.slice(0, 99)).toEqual(files.slice(1));
@@ -865,9 +809,26 @@ describe("mobile composer drafts", () => {
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(files[0]!.fileUri);
   });
 
+  it("inserts an attachment inside an opening bold delimiter without breaking it", () => {
+    const key = "environment-1:bold-thread";
+    const file = {
+      id: "bold",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    setComposerDraftText(key, "**bold**");
+    const insertion = captureComposerDraftInsertion(key, { start: 2, end: 2 });
+    appendComposerDraftAttachments(key, [file], { appendReference: true, insertion });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "**[notes.txt](t3-context://v1/file/bold) bold**",
+    );
+  });
+
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
     const draftKey = "context-environment:context-thread";
-
     const record = {
       version: 1 as const,
       kind: "terminal" as const,
@@ -879,7 +840,6 @@ describe("mobile composer drafts", () => {
       lineEnd: 1,
       text: "Build failed",
     };
-
     const reference = "[Build output](t3-context://v1/terminal/context-terminal)";
     setComposerDraftText(draftKey, "Fix this next");
     rememberComposerDraftSelection(draftKey, "Fix this next", { start: 4, end: 8 });
@@ -889,24 +849,67 @@ describe("mobile composer drafts", () => {
     });
     const draft = getComposerDraftSnapshot(draftKey);
     expect(draft.text).toBe(`Fix ${reference} next`);
-
     const decoded = decodePersistedComposerState(
       JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [draftKey]: draft } })),
     ).drafts[draftKey];
-
     expect(decoded?.context?.records).toEqual([record]);
-
     const restored = mergeComposerDraftContentState(
       { [draftKey]: { text: "Additional work", attachments: [] } },
       draftKey,
       decoded!,
     );
-
     expect(restored[draftKey]?.text).toContain(reference);
     expect(restored[draftKey]?.context?.records).toEqual([record]);
     expect(clearComposerDraftContentState(restored, draftKey)[draftKey]?.context).toBeUndefined();
     setComposerDraftText(draftKey, "Fix next");
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+  });
+
+  it("keeps one photo when its cut chip is pasted back into the draft", () => {
+    const key = "environment-1:cut-photo";
+    const photo = {
+      type: "image" as const,
+      id: "photo",
+      name: "harbor-chart.png",
+      mimeType: "image/png",
+      sizeBytes: 38_000,
+      fileUri: "file:///documents/t3-composer-attachments/photo.png",
+      previewUri: "file:///documents/t3-composer-attachments/photo.png",
+    };
+    setComposerDraftText(key, "Main five ");
+    appendComposerDraftAttachments(key, [photo], { appendReference: true });
+    const [chip] = getComposerDraftSnapshot(key).context!.records;
+    // Cutting the chip leaves the photo in the strip.
+    setComposerDraftText(key, "Main five ");
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([photo]);
+
+    // The copied chip names the draft's photo, so the paste reuses it instead of importing a copy.
+    const environmentId = EnvironmentId.make("environment-1");
+    const cut = cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId);
+    expect([...cut]).toEqual([["photo", "photo"]]);
+    const record = { ...chip!, contextId: ComposerContextId.make("pasted") };
+    insertComposerDraftContext(key, {
+      text: formatComposerContextReference(record),
+      context: { version: 1, records: [record] },
+    });
+
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([photo]);
+    expect(getComposerDraftSnapshot(key).context?.records).toEqual([record]);
+    // A pasted chip that names this photo by its uploaded id reuses it too.
+    expect(
+      cutComposerDraftImageIds(
+        {
+          ...getComposerDraftSnapshot(key),
+          context: undefined,
+          attachments: [
+            { ...photo, uploadedAttachmentId: "server-photo", uploadEnvironmentId: environmentId },
+          ],
+        },
+        environmentId,
+      ).get("server-photo"),
+    ).toBe("photo");
+    // A photo still referenced by a chip is never reused.
+    expect(cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId).size).toBe(0);
   });
 
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {
@@ -916,7 +919,6 @@ describe("mobile composer drafts", () => {
     composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
       cleanup.resolve();
     });
-
     const makeVideo = (id: string) => ({
       id,
       type: "file" as const,
@@ -925,7 +927,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: `file:///documents/t3-composer-attachments/${id}.mov`,
     });
-
     const draftKey = "new-task:environment-1:project-duplicates";
     appAtomRegistry.set(composerDraftsAtom, {
       [draftKey]: { text: "", attachments: [makeVideo("held")] },
@@ -953,7 +954,6 @@ describe("mobile composer drafts", () => {
       dataUrl: `data:image/png;base64,${base64}`,
       previewUri: `data:image/png;base64,${base64}`,
     });
-
     const pasteKey = "new-task:environment-1:project-pastes";
     appendComposerDraftAttachments(pasteKey, [makePaste("red", "AQID")]);
     appendComposerDraftAttachments(pasteKey, [
@@ -965,20 +965,16 @@ describe("mobile composer drafts", () => {
     ).toEqual(["red", "blue"]);
 
     // Each paste is stored under a new file name, so only the content digest catches a repeat.
-    const makeStoredPaste = (id: string, contentDigest?: string) => {
-      const paste = {
-        id,
-        type: "image" as const,
-        name: "pasted-image.png",
-        mimeType: "image/png",
-        sizeBytes: 3,
-        fileUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
-        previewUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
-      };
-
-      return contentDigest === undefined ? paste : { ...paste, contentDigest };
-    };
-
+    const makeStoredPaste = (id: string, contentDigest?: string) => ({
+      id,
+      type: "image" as const,
+      name: "pasted-image.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
+      previewUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
+      ...(contentDigest === undefined ? {} : { contentDigest }),
+    });
     const storedKey = "new-task:environment-1:project-stored-pastes";
     appendComposerDraftAttachments(storedKey, [makeStoredPaste("red", "digest-red")]);
     const repeatCleanup = Promise.withResolvers<void>();
@@ -987,7 +983,6 @@ describe("mobile composer drafts", () => {
     });
     composerAttachmentCleanupMocks.remove.mockImplementation(async (uri) => {
       if (uri === makeStoredPaste("red-2").fileUri) repeatCleanup.resolve();
-
       return undefined;
     });
     appendComposerDraftAttachments(storedKey, [
@@ -1004,7 +999,6 @@ describe("mobile composer drafts", () => {
   it("keeps shared attachment files until every draft releases them", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
-
     const file = {
       id: "file-1",
       type: "file" as const,
@@ -1013,7 +1007,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: "file:///documents/t3-composer-attachments/report.pdf",
     };
-
     appAtomRegistry.set(composerDraftsAtom, {
       source: { text: "First draft", attachments: [file] },
       copied: { text: "Second draft", attachments: [file] },
@@ -1036,7 +1029,6 @@ describe("mobile composer drafts", () => {
   it("retains a referenced file-backed image and releases it once unreferenced", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
-
     const image = {
       id: "image-1",
       type: "image" as const,
@@ -1046,7 +1038,6 @@ describe("mobile composer drafts", () => {
       fileUri: "file:///documents/t3-composer-attachments/photo.png",
       previewUri: "file:///documents/t3-composer-attachments/photo.png",
     };
-
     appAtomRegistry.set(composerDraftsAtom, {
       "environment-1:thread-1": { text: "look at this", attachments: [image] },
     });
@@ -1078,7 +1069,6 @@ describe("mobile composer drafts", () => {
 
   it("retains offline image bytes and newer edits when an early upload finishes", async () => {
     const key = "environment-1:thread-1";
-
     const image = {
       id: "photo",
       type: "image" as const,
@@ -1088,15 +1078,12 @@ describe("mobile composer drafts", () => {
       dataUrl: "data:image/png;base64,YWJj",
       previewUri: "file:///photo.png",
     };
-
     const second = { ...image, id: "second", name: "second.png" };
-
     const uploaded = {
       ...image,
       uploadedAttachmentId: "pending-photo",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
-
     composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
     appendComposerDraftAttachments(key, [image]);
     setComposerDraftText(key, "Edited while uploading");
@@ -1124,7 +1111,6 @@ describe("mobile composer drafts", () => {
       const environmentId = EnvironmentId.make("cloud-environment");
       const key = `${environmentId}:thread-1`;
       const name = type === "image" ? "notes.png" : "notes.pdf";
-
       const metadata = {
         id: "local-notes",
         name,
@@ -1134,12 +1120,10 @@ describe("mobile composer drafts", () => {
         uploadEnvironmentId: environmentId,
         uploadedAttachmentId: "pending-notes",
       };
-
       const file =
         type === "image"
           ? { ...metadata, type, previewUri: metadata.fileUri }
           : { ...metadata, type };
-
       const queued = {
         environmentId,
         threadId: ThreadId.make("thread-2"),
@@ -1149,7 +1133,6 @@ describe("mobile composer drafts", () => {
         attachments: [file],
         createdAt: "2026-08-31T12:00:00.000Z",
       };
-
       appAtomRegistry.set(composerDraftsAtom, {
         [key]: { text: "Unsent notes", attachments: [file] },
         "direct-environment:thread-1": DRAFT,
@@ -1210,11 +1193,9 @@ describe("mobile composer drafts", () => {
       );
       expect(enqueue).toHaveBeenCalledExactlyOnceWith(queued);
       expect(appAtomRegistry.get(composerCloudDraftsAtom).signedOut).toEqual({});
-
       const persisted = decodePersistedComposerState(
         JSON.parse(composerDraftFileMocks.getDocument()),
       );
-
       expect(persisted.drafts[key]?.attachments).toEqual([file]);
       expect(persisted.cloudDrafts.accountId).toBe("account-a");
     },
@@ -1224,7 +1205,6 @@ describe("mobile composer drafts", () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const environmentId = EnvironmentId.make("environment-1");
-
     const file = {
       id: "file-discarded",
       type: "file" as const,
@@ -1253,7 +1233,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: "file:///documents/t3-composer-attachments/report.pdf",
     };
-
     const load = vi.spyOn(threadOutboxManager, "load").mockImplementation(async () => {
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
         "environment-1:thread-1": [
@@ -1268,7 +1247,6 @@ describe("mobile composer drafts", () => {
           },
         ],
       });
-
       return true;
     });
 
@@ -1285,7 +1263,6 @@ describe("mobile composer drafts", () => {
   it("keeps a file until its incoming share is consumed", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
-
     const file = {
       id: "file-incoming",
       type: "file" as const,
@@ -1294,7 +1271,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: "file:///documents/t3-composer-attachments/incoming.pdf",
     };
-
     incomingShareStorageMocks.load
       .mockResolvedValueOnce([
         {
@@ -1323,7 +1299,6 @@ describe("mobile composer drafts", () => {
     "preserves relocated files still referenced by a persisted %s",
     async (owner) => {
       const fileName = "33333333-3333-4333-8333-333333333333-report.pdf";
-
       const oldFile = {
         id: "file-relocated",
         type: "file" as const,
@@ -1332,15 +1307,12 @@ describe("mobile composer drafts", () => {
         sizeBytes: 42,
         fileUri: `file:///private/var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/t3-composer-attachments/${fileName}`,
       };
-
       const currentFile = {
         ...oldFile,
         fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/t3-composer-attachments/${fileName}`,
       };
-
       const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
       onTestFinished(() => outboxLoad.mockRestore());
-
       if (owner === "draft") {
         composerDraftFileMocks.setDocument({
           schemaVersion: 1,
@@ -1362,7 +1334,6 @@ describe("mobile composer drafts", () => {
               },
             ],
           });
-
           return true;
         });
       } else {
@@ -1394,7 +1365,6 @@ describe("mobile composer drafts", () => {
 
   it("migrates project-keyed new-task drafts to id keys with the project stamped in", () => {
     const now = "2026-09-05T12:00:00.000Z";
-
     const [key, draft] = migrateLegacyNewTaskDraft(
       "new-task:environment-1:project-1",
       { text: "keep me", attachments: [] },
@@ -1421,7 +1391,6 @@ describe("mobile composer drafts", () => {
         createdAt: now,
       },
     };
-
     expect(migrateLegacyNewTaskDraft("new-task:some-id", stamped, now)).toEqual([
       "new-task:some-id",
       stamped,
@@ -1441,7 +1410,6 @@ describe("mobile composer drafts", () => {
       environmentId: EnvironmentId.make("environment-1"),
       projectId: ProjectId.make("project-1"),
     };
-
     const first = createNewTaskDraft(project);
     const second = createNewTaskDraft(project);
     expect(first).not.toBe(second);
@@ -1464,12 +1432,10 @@ describe("mobile composer drafts", () => {
       environmentId: EnvironmentId.make("environment-1"),
       projectId: ProjectId.make("project-1"),
     };
-
     const to = {
       environmentId: EnvironmentId.make("environment-2"),
       projectId: ProjectId.make("project-2"),
     };
-
     const key = createNewTaskDraft(from);
     setComposerDraftText(key, "moving house");
     appAtomRegistry.set(composerDraftsAtom, {
@@ -1500,7 +1466,6 @@ describe("mobile composer drafts", () => {
       startFromOrigin: false,
       pullRequestReference: "https://github.com/acme/repo/pull/42",
     };
-
     updateComposerDraftSettings(key, { workspaceSelection: pullRequestSelection });
     retargetNewTaskDraft(key, from, { keepPullRequestWorkspace: true });
     expect(getComposerDraftSnapshot(key).workspaceSelection).toEqual({
@@ -1509,6 +1474,36 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+  });
+
+  it("keeps a new worktree's base when a new-task draft switches machine", () => {
+    const from = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const to = {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const key = createNewTaskDraft(from);
+    updateComposerDraftSettings(key, {
+      workspaceSelection: {
+        mode: "worktree",
+        branch: "origin/release/next",
+        worktreePath: null,
+        startFromOrigin: true,
+        repositories: ["/old-machine/repo"],
+      },
+    });
+
+    retargetNewTaskDraft(key, to, { keepWorktreeBase: true });
+
+    expect(getComposerDraftSnapshot(key).workspaceSelection).toEqual({
+      mode: "worktree",
+      branch: "origin/release/next",
+      worktreePath: null,
+      startFromOrigin: true,
+    });
   });
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {
@@ -1555,7 +1550,6 @@ describe("mobile composer drafts", () => {
     "preserves saved drafts and attachment files when the draft %s fails",
     async (failure) => {
       vi.useFakeTimers();
-
       const file = {
         id: "saved-file",
         type: "file" as const,
@@ -1564,13 +1558,11 @@ describe("mobile composer drafts", () => {
         sizeBytes: 42,
         fileUri: "file:///documents/t3-composer-attachments/report.pdf",
       };
-
       composerDraftFileMocks.setDocument({
         schemaVersion: failure === "decode" ? 999 : 1,
         drafts: { "environment-1:saved": { text: "Saved draft", attachments: [file] } },
       });
       const original = composerDraftFileMocks.getDocument();
-
       if (failure === "read") {
         composerDraftFileMocks.setReadError(new Error("storage unavailable"));
       }
@@ -1588,7 +1580,6 @@ describe("mobile composer drafts", () => {
 
   it("clears sent content without clearing the selected model or workspace", () => {
     const draftKey = "environment-1:thread-1";
-
     const draft: ComposerDraft = {
       text: "send this",
       attachments: [],
@@ -1627,19 +1618,16 @@ describe("mobile composer drafts", () => {
       uploadedAttachmentId: "upload-1",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
-
     const uploadedOnTarget: DraftComposerAttachment = {
       ...uploadedElsewhere,
       id: "image-2",
       uploadedAttachmentId: "upload-2",
       uploadEnvironmentId: EnvironmentId.make("environment-2"),
     };
-
     const key = createNewTaskDraft({
       environmentId: EnvironmentId.make("environment-1"),
       projectId: ProjectId.make("project-1"),
     });
-
     appAtomRegistry.set(composerDraftsAtom, {
       ...appAtomRegistry.get(composerDraftsAtom),
       [key]: {
@@ -1670,7 +1658,6 @@ describe("mobile composer drafts", () => {
 
   it("merges shared content into a project draft without duplicating retries", () => {
     const draftKey = "new-task:environment-1:project-1";
-
     const sharedAttachment = {
       id: "share-1-image-0",
       type: "image" as const,
@@ -1680,11 +1667,9 @@ describe("mobile composer drafts", () => {
       dataUrl: "data:image/png;base64,YWJj",
       previewUri: "data:image/png;base64,YWJj",
     };
-
-    const existing = {
+    const existing: Record<string, ComposerDraft> = {
       [draftKey]: { text: "Existing context", attachments: [] },
-    } satisfies Record<string, ComposerDraft>;
-
+    };
     const content = {
       text: "Shared note",
       attachments: [sharedAttachment],
@@ -1703,7 +1688,6 @@ describe("mobile composer drafts", () => {
       ...merged,
       [draftKey]: { ...merged[draftKey]!, text: "User edited the imported context" },
     };
-
     expect(mergeComposerDraftContentState(edited, draftKey, content)).toBe(edited);
   });
 
@@ -1726,7 +1710,6 @@ describe("mobile composer drafts", () => {
         removeOwnedFile: async () => {},
       },
     });
-
     const draftKey = "new-task:environment-1:project-1";
 
     const merged = mergeComposerDraftContentState({}, draftKey, {
@@ -1751,7 +1734,6 @@ describe("mobile composer drafts", () => {
         createdAt: "2026-09-05T00:00:00.000Z",
       },
     };
-
     const localDraft: ComposerDraft = {
       ...DRAFT,
       project: {
@@ -1791,7 +1773,6 @@ describe("mobile composer drafts", () => {
   it("restores the pre-merge snapshot when the draft is untouched since the merge", () => {
     const draftKey = "environment-1:thread-1";
     const snapshot: ComposerDraft = { text: "typed before", attachments: [] };
-
     const merged: ComposerDraft = {
       text: "typed before\n\nqueued text",
       attachments: [],
@@ -1813,7 +1794,6 @@ describe("mobile composer drafts", () => {
 
   it("takes out only what the merge inserted when the user edited during it", () => {
     const draftKey = "environment-1:thread-1";
-
     const keptAttachment = {
       id: "kept",
       type: "file" as const,
@@ -1822,7 +1802,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 1,
       fileUri: "file:///documents/t3-composer-attachments/kept.pdf",
     };
-
     const insertedAttachment = {
       id: "inserted",
       type: "file" as const,
@@ -1831,10 +1810,8 @@ describe("mobile composer drafts", () => {
       sizeBytes: 1,
       fileUri: "file:///documents/t3-composer-attachments/inserted.pdf",
     };
-
     const userAttachment = { ...keptAttachment, id: "user-added" };
     const snapshot: ComposerDraft = { text: "typed before", attachments: [keptAttachment] };
-
     const merged: ComposerDraft = {
       text: "typed before\n\nqueued text",
       attachments: [keptAttachment, insertedAttachment],
@@ -1858,7 +1835,6 @@ describe("mobile composer drafts", () => {
       text: "totally rewritten",
       attachments: [insertedAttachment],
     };
-
     expect(
       undoComposerDraftMergeState({ [draftKey]: rewritten }, draftKey, snapshot, merged),
     ).toEqual({
@@ -1875,7 +1851,6 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: "file:///documents/t3-composer-attachments/report.pdf",
     };
-
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
       drafts: {

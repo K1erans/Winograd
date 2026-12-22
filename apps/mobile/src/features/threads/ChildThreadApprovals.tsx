@@ -14,7 +14,6 @@ import { AppText } from "../../components/ui/AppText";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { Predicate } from "effect";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
@@ -22,7 +21,6 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   return (
     <View className="mx-3.5 my-2 gap-2">
       <AppText className="font-t3-bold text-sm text-foreground">
@@ -31,6 +29,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         </T>
       </AppText>
       <PendingApprovalCard
+        environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
@@ -38,21 +37,17 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           if (!canRespond || responding) return;
           setResponding(true);
           setError(null);
-
           const result = await respond({
             environmentId: entry.thread.environmentId,
             input: { threadId: entry.thread.threadId, requestId, decision },
           });
-
-          if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const failure = squashAtomCommandFailure(result);
             setError(
               failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
             );
           }
-
           setResponding(false);
-
           return result;
         }}
       />
@@ -78,9 +73,7 @@ export function ChildThreadApprovals({
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
-
   if (approvals.length === 0) return null;
-
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>

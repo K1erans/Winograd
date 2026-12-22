@@ -13,9 +13,7 @@ export function resolveWorktreeSetupSnapshot(
   held: HeldWorktreeSetup | null,
 ): HeldWorktreeSetup | null {
   const previous = held?.snapshot.threadId === threadId ? held : null;
-
   if (latest === undefined || (latest !== null && latest.threadId !== threadId)) return previous;
-
   return holdWorktreeSetupSnapshot(previous, latest);
 }
 
@@ -38,9 +36,7 @@ export function worktreeSetupCardMode(
   chipCarried: boolean,
 ): "card" | "summary" | null {
   if (!handedOff) return "card";
-
   if (snapshot.phase === "running") return chipCarried ? null : "card";
-
   return setupWentWrong(snapshot) ? "summary" : null;
 }
 
@@ -57,14 +53,12 @@ export function resolveWorktreeSetupAnchorIndex(
       ? [{ index, sentAt: entry.message.createdAt }]
       : [],
   );
-
   const lateTurn = handedOffSnapshot
     ? worktreeSetupSettledTurn(
         handedOffSnapshot,
         userEntries.map((entry) => entry.sentAt),
       )
     : -1;
-
   return lateTurn > 0
     ? (userEntries[lateTurn + 1]?.index ?? feed.length) - 1
     : (userEntries[0]?.index ?? -1);

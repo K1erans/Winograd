@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - `node:crypto` implements the
+// oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` implements the
 // OSCrypt key derivation Chromium uses; Effect has no equivalent.
 import * as NodeCrypto from "node:crypto";
 
@@ -7,8 +7,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -18,7 +16,6 @@ const KEY_SALT = "saltysalt";
 const KEY_LENGTH = 16;
 const MAC_KEY_ITERATIONS = 1003;
 const LINUX_KEY_ITERATIONS = 1;
-
 /** Chromium's documented fallback passphrase when no Linux keyring is present. */
 const LINUX_FALLBACK_PASSPHRASE = "peanuts";
 
@@ -29,7 +26,6 @@ export const ChromiumKeyFailure = Schema.Literals([
   "unsupportedPlatform",
   "readFailed",
 ]);
-
 export type ChromiumKeyFailure = typeof ChromiumKeyFailure.Type;
 
 export class ChromiumKeyError extends Schema.TaggedError<ChromiumKeyError>()("ChromiumKeyError", {
@@ -63,30 +59,20 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
     try: () => import("@napi-rs/keyring"),
     catch: (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
   });
-
   const secret = yield* Effect.tryPromise({
     try: () => new Keyring.AsyncEntry(service, account).getPassword(),
     catch: (cause) => {
-      const message =
-        cause instanceof Error
-          ? cause.message
-          : Predicate.hasProperty(cause, "message")
-            ? String(cause.message)
-            : "";
-
+      const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
       const missing = /no (matching )?entry|not found/i.test(message);
-
       return new ChromiumKeyError({
         reason: missing ? "keychainItemMissing" : "needsKeychainApproval",
         cause,
       });
     },
   });
-
   if (!secret) {
     return yield* new ChromiumKeyError({ reason: "keychainItemMissing" });
   }
-
   return secret;
 });
 
@@ -97,11 +83,9 @@ const readLinuxSecret = Effect.fn("ChromiumKeys.readLinuxSecret")(function* (app
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const environment = yield* HostProcess.Environment;
       const helper = yield* LinuxBrowserSecretPath;
-
       if (helper === undefined) {
         return yield* new ChromiumKeyError({ reason: "keychainUnavailable" });
       }
-
       const handle = yield* spawner
         .spawn(ChildProcess.make(helper, [application], { stdin: "ignore", env: environment }))
         .pipe(
@@ -109,7 +93,6 @@ const readLinuxSecret = Effect.fn("ChromiumKeys.readLinuxSecret")(function* (app
             (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
           ),
         );
-
       const [secret, , exitCode] = yield* Effect.all(
         [
           handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -120,21 +103,19 @@ const readLinuxSecret = Effect.fn("ChromiumKeys.readLinuxSecret")(function* (app
       ).pipe(
         Effect.mapError((cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause })),
       );
-
       if (Number(exitCode) !== 0) {
         return yield* new ChromiumKeyError({
-          reason: Match.value(Number(exitCode)).pipe(
-            Match.when(2, () => "keychainItemMissing" as const),
-            Match.when(3, () => "needsKeychainApproval" as const),
-            Match.orElse(() => "keychainUnavailable" as const),
-          ),
+          reason:
+            Number(exitCode) === 2
+              ? "keychainItemMissing"
+              : Number(exitCode) === 3
+                ? "needsKeychainApproval"
+                : "keychainUnavailable",
         });
       }
-
       if (secret === "") {
         return yield* new ChromiumKeyError({ reason: "keychainItemMissing" });
       }
-
       return secret;
     }),
   );
@@ -146,14 +127,11 @@ const WindowsLocalState = Schema.Struct({
     app_bound_encrypted_key: Schema.optional(Schema.String),
   }),
 });
-
 const decodeWindowsLocalState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(WindowsLocalState),
 );
-
 const DPAPI_PREFIX = Buffer.from("DPAPI");
 const WINDOWS_KEY_LENGTH = 32;
-
 const WINDOWS_DPAPI_SCRIPT =
   "Add-Type -AssemblyName System.Security;" +
   "$value=[Console]::In.ReadToEnd();" +
@@ -167,21 +145,16 @@ const decodeWindowsWrappedKey = Effect.fn("ChromiumKeys.decodeWindowsWrappedKey"
   const state = yield* decodeWindowsLocalState(contents).pipe(
     Effect.mapError((cause) => new ChromiumKeyError({ reason: "readFailed", cause })),
   );
-
   if (state.os_crypt.app_bound_encrypted_key !== undefined) {
     return yield* new ChromiumKeyError({ reason: "unsupportedPlatform" });
   }
-
   const wrapped = yield* Effect.fromResult(Base64.decode(state.os_crypt.encrypted_key)).pipe(
     Effect.mapError((cause) => new ChromiumKeyError({ reason: "readFailed", cause })),
   );
-
   const wrappedBuffer = Buffer.from(wrapped);
-
   if (!wrappedBuffer.subarray(0, DPAPI_PREFIX.length).equals(DPAPI_PREFIX)) {
     return yield* new ChromiumKeyError({ reason: "readFailed" });
   }
-
   return wrappedBuffer.subarray(DPAPI_PREFIX.length);
 });
 
@@ -189,16 +162,13 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
   wrapped: Buffer,
 ) {
   const environment = yield* HostProcess.Environment;
-
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const windowsRoot = environment.SystemRoot ?? environment.WINDIR;
-
       const powershell = windowsRoot
         ? `${windowsRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
         : "powershell.exe";
-
       const handle = yield* spawner
         .spawn(
           ChildProcess.make(
@@ -223,7 +193,6 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
             (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
           ),
         );
-
       const [plainEncoded, , exitCode] = yield* Effect.all(
         [
           handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -232,19 +201,15 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.mapError((cause) => new ChromiumKeyError({ reason: "readFailed", cause })));
-
       if (Number(exitCode) !== 0) {
         return yield* new ChromiumKeyError({ reason: "readFailed" });
       }
-
       const plain = yield* Effect.fromResult(Base64.decode(plainEncoded)).pipe(
         Effect.mapError((cause) => new ChromiumKeyError({ reason: "readFailed", cause })),
       );
-
       if (plain.length !== WINDOWS_KEY_LENGTH) {
         return yield* new ChromiumKeyError({ reason: "readFailed" });
       }
-
       return Buffer.from(plain);
     }),
   );
@@ -254,11 +219,9 @@ export const readWindowsKey = Effect.fn("ChromiumKeys.readWindowsKey")(function*
   localStatePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-
   const contents = yield* fileSystem
     .readFileString(localStatePath)
     .pipe(Effect.mapError((cause) => new ChromiumKeyError({ reason: "readFailed", cause })));
-
   return yield* unwrapWindowsDpapiKey(yield* decodeWindowsWrappedKey(contents));
 });
 
@@ -280,9 +243,7 @@ export const resolveChromiumKeys = Effect.fn("ChromiumKeys.resolveChromiumKeys")
     if (!request.keychainService || !request.keychainAccount) {
       return yield* new ChromiumKeyError({ reason: "unsupportedPlatform" });
     }
-
     const secret = yield* readKeychainSecret(request.keychainService, request.keychainAccount);
-
     return { cbcV10: derive(secret, MAC_KEY_ITERATIONS) };
   }
 
@@ -297,19 +258,15 @@ export const resolveChromiumKeys = Effect.fn("ChromiumKeys.resolveChromiumKeys")
           ),
         )
       : undefined;
-
-    const cbcV10 = derive(LINUX_FALLBACK_PASSPHRASE, LINUX_KEY_ITERATIONS);
-    const cbcEmpty = derive("", LINUX_KEY_ITERATIONS);
-
-    if (Predicate.isString(keyringSecret)) {
-      return { cbcV10, cbcV11: derive(keyringSecret, LINUX_KEY_ITERATIONS), cbcEmpty };
-    }
-
-    if (keyringSecret !== undefined) {
-      return { cbcV10, cbcV11Error: keyringSecret, cbcEmpty };
-    }
-
-    return { cbcV10, cbcEmpty };
+    return {
+      cbcV10: derive(LINUX_FALLBACK_PASSPHRASE, LINUX_KEY_ITERATIONS),
+      ...(typeof keyringSecret === "string"
+        ? { cbcV11: derive(keyringSecret, LINUX_KEY_ITERATIONS) }
+        : keyringSecret
+          ? { cbcV11Error: keyringSecret }
+          : {}),
+      cbcEmpty: derive("", LINUX_KEY_ITERATIONS),
+    };
   }
 
   return yield* new ChromiumKeyError({ reason: "unsupportedPlatform" });

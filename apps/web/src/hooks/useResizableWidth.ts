@@ -1,11 +1,12 @@
 import * as Schema from "effect/Schema";
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useLayoutEffect } from "react";
 
-import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
-const WidthSchema = Schema.Finite;
+// Null while no width is saved, so an unsaved width survives a responsive default changing.
+const StoredWidthSchema = Schema.NullOr(Schema.Finite);
 
 /** The host must size itself from this custom property. */
 export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
@@ -28,55 +29,31 @@ export interface ResizableWidthHandlers {
 }
 
 /** Uses the current default until a width is chosen; persists on drag end, not every frame. */
-export interface ResizableWidth {
+export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly width: number;
   readonly setWidth: (width: number) => void;
   readonly handlers: ResizableWidthHandlers;
-}
-
-export function useResizableWidth(options: UseResizableWidthOptions): ResizableWidth {
+} {
   const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
 
   const clamp = (value: number): number => {
     if (!Number.isFinite(value)) return defaultWidth;
-
     return Math.max(minWidth, Math.min(maxWidth, value));
   };
 
-  const readWidth = (): number | null => {
-    if (typeof window === "undefined") return null;
-
-    try {
-      return getLocalStorageItem(storageKey, WidthSchema);
-    } catch (error) {
-      console.error("Could not read persisted panel width.", error);
-
-      return null;
-    }
-  };
-
-  const [widthState, setWidthState] = useState(() => ({ storageKey, width: readWidth() }));
-
-  if (widthState.storageKey !== storageKey) {
-    setWidthState({ storageKey, width: readWidth() });
-  }
-
-  const clampedWidth = clamp(widthState.width ?? defaultWidth);
-
+  // Panels that share a key follow each other's drags, in this tab and in others.
+  const [storedWidth] = useLocalStorage(storageKey, null, StoredWidthSchema);
+  const clampedWidth = clamp(storedWidth ?? defaultWidth);
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
+  const currentStorageKey = useStableCallback(() => storageKey);
 
-  const commitWidth = (nextStorageKey: string, nextWidth: number) => {
-    // Resizing remains usable for this session when browser storage is unavailable.
-    setWidthState({ storageKey: nextStorageKey, width: nextWidth });
-
-    try {
-      setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
-    } catch (error) {
-      console.error("Could not persist panel width.", error);
-    }
-  };
+  const commitWidth = (nextStorageKey: string, nextWidth: number) =>
+    // A width storage rejects still applies for this session.
+    writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema, {
+      keepRejected: true,
+    });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
@@ -86,23 +63,20 @@ export function useResizableWidth(options: UseResizableWidthOptions): ResizableW
     // switches keys before the pointer is released.
     const startStorageKey = storageKey;
     const startWidth = clampedWidth;
-
     return {
       width: startWidth,
       edge,
       bounds: { min: minWidth, max: maxWidth },
       resize(nextWidth) {
         host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${nextWidth}px`);
-
         return nextWidth;
       },
       finish(finalWidth, moved) {
         if (moved) commitWidth(startStorageKey, finalWidth);
-        else restoreWidth(host);
+        if (!moved || currentStorageKey() !== startStorageKey) restoreWidth(host);
       },
       cleanup(committed) {
         host?.style.removeProperty("transition-property");
-
         if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
       },
     };

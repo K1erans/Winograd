@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -24,6 +25,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
   Dialog,
@@ -39,7 +41,6 @@ import { projectEnvironment } from "~/state/projects";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { Predicate } from "effect";
 
 export const ProposedPlanCard = memo(function ProposedPlanCard({
   planMarkdown,
@@ -61,32 +62,25 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
-
   const expandKey =
     citationSource?.request?.citation.messageId === citationSource?.messageId
       ? (citationSource?.request?.key ?? null)
       : null;
-
   // A row remounted after its jump landed must not reopen a plan the user collapsed.
   const [lastExpandKey, setLastExpandKey] = useState<string | null>(() =>
     citationSource?.request?.activationRef.current.scrolled ? expandKey : null,
   );
-
   if (expandKey !== lastExpandKey) {
     setLastExpandKey(expandKey);
-
     if (expandKey !== null) setExpanded(true);
   }
-
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");
   const [isSavingToWorkspace, setIsSavingToWorkspace] = useState(false);
-
   const writeProjectFile = useAtomCommand(projectEnvironment.writeFile, {
     reportFailure: false,
   });
-
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "plan",
@@ -99,21 +93,19 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           type: "error",
           title: gt`Could not copy plan`,
           description:
-            error instanceof Error ? error.message : gt`An error occurred while copying.`,
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`An error occurred while copying.`,
         }),
       );
     },
   });
-
   const title = proposedPlanTitle(planMarkdown) ?? gt`Proposed plan`;
-  const lineCount = planMarkdown.split(/\r\n?|\n/).length;
-  const canCollapse = planMarkdown.length > 900 || lineCount > 20;
+  const canCollapse = planMarkdown.length > 900 || planMarkdown.split(/\r\n?|\n/, 21).length > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
-
   const collapsedPreview = canCollapse
     ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 }, messages)
     : null;
-
   const isCollapsed = canCollapse && !expanded;
   // Mount clipped plans during find to count hidden matches without revealing them.
   const showPreview = isCollapsed && !findActive;
@@ -131,7 +123,6 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 
   const openSaveDialog = () => {
     if (!canWriteFiles) return;
-
     if (!workspaceRoot) {
       toastManager.add(
         stackedThreadToast({
@@ -140,26 +131,21 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           description: gt`This thread does not have a workspace path to save into.`,
         }),
       );
-
       return;
     }
-
     setIsSaveDialogOpen(true);
   };
 
   const handleSaveToWorkspace = (savePath: string) => {
     const relativePath = savePath.trim();
-
     if (!workspaceRoot || !readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) {
       return;
     }
-
     if (!relativePath) {
       toastManager.add({
         type: "warning",
         title: gt`Enter a workspace path`,
       });
-
       return;
     }
 
@@ -174,20 +160,16 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           contents: saveContents,
         },
       });
-
       setIsSavingToWorkspace(false);
-
-      if (Predicate.isTagged(result, "Success")) {
+      if (result._tag === "Success") {
         setIsSaveDialogOpen(false);
         toastManager.add({
           type: "success",
           title: gt`Plan saved to workspace`,
           description: result.value.relativePath,
         });
-
         return;
       }
-
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -208,7 +190,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
           {}
-          <h3 data-thread-find-text="true" className="truncate text-sm font-medium text-foreground">
+          <h3
+            data-thread-find-text="true"
+            className="truncate text-sm font-medium text-foreground"
+            dir={textDirection(title)}
+          >
             {title}
           </h3>
         </div>
@@ -333,13 +319,11 @@ function SavePlanToWorkspaceForm({
   const gt = useGT();
   const [savePath, setSavePath] = useState(initialPath);
   const savePathInputId = useId();
-
   return (
     <form
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-
         if (canWriteFiles && !saving) onSave(savePath);
       }}
     >

@@ -1,7 +1,7 @@
 import { expect } from "e2e";
 
 import { MOBILE, MOBILE_T3_HOME } from "../e2e.config.ts";
-import { createState, runPromise } from "./t3.ts";
+import { makeState, runPromise } from "./t3.ts";
 import { IOS, test } from "./t3-mobile.ts";
 
 test(
@@ -19,7 +19,7 @@ test(
     await screen.getByText("failed-checkout", { exact: false }).first().waitFor({
       timeout: 240_000,
     });
-    const primary = createState(MOBILE_T3_HOME, { T3CODE_PORT: String(MOBILE.serverPort) });
+    const primary = makeState(MOBILE_T3_HOME, { T3CODE_PORT: String(MOBILE.serverPort) });
     await runPromise(
       primary.cli(
         [

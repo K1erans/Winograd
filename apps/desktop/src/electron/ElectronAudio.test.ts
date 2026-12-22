@@ -6,12 +6,9 @@ import { it } from "@effect/vitest";
 import * as Fiber from "effect/Fiber";
 
 const { getAppMetrics, kill } = vi.hoisted(() => ({ getAppMetrics: vi.fn(), kill: vi.fn() }));
-
 vi.mock("node:process", () => ({ kill }));
-
 vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
-
   return { app: Object.assign(new EventEmitter(), { getAppMetrics }) };
 });
 
@@ -30,11 +27,9 @@ it.effect("coalesces recovery and waits for its own audio utility to exit", () =
     kill.mockReset().mockImplementation(() => {
       started.resolve();
     });
-
     const pending = yield* Effect.forkChild(
       Effect.all([restart(), restart()], { concurrency: "unbounded" }),
     );
-
     yield* Effect.promise(() => started.promise);
     app.emit(
       "child-process-gone",

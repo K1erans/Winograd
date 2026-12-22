@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
   readHostCredentialSettings,
@@ -8,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -23,7 +22,6 @@ import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { Predicate } from "effect";
 
 type SignInState =
   | { readonly status: "idle" }
@@ -31,9 +29,8 @@ type SignInState =
   | { readonly status: "waiting"; readonly prompt: SourceControlSignInPrompt }
   | { readonly status: "failed"; readonly message: string };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
-
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
@@ -97,35 +94,28 @@ export function SourceControlAppSignInSettings({
   readonly account: string | null;
   readonly onChanged: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-
   const expiryTime = (expiresAt: number) =>
     formatShortTimestamp(new Date(expiresAt).toISOString(), timestampFormat);
-
   const host = appSignIn.hosts[0] ?? "";
-
   const { signIns, tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
-
   const signedIn = (signIns[host] ?? "").length > 0;
   const token = tokens[host];
   // A token read from a secret provider overrides the sign-in like a saved one.
-  const tokenOverrides = Predicate.isString(token) ? token.length > 0 : token !== undefined;
-
+  const tokenOverrides = typeof token === "string" ? token.length > 0 : token !== undefined;
   const canSignIn = useAtomValue(
     sourceControlEnvironment.startSignIn.permissionAtom(environmentId),
   );
-
   const start = useAtomCommand(sourceControlEnvironment.startSignIn, { reportFailure: false });
   const wait = useAtomCommand(sourceControlEnvironment.waitForSignIn, { reportFailure: false });
   const cancel = useAtomCommand(sourceControlEnvironment.cancelSignIn, { reportFailure: false });
-
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `sign out of ${appSignIn.appName}`,
   });
-
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -134,38 +124,31 @@ export function SourceControlAppSignInSettings({
       failureMessage: msg("Failed to copy sign-in code to the clipboard."),
     },
   });
-
   const [state, setState] = useState<SignInState>({ status: "idle" });
 
   const signIn = async () => {
     setState({ status: "starting" });
     const input = { provider: definition.kind, host };
     const started = await start({ environmentId, input });
-
-    if (!Predicate.isTagged(started, "Success")) {
-      setState({ status: "failed", message: failureMessage(started.cause) });
-
+    if (started._tag !== "Success") {
+      setState({ status: "failed", message: failureMessage(started.cause, m) });
       return;
     }
-
     const prompt = started.value;
     setState({ status: "waiting", prompt });
     const finished = await wait({ environmentId, input });
     // A newer attempt, a cancel, or a sign-out owns the state by now.
     setState((current) => {
       if (current.status !== "waiting" || current.prompt !== prompt) return current;
-
-      return Predicate.isTagged(finished, "Success")
+      return finished._tag === "Success"
         ? { status: "idle" }
-        : { status: "failed", message: failureMessage(finished.cause) };
+        : { status: "failed", message: failureMessage(finished.cause, m) };
     });
-
-    if (Predicate.isTagged(finished, "Success")) onChanged();
+    if (finished._tag === "Success") onChanged();
   };
 
   const signOut = async () => {
     setState({ status: "idle" });
-
     const result = await updateSettings({
       environmentId,
       // Send the whole map; other hosts' redaction markers preserve their sessions.
@@ -175,15 +158,13 @@ export function SourceControlAppSignInSettings({
         },
       },
     });
-
-    if (Predicate.isTagged(result, "Success")) onChanged();
+    if (result._tag === "Success") onChanged();
   };
 
   const waiting = !signedIn && state.status === "waiting" ? state.prompt : null;
 
   let subtitle: ReactNode;
   let action: ReactNode;
-
   if (signedIn) {
     subtitle =
       account !== null && !tokenOverrides ? (
@@ -259,7 +240,7 @@ export function SourceControlAppSignInSettings({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt`Copy code`}
+              aria-label={isCopied ? gt`Copied` : gt`Copy code`}
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}

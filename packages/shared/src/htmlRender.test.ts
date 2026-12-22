@@ -33,7 +33,6 @@ describe("injectHtmlRenderBootstrap", () => {
   it("puts the theme ahead of the page's own head content", () => {
     const html =
       "<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>";
-
     const injected = injectHtmlRenderBootstrap(html);
     const themeAt = injected.indexOf('<style id="t3-theme">');
     expect(themeAt).toBeGreaterThan(injected.indexOf("<head>"));
@@ -45,27 +44,34 @@ describe("injectHtmlRenderBootstrap", () => {
   it("wraps fragments without a head and keeps existing meta tags", () => {
     const fragment =
       '<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width"><p>hi</p>';
-
     const injected = injectHtmlRenderBootstrap(fragment);
     expect(injected.startsWith("<!doctype html><head>")).toBe(true);
     expect(injected.match(/charset/g)).toHaveLength(1);
     expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
   });
+
+  it.each(["<!-->", "<!--->", "<!-- x --!>"])(
+    "finds the head and viewport after the comment %s",
+    (comment) => {
+      const html = `${comment}<html><head><meta name="viewport" content="width=1"></head><body><!-- --></body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("<head>") + "<head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
   it("accepts only http(s) URLs in an MCP Apps ui/open-link request", () => {
-    const link = (
-      url: string,
-      modifiers: { metaKey?: boolean; ctrlKey?: boolean | string } = {},
-    ) => ({
+    const link = (url: unknown, modifiers = {}) => ({
       jsonrpc: "2.0",
       id: 1,
       method: "ui/open-link",
       params: { url, ...modifiers },
     });
-
     expect(readHtmlRenderLinkRequest(link("https://example.com/a"))).toEqual({
       id: 1,
       url: "https://example.com/a",
@@ -92,12 +98,11 @@ describe("readHtmlRenderLinkRequest", () => {
 
 describe("readHtmlRenderImageRequest", () => {
   it("accepts http(s) and inline image URLs in an open-image notification", () => {
-    const image = (params: { readonly src: string; readonly name?: string }) => ({
+    const image = (params: unknown) => ({
       jsonrpc: "2.0",
       method: "t3/notifications/open-image",
       params,
     });
-
     expect(
       readHtmlRenderImageRequest(image({ src: "data:image/png;base64,AA", name: " Chart " })),
     ).toEqual({ images: [{ src: "data:image/png;base64,AA", name: "Chart" }], index: 0 });
@@ -105,16 +110,38 @@ describe("readHtmlRenderImageRequest", () => {
       images: [{ src: "https://example.com/a.png", name: "Image" }],
       index: 0,
     });
-
     const boundaryImage = readHtmlRenderImageRequest(
       image({ src: "https://example.com/a.png", name: "a".repeat(199) + "😀" }),
     );
-
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
+    const modifiedEmoji = readHtmlRenderImageRequest(
+      image({ src: "https://example.com/a.png", name: "a".repeat(197) + "👍🏽" }),
+    );
+    expect(modifiedEmoji?.images[0]?.name).toBe("a".repeat(197));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
+  });
+
+  it("opens an image the page rendered from an octet-stream data URL", () => {
+    const src = "data:application/octet-stream;base64,/9j/4AAQSkZJRg==";
+    expect(
+      readHtmlRenderImageRequest({
+        jsonrpc: "2.0",
+        method: "t3/notifications/open-image",
+        params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
+      }),
+    ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
+    for (const generic of ["data:binary/octet-stream;base64,AA", "data:;base64,AA"]) {
+      expect(
+        readHtmlRenderImageRequest({
+          jsonrpc: "2.0",
+          method: "t3/notifications/open-image",
+          params: { src: generic },
+        }),
+      ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
+    }
   });
 });
 

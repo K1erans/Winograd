@@ -12,6 +12,7 @@ import {
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
+  promptTitle,
   resolveWorkflowOpening,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
@@ -53,7 +54,7 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
 
 describe("projectedSubagentsToRuntime workflow expansion", () => {
   it("uses a settled member's wall-clock completion separately from its execution duration", () => {
-    const [, settled] = projectedSubagentsToRuntime([
+    const [, settled, stopped, failed, reused] = projectedSubagentsToRuntime([
       subagent({
         status: "completed",
         completedAt: at("2026-08-01T10:00:09.000Z"),
@@ -73,11 +74,16 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
               prompt: "Reply with exactly: A1",
               result: "A1",
             }),
+            member({ index: 2, state: "failed", stopped: true, result: "Stopped" }),
+            member({ index: 3, state: "failed", result: "Boom" }),
+            member({ index: 4, state: "completed", cached: true }),
           ],
         },
       }),
     ]);
-
+    expect([stopped?.status, stopped?.error]).toEqual(["cancelled", null]);
+    expect([failed?.status, failed?.error]).toEqual(["failed", "Boom"]);
+    expect([reused?.cached, failed?.cached, reused?.usage]).toEqual([true, undefined, null]);
     expect(settled?.status).toBe("completed");
     expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");
@@ -98,23 +104,58 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(workflowMemberModelSelection({ model: null, effort: "xhigh" }, instanceId)).toBe(
       undefined,
     );
-
     const provider = {
       driver: ProviderDriverKind.make("claudeAgent"),
       models: [
         { slug: "claude-opus-5", name: "Claude Opus 5", isCustom: false, capabilities: null },
       ],
     };
-
     const modelSelection = workflowMemberModelSelection(settled!, instanceId);
-
     const { modelSlug } = resolveSubagentMetadata({
       model: settled!.model,
       modelSelection,
       provider,
     });
-
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
+  });
+
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
+    );
   });
 
   it.each(["completed"] as const)(
@@ -139,7 +180,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
           },
         }),
       ]);
-
       expect(groups[0]?.workflow.status).toBe(status);
       const members = groups[0]?.phases.flatMap((phase) => phase.members);
       expect(members?.map((agent) => agent.status)).toEqual([status, status, "completed"]);
@@ -180,7 +220,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
         },
       }),
     ]);
-
     const group = groups[0];
     expect(group?.phases.map((phase) => [phase.title, phase.state])).toEqual([
       ["Alpha", "done"],
@@ -194,7 +233,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
 
 describe("resolveWorkflowOpening", () => {
   const SCRIPT = '// probe\nexport const meta = { name: "probe-wf" };\nconst GROUPS = [];';
-
   const childThread = {
     id: ThreadId.make("child"),
     lineage: {
@@ -204,21 +242,21 @@ describe("resolveWorkflowOpening", () => {
     },
     creationSource: "provider" as const,
   };
-
   const coordinator = (workflow?: OrchestrationV2SubagentWorkflow) => ({
-    ...subagent(
-      workflow === undefined
-        ? { title: "Run the alpha workflow", childThreadId: "child" }
-        : { title: "Run the alpha workflow", childThreadId: "child", workflow },
-    ),
+    ...subagent({
+      title: "Run the alpha workflow",
+      childThreadId: "child",
+      ...(workflow === undefined ? {} : { workflow }),
+    }),
     driver: ProviderDriverKind.make("claudeAgent"),
     providerInstanceId: ProviderInstanceId.make("claude"),
   });
-
-  const brief = (text: string, workflowScript?: boolean) =>
-    workflowScript === undefined
-      ? { id: "message-1", role: "user", text }
-      : { id: "message-1", role: "user", text, workflowScript };
+  const brief = (text: string, workflowScript?: boolean) => ({
+    id: "message-1",
+    role: "user",
+    text,
+    ...(workflowScript === undefined ? {} : { workflowScript }),
+  });
 
   it("opens a marked thread with the coordinator's plan and members", () => {
     const opening = resolveWorkflowOpening({
@@ -232,7 +270,6 @@ describe("resolveWorkflowOpening", () => {
         }),
       ],
     });
-
     expect(opening).toMatchObject({
       messageId: "message-1",
       script: SCRIPT,
@@ -281,5 +318,12 @@ describe("resolveWorkflowOpening", () => {
     expect(
       isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
     ).toBe(false);
+  });
+});
+
+describe("promptTitle", () => {
+  it("cuts a long prompt without splitting a flag or joined emoji", () => {
+    expect(promptTitle(`${"x".repeat(75)}🇺🇸 and more`)).toBe(`${"x".repeat(75)}...`);
+    expect(promptTitle(`${"x".repeat(72)}👨‍👩‍👧 and more`)).toBe(`${"x".repeat(72)}...`);
   });
 });

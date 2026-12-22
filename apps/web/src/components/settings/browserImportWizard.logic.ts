@@ -1,6 +1,6 @@
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { BrowserImportFailureReason, BrowserImportSource } from "@t3tools/contracts";
 
 export interface WizardTargetProfile {
@@ -22,7 +22,6 @@ export function initialTargetSelection(
 ): WizardTargetSelection {
   if (canCreateProfile) return { kind: "new" };
   const first = targetProfiles[0];
-
   return first ? { kind: "existing", profileId: first.id } : { kind: "new" };
 }
 
@@ -33,9 +32,7 @@ export function resolveWizardTarget(
 ): WizardTarget | undefined {
   if (selection.kind === "new") return { kind: "new", profileId: newProfileId };
   const profile = targetProfiles.find((candidate) => candidate.id === selection.profileId);
-
   if (profile === undefined) return undefined;
-
   return {
     kind: "existing",
     profileId: selection.profileId,
@@ -87,15 +84,11 @@ export function canCloseWizard(step: WizardStep): boolean {
 
 export function initialWizardStep(source: BrowserImportSource): WizardStep {
   if (source.unavailable === "browserRunning") return { step: "quit" };
-
   if (source.unavailable === "needsFullDiskAccess") {
     return { step: "fullDiskAccess", resume: "configure" };
   }
-
   if (source.unavailable !== undefined) return { step: "blocked", reason: source.unavailable };
-
   if (source.profiles.length === 0) return { step: "blocked", reason: "unknownSourceProfile" };
-
   return { step: "configure" };
 }
 
@@ -109,13 +102,10 @@ export function outcomeToStep(outcome: ImportOutcome): WizardStep {
       targetName: outcome.targetName,
     };
   }
-
   if (outcome.reason === "browserRunning") return { step: "quit" };
-
   if (outcome.reason === "needsFullDiskAccess") {
     return { step: "fullDiskAccess", resume: "import", checked: true };
   }
-
   return outcome.message === undefined
     ? { step: "blocked", reason: outcome.reason }
     : { step: "blocked", reason: outcome.reason, message: outcome.message };
@@ -123,13 +113,11 @@ export function outcomeToStep(outcome: ImportOutcome): WizardStep {
 
 export function refreshedSourceStep(source: BrowserImportSource | undefined): WizardStep {
   if (source === undefined) return { step: "blocked", reason: "unknownSource" };
-
   return initialWizardStep(source);
 }
 
 export function fullDiskAccessRecheckStep(source: BrowserImportSource | undefined): WizardStep {
   const next = refreshedSourceStep(source);
-
   return next.step === "fullDiskAccess" ? { ...next, checked: true } : next;
 }
 
@@ -140,7 +128,6 @@ export function refreshedSourceProfileDirectory(
   if (source.profiles.some((profile) => profile.directory === currentDirectory)) {
     return currentDirectory;
   }
-
   return source.profiles[0]?.directory ?? "";
 }
 
@@ -160,17 +147,14 @@ export function isRetryableReason(reason: BrowserImportFailureReason): boolean {
 
 export function formatSkippedDomains(
   domains: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (domains.length === 0) return "";
-
   if (domains.length === 1) return domains[0]!;
-
   if (domains.length <= 3)
     return resolve(
       msg`${{ domains: domains.slice(0, -1).join(", ") }} and ${{ last: domains.at(-1) }}`,
     );
-
   return resolve(
     msg`${plural(
       { count: domains.length - 3 },

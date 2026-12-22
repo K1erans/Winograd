@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -17,31 +16,25 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const workspaceRoot = await t3.project("demo");
-
     const projectId = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);
         const item = yield* client["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
-
         if (item._tag !== "Some" || item.value.kind !== "snapshot") throw new Error("No snapshot");
-
         const project = item.value.snapshot.projects.find(
           (entry) => entry.workspaceRoot === workspaceRoot,
         );
-
         if (!project) throw new Error("The scenario project is missing");
-
         return project.id;
       }).pipe(Effect.scoped),
     );
 
     await browser.addInitScript(
-      ({ projectId, exitFrame, successExit }) => {
+      ({ projectId }) => {
         const labels = {
           bug: { name: "bug", color: "ff0000" },
           docs: { name: "docs", color: "0066ff" },
         };
-
         const entry = (number: number, title: string, names: (keyof typeof labels)[]) =>
           ({
             provider: "github",
@@ -65,13 +58,11 @@ test(
             viewerReviewRequested: false,
             labels: names.map((name) => labels[name]),
           }) satisfies (typeof PullRequestListResult.Encoded.entries)[number];
-
         const entries = [
           entry(1, "Repair login redirect", ["bug"]),
           entry(2, "Fix the onboarding example", ["bug", "docs"]),
           entry(3, "Rewrite the setup guide", ["docs"]),
         ];
-
         const send = WebSocket.prototype.send;
         WebSocket.prototype.send = function (data) {
           const request: {
@@ -80,9 +71,7 @@ test(
             tag: string;
             payload: PullRequestListInput;
           } | null = typeof data === "string" ? JSON.parse(data) : null;
-
           if (request?._tag !== "Request") return send.call(this, data);
-
           const reply = (
             value: typeof PullRequestListResult.Encoded | typeof PullRequestFilterOptions.Encoded,
           ) =>
@@ -90,14 +79,13 @@ test(
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    ...exitFrame,
+                    _tag: "Exit",
                     requestId: request.id,
-                    exit: { ...successExit, value },
+                    exit: { _tag: "Success", value },
                   }),
                 }),
               ),
             );
-
           if (request.tag === "pullRequests.list") {
             const groups = request.payload.filters?.labels ?? [];
             reply({
@@ -121,20 +109,16 @@ test(
               truncated: false,
               nextCursors: {},
             });
-
             return;
           }
-
           if (request.tag === "pullRequests.filterOptions") {
             reply({ labels: Object.values(labels), authors: [], references: [], truncated: false });
-
             return;
           }
-
           return send.call(this, data);
         };
       },
-      { projectId, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
+      { projectId },
     );
 
     await t3.open("/pull-requests");

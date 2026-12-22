@@ -27,7 +27,6 @@ export function useLocalDispatchState(input: {
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
   const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
-
   if (localDispatchThreadKey !== input.threadKey) {
     setLocalDispatchThreadKey(input.threadKey);
     setLocalDispatch(null);
@@ -47,9 +46,7 @@ export function useLocalDispatchState(input: {
     hasPendingUserInput: input.activePendingUserInput !== null,
     threadError: input.threadError,
   });
-
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
-
   const beginLocalDispatch = (options?: {
     preparingWorktree?: boolean;
     submissionIntent?: ComposerSubmissionIntent;
@@ -58,18 +55,15 @@ export function useLocalDispatchState(input: {
     const preparingWorktree = Boolean(options?.preparingWorktree);
     setLocalDispatch((current) => {
       const active = serverAcknowledgedLocalDispatch ? null : current;
-
       if (active) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
         const providerInstanceId = options?.providerInstanceId ?? active.providerInstanceId;
-
         return active.preparingWorktree === preparingWorktree &&
           active.submissionIntent === submissionIntent &&
           active.providerInstanceId === providerInstanceId
           ? active
           : { ...active, preparingWorktree, submissionIntent, providerInstanceId };
       }
-
       return createLocalDispatchSnapshot(input.activeThread, {
         ...options,
         environmentId: input.environmentId,

@@ -15,31 +15,25 @@ export async function importComposerThreadAttachment(input: {
   readonly isActive: () => boolean;
   readonly attach: (file: File) => Promise<boolean>;
   readonly onLimitReached: () => void;
-}): Promise<void> {
+}): Promise<boolean> {
   if (input.countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     input.onLimitReached();
-
-    return;
+    return false;
   }
-
   input.pendingImports.set(input.targetKey, (input.pendingImports.get(input.targetKey) ?? 0) + 1);
   let reserved = true;
-
   const release = () => {
     if (!reserved) return;
     reserved = false;
     const remaining = (input.pendingImports.get(input.targetKey) ?? 0) - 1;
-
     if (remaining > 0) input.pendingImports.set(input.targetKey, remaining);
     else input.pendingImports.delete(input.targetKey);
   };
-
   try {
     const file = await input.load();
-
-    if (!input.isActive()) return;
+    if (!input.isActive()) return false;
     release();
-    await input.attach(file);
+    return input.attach(file);
   } finally {
     release();
   }

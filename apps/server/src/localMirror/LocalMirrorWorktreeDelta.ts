@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs git diff/cat-file and fenced O_NOFOLLOW reads to stream per-file Zstd dictionary deltas.
-
 import * as C from "@t3tools/contracts";
 import * as DD from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";

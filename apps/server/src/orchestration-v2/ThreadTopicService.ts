@@ -301,6 +301,7 @@ const make = Effect.gen(function* () {
   const dispatchSets = Effect.fn("ThreadTopicService.dispatchSets")(function* (
     sets: ReadonlyArray<TopicSet>,
   ) {
+    if (sets.length === 0) return;
     const batchId = yield* randomUuidV4;
 
     yield* Effect.forEach(

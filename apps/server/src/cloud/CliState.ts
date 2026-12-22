@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -24,22 +25,18 @@ const PUBLISH_ONLY_BYTES = new TextEncoder().encode("publish_only");
 
 export const readCliDesiredCloudLink = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-
   return Option.isSome(yield* secrets.get(CLOUD_CLI_DESIRED_LINK_SECRET));
 });
 
-const decodeCliDesiredLinkMode = (value: Option.Option<Uint8Array>): CliDesiredLinkMode => {
-  if (Option.isNone(value)) {
-    return "managed";
-  }
-
-  return new TextDecoder().decode(value.value) === "publish_only" ? "publish_only" : "managed";
-};
-
 export const readCliDesiredLinkMode = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-
-  return decodeCliDesiredLinkMode(yield* secrets.get(CLOUD_CLI_DESIRED_LINK_SECRET));
+  const value = yield* secrets.get(CLOUD_CLI_DESIRED_LINK_SECRET);
+  if (Option.isNone(value)) {
+    return "managed" as CliDesiredLinkMode;
+  }
+  return new TextDecoder().decode(value.value) === "publish_only"
+    ? ("publish_only" as CliDesiredLinkMode)
+    : ("managed" as CliDesiredLinkMode);
 });
 
 export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(function* (
@@ -47,7 +44,6 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
   mode: CliDesiredLinkMode = "managed",
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-
   if (desired) {
     yield* secrets.set(
       CLOUD_CLI_DESIRED_LINK_SECRET,
@@ -60,11 +56,9 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
 
 export const dropRevokedCloudLink = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-
   if (Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))) {
     return false;
   }
-
   yield* Effect.all(
     [
       secrets.remove(CLOUD_LINKED_USER_ID),
@@ -72,12 +66,12 @@ export const dropRevokedCloudLink = Effect.gen(function* () {
       secrets.remove(CLOUD_MINT_PUBLIC_KEY),
       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+      secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
     ],
     { concurrency: "unbounded" },
   );
   // Last, so a failed removal above leaves the mark for the next attempt.
   yield* secrets.remove(CLOUD_LINK_REVOKED);
-
   return true;
 });
 
@@ -94,6 +88,7 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
       secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+      secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
       secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
       secrets.remove(CLOUD_LINK_REVOKED),
     ],

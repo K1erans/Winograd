@@ -1,5 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 
+export const MACOS_SOCKET_RECLAIM_INTERVAL_MS = 1_000;
+
 export interface DesktopAppControlAddress {
   readonly address: string;
   readonly directory: string | null;
@@ -20,7 +22,6 @@ export function resolveDesktopAppControlAddress(input: {
   readonly joinPath: (...segments: readonly string[]) => string;
 }): DesktopAppControlAddress {
   const stateHash = shortHash(input.stateDir);
-
   if (input.platform === "win32") {
     return {
       address: `\\\\.\\pipe\\t3code-app-${stateHash}`,
@@ -30,15 +31,12 @@ export function resolveDesktopAppControlAddress(input: {
 
   const userKey =
     input.userId === undefined ? shortHash(input.stateDir).slice(0, 12) : input.userId;
-
   const socketName = `${stateHash}.sock`;
   const maxPathBytes = input.platform === "linux" ? 107 : 103;
   let directory = input.joinPath(input.tempDir, `t3code-${userKey}`);
-
   if (new TextEncoder().encode(input.joinPath(directory, socketName)).byteLength > maxPathBytes) {
     directory = input.joinPath("/tmp", `t3code-${userKey}`);
   }
-
   return {
     address: input.joinPath(directory, socketName),
     directory,

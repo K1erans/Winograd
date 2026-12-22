@@ -17,26 +17,21 @@ const target: FileSaveTarget = {
 
 function setup() {
   vi.useFakeTimers();
-
   const state = {
     writable: true,
-    // SAFETY: the stub starts with nothing unsaved; tests store saved contents here later.
     unsaved: null as string | null,
-    onWritable: new Array<() => void>(),
+    onWritable: [] as Array<() => void>,
   };
-
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
   const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
   const onPendingChange = vi.fn();
   const dismissFailure = vi.fn();
   const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
-
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
     subscribeWritable: (_target, onWritable) => {
       state.onWritable.push(onWritable);
-
       return () => {
         state.onWritable = state.onWritable.filter((listener) => listener !== onWritable);
       };
@@ -46,9 +41,7 @@ function setup() {
     reportFailure,
     readUnsaved: () => state.unsaved,
   });
-
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
-
   return {
     state,
     sessions,
@@ -100,7 +93,6 @@ describe("file save sessions", () => {
   it("writes a rejoining surface's edit last, over the released session's queued draft", async () => {
     using h = setup();
     let finishWrite = () => {};
-
     h.persist.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -155,7 +147,6 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
 
     h.state.writable = true;
-
     for (const onWritable of h.state.onWritable) onWritable();
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending edit"]]);

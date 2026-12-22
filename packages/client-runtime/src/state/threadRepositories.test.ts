@@ -7,6 +7,7 @@ import {
   ThreadId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -18,6 +19,7 @@ import {
   repositoryCheckpointScopeIds,
   repositoryFilePath,
   repositorySectionForPath,
+  repositorySectionSummary,
   resolveWorktreeRepositorySelection,
   rewindFileRestore,
   THREAD_REPOSITORY_SECTIONS_VISIBLE,
@@ -38,7 +40,7 @@ function scope(
   cwd: string,
   repository?: { readonly label?: string; readonly path?: string },
 ): OrchestrationV2CheckpointScope {
-  const base: OrchestrationV2CheckpointScope = {
+  return {
     id: CheckpointScopeId.make(id),
     threadId: ThreadId.make("thread"),
     runId: null,
@@ -49,14 +51,10 @@ function scope(
     ordinalWithinParent: 0,
     advancesAppRunCount: repository === undefined,
     cwd,
+    ...(repository?.label === undefined ? {} : { label: repository.label }),
+    ...(repository === undefined ? {} : { repositoryPath: repository.path ?? cwd }),
     createdAt: now,
   };
-
-  const labelled = repository?.label === undefined ? base : { ...base, label: repository.label };
-
-  return repository === undefined
-    ? labelled
-    : { ...labelled, repositoryPath: repository.path ?? cwd };
 }
 
 function checkpoint(
@@ -141,14 +139,12 @@ describe("threadRepositorySections", () => {
       { repositoryPath: "/work/wrapper/web", name: "web" },
       { repositoryPath: "/work/wrapper", name: "wrapper" },
     ];
-
     const sections = threadRepositorySections({
       changed,
       pinned,
       threadCwd: "/work/wrapper",
       showAll: false,
     });
-
     expect(sections.visible.map((section) => [section.key, section.origin])).toEqual([
       ["/work/wrapper/docs", "pinned"],
       ["/work/wrapper/web", "pinned"],
@@ -171,14 +167,12 @@ describe("threadRepositorySections", () => {
       repositoryPath: `/work/extra-${index}`,
       name: `extra-${index}`,
     }));
-
     const folded = threadRepositorySections({
       changed: [],
       pinned: many,
       threadCwd: null,
       showAll: false,
     });
-
     expect(folded.visible).toHaveLength(THREAD_REPOSITORY_SECTIONS_VISIBLE);
     expect(folded.hidden.map((section) => section.name)).toEqual(["extra-4", "extra-5"]);
     expect(
@@ -189,14 +183,12 @@ describe("threadRepositorySections", () => {
 
   it("offers Git changes of every repository a thread reaches, changed ones first", () => {
     const changed = [{ repositoryPath: "/work/web", name: "web", cwd: "/work/web" }];
-
     const folders = [
       { path: "/work", name: "work", state: "git" as const },
       { path: "/work/api", name: "api", state: "git" as const },
       { path: "/work/web", name: "web", state: "git" as const },
       { path: "/work/notes", name: "notes", state: "plain" as const },
     ];
-
     expect(
       threadGitRepositories({ changed, taskFolder: null, folders, threadCwd: "/work" }),
     ).toEqual([...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }]);
@@ -227,14 +219,12 @@ describe("threadRepositorySections", () => {
         },
       ],
     };
-
     const submodule = {
       scopeId: CheckpointScopeId.make("scope:lib"),
       name: "lib",
       repositoryPath: "/work/wrapper/web/vendor/lib",
       cwd: "/wt/task/web/vendor/lib",
     };
-
     const sections = threadRepositorySections({
       // `/work/shared` is changed but has no worktree in the task folder.
       changed: [...changed, submodule],
@@ -243,7 +233,6 @@ describe("threadRepositorySections", () => {
       showAll: false,
       taskFolder,
     });
-
     expect(sections.visible.map((section) => [section.key, section.cwd, section.origin])).toEqual([
       ["/work/wrapper/services/api", "/wt/task/services/api", "worktree"],
       ["/work/wrapper/web", "/wt/task/web", "worktree"],
@@ -277,10 +266,8 @@ describe("threadRepositorySections", () => {
 
 describe("rewindFileRestore", () => {
   const projection = { checkpointScopes: scopes, checkpoints };
-
   const missingRoot = (appRunOrdinal: number | null) =>
     ({ status: "missing", appRunOrdinal }) as const;
-
   const linkedProjectFolder = { projectIsWorktree: false };
 
   it.each([
@@ -336,7 +323,6 @@ describe("worktree repository selection", () => {
     { path: "/work/wrapper/scratch", name: "scratch", state: "git", hasCommits: false },
     { path: "/work/shared", name: "shared", state: "git" },
   ] as const;
-
   const choices = worktreeRepositoryChoices({ folders, projectRoot: "/work/wrapper" });
 
   it("offers tracked Git folders with their place inside the project folder", () => {
@@ -458,5 +444,54 @@ describe("turnDiffSections", () => {
     expect(repositorySectionForPath(sections, "../shared/x.ts")?.path).toBe("x.ts");
     expect(repositorySectionForPath(sections, "README.md")).toBeNull();
     expect(repositorySectionForPath(sections, "apiary/x.ts")).toBeNull();
+  });
+});
+
+describe("repositorySectionSummary", () => {
+  const baseStatus: VcsStatusResult = {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: false,
+    refName: "feature/summary",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [{ path: "a.ts", insertions: 3, deletions: 1 }],
+      insertions: 3,
+      deletions: 1,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  };
+
+  it("uses workingTree.fileCount when files are omitted and falls back to files.length", () => {
+    expect(repositorySectionSummary(baseStatus)).toEqual({
+      branch: "feature/summary",
+      isRepository: true,
+      changedFiles: 1,
+      insertions: 3,
+      deletions: 1,
+      pullRequest: null,
+    });
+    expect(
+      repositorySectionSummary({
+        ...baseStatus,
+        workingTree: {
+          files: [],
+          filesOmitted: true,
+          fileCount: 7,
+          insertions: 12,
+          deletions: 4,
+        },
+      }),
+    ).toEqual({
+      branch: "feature/summary",
+      isRepository: true,
+      changedFiles: 7,
+      insertions: 12,
+      deletions: 4,
+      pullRequest: null,
+    });
   });
 });

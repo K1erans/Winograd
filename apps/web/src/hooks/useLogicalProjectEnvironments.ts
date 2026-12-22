@@ -26,13 +26,10 @@ export function useLogicalProjectEnvironments(
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
 
   if (!activeProject) return [];
-
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-
   const envs: EnvironmentOption[] = [];
-
   const pushEnvironment = (environmentId: EnvironmentId, projectId: ProjectId | null) => {
     const environment = environmentById.get(environmentId) ?? null;
     envs.push({
@@ -40,20 +37,18 @@ export function useLogicalProjectEnvironments(
       projectId,
       label: environment?.label ?? environmentId,
       isPrimary: environmentId === primaryEnvironmentId,
+      pinned: environment?.pinned === true,
       machine: resolveEnvironmentMachineKind(environment?.serverConfig ?? null),
     });
   };
-
   if (scratchDraft) {
     for (const environment of environments) {
       const scratchRoot = availableScratchWorkspaceRoot(
         environment.connection.phase,
         environment.serverConfig,
       );
-
       if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
         continue;
-
       const scratchProject =
         environment.environmentId === activeProject.environmentId
           ? activeProject
@@ -61,27 +56,24 @@ export function useLogicalProjectEnvironments(
               (p) =>
                 p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
             );
-
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
     }
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
     const seen = new Set<string>();
-
     for (const p of allProjects) {
       if (seen.has(p.environmentId)) continue;
-
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       seen.add(p.environmentId);
       pushEnvironment(p.environmentId, p.id);
     }
   }
-
   envs.sort((a, b) => {
+    const aPinned = a.pinned === true;
+    const bPinned = b.pinned === true;
+    if (aPinned !== bPinned) return aPinned ? -1 : 1;
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-
-    return a.label.localeCompare(b.label);
+    return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
   });
-
   return envs;
 }

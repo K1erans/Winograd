@@ -1,15 +1,22 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  McpStartupFailure,
+  ProviderApprovalPushHooks,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import type { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Option from "effect/Option";
+import type * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
@@ -17,10 +24,8 @@ import { randomUuidV4 } from "./randomUuid.ts";
 // Other providers may never consume these references.
 const MAX_KEPT_HTML_RENDERS = 64;
 const MAX_KEPT_TOOL_RESULTS = 64;
-
 // Screenshots make kept results large; a thread keeps at most this much until its turn ends.
 const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
-
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
 
@@ -38,13 +43,11 @@ interface KeptHtmlRender {
   readonly reference: HtmlRenderReference;
 }
 
-type KeptToolResultOutput = NonNullable<ReturnType<typeof compactT3McpToolOutput>>;
-
 interface KeptToolResult {
   readonly toolName: string;
   readonly inputHash: string;
   readonly outputJson: string;
-  readonly output: KeptToolResultOutput;
+  readonly output: Record<string, unknown>;
 }
 
 /** What one of T3's own MCP tools is asking the person behind a thread to approve. */
@@ -69,15 +72,27 @@ interface ToolResultState {
 
 const hashText = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
-export const hashToolInput = <Input>(input: Input): string => {
+export const hashToolInput = (input: unknown): string => {
   const normalized = Predicate.isObject(input) && !Array.isArray(input) ? input : {};
-
   return hashText(stableStringify(normalized));
 };
+
+type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
 
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
+    readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
+    readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
+    readonly reportStartup: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      name: string,
+      failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+    ) => Effect.Effect<void>;
+    readonly clearStartupFailures: (
+      matches: (failure: StartupFailure) => boolean,
+    ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -99,11 +114,11 @@ export class McpProviderSessions extends Context.Service<
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
     readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number>;
-    readonly recordToolResult: <Input>(
+    readonly recordToolResult: (
       threadId: ThreadId,
       toolName: string,
-      input: Input,
-      output: KeptToolResultOutput,
+      input: unknown,
+      output: Record<string, unknown>,
       options?: {
         readonly providerSessionId?: string | undefined;
         readonly epoch?: number | undefined;
@@ -111,12 +126,12 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<void>;
     // A reported output consumes only an exact (tool, input, output) match; input-only recovery
     // consumes a match only when all matching candidates carry the same output.
-    readonly takeToolResult: <Input>(
+    readonly takeToolResult: (
       threadId: ThreadId,
       toolName: string,
-      input: Input,
-      reported?: KeptToolResultOutput,
-    ) => Effect.Effect<KeptToolResultOutput | undefined>;
+      input: unknown,
+      reported?: Record<string, unknown>,
+    ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
     // The provider's client hands an adapter a server name and the message. This is how the
     // adapter learns a request is T3's own, and what it names, from T3 itself: kept from when
@@ -169,36 +184,28 @@ interface PageInput {
 
 const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput): number => {
   const height =
-    Predicate.isString(input.height) && input.height.trim() !== ""
+    typeof input.height === "string" && input.height.trim() !== ""
       ? Number(input.height)
       : input.height;
-
   const sameFrame = (page: KeptHtmlRender) => page.title === input.title && page.height === height;
   const path = input.path;
-
   // The handler refuses a call with both sources, so it published nothing to recover. Its decoder
   // reads null as an omitted source.
   if (path !== undefined && path !== null && input.html !== undefined && input.html !== null) {
     return -1;
   }
-
-  if (Predicate.isString(path) && path.length > 0) {
+  if (typeof path === "string" && path.length > 0) {
     // An edited file is published again under the same path; completions arrive in publish order.
     return kept.findIndex((page) => page.path === path && sameFrame(page));
   }
-
   const html = input.html;
-
-  if (!Predicate.isString(html) || html.length === 0) {
+  if (typeof html !== "string" || html.length === 0) {
     return -1;
   }
-
   const htmlHash = hashText(html);
-
   const tail = html.startsWith(BOUNDED_TEXT_MARKER)
     ? html.slice(BOUNDED_TEXT_MARKER.length)
     : undefined;
-
   const matches = kept.flatMap((page, index) =>
     page.path === undefined &&
     sameFrame(page) &&
@@ -210,26 +217,22 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
       ? [index]
       : [],
   );
-
   // Identical pages are interchangeable, so repeats are taken in publish order.
   if (matches.length > 1 && matches.every((index) => kept[index]!.htmlHash === htmlHash)) {
     return matches[0]!;
   }
-
   return matches.length === 1 ? matches[0]! : -1;
 };
 
-const matchingToolResultIndex = <Input>(
+const matchingToolResultIndex = (
   kept: ReadonlyArray<KeptToolResult>,
   toolName: string,
-  input: Input,
-  reported?: KeptToolResultOutput,
+  input: unknown,
+  reported?: Record<string, unknown>,
 ): number => {
   const inputHash = hashToolInput(input);
-
   if (reported !== undefined) {
     const reportedJson = stableStringify(reported);
-
     return kept.findIndex(
       (entry) =>
         entry.toolName === toolName &&
@@ -237,40 +240,33 @@ const matchingToolResultIndex = <Input>(
         entry.outputJson === reportedJson,
     );
   }
-
   const matches = kept.flatMap((entry, index) =>
     entry.toolName === toolName && entry.inputHash === inputHash ? [index] : [],
   );
-
   if (matches.length === 0) return -1;
-
   if (matches.length === 1) return matches[0]!;
   // Identical outputs (e.g. repeated send_to_user calls) are interchangeable; differing outputs
   // (e.g. parallel identical-input delegate_task calls) stay unclaimed to avoid misattribution.
   const firstOutput = kept[matches[0]!]!.outputJson;
-
   return matches.every((index) => kept[index]!.outputJson === firstOutput) ? matches[0]! : -1;
 };
 
 /**
- * Drops the oldest results until the thread fits. Every result kept for the same call input goes
- * with it, so an input-only lookup can never hand the dropped call's sibling output to another call.
+ * Drops the oldest results until the thread fits the count and byte limits. Every result kept for
+ * the same call input goes with it, so an input-only lookup can never hand the dropped call's
+ * sibling output to another call.
  */
-const withinByteLimit = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
+const withinLimits = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
   let rest = kept;
   let bytes = rest.reduce((total, entry) => total + entry.outputJson.length, 0);
-
-  while (bytes > MAX_KEPT_TOOL_RESULT_BYTES && rest.length > 0) {
+  while (rest.length > MAX_KEPT_TOOL_RESULTS || bytes > MAX_KEPT_TOOL_RESULT_BYTES) {
     const oldest = rest[0]!;
-
     const dropped = rest.filter(
       (entry) => entry.toolName === oldest.toolName && entry.inputHash === oldest.inputHash,
     );
-
     rest = rest.filter((entry) => !dropped.includes(entry));
     bytes -= dropped.reduce((total, entry) => total + entry.outputJson.length, 0);
   }
-
   return rest;
 };
 
@@ -279,94 +275,120 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
   entries.delete(threadId);
   const epochs = new Map(state.epochs);
   epochs.set(threadId, (state.epochs.get(threadId) ?? 0) + 1);
-
   return { entries, epochs };
 };
 
+interface ThreadStoreState {
+  readonly sessions: ReadonlyMap<ThreadId, McpProviderSessionConfig>;
+  readonly htmlRenders: ReadonlyMap<ThreadId, ReadonlyArray<KeptHtmlRender>>;
+  readonly toolResultState: ToolResultState;
+  readonly approvalRequests: ReadonlyMap<ThreadId, ReadonlyArray<KeptApprovalRequest>>;
+}
+
 const make = Effect.gen(function* () {
-  const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
-  const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
-
-  const toolResultState = yield* Ref.make<ToolResultState>({
-    entries: new Map(),
-    epochs: new Map(),
+  const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
+  const store = yield* Ref.make<ThreadStoreState>({
+    sessions: new Map(),
+    htmlRenders: new Map(),
+    toolResultState: { entries: new Map(), epochs: new Map() },
+    approvalRequests: new Map(),
   });
-
-  const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
-
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
-
     return next;
   };
-
   const takeApprovalRequest = (threadId: ThreadId, id: string) =>
-    Ref.modify(approvalRequests, (current) => {
-      const kept = current.get(threadId);
+    Ref.modify(store, (current) => {
+      const kept = current.approvalRequests.get(threadId);
       const taken = kept?.find((candidate) => candidate.id === id);
-
       if (kept === undefined || taken === undefined) return [undefined, current];
       const rest = kept.filter((candidate) => candidate !== taken);
-
-      return [
-        taken,
-        rest.length === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
-      ];
+      const approvalRequests =
+        rest.length === 0
+          ? withoutThread(current.approvalRequests, threadId)
+          : new Map(current.approvalRequests).set(threadId, rest);
+      return [taken, { ...current, approvalRequests }];
     });
-
   return McpProviderSessions.of({
-    set: Effect.fn("McpProviderSessions.set")(function* (config) {
-      const current = yield* Ref.get(sessions);
-
-      if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
-        yield* Ref.update(htmlRenders, (kept) => {
-          const next = new Map(kept);
-          next.delete(config.threadId);
-
-          return next;
+    startupFailures: SubscriptionRef.get(failures),
+    startupFailureChanges: SubscriptionRef.changes(failures),
+    reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
+      function* (threadId, instanceId, name, status) {
+        if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const session = (yield* Ref.get(store)).sessions.get(threadId);
+        if (session?.subagent) return;
+        const supplied = session?.tools?.servers.some((server) => server.name === name);
+        const definedBy = !supplied
+          ? "agent"
+          : session?.mcpProject?.servers.has(name)
+            ? "project"
+            : "settings";
+        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const index = current.findIndex(
+            (entry) =>
+              entry.instanceId === instanceId &&
+              entry.name === name &&
+              entry.definedBy === definedBy &&
+              entry.projectId === projectId,
+          );
+          if (status === null)
+            return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
+          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
+          if (index < 0) return Option.some([...current, failure]);
+          const previous = current[index]!;
+          return previous.canDisable === failure.canDisable &&
+            previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
+            ? Option.none()
+            : Option.some(current.with(index, failure));
         });
-        yield* Ref.update(toolResultState, (state) =>
-          clearThreadToolResults(state, config.threadId),
-        );
-        yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
-      }
-
-      yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
+      },
+    ),
+    clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
+      return SubscriptionRef.updateSome(failures, (current) =>
+        current.some(matches)
+          ? Option.some(current.filter((entry) => !matches(entry)))
+          : Option.none(),
+      );
+    }),
+    set: Effect.fn("McpProviderSessions.set")(function (config) {
+      return Ref.update(store, (current) => {
+        const replaced =
+          current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
+        const sessions = new Map(current.sessions).set(config.threadId, config);
+        if (!replaced) {
+          return { ...current, sessions };
+        }
+        return {
+          sessions,
+          htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+          toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
+          approvalRequests: withoutThread(current.approvalRequests, config.threadId),
+        };
+      });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
-      return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
+      return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(sessions, (current) => {
-        const next = new Map(current);
-        next.delete(threadId);
-
-        return next;
-      }).pipe(
-        Effect.andThen(
-          Ref.update(htmlRenders, (current) => {
-            const next = new Map(current);
-            next.delete(threadId);
-
-            return next;
-          }),
-        ),
-        Effect.andThen(
-          Ref.update(toolResultState, (state) => clearThreadToolResults(state, threadId)),
-        ),
-        Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
-      );
+      return Ref.update(store, (current) => ({
+        sessions: withoutThread(current.sessions, threadId),
+        htmlRenders: withoutThread(current.htmlRenders, threadId),
+        toolResultState: clearThreadToolResults(current.toolResultState, threadId),
+        approvalRequests: withoutThread(current.approvalRequests, threadId),
+      }));
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {
-        return Ref.update(htmlRenders, (current) =>
-          new Map(current).set(
+        return Ref.update(store, (current) => ({
+          ...current,
+          htmlRenders: new Map(current.htmlRenders).set(
             threadId,
             [
-              ...(current.get(threadId) ?? []),
+              ...(current.htmlRenders.get(threadId) ?? []),
               {
                 path: input.path,
                 title: input.title,
@@ -381,131 +403,117 @@ const make = Effect.gen(function* () {
               },
             ].slice(-MAX_KEPT_HTML_RENDERS),
           ),
-        );
+        }));
       },
     ),
     takeHtmlRender: Effect.fn("McpProviderSessions.takeHtmlRender")(
       function (threadId, input, reported) {
-        return Ref.modify(htmlRenders, (current) => {
-          const kept = current.get(threadId) ?? [];
-
+        return Ref.modify(store, (current) => {
+          const kept = current.htmlRenders.get(threadId) ?? [];
           const index =
             reported === undefined
               ? matchingPageIndex(kept, input)
               : kept.findIndex((page) => page.reference.attachmentId === reported.attachmentId);
-
           if (index === -1) {
             return [undefined, current];
           }
-
           const rest = kept.filter((_, keptIndex) => keptIndex !== index);
-          const next = new Map(current);
-
-          if (rest.length === 0) {
-            next.delete(threadId);
-          } else {
-            next.set(threadId, rest);
-          }
-
-          return [kept[index]!.reference, next];
+          const htmlRenders =
+            rest.length === 0
+              ? withoutThread(current.htmlRenders, threadId)
+              : new Map(current.htmlRenders).set(threadId, rest);
+          return [kept[index]!.reference, { ...current, htmlRenders }];
         });
       },
     ),
     toolResultEpoch: Effect.fn("McpProviderSessions.toolResultEpoch")(function (threadId) {
-      return Ref.get(toolResultState).pipe(Effect.map((state) => state.epochs.get(threadId) ?? 0));
+      return Ref.get(store).pipe(
+        Effect.map((current) => current.toolResultState.epochs.get(threadId) ?? 0),
+      );
     }),
     recordToolResult: Effect.fn("McpProviderSessions.recordToolResult")(
-      function* (threadId, toolName, input, output, options) {
+      function (threadId, toolName, input, output, options) {
         const providerSessionId = options?.providerSessionId;
-
-        if (providerSessionId !== undefined) {
-          const activeSession = (yield* Ref.get(sessions)).get(threadId);
-
-          // A handler finishing after session replacement must not populate the new session.
-          if (
-            activeSession !== undefined &&
-            activeSession.providerSessionId !== providerSessionId
-          ) {
-            return;
-          }
-        }
-
         const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
-
         const entry: KeptToolResult = {
           toolName: canonicalTool,
           inputHash: hashToolInput(input),
           outputJson: stableStringify(output),
           output,
         };
-
         const expectedEpoch = options?.epoch;
-        yield* Ref.update(toolResultState, (state) => {
+        return Ref.update(store, (current) => {
+          if (providerSessionId !== undefined) {
+            const activeSession = current.sessions.get(threadId);
+            // A handler finishing after session replacement must not populate the new session.
+            if (
+              activeSession !== undefined &&
+              activeSession.providerSessionId !== providerSessionId
+            ) {
+              return current;
+            }
+          }
+          const state = current.toolResultState;
           // A handler finishing after its turn closed must not populate the next turn.
           if (expectedEpoch !== undefined && (state.epochs.get(threadId) ?? 0) !== expectedEpoch) {
-            return state;
+            return current;
           }
-
           const entries = new Map(state.entries);
-          entries.set(
-            threadId,
-            withinByteLimit(
-              [...(entries.get(threadId) ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
-            ),
-          );
-
-          return { ...state, entries };
+          entries.set(threadId, withinLimits([...(entries.get(threadId) ?? []), entry]));
+          return { ...current, toolResultState: { ...state, entries } };
         });
       },
     ),
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
         const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
-
-        return Ref.modify(toolResultState, (state) => {
+        return Ref.modify(store, (current) => {
+          const state = current.toolResultState;
           const kept = state.entries.get(threadId) ?? [];
           const index = matchingToolResultIndex(kept, canonicalTool, input, reported);
-
           if (index === -1) {
-            return [undefined, state];
+            return [undefined, current];
           }
-
           const rest = kept.filter((_, keptIndex) => keptIndex !== index);
           const entries = new Map(state.entries);
-
           if (rest.length === 0) {
             entries.delete(threadId);
           } else {
             entries.set(threadId, rest);
           }
-
-          return [kept[index]!.output, { ...state, entries }];
+          return [kept[index]!.output, { ...current, toolResultState: { ...state, entries } }];
         });
       },
     ),
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
-      return Ref.update(toolResultState, (state) => clearThreadToolResults(state, threadId));
+      return Ref.update(store, (current) => ({
+        ...current,
+        toolResultState: clearThreadToolResults(current.toolResultState, threadId),
+      }));
     }),
     recordApprovalRequest: Effect.fn("McpProviderSessions.recordApprovalRequest")(
       function (threadId, request) {
         return randomUuidV4.pipe(
           Effect.tap((id) =>
-            Ref.update(approvalRequests, (current) =>
-              new Map(current).set(
+            Ref.update(store, (current) => ({
+              ...current,
+              approvalRequests: new Map(current.approvalRequests).set(
                 threadId,
-                [...(current.get(threadId) ?? []), { ...request, id }].slice(
+                [...(current.approvalRequests.get(threadId) ?? []), { ...request, id }].slice(
                   -MAX_KEPT_APPROVAL_REQUESTS,
                 ),
               ),
-            ),
+            })),
           ),
         );
       },
     ),
     findApprovalRequest: Effect.fn("McpProviderSessions.findApprovalRequest")(
       function (threadId, message) {
-        return Ref.get(approvalRequests).pipe(
-          Effect.map((current) => current.get(threadId)?.find((kept) => kept.message === message)),
+        return Ref.get(store).pipe(
+          Effect.map((current) =>
+            current.approvalRequests.get(threadId)?.find((kept) => kept.message === message),
+          ),
         );
       },
     ),
@@ -544,19 +552,19 @@ const make = Effect.gen(function* () {
     ),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
       function (threadId, message, approved) {
-        return Ref.update(approvalRequests, (current) => {
-          const kept = current.get(threadId);
-
+        return Ref.update(store, (current) => {
+          const kept = current.approvalRequests.get(threadId);
           // A request's first answer stands.
           const waits = (request: KeptApprovalRequest) =>
             request.message === message && request.approved === undefined;
-
           if (kept === undefined || !kept.some(waits)) return current;
-
-          return new Map(current).set(
-            threadId,
-            kept.map((request) => (waits(request) ? { ...request, approved } : request)),
-          );
+          return {
+            ...current,
+            approvalRequests: new Map(current.approvalRequests).set(
+              threadId,
+              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+            ),
+          };
         });
       },
     ),

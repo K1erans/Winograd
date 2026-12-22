@@ -16,9 +16,8 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  openFirstPullRequestListLines,
   type PullRequestListLine,
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -26,7 +25,6 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -63,8 +61,7 @@ const isOpenLink = (link: ThreadPullRequestLink) =>
 
 async function report(title: string, pending: Promise<AtomCommandResult<unknown, unknown>>) {
   const result = await pending;
-
-  if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   void showAlert(title, errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")));
 }
@@ -80,7 +77,6 @@ function LinkedPullRequestRow(props: {
   const { link, depth, stack } = props.line;
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot);
-
   const row = (
     <Pressable
       onPress={() => props.onOpen(link)}
@@ -96,7 +92,13 @@ function LinkedPullRequestRow(props: {
       <View layout={{ flex: 1, gap: 4, paddingTop: 10, paddingBottom: 10 }}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {snapshot?.author ? <PullRequestAvatar actor={snapshot.author} size={16} /> : null}
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {link.repository}
           </Text>
           <Text fontSize={12} color={theme.tertiary}>
@@ -122,7 +124,6 @@ function LinkedPullRequestRow(props: {
       </View>
     </Pressable>
   );
-
   return (
     <ContextMenu
       title={`#${link.number} · ${link.repository}`}
@@ -139,22 +140,17 @@ export function ThreadPullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the ThreadPullRequests detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadPullRequests"];
-
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
-
   const capabilities = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities,
   );
-
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
@@ -166,14 +162,7 @@ export function ThreadPullRequestsScreen() {
     threadRef.environmentId,
     thread?.pullRequests,
   );
-
-  const chains = resolveThreadPullRequestChains(capabilities === undefined ? [] : pullRequests);
-
-  const lines = [
-    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
-
+  const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (
@@ -181,14 +170,12 @@ export function ThreadPullRequestsScreen() {
     linked: boolean,
   ) => {
     if (thread === null) return;
-
     const mutation = planThreadPullRequestMutation({
       capabilities,
       threadId: thread.id,
       reference,
       linked,
     });
-
     if (mutation === null) return;
     const { environmentId } = thread;
     void report(
@@ -223,9 +210,7 @@ export function ThreadPullRequestsScreen() {
       initialValue: "",
       confirmText: m(msg({ context: "verb, confirms linking a pull request" })`Link`),
     });
-
     if (reference === undefined || reference.trim() === "") return;
-
     const resolved = resolveLinkPullRequestInput(
       {
         reference,
@@ -234,11 +219,9 @@ export function ThreadPullRequestsScreen() {
       },
       mNow,
     );
-
     const failure = mNow(
       msg`${select({ term }, { mr: "Couldn't link this merge request", cr: "Couldn't link this change request", other: "Couldn't link this pull request" })}`,
     );
-
     if (resolved === null) {
       void showAlert(
         failure,
@@ -246,22 +229,17 @@ export function ThreadPullRequestsScreen() {
           msg`${select({ term }, { mr: "Use a merge request URL, 123, or #123.", cr: "Use a change request URL, 123, or #123.", other: "Use a pull request URL, 123, or #123." })}`,
         ),
       );
-
       return;
     }
-
     if ("error" in resolved) {
       void showAlert(failure, resolved.error);
-
       return;
     }
-
     setLinked(resolved.link, true);
   };
 
   const menu = (link: ThreadPullRequestLink): MenuEntry[] => {
     const watching = link.watch !== undefined;
-
     return [
       { id: "copy", title: m(msg("Copy link")), systemImage: "link" },
       { id: "browser", title: m(msg("Open in browser")), systemImage: "safari" },
@@ -317,9 +295,10 @@ export function ThreadPullRequestsScreen() {
 
   const open = (link: ThreadPullRequestLink) => {
     if (thread === null) return;
-    navigation.replace("PullRequest", {
+    navigation.push("PullRequest", {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
+      fromLinkedList: true,
       host: link.host,
       repository: link.repository,
       number: link.number,

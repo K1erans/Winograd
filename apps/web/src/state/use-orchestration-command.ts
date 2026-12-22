@@ -10,9 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
-
-import { m } from "../i18n/messages";
+import { useMessages, msg } from "gt-react";
 
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "./session";
 import { useAtomCommand } from "./use-atom-command";
@@ -40,8 +38,8 @@ export function useOrchestrationCommand<W extends { readonly environmentId: Envi
   options?: string | AtomCommandOptions,
   permitted: (environmentId: EnvironmentId) => boolean = hasLiveOperateGrant,
 ): (value: W) => Promise<AtomCommandResult<A, E | EnvironmentAuthorizationError>> {
+  const m = useMessages();
   const run = useAtomCommand(command, options);
-
   return async (value: W): Promise<AtomCommandResult<A, E | EnvironmentAuthorizationError>> => {
     if (!permitted(value.environmentId)) {
       return AsyncResult.failure(
@@ -53,7 +51,6 @@ export function useOrchestrationCommand<W extends { readonly environmentId: Envi
         ),
       );
     }
-
     return run(value);
   };
 }

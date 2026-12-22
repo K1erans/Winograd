@@ -1,7 +1,6 @@
 import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -9,7 +8,6 @@ import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
-// SAFETY: the scope fakes answer only the environment ids the panel asks about.
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
@@ -17,14 +15,11 @@ vi.mock(import("../../state/session"), async (original) => ({
     new Set(environments.map(({ environmentId }) => environmentId))) as never,
   readEnvironmentScope: () => true,
 }));
-
-// SAFETY: each test supplies the command spy it needs; the default does nothing.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: vi.fn(() => vi.fn()) as never,
 }));
-
-// SAFETY: the panel reads only the scope kind and these environment fields.
+const settingsScope = vi.hoisted(() => ({ kind: "environment" }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -39,9 +34,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         availableEditors: [],
       },
     };
-
     return {
-      scope: { kind: "environment" },
+      scope: { kind: settingsScope.kind, members: [] },
       environment,
       environments: [environment],
       connectedEnvironments: [environment],
@@ -50,12 +44,25 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-
+// Mounting every default row takes seconds on a loaded CI runner and timed these tests out.
+const shownCommands = new Set([
+  "sidebar.toggle",
+  "composer.sendBackground",
+  "chat.citeSelection",
+  "terminal.toggle",
+]);
+vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
+  const logic = await original();
+  return {
+    ...logic,
+    buildKeybindingRows: (...args) =>
+      logic.buildKeybindingRows(...args).filter((row) => shownCommands.has(row.command)),
+  };
+});
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
-  const mutate = vi.fn(async () => AsyncResult.success([]));
-  // SAFETY: the keybinding commands settle with the success result this spy returns.
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
     async () => {
@@ -76,7 +83,6 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       const unassigned = screen.getByRole("button", {
         name: "Edit shortcut for Composer: Start in Background: Unassigned",
       });
-
       const save = screen.getByRole("button", { name: "Save" });
       await unassigned.click();
       await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
@@ -99,13 +105,47 @@ it("unassigns a default shortcut and restores its condition when one is assigned
   );
 });
 
+it("keeps environment-wide keybindings read-only while a project is selected", async () => {
+  settingsScope.kind = "project";
+  try {
+    await using screen = await render(<KeybindingsSettingsPanel />);
+
+    await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
+    await expect
+      .element(screen.getByText("Environment-wide setting. Select All projects to change it."))
+      .toBeVisible();
+  } finally {
+    settingsScope.kind = "environment";
+  }
+});
+
+it("finds a command with no shortcut in search and assigns one", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+
+      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      await screen
+        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
+        .click();
+      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await screen.getByRole("button", { name: "Save" }).click();
+      expect(mutate).toHaveBeenLastCalledWith({
+        environmentId: "env",
+        input: { command: "chat.citeSelection", key: expect.any(String) },
+      });
+    },
+  );
+});
+
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
   await using screen = await render(
     <RegistryProvider>
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
-
   const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 

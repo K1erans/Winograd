@@ -21,7 +21,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -75,9 +74,7 @@ const decodeRelayOkResponse = Schema.decodeUnknownEffect(RelayOkResponse);
 
 function findEnvironmentCloudApiError(cause: unknown): { readonly message: string } | null {
   if (isEnvironmentCloudApiError(cause)) return cause;
-
-  if (!Predicate.isObjectOrArray(cause)) return null;
-
+  if (typeof cause !== "object" || cause === null) return null;
   return "cause" in cause ? findEnvironmentCloudApiError(cause.cause) : null;
 }
 
@@ -89,29 +86,25 @@ function cloudEnvironmentLinkError(
   return (cause: unknown) => {
     const environmentError = findEnvironmentCloudApiError(cause);
     const traceId = findErrorTraceId(cause);
-
-    const fields = {
+    return new CloudEnvironmentLinkError({
       message: environmentError ? withDetail(environmentError.message) : message,
       cause,
       ...options,
-    };
-
-    return new CloudEnvironmentLinkError(traceId === null ? fields : { ...fields, traceId });
+      ...(traceId === null ? {} : { traceId }),
+    });
   };
 }
 
 function decodedRelayClientError(url: string) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
-    const failed = Predicate.isTagged(cause, "ManagedRelayRequestFailedError") ? cause : undefined;
+    const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = failed?.traceId;
     const detail = failed ? relayRequestFailureDetail(failed, m) : null;
-
-    const fields = {
+    return new CloudEnvironmentLinkError({
       message: detail ? m(msg`${{ url }} failed: ${{ detail }}`) : m(msg`${{ url }} failed`),
       cause,
-    };
-
-    return new CloudEnvironmentLinkError(traceId ? { ...fields, traceId } : fields);
+      ...(traceId ? { traceId } : {}),
+    });
   };
 }
 
@@ -123,7 +116,6 @@ function toCloudEnvironmentLinkError(cause: unknown, message: string): CloudEnvi
 
 function endpointOrigin(httpBaseUrl: string) {
   const url = new URL(httpBaseUrl);
-
   return {
     localHttpHost: "127.0.0.1",
     localHttpPort: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
@@ -134,7 +126,6 @@ const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   "nitro.liveActivity.updateLinkedEnvironmentLiveActivityPreference",
 )(function* (liveActivitiesEnabled: boolean) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-
   if (Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))) {
     return "disconnected" as const;
   }
@@ -161,14 +152,11 @@ const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
     Effect.flatMap((response) =>
       Effect.gen(function* () {
         if (response.status === 404) return "unsupported" as const;
-
         if (response.status === 200) {
           const json = yield* response.json;
           const result = yield* decodeRelayOkResponse(json);
-
           return result.ok ? ("updated" as const) : ("unlinked" as const);
         }
-
         return yield* new CloudEnvironmentLinkError({
           message: m(msg`Environment returned HTTP ${{ status: response.status }}.`),
         });
@@ -189,19 +177,16 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
 )(function* (input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean }) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-
   if (Option.isNone(prepared)) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("The environment is not connected.")),
     });
   }
-
   const { environmentId, httpBaseUrl, target } = prepared.value;
-
-  const wsBaseUrl = Predicate.isTagged(target, "PrimaryConnectionTarget")
-    ? target.wsBaseUrl
-    : httpBaseUrl.replace(/^http/, "ws");
-
+  const wsBaseUrl =
+    target._tag === "PrimaryConnectionTarget"
+      ? target.wsBaseUrl
+      : httpBaseUrl.replace(/^http/, "ws");
   const relayUrl = RELAY_URL;
 
   yield* executeConnectedEnvironmentHttpRequest({
@@ -222,7 +207,6 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   const deviceId = loadOrCreateDeviceId();
   const { liveActivitiesEnabled } = input;
-
   const challenge = yield* relayClient
     .createEnvironmentLinkChallenge({
       clerkToken: input.clerkToken,
@@ -237,7 +221,6 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
         decodedRelayClientError(`${relayUrl}/v1/client/environment-link-challenges failed`),
       ),
     );
-
   const proof = yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
     method: "POST",
@@ -260,7 +243,6 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
       ),
     ),
   );
-
   const link = yield* relayClient
     .linkEnvironment({
       clerkToken: input.clerkToken,
@@ -275,13 +257,11 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
     .pipe(
       Effect.mapError(decodedRelayClientError(`${relayUrl}/v1/client/environment-links failed`)),
     );
-
   if (link.environmentId !== environmentId) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-
   if (link.endpoint.providerKind !== PUBLISH_ONLY_PROVIDER_KIND) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
@@ -333,7 +313,6 @@ function canManageConnect(
   const policy = appAtomRegistry.get(
     serverEnvironment.configValueAtom(environmentId),
   )?.managedPolicy;
-
   return (
     readEnvironmentScope(environmentId, scope) &&
     managedCapabilityDenial(policy, "connect") === undefined
@@ -350,7 +329,6 @@ export async function applyLiveActivityUpdatesPreference(input: {
   readonly clerkToken: string | null;
 }): Promise<{ readonly someUnsupported: boolean }> {
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
-
   const environments = [...catalog.entries.values()].map((entry) => ({
     environmentId: entry.target.environmentId,
     label: entry.target.label,
@@ -368,7 +346,6 @@ export async function applyLiveActivityUpdatesPreference(input: {
           > => {
             const canUpdate = canManageConnect(env.environmentId, AuthRelayWriteScope);
             let status: "updated" | "unlinked" | "unsupported" | "disconnected" = "unlinked";
-
             if (canUpdate) {
               const exit = await Effect.runPromiseExit(
                 updateLiveActivityPreferenceCommand.run(appAtomRegistry, {
@@ -376,19 +353,15 @@ export async function applyLiveActivityUpdatesPreference(input: {
                   input: input.enabled,
                 }),
               );
-
               if (Exit.isFailure(exit)) {
                 throw toCloudEnvironmentLinkError(
                   Cause.squash(exit.cause),
                   m(msg("Could not update the environment's Live Activity preference.")),
                 );
               }
-
               status = exit.value;
             }
-
             if (status === "updated" || status === "disconnected") return status;
-
             if (
               !input.enabled ||
               !input.clerkToken ||
@@ -399,21 +372,18 @@ export async function applyLiveActivityUpdatesPreference(input: {
             ) {
               return status;
             }
-
             const linkExit = await Effect.runPromiseExit(
               linkLiveActivityEnvironmentCommand.run(appAtomRegistry, {
                 environmentId: env.environmentId,
                 input: { clerkToken: input.clerkToken, liveActivitiesEnabled: input.enabled },
               }),
             );
-
             if (Exit.isFailure(linkExit)) {
               throw toCloudEnvironmentLinkError(
                 Cause.squash(linkExit.cause),
                 m(msg("Could not configure environment relay access.")),
               );
             }
-
             return "updated";
           };
 
@@ -426,24 +396,20 @@ export async function applyLiveActivityUpdatesPreference(input: {
       );
 
       const failure = results.find(({ result }) => Result.isFailure(result));
-
       if (failure && Result.isFailure(failure.result)) {
         const updatedEnvironments = results.flatMap(({ env, result }) => {
           const changed = Result.isSuccess(result)
             ? result.success === "updated"
             : isCloudEnvironmentLinkError(result.failure) &&
               result.failure.relayLinkCommitted === true;
-
           return changed ? [env.label] : [];
         });
-
         if (updatedEnvironments.length > 0) {
           throw new LiveActivityEnvironmentUpdateError({
             updatedEnvironments,
             cause: failure.result.failure,
           });
         }
-
         throw failure.result.failure;
       }
 
@@ -453,7 +419,6 @@ export async function applyLiveActivityUpdatesPreference(input: {
     }
 
     await savePreferences({ liveActivitiesEnabled: input.enabled });
-
     return { someUnsupported };
   } catch (error) {
     await updateLiveActivityRegistrationPreference(input.previousEnabled).catch(() => undefined);

@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type {
   KeybindingCommand,
   ProjectId,
@@ -41,7 +41,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "../../state/entities";
 import { type NewProjectScriptInput } from "../ProjectScriptsControl";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Predicate } from "effect";
 
 /** Write script settings before reconciling shortcuts in environment keybindings. */
 export function useProjectScriptEditing(input: {
@@ -49,48 +48,39 @@ export function useProjectScriptEditing(input: {
   readonly project: EnvironmentProject | null;
   readonly settings: UnifiedSettings;
 }) {
+  const m = useMessages();
   const { environmentId, project } = input;
   const allProjects = useProjects();
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-
   const acknowledged = useRef<{
     environmentId: EnvironmentId;
     streamed: ServerSettings | null;
     settings: ServerSettings;
   } | null>(null);
-
   // Each change starts from the last one's saved list, so quick imports do not overwrite each other.
   const enqueue = <A>(run: () => Promise<A>): Promise<A> => {
     const next = queue.current.then(run);
     queue.current = next.catch(() => undefined);
-
     return next;
   };
-
   const latestSettings = () => {
     const streamed = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
     const saved = acknowledged.current;
-
     // Keep the acknowledged write until the config stream catches up with the RPC reply.
     if (saved?.environmentId === environmentId && saved.streamed === streamed) {
       return saved.settings;
     }
-
     return streamed ?? input.settings;
   };
-
   const updateProjectScriptSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
-
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
     reportFailure: false,
   });
-
   const removeKeybinding = useAtomCommand(serverEnvironment.removeKeybinding, {
     reportFailure: false,
   });
-
   const persistProjectScripts = async (input: {
     settings: ServerSettings;
     projectId: ProjectId;
@@ -103,21 +93,17 @@ export function useProjectScriptEditing(input: {
   }): Promise<AtomCommandResult<void, unknown>> => {
     const { settings } = input;
     const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-
     const previousKeybinding = keybindingValueForCommand(
       serverConfig?.keybindings ?? [],
       input.keybindingCommand,
     );
-
     const isDeletingScript = !input.nextScripts.some(
       (script) => commandForProjectScript(script.id) === input.keybindingCommand,
     );
-
     const changesKeybinding =
       input.keybinding !== undefined &&
       (input.keybinding?.trim() || null) !== previousKeybinding &&
       (!isDeletingScript || readEnvironmentScope(environmentId, AuthSettingsWriteScope));
-
     if (changesKeybinding && !readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -128,14 +114,12 @@ export function useProjectScriptEditing(input: {
         ),
       );
     }
-
     const keybindingRule = changesKeybinding
       ? decodeProjectScriptKeybindingRule({
           keybinding: input.keybinding,
           command: input.keybindingCommand,
         })
       : null;
-
     const settingsResult = await updateProjectScriptSettings({
       environmentId,
       input: {
@@ -156,25 +140,20 @@ export function useProjectScriptEditing(input: {
               },
       },
     });
-
-    if (Predicate.isTagged(settingsResult, "Success")) {
+    if (settingsResult._tag === "Success") {
       acknowledged.current = {
         environmentId,
         streamed: appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
         settings: settingsResult.value,
       };
     }
-
     const updateResult = mapAtomCommandResult(settingsResult, () => undefined);
-
-    if (Predicate.isTagged(updateResult, "Failure")) {
+    if (updateResult._tag === "Failure") {
       return updateResult;
     }
 
     input.onSettingsSaved?.();
-
     if (!changesKeybinding) return updateResult;
-
     if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -199,11 +178,9 @@ export function useProjectScriptEditing(input: {
     const scriptId = input.keybindingCommand
       ? projectScriptIdFromCommand(input.keybindingCommand)
       : null;
-
     if (!keybindingRule && !input.previousScripts.some((script) => script.id === scriptId)) {
       return updateResult;
     }
-
     const retainedElsewhere =
       !input.nextScripts.some((script) => script.id === scriptId) &&
       (settings.defaultProjectScripts.some((script) => script.id === scriptId) ||
@@ -218,29 +195,21 @@ export function useProjectScriptEditing(input: {
             other.id !== input.projectId &&
             resolveProjectScripts(settings, other).some((script) => script.id === scriptId),
         ));
-
     if (!keybindingRule && retainedElsewhere) return updateResult;
 
     const previousRules = (serverConfig?.keybindings ?? []).flatMap((binding) => {
       if (binding.command !== input.keybindingCommand || binding.whenAst) return [];
-
       const previous = decodeProjectScriptKeybindingRule({
         keybinding: keybindingValueForCommand([binding], input.keybindingCommand),
         command: input.keybindingCommand,
       });
-
       return previous ? [previous] : [];
     });
-
     const previous = previousRules.at(-1);
-
     for (const rule of keybindingRule ? previousRules.slice(0, -1) : previousRules) {
       const result = await removeKeybinding({ environmentId, input: rule });
-
-      if (Predicate.isTagged(result, "Failure"))
-        return mapAtomCommandResult(result, () => undefined);
+      if (result._tag === "Failure") return mapAtomCommandResult(result, () => undefined);
     }
-
     return keybindingRule
       ? mapAtomCommandResult(
           await upsertKeybinding({
@@ -254,7 +223,6 @@ export function useProjectScriptEditing(input: {
         )
       : updateResult;
   };
-
   const saveProjectScript = async (
     input: NewProjectScriptInput,
     onActionCreated?: (scriptId: string) => void,
@@ -262,10 +230,8 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-
     const settings = latestSettings();
     const scripts = resolveProjectScripts(settings, project);
-
     const nextId = nextProjectScriptId(input.name, [
       ...scripts.map((script) => script.id),
       ...projectScriptIdsInEnvironment(
@@ -273,9 +239,7 @@ export function useProjectScriptEditing(input: {
         allProjects.filter((other) => other.environmentId === environmentId),
       ),
     ]);
-
     const nextScript = buildProjectScript(nextId, input);
-
     const nextScripts = [
       ...scripts.map((script) => releaseClaimedRoles(script, input)),
       nextScript,
@@ -293,7 +257,6 @@ export function useProjectScriptEditing(input: {
       onSettingsSaved: () => onActionCreated?.(nextId),
     });
   };
-
   const updateProjectScript = async (
     scriptId: string,
     input: NewProjectScriptInput,
@@ -302,11 +265,9 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-
     const settings = latestSettings();
     const scripts = resolveProjectScripts(settings, project);
     const hasScript = scripts.some((script) => script.id === scriptId);
-
     if (!hasScript && !retryingCreation) {
       return AsyncResult.failure(Cause.fail(new Error(m(msg("Script not found.")))));
     }
@@ -314,7 +275,6 @@ export function useProjectScriptEditing(input: {
     const updatedScript = buildProjectScript(scriptId, input);
     // A retry has a confirmed ID even if the settings subscription is still behind.
     const currentScripts = hasScript ? scripts : [...scripts, updatedScript];
-
     const nextScripts = currentScripts.map((script) =>
       script.id === scriptId ? updatedScript : releaseClaimedRoles(script, input),
     );
@@ -329,14 +289,12 @@ export function useProjectScriptEditing(input: {
       keybindingCommand: commandForProjectScript(scriptId),
     });
   };
-
   const deleteProjectScript = async (
     scriptId: string,
   ): Promise<AtomCommandResult<void, unknown>> => {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-
     const settings = latestSettings();
     const scripts = resolveProjectScripts(settings, project);
     const nextScripts = scripts.filter((script) => script.id !== scriptId);
@@ -352,8 +310,7 @@ export function useProjectScriptEditing(input: {
       keybinding: null,
       keybindingCommand: commandForProjectScript(scriptId),
     });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       toastManager.add({
         type: "success",
         title: m(
@@ -370,10 +327,8 @@ export function useProjectScriptEditing(input: {
         }),
       );
     }
-
     return result;
   };
-
   return {
     saveProjectScript: useStableCallback((...args: Parameters<typeof saveProjectScript>) =>
       enqueue(() => saveProjectScript(...args)),

@@ -56,7 +56,7 @@ function FeedbackCard(props: {
               alignItems: "center",
             }}
           >
-            <Icon name="xmark" size={14} color={theme.muted} />
+            <Icon name="xmark" size={14} color={theme.iconMuted} />
           </Pressable>
         )}
       </View>

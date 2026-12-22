@@ -38,22 +38,18 @@ export const ProviderSessionRuntime = Schema.Struct({
   resumeCursor: Schema.NullOr(Schema.Unknown),
   runtimePayload: Schema.NullOr(Schema.Unknown),
 });
-
 export type ProviderSessionRuntime = typeof ProviderSessionRuntime.Type;
 
 export const GetProviderSessionRuntimeInput = Schema.Struct({ threadId: ThreadId });
-
 export type GetProviderSessionRuntimeInput = typeof GetProviderSessionRuntimeInput.Type;
 
 export const DeleteProviderSessionRuntimeInput = Schema.Struct({ threadId: ThreadId });
-
 export type DeleteProviderSessionRuntimeInput = typeof DeleteProviderSessionRuntimeInput.Type;
 
 export const RecordImportedTranscriptInput = Schema.Struct({
   threadId: ThreadId,
   source: AgentSessionImportSource,
 });
-
 export type RecordImportedTranscriptInput = typeof RecordImportedTranscriptInput.Type;
 
 export interface ProviderSessionRuntimeUpsertOptions {
@@ -131,11 +127,11 @@ function toPersistenceSqlOrDecodeError(
   return (cause: unknown): ProviderSessionRuntimeRepositoryError =>
     Schema.isSchemaError(cause)
       ? PersistenceDecodeError.fromSchemaError(decodeOperation, cause, correlation)
-      : new PersistenceSqlError(
-          correlation === undefined
-            ? { operation: sqlOperation, cause }
-            : { operation: sqlOperation, correlation, cause },
-        );
+      : new PersistenceSqlError({
+          operation: sqlOperation,
+          ...(correlation === undefined ? {} : { correlation }),
+          cause,
+        });
 }
 
 /** @public */

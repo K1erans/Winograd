@@ -4,7 +4,6 @@ import * as RelayTracing from "@t3tools/shared/relayTracing";
 
 import { hasTracingPublicConfig, resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { connectionTracesEnabled } from "./diagnosticsSetting";
-import { Predicate } from "effect";
 
 export interface TracingConfig {
   readonly tracesUrl: string;
@@ -18,21 +17,18 @@ export interface TracingResource {
   readonly appVariant: string;
 }
 
-const RELEASE_CHANNEL_BY_VARIANT = new Map<string, ReleaseChannel>([
-  ["development", "dev"],
-  ["preview", "preview"],
-  ["production", "stable"],
-]);
+const RELEASE_CHANNEL_BY_VARIANT: Readonly<Record<string, ReleaseChannel | undefined>> = {
+  development: "dev",
+  preview: "preview",
+  production: "stable",
+};
 
 export function resolveTracingConfig(): TracingConfig | null {
   const config = resolveCloudPublicConfig();
-
   if (!hasTracingPublicConfig(config)) {
     return null;
   }
-
   const { tracesUrl, tracesDataset, tracesToken } = config.observability;
-
   return { tracesUrl, tracesDataset, tracesToken };
 }
 
@@ -40,8 +36,7 @@ export function layerFromConfig(config: TracingConfig | null, resource: TracingR
   const channel =
     typeof __DEV__ !== "undefined" && __DEV__
       ? "dev"
-      : RELEASE_CHANNEL_BY_VARIANT.get(resource.appVariant);
-
+      : RELEASE_CHANNEL_BY_VARIANT[resource.appVariant];
   return RelayTracing.layer(
     config,
     {
@@ -59,7 +54,8 @@ export function layerFromConfig(config: TracingConfig | null, resource: TracingR
 export const layer = layerFromConfig(resolveTracingConfig(), {
   serviceVersion: Constants.expoConfig?.version,
   serviceInstanceId: Constants.sessionId,
-  appVariant: Predicate.isString(Constants.expoConfig?.extra?.appVariant)
-    ? Constants.expoConfig.extra.appVariant
-    : "unknown",
+  appVariant:
+    typeof Constants.expoConfig?.extra?.appVariant === "string"
+      ? Constants.expoConfig.extra.appVariant
+      : "unknown",
 });

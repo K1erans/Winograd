@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the test stand-in signs DPoP proofs with Node's P-256 in place of the native module
 /// <reference types="node" />
 
 import * as NodeCrypto from "node:crypto";
@@ -6,7 +6,6 @@ import * as NodeCrypto from "node:crypto";
 function publicKeyFor(privateKey: Uint8Array) {
   const ecdh = NodeCrypto.createECDH("prime256v1");
   ecdh.setPrivateKey(privateKey);
-
   return ecdh.getPublicKey();
 }
 
@@ -20,7 +19,6 @@ export function createNodeDpopKeysModule() {
       const ecdh = NodeCrypto.createECDH("prime256v1");
       const publicKey = ecdh.generateKeys();
       const privateKey = ecdh.getPrivateKey();
-
       return Promise.resolve(
         new Uint8Array(
           Buffer.concat([Buffer.alloc(32 - privateKey.length), privateKey, publicKey]),
@@ -31,7 +29,6 @@ export function createNodeDpopKeysModule() {
       Promise.resolve(publicKeyFor(privateKey).equals(publicKey)),
     signDpop: (privateKey: Uint8Array, signingInput: Uint8Array) => {
       const publicKey = publicKeyFor(privateKey);
-
       const key = NodeCrypto.createPrivateKey({
         format: "jwk",
         key: {
@@ -42,7 +39,6 @@ export function createNodeDpopKeysModule() {
           y: publicKey.subarray(33).toString("base64url"),
         },
       });
-
       // ieee-p1363 is the raw r‖s pair the native functions return.
       return Promise.resolve(
         new Uint8Array(NodeCrypto.sign("sha256", signingInput, { key, dsaEncoding: "ieee-p1363" })),

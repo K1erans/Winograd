@@ -3,18 +3,25 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_SERVER_SETTINGS,
+  ManagedPolicyLimits,
+  ManagedProviderInstance,
+  ManagedProviderLimits,
+  ManagedUpdatesPolicy,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
+import { listManageableSettings } from "./managedSettings.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -23,9 +30,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-managed-policy-" });
       const file = path.join(dir, "policy.json");
-
       if (contents !== undefined) yield* fs.writeFileString(file, contents);
-
       return yield* ManagedPolicy.load(file);
     }).pipe(Effect.scoped);
 
@@ -46,15 +51,72 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           settings: {
             "storageCleanup.logsAfterDays": { value: 30, locked: true },
             defaultRuntimeMode: { value: "approval-required", locked: false },
+            // Removed since; locked off, it carries over as the limit.
+            linkedEnvironmentsEnabled: { value: false, locked: true },
           },
         }),
       );
-
       assert.deepEqual(policy.summary, {
         organization: "Example Corp",
         supportUrl: "https://it.example/t3",
         lockedSettings: ["storageCleanup.logsAfterDays"],
+        limits: { linkedEnvironments: false },
       });
+    }),
+  );
+
+  it.effect("keeps new speech providers locked by a policy written before they existed", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            cloudSpeechCredentials: {
+              value: { openai: "", xai: "", openrouter: "" },
+              locked: true,
+            },
+          },
+        }),
+      );
+      const saved = {
+        ...DEFAULT_SERVER_SETTINGS,
+        cloudSpeechCredentials: {
+          ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+          elevenlabs: "saved",
+        },
+      };
+      const effective = policy.settings.applyLocks(saved);
+      assert.equal(effective.cloudSpeechCredentials.elevenlabs, "");
+      assert.deepEqual(
+        policy.settings.vetWrite(effective, saved, {
+          cloudSpeechCredentials: { elevenlabs: "saved" },
+        }),
+        { _tag: "Locked", path: "cloudSpeechCredentials" },
+      );
+    }),
+  );
+
+  it.effect("loads a locked list whose items were written before a field existed", () =>
+    Effect.gen(function* () {
+      const host = { id: "mac-1", label: "Mac 1", target: "ci@mac-1" };
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          // Device hosts had no `kind` before Expo hosts.
+          settings: { deviceHosts: { value: [host], locked: true } },
+        }),
+      );
+      const effective = policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+      assert.deepEqual(effective.deviceHosts, [{ kind: "ssh", ...host }]);
+      // A client that sends the locked value back is not refused.
+      assert.equal(
+        policy.settings.vetWrite(DEFAULT_SERVER_SETTINGS, effective, {
+          deviceHosts: effective.deviceHosts,
+        })._tag,
+        "Allowed",
+      );
     }),
   );
 
@@ -67,7 +129,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           limits: { webhookTasks: false, telemetry: true, previewTunnel: false },
         }),
       );
-
       assert.deepEqual(policy.summary?.limits, {
         webhookTasks: false,
         telemetry: true,
@@ -82,7 +143,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   it.effect("refuses files it cannot fully enforce", () =>
     Effect.gen(function* () {
       const base = { schemaVersion: 1, organization: "Example Corp" };
-
       const reasons = yield* Effect.forEach(
         [
           "{ not json",
@@ -165,7 +225,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-
       assert.lengthOf(reasons, 14);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
@@ -189,7 +248,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           limits: { maxRuntimeMode: "auto-accept-edits" },
         }),
       );
-
       const { providers, ...limits } = policy.summary?.limits ?? {};
       assert.deepEqual(limits, { maxRuntimeMode: "auto-accept-edits" });
       // Under a ceiling, each driver's launch configuration is the administrator's.
@@ -221,7 +279,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       Effect.gen(function* () {
         const codex = ProviderDriverKind.make("codex");
         const variable = (name: string, value: string) => ({ name, value, sensitive: false });
-
         const settings = {
           ...DEFAULT_SERVER_SETTINGS,
           providerInstances: {
@@ -234,7 +291,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             },
           },
         };
-
         const policyOn = (platform: NodeJS.Platform) =>
           ManagedPolicy.fromDocument("/test/policy.json", {
             schemaVersion: 1,
@@ -251,7 +307,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
               },
             },
           }).pipe(Effect.provideService(HostProcess.Platform, platform));
-
         const environmentOn = (platform: NodeJS.Platform) =>
           Effect.map(
             policyOn(platform),
@@ -260,7 +315,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
                 ProviderInstanceId.make("codex")
               ]?.environment,
           );
-
         assert.deepEqual(yield* environmentOn("win32"), [
           variable("Https_Proxy", "http://gateway"),
         ]);
@@ -272,7 +326,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         const linux = yield* policyOn("linux");
         const shown = linux.providers.applyLimits(settings);
         const codexId = ProviderInstanceId.make("codex");
-
         const saved = linux.providers.vetWrite(settings, {
           ...shown,
           providerInstances: {
@@ -280,17 +333,14 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             [codexId]: { ...shown.providerInstances[codexId]!, displayName: "Codex (work)" },
           },
         });
-
         assert.equal(saved._tag, "Allowed");
-
-        const savedEnvironment = Predicate.isTagged(saved, "Allowed")
-          ? (saved.settings.providerInstances[codexId]?.environment ?? [])
-          : [];
-
+        const savedEnvironment =
+          saved._tag === "Allowed"
+            ? (saved.settings.providerInstances[codexId]?.environment ?? [])
+            : [];
         assert.isTrue(savedEnvironment.some((entry) => entry.name === "T3CODE_CODEX_LAUNCH_ARGS"));
         // A home path setting would rewrite a locked home variable at launch, so the lock owns it.
         const claude = ProviderDriverKind.make("claudeAgent");
-
         const homeLocked = yield* ManagedPolicy.fromDocument("/test/policy.json", {
           schemaVersion: 1,
           organization: "Example Corp",
@@ -305,22 +355,18 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             },
           },
         });
-
         const claudeId = ProviderInstanceId.make("claudeAgent");
-
         const claudeConfig = homeLocked.providers.applyLimits({
           ...DEFAULT_SERVER_SETTINGS,
           providerInstances: {
             [claudeId]: { driver: claude, config: { homePath: "/home/me/.other-claude" } },
           },
         }).providerInstances[claudeId]?.config;
-
         assert.deepEqual(claudeConfig, {});
         assert.include(
           homeLocked.summary?.limits?.providers?.lockedInstanceFields?.[claude] ?? [],
           "config.homePath",
         );
-
         // Codex has a second home setting, which a locked CODEX_HOME owns too.
         const codexHome = yield* ManagedPolicy.fromDocument("/test/policy.json", {
           schemaVersion: 1,
@@ -336,14 +382,12 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             },
           },
         });
-
         assert.includeMembers(
           [...(codexHome.summary?.limits?.providers?.lockedInstanceFields?.[codex] ?? [])],
           ["config.homePath", "config.shadowHomePath"],
         );
         // A server URL makes OpenCode skip the local launch a pin sets, so the pin owns it too.
         const opencode = ProviderDriverKind.make("opencode");
-
         const opencodePinned = yield* ManagedPolicy.fromDocument("/test/policy.json", {
           schemaVersion: 1,
           organization: "Example Corp",
@@ -351,7 +395,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             providers: { instances: { [opencode]: { locked: true, binaryPath: "/opt/opencode" } } },
           },
         });
-
         assert.include(
           opencodePinned.summary?.limits?.providers?.lockedInstanceFields?.[opencode] ?? [],
           "config.serverUrl",
@@ -368,7 +411,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     Effect.gen(function* () {
       // A provider the policy cannot name would also escape its launch-setting rules.
       const everyDriver = BUILT_IN_DRIVERS.map((driver) => driver.driverKind);
-
       const allowingAll = yield* loadFrom(
         JSON.stringify({
           schemaVersion: 1,
@@ -376,7 +418,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           limits: { providers: { allowedDrivers: everyDriver } },
         }),
       );
-
       assert.deepEqual<unknown>(
         allowingAll.summary?.limits?.providers?.allowedDrivers,
         everyDriver,
@@ -401,7 +442,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           },
         }),
       );
-
       assert.deepEqual<unknown>(policy.summary?.limits, {
         providers: {
           allowedDrivers: ["claudeAgent", "codex"],
@@ -418,22 +458,48 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("clears disallowed speech cleanup model selections under allowedDrivers", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers: { allowedDrivers: ["codex"] } },
+        }),
+      );
+      const allowed = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
+      assert.isNull(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          speechPostProcessingModelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-4-5",
+          },
+        }).speechPostProcessingModelSelection,
+      );
+      assert.deepEqual(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          speechPostProcessingModelSelection: allowed,
+        }).speechPostProcessingModelSelection,
+        allowed,
+      );
+    }),
+  );
+
   it.effect(
     "tells clients how updates are managed and refuses an update feed it cannot trust",
     () =>
       Effect.gen(function* () {
         const base = { schemaVersion: 1, organization: "Example Corp" };
-
         const updates = {
           mode: "auto" as const,
           feedUrl: "https://updates.example/t3",
           allowNightly: false,
         };
-
         const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
         const { feedUrl: _feedUrl, ...clientUpdates } = updates;
         assert.deepEqual(policy.summary?.limits, { updates: clientUpdates });
-
         for (const invalid of [
           { mode: "auto", feedUrl: "http://updates.example/t3" },
           { mode: "manual" },
@@ -444,6 +510,130 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.flip,
           );
         }
+      }),
+  );
+
+  // Shipped release fixtures (v*.json, frozen per docs/operations/03_release.md) must stay
+  // loadable via migrations in ManagedPolicy instead of deleting or editing keys.
+  it.effect("loads and enforces every committed policy compatibility fixture", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const decodeSettings = Schema.decodeUnknownEffect(ServerSettings);
+      const fixturesDir = path.join(import.meta.dirname, "fixtures");
+      const files = (yield* fs.readDirectory(fixturesDir))
+        .filter((name) => name.endsWith(".json"))
+        .toSorted();
+      assert.isNotEmpty(files);
+      for (const name of files) {
+        const policy = yield* ManagedPolicy.load(path.join(fixturesDir, name)).pipe(
+          Effect.mapError(
+            (error) =>
+              new ManagedPolicyFileError({
+                path: error.path,
+                reason:
+                  `${error.reason} (fixture "${name}"; keep shipped policies loadable via a migration ` +
+                  "in ManagedPolicy instead of removing keys from shipped fixtures)",
+                cause: error,
+              }),
+          ),
+        );
+        assert.isDefined(policy.document, `${name} should decode a policy document`);
+        const withDefaults = yield* decodeSettings(policy.settings.withDefaults({}));
+        const locked = policy.settings.applyLocks(withDefaults);
+        assert.equal(
+          policy.settings.vetWrite(withDefaults, locked, locked)._tag,
+          "Allowed",
+          `${name} should allow clients echoing locked settings`,
+        );
+        const effective = policy.providers.applyLimits(locked);
+        assert.equal(
+          policy.providers.vetWrite(locked, effective)._tag,
+          "Allowed",
+          `${name} should allow clients echoing pinned provider limits`,
+        );
+      }
+    }),
+  );
+
+  it.effect(
+    "covers every manageable setting, limit, and driver in the current policy baseline",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const baselinePath = path.join(import.meta.dirname, "fixtures", "current.json");
+        const policy = yield* ManagedPolicy.load(baselinePath);
+        const document = policy.document;
+        assert.isDefined(document);
+        const settings = document.settings ?? {};
+        const limits = document.limits ?? {};
+        const updates = limits.updates ?? {};
+        const providers = limits.providers ?? {};
+        const allowedDrivers = new Set<ProviderDriverKind>(providers.allowedDrivers ?? []);
+        const instances = providers.instances ?? {};
+
+        const manageableTopLevelKeys = [
+          ...new Set(
+            listManageableSettings().flatMap(([settingPath]) => {
+              const [head] = settingPath.split(".");
+              return head === undefined ? [] : [head];
+            }),
+          ),
+        ].toSorted();
+        const missingSettings = manageableTopLevelKeys.filter((key) => !(key in settings));
+        assert.deepEqual(
+          missingSettings,
+          [],
+          "Add newly manageable settings to apps/server/src/policy/fixtures/current.json so future releases stay backwards-compatible.",
+        );
+
+        const missingLimits = Object.keys(ManagedPolicyLimits.fields).filter(
+          (key) => !(key in limits),
+        );
+        assert.deepEqual(
+          missingLimits,
+          [],
+          "Add newly added policy limits to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingUpdates = Object.keys(ManagedUpdatesPolicy.fields).filter(
+          (key) => !(key in updates),
+        );
+        assert.deepEqual(
+          missingUpdates,
+          [],
+          "Add newly added limits.updates fields to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingProviderLimits = Object.keys(ManagedProviderLimits.fields).filter(
+          (key) => !(key in providers),
+        );
+        assert.deepEqual(
+          missingProviderLimits,
+          [],
+          "Add newly added limits.providers fields to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingDrivers = BUILT_IN_DRIVERS.map((driver) => driver.driverKind).filter(
+          (driver) => !allowedDrivers.has(driver),
+        );
+        assert.deepEqual(
+          missingDrivers,
+          [],
+          "Add newly built-in provider drivers to limits.providers.allowedDrivers in apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const coveredInstanceFields = new Set(
+          Object.values(instances).flatMap((instance) => Object.keys(instance)),
+        );
+        const missingInstanceFields = Object.keys(ManagedProviderInstance.fields).filter(
+          (key) => !coveredInstanceFields.has(key),
+        );
+        assert.deepEqual(
+          missingInstanceFields,
+          [],
+          "Cover every limits.providers.instances field in apps/server/src/policy/fixtures/current.json.",
+        );
       }),
   );
 });

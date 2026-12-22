@@ -1,6 +1,5 @@
 import { msg } from "gt-react";
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
-import type { Types } from "effect";
 
 export const USAGE_PRICE_FIELDS = [
   {
@@ -32,13 +31,21 @@ export function usagePriceForm(model = "", price?: UsageModelPriceOverride): Usa
  * the result. */
 export function isUsagePriceEdit(previous: string, next: string): boolean {
   if (/^\s*(?:\d*[.,]?\d*|(?:\d+[.,]?\d*|[.,]\d+)e[+-]?\d*)\s*$/i.test(next)) return true;
-
   if (next.length >= previous.length) return false;
   let start = 0;
-
   while (start < next.length && next[start] === previous[start]) start++;
-
   return next.slice(start) === previous.slice(previous.length - (next.length - start));
+}
+
+/** `undefined` for a blank rate, `null` for text that is not a non-negative number. */
+export function parseUsagePriceRate(text: string): number | null | undefined {
+  const raw = text.trim().replace(",", ".");
+  if (raw === "") return undefined;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
+  return value;
 }
 
 /** Blank cache prices use the input rate; explicit zero means free. */
@@ -46,47 +53,34 @@ export function parseUsagePriceForm(
   form: UsagePriceForm,
 ): { model: string; price: UsageModelPriceOverride } | null {
   const model = form.model.trim();
-
   if (model.length === 0) return null;
   const rates: Partial<Record<(typeof USAGE_PRICE_FIELDS)[number]["key"], number>> = {};
-
   for (const field of USAGE_PRICE_FIELDS) {
-    const raw = form[field.key].trim().replace(",", ".");
-
-    if (raw === "") {
+    const value = parseUsagePriceRate(form[field.key]);
+    if (value === null) return null;
+    if (value === undefined) {
       if (field.optional) continue;
-
       return null;
     }
-
-    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
-    const value = Number(raw);
-
-    if (!Number.isFinite(value) || value < 0) return null;
-
-    if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
     rates[field.key] = value;
   }
-
   if (
     rates.inputCostPerMillionTokens === undefined ||
     rates.outputCostPerMillionTokens === undefined
   ) {
     return null;
   }
-
-  const price: Types.Mutable<UsageModelPriceOverride> = {
-    inputCostPerMillionTokens: rates.inputCostPerMillionTokens,
-    outputCostPerMillionTokens: rates.outputCostPerMillionTokens,
+  return {
+    model,
+    price: {
+      inputCostPerMillionTokens: rates.inputCostPerMillionTokens,
+      outputCostPerMillionTokens: rates.outputCostPerMillionTokens,
+      ...(rates.cacheReadCostPerMillionTokens === undefined
+        ? {}
+        : { cacheReadCostPerMillionTokens: rates.cacheReadCostPerMillionTokens }),
+      ...(rates.cacheWriteCostPerMillionTokens === undefined
+        ? {}
+        : { cacheWriteCostPerMillionTokens: rates.cacheWriteCostPerMillionTokens }),
+    },
   };
-
-  if (rates.cacheReadCostPerMillionTokens !== undefined) {
-    price.cacheReadCostPerMillionTokens = rates.cacheReadCostPerMillionTokens;
-  }
-
-  if (rates.cacheWriteCostPerMillionTokens !== undefined) {
-    price.cacheWriteCostPerMillionTokens = rates.cacheWriteCostPerMillionTokens;
-  }
-
-  return { model, price };
 }

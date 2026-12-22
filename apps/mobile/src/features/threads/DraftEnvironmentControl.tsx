@@ -17,7 +17,6 @@ export function DraftEnvironmentControl(props: {
 }) {
   const gt = useGT();
   const disconnected = props.connectionState !== "connected";
-
   return (
     <Pressable
       accessibilityRole="button"

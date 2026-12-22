@@ -8,13 +8,12 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "../../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { reportMarkdownActionFailure, type TableCopyFormat } from "./markdownActionFailure";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
 
 type TableTextFormat = Exclude<TableCopyFormat, "png" | "chat">;
 
@@ -31,7 +30,6 @@ const renderTablePng = (table: HTMLTableElement) =>
 export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   const gt = useGT();
   const containerRef = useRef<HTMLDivElement | null>(null);
-
   const {
     copyToClipboard,
     copyPngToClipboard,
@@ -41,16 +39,13 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
     onError: (cause, format) =>
       reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
   });
-
   const copyLabel = copied ? gt`Copied` : gt`Copy table`;
-
   // Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
   const canCopyPng =
-    typeof ClipboardItem !== "undefined" && Predicate.isFunction(navigator.clipboard?.write);
+    typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
 
   const handleCopy = (format: TableTextFormat) => {
     const table = containerRef.current?.querySelector("table");
-
     if (!table) return;
     const text = TABLE_COPY_SERIALIZERS[format](table);
     // Plain-text targets get the markup; rich targets (mail, docs, wikis) paste a real table.
@@ -64,7 +59,6 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
 
   const handleCopyForChat = () => {
     const table = containerRef.current?.querySelector("table");
-
     if (!table) return;
     const { text, html } = serializeTableElementForChat(table);
     copyToClipboard(text, "chat", { "text/html": html });
@@ -72,7 +66,6 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
 
   const handleCopyPng = () => {
     const table = containerRef.current?.querySelector("table");
-
     if (!table) return;
     copyPngToClipboard(() => renderTablePng(table), "png");
   };

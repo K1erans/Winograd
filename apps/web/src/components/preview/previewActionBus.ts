@@ -1,5 +1,3 @@
-import { Predicate } from "effect";
-
 export type PreviewAction =
   | "toggle-panel"
   | "refresh"
@@ -13,22 +11,25 @@ export type PreviewAction =
 
 const EVENT_NAME = "t3code:preview-action";
 
-export function dispatchPreviewAction(action: PreviewAction): void {
+/**
+ * An action for the right panel of one window: `view`, which is this page's unless a thread
+ * pop-out sends or hears it. Each window's panel belongs to a different thread.
+ */
+export function dispatchPreviewAction(action: PreviewAction, view?: Window): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<PreviewAction>(EVENT_NAME, { detail: action }));
+  (view ?? window).dispatchEvent(new CustomEvent<PreviewAction>(EVENT_NAME, { detail: action }));
 }
 
-export function subscribePreviewAction(listener: (action: PreviewAction) => void): () => void {
+export function subscribePreviewAction(
+  listener: (action: PreviewAction) => void,
+  view?: Window,
+): () => void {
   if (typeof window === "undefined") return () => {};
-
+  const target = view ?? window;
   const handler = (event: Event) => {
-    // SAFETY: only dispatchPreviewAction emits EVENT_NAME, always as a CustomEvent; detail is re-checked below.
     const detail = (event as CustomEvent<PreviewAction>).detail;
-
-    if (Predicate.isString(detail)) listener(detail);
+    if (typeof detail === "string") listener(detail);
   };
-
-  window.addEventListener(EVENT_NAME, handler);
-
-  return () => window.removeEventListener(EVENT_NAME, handler);
+  target.addEventListener(EVENT_NAME, handler);
+  return () => target.removeEventListener(EVENT_NAME, handler);
 }

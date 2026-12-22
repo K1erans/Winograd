@@ -17,16 +17,14 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
 const invokeSetWslBackendEnabled = (enabled: boolean) =>
   setWslBackendEnabled.handler(enabled).pipe(Effect.flatMap(decodeWslState));
-
 const invokeSetWslDistro = (distro: string | null) =>
   setWslDistro.handler(distro).pipe(Effect.flatMap(decodeWslState));
-
 const invokeSetWslOnly = (enabled: boolean) =>
   setWslOnly.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 
@@ -48,7 +46,7 @@ function layerLifecycle(relaunchReasons: Array<string>) {
         Effect.sync(() => {
           relaunchReasons.push(reason);
         }),
-      register: Effect.void,
+      register: () => Effect.void,
     }),
   );
 }
@@ -59,42 +57,63 @@ const layerUnusedLifecycleRuntime = Layer.mergeAll(
   Layer.succeed(
     DesktopEnvironment.DesktopEnvironment,
     DesktopEnvironment.DesktopEnvironment.of(
-      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       {} as DesktopEnvironment.DesktopEnvironment["Service"],
     ),
   ),
   Layer.succeed(
     DesktopWindow.DesktopWindow,
-    // SAFETY: the code under test only uses the DesktopWindow members this fake implements.
     DesktopWindow.DesktopWindow.of({} as DesktopWindow.DesktopWindow["Service"]),
   ),
   Layer.succeed(
     ElectronApp.ElectronApp,
-    // SAFETY: the code under test only uses the ElectronApp members this fake implements.
     ElectronApp.ElectronApp.of({} as ElectronApp.ElectronApp["Service"]),
   ),
   Layer.succeed(
     ElectronTheme.ElectronTheme,
-    // SAFETY: the code under test only uses the ElectronTheme members this fake implements.
     ElectronTheme.ElectronTheme.of({} as ElectronTheme.ElectronTheme["Service"]),
   ),
   Layer.succeed(
     ElectronDialog.ElectronDialog,
-    // SAFETY: the code under test only uses the ElectronDialog members this fake implements.
     ElectronDialog.ElectronDialog.of({} as ElectronDialog.ElectronDialog["Service"]),
   ),
   Layer.succeed(
     ElectronWindow.ElectronWindow,
-    // SAFETY: the code under test only uses the ElectronWindow members this fake implements.
     ElectronWindow.ElectronWindow.of({} as ElectronWindow.ElectronWindow["Service"]),
   ),
   DesktopClientSettings.layerTest(),
 );
 
 describe("WSL IPC", () => {
+  it.effect("stops listing distros once WSL is uninstalled while Desktop is open", () => {
+    const ubuntu = { name: "Ubuntu", isDefault: true, version: 2 as const };
+    let installed = true;
+    const readState = getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
+    return Effect.gen(function* () {
+      const before = yield* readState;
+      assert.deepEqual([before.available, before.distros], [true, [ubuntu]]);
+      installed = false;
+      const removed = yield* readState;
+      assert.deepEqual([removed.available, removed.distros], [false, []]);
+      installed = true;
+      const restored = yield* readState;
+      assert.deepEqual([restored.available, restored.distros], [true, [ubuntu]]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          DesktopAppSettings.layerTest(),
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            recheckAvailability: () => installed,
+            distros: [ubuntu],
+          }),
+          layerWslBackend(),
+        ),
+      ),
+    );
+  });
+
   it.effect("stages WSL-only preferences and relaunches only after enabling", () => {
     const relaunchReasons: Array<string> = [];
-
     const layer = Layer.mergeAll(
       DesktopAppSettings.layerTest({
         ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -132,7 +151,6 @@ describe("WSL IPC", () => {
   it.effect("clears wsl-only before relaunching when disabling a WSL-only backend", () => {
     const relaunchReasons: Array<string> = [];
     let reconcileCount = 0;
-
     const layer = Layer.mergeAll(
       DesktopAppSettings.layerTest({
         ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,

@@ -22,7 +22,6 @@ export interface CreateAdvertisedEndpointInput {
 
 export function normalizeHttpBaseUrl(rawValue: string): string {
   const url = new URL(rawValue);
-
   if (url.protocol === "ws:") {
     url.protocol = "http:";
   } else if (url.protocol === "wss:") {
@@ -36,14 +35,12 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
   url.pathname = "/";
   url.search = "";
   url.hash = "";
-
   return url.toString();
 }
 
 export function deriveWsBaseUrl(httpBaseUrl: string): string {
   const url = new URL(normalizeHttpBaseUrl(httpBaseUrl));
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-
   return url.toString();
 }
 
@@ -52,18 +49,15 @@ function classifyHostedHttpsCompatibility(
   fallback: AdvertisedEndpointHostedHttpsCompatibility = "unknown",
 ): AdvertisedEndpointHostedHttpsCompatibility {
   const url = new URL(normalizeHttpBaseUrl(httpBaseUrl));
-
   if (url.protocol === "http:") {
     return "mixed-content-blocked";
   }
-
   return fallback === "mixed-content-blocked" ? "unknown" : fallback;
 }
 
 export function createAdvertisedEndpoint(input: CreateAdvertisedEndpointInput): AdvertisedEndpoint {
   const httpBaseUrl = normalizeHttpBaseUrl(input.httpBaseUrl);
-
-  let endpoint: AdvertisedEndpoint = {
+  return {
     id: input.id,
     label: input.label,
     provider: input.provider,
@@ -77,15 +71,7 @@ export function createAdvertisedEndpoint(input: CreateAdvertisedEndpointInput): 
     },
     source: input.source,
     status: input.status ?? "available",
+    ...(input.isDefault === undefined ? {} : { isDefault: input.isDefault }),
+    ...(input.description === undefined ? {} : { description: input.description }),
   };
-
-  if (input.isDefault !== undefined) {
-    endpoint = { ...endpoint, isDefault: input.isDefault };
-  }
-
-  if (input.description !== undefined) {
-    endpoint = { ...endpoint, description: input.description };
-  }
-
-  return endpoint;
 }

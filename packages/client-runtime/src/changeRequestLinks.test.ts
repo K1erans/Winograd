@@ -9,25 +9,23 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findProjectOnChangeRequestHost,
   projectChangeRequestUrl,
+  pullRequestReferenceHostTarget,
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
 } from "./changeRequestLinks.ts";
 
 describe("findProjectOnChangeRequestHost", () => {
-  // SAFETY: the resolvers read only the id and repository identity set here.
-  const project = (id: string, identity: Partial<RepositoryIdentity>) =>
+  const project = (id: string, identity: Record<string, unknown>) =>
     ({ id, repositoryIdentity: identity }) as never;
-
   const frontend = project("frontend", {
     canonicalKey: "github.com/acme/frontend",
-    provider: SourceControlProviderKind.make("github"),
+    provider: "github",
     owner: "acme",
     name: "frontend",
   });
-
   const backend = project("backend", {
     canonicalKey: "github.com/acme/backend",
-    provider: SourceControlProviderKind.make("github"),
+    provider: "github",
     owner: "acme",
     name: "backend",
   });
@@ -46,7 +44,6 @@ describe("findProjectOnChangeRequestHost", () => {
 describe("resolveChangeRequestLinkTarget", () => {
   const local = EnvironmentId.make("local");
   const remote = EnvironmentId.make("remote");
-
   const project = (id: string, environmentId: EnvironmentId, canonicalKey: string) => ({
     id: ProjectId.make(id),
     environmentId,
@@ -59,7 +56,6 @@ describe("resolveChangeRequestLinkTarget", () => {
       locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
     } satisfies RepositoryIdentity,
   });
-
   const mirrored = project("mirrored", local, "git.cafe/acme/app");
   const sibling = project("sibling", local, "github.com/acme/tools");
   const elsewhere = project("elsewhere", remote, "github.com/acme/app");
@@ -103,7 +99,6 @@ describe("resolveChangeRequestLinkTarget", () => {
 
 describe("resolvePullRequestPreviewTarget", () => {
   const environmentId = EnvironmentId.make("env-1");
-
   const project = {
     id: ProjectId.make("project-1"),
     environmentId,
@@ -123,12 +118,28 @@ describe("resolvePullRequestPreviewTarget", () => {
         pullRequestsEnabled: true,
         url,
       });
-
     expect(target("https://github.com/acme/web/pull/7")).toEqual({
       environmentId,
       input: { projectId: project.id, host: "github.com", repository: "acme/web", number: 7 },
     });
     expect(target("https://github.com/acme/other/pull/7")).toBeNull();
+  });
+
+  it("previews a pull request under the link's own multi-repo folder project, which has no remote", () => {
+    const folder = { id: ProjectId.make("folder"), environmentId, repositoryIdentity: null };
+    const target = (projectId: ProjectId | undefined) =>
+      resolvePullRequestPreviewTarget({
+        environmentId,
+        projects: [folder],
+        pullRequestsEnabled: true,
+        url: "https://github.com/acme/other/pull/7",
+        projectId,
+      });
+    expect(target(folder.id)).toEqual({
+      environmentId,
+      input: { projectId: folder.id, host: "github.com", repository: "acme/other", number: 7 },
+    });
+    expect(target(undefined)).toBeNull();
   });
 });
 
@@ -161,9 +172,51 @@ describe("projectChangeRequestUrl", () => {
         remoteUrl: "https://dev.azure.com/org/project/_git/web",
       },
     };
-
     expect(projectChangeRequestUrl(azure, "web", 42)).toBe(
       "https://dev.azure.com/org/project/_git/web/pullrequest/42",
     );
+  });
+});
+
+describe("pullRequestReferenceHostTarget", () => {
+  // regression: a Source PR in a GitHub checkout offered "Open on GitHub" at a GitHub URL
+  it("opens a reference on its own host, not the project's", () => {
+    const github = {
+      canonicalKey: "github.com/pingdotgg/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/pingdotgg/t3code.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+    } as const;
+    const pr = { repository: "pingdotgg/t3code", number: 49038 };
+    expect(pullRequestReferenceHostTarget({ ...pr, host: "source.tanstack.com" }, github)).toEqual({
+      provider: "tanstack-source",
+      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+    });
+    expect(pullRequestReferenceHostTarget(pr, github)).toEqual({
+      provider: "github",
+      url: "https://github.com/pingdotgg/t3code/pull/49038",
+    });
+    expect(pullRequestReferenceHostTarget({ ...pr, host: "github.com" }, github).provider).toBe(
+      "github",
+    );
+    // A self-hosted host has no public definition and stays the project's.
+    const gitlab = {
+      canonicalKey: "gitlab.acme.dev/team/web",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.acme.dev/team/web.git",
+      },
+      provider: SourceControlProviderKind.make("gitlab"),
+    } as const;
+    expect(
+      pullRequestReferenceHostTarget(
+        { ...pr, repository: "team/web", host: "gitlab.acme.dev" },
+        gitlab,
+      ).provider,
+    ).toBe("gitlab");
   });
 });

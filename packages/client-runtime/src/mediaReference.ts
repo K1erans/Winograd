@@ -13,26 +13,20 @@ export type MediaReference =
 function absolutePathParts(path: string) {
   const windows = isWindowsAbsolutePath(path) || path.startsWith("//");
   const normalized = windows ? path.replaceAll("\\", "/") : path;
-
   const prefix = windows
     ? /^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$))/i.exec(normalized)?.[0]
     : normalized.startsWith("/")
       ? "/"
       : undefined;
-
   if (!prefix) return undefined;
 
   const segments: string[] = [];
-
   for (const segment of normalized.slice(prefix.length).split("/")) {
     if (!segment || segment === ".") continue;
-
     if (segment === "..") segments.pop();
     else segments.push(segment);
   }
-
   const root = prefix.replace(/\/$/, "");
-
   return { root: windows ? root.toLowerCase() : root, segments, windows };
 }
 
@@ -42,7 +36,6 @@ export function mediaFileReference(
 ): Extract<MediaReference, { kind: "file" }> {
   const target = absolutePathParts(path);
   const workspace = workspaceRoot ? absolutePathParts(workspaceRoot) : undefined;
-
   if (
     !target ||
     !workspace ||
@@ -57,7 +50,6 @@ export function mediaFileReference(
   ) {
     return { kind: "file", path };
   }
-
   return {
     kind: "file",
     path,
@@ -70,10 +62,8 @@ export function mediaUrlReference(
   url: string,
 ): Extract<MediaReference, { kind: "url" }> | undefined {
   if (!/^(?:https?:\/\/|\/\/)/i.test(url)) return undefined;
-
   try {
     const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
-
     return parsed.protocol === "http:" || parsed.protocol === "https:"
       ? { kind: "url", url }
       : undefined;
@@ -86,18 +76,15 @@ export function mediaUrlReference(
 export function mediaReferenceFileName(reference: MediaReference): string | undefined {
   if (reference.kind === "file") {
     const windows = isWindowsAbsolutePath(reference.path) || reference.path.startsWith("//");
-
     return reference.path.split(windows ? /[\\/]/ : "/").at(-1) || undefined;
   }
 
   let basename: string | undefined;
-
   try {
     const url = reference.url;
     basename = new URL(url.startsWith("//") ? `https:${url}` : url).pathname.split("/").at(-1);
   } catch {
     return undefined;
   }
-
-  return basename ? safeDecodeURIComponent(basename) : undefined;
+  return basename ? safeDecodeURIComponent(basename).split("/").at(-1) || undefined : undefined;
 }

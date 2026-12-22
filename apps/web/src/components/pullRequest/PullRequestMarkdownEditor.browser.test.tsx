@@ -10,10 +10,8 @@ const permissions = vi.hoisted(() => ({
 
 vi.mock(import("~/state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
-
   const canWrite = (environmentId: string | null, scope: string) =>
     scope === AuthSourceControlWriteScope && permissions.allowed.has(environmentId ?? "");
-
   return {
     ...(await original()),
     readEnvironmentScope: canWrite,
@@ -21,7 +19,6 @@ vi.mock(import("~/state/session"), async (original) => {
       useSyncExternalStore(
         (listener) => {
           permissions.listeners.add(listener);
-
           return () => permissions.listeners.delete(listener);
         },
         () => canWrite(environmentId, scope),
@@ -51,7 +48,6 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
     isPending: false,
   }),
 }));
-
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 
 const secondary = EnvironmentId.make("secondary");
@@ -89,9 +85,7 @@ function button(screen: Screen, label: string) {
   const match = [...screen.container.querySelectorAll("button")].find(
     (element) => element.textContent === label,
   );
-
   expect(match, `button ${label}`).toBeDefined();
-
   return match!;
 }
 
@@ -122,7 +116,7 @@ it("keeps an edited draft through revocation and saves it after access returns w
   expect(onSave).toHaveBeenCalledExactlyOnceWith("Keep these unsaved edits");
 });
 
-it("completes @mentions and !references on Enter, and Escape closes the list until the next keystroke", async () => {
+it("completes @mentions, also in parentheses, and !references on Enter, and Escape closes the list until the next keystroke", async () => {
   setup();
   permissions.allowed.add(secondary);
   await using screen = await openEditor({ value: "" });
@@ -145,6 +139,15 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
+
+  await userEvent.type(textarea, "()");
+  await userEvent.keyboard("{ArrowLeft}");
+  await userEvent.type(textarea, "@th");
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius and @t fixes !12 (@theo)");
+  expect(textarea.selectionStart).toBe(textarea.value.length - 1);
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
 });

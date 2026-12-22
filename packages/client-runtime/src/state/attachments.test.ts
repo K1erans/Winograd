@@ -6,21 +6,14 @@ import {
   type AttachmentDeleteInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import { runAttachmentUploadCycle } from "./attachments.ts";
+import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
-
-// SAFETY: these upload cycles never read the registry; it is only threaded through to commands.
 const registry = {} as AtomRegistry.AtomRegistry;
-
-class UploadRejected extends Schema.TaggedError<UploadRejected>()("UploadRejected", {
-  status: Schema.Number,
-}) {}
 
 type CreateUploadUrlCommand = AtomCommand<
   { readonly environmentId: EnvironmentId; readonly input: AttachmentCreateUploadUrlInput },
@@ -47,7 +40,6 @@ function makeCreateUploadUrl(attachmentId: string): CreateUploadUrlCommand {
 }
 
 const removeCalls: string[] = [];
-
 const remove: RemoveCommand = {
   label: "test:remove",
   run: (_registry, input) =>
@@ -69,7 +61,6 @@ describe("runAttachmentUploadCycle", () => {
       removeCalls.length = 0;
       const transferStarted = Promise.withResolvers<void>();
       let aborted = false;
-
       const cycle = yield* Effect.forkChild(
         runAttachmentUploadCycle({
           registry,
@@ -81,14 +72,12 @@ describe("runAttachmentUploadCycle", () => {
           transport: () =>
             Effect.callback<void>(() => {
               transferStarted.resolve();
-
               return Effect.sync(() => {
                 aborted = true;
               });
             }),
         }),
       );
-
       yield* Effect.promise(() => transferStarted.promise);
       yield* Fiber.interrupt(cycle);
 
@@ -100,7 +89,6 @@ describe("runAttachmentUploadCycle", () => {
   it.effect("keeps the minted id on transfer failure so the caller can retry or release", () =>
     Effect.gen(function* () {
       removeCalls.length = 0;
-
       const result = yield* runAttachmentUploadCycle({
         registry,
         createUploadUrl: makeCreateUploadUrl("pending-failed"),
@@ -108,7 +96,7 @@ describe("runAttachmentUploadCycle", () => {
         environmentId,
         upload: uploadInput,
         resolveUploadUrl: () => "https://environment.test/upload",
-        transport: () => Effect.fail(new UploadRejected({ status: 413 })),
+        transport: () => Effect.fail({ _tag: "UploadRejected", status: 413 } as const),
       });
 
       expect(result).toMatchObject({
@@ -119,4 +107,21 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
+});
+
+describe("previewFileMimeType", () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it("reads a generic image's type from its bytes and keeps any definite type", () => {
+    expect(
+      previewFileMimeType({ kind: "image", reportedType: "application/octet-stream", head: png }),
+    ).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "", head: png })).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "image/jpeg; q=1", head: png })).toBe(
+      "image/jpeg",
+    );
+    expect(
+      previewFileMimeType({ kind: "video", reportedType: "application/octet-stream", head: png }),
+    ).toBe("application/octet-stream");
+  });
 });

@@ -36,18 +36,23 @@ describe("adf", () => {
   it("reads what markdown cannot say as text and reports it as unwritable", () => {
     const text = (value: string) => ({ type: "text", text: value });
     const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });
+    const table = (...rows: string[][]) => ({
+      type: "table",
+      content: rows.map((cells) => ({
+        type: "tableRow",
+        content: cells.map((type) => ({ type, content: [paragraph("value")] })),
+      })),
+    });
     const mention = { type: "mention", attrs: { id: "1", text: "@Theo" } };
     const card = { type: "inlineCard", attrs: { url: "https://acme.atlassian.net/browse/ENG-1" } };
     const status = { type: "status", attrs: { text: "In Progress", color: "blue" } };
     const emoji = { type: "emoji", attrs: { shortName: ":tada:", text: "🎉" } };
     const underlined = { ...text(" today"), marks: [{ type: "underline" }] };
-
     const mergedHeader = {
       type: "tableHeader",
       attrs: { colspan: 2 },
       content: [paragraph("Both")],
     };
-
     const document = {
       type: "doc",
       content: [
@@ -80,7 +85,6 @@ describe("adf", () => {
         { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m" } }] },
       ],
     };
-
     expect(adfToMarkdown(document)).toBe(
       [
         "@Theo see https://acme.atlassian.net/browse/ENG-1 is In Progress 🎉 today",
@@ -88,7 +92,6 @@ describe("adf", () => {
         "_(attachment, open in Jira to view)_",
       ].join("\n\n"),
     );
-
     // Each of these alone is something a rewrite from markdown would drop or flatten.
     const lossy = [
       mention,
@@ -100,9 +103,10 @@ describe("adf", () => {
       { ...text("2"), marks: [{ type: "subsup", attrs: { type: "sup" } }] },
       { ...paragraph("centred"), marks: [{ type: "alignment", attrs: { align: "center" } }] },
       mergedHeader,
+      table(["tableCell", "tableCell"]),
+      table(["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]),
       { type: "tableCell", attrs: { rowspan: 2 }, content: [paragraph("tall")] },
     ];
-
     expect(lossy.filter((node) => !hasUnwritableContent({ type: "doc", content: [node] }))).toEqual(
       [],
     );

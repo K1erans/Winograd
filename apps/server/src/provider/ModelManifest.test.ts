@@ -45,8 +45,8 @@ const REMOTE_CLAUDE_MANIFEST: ModelManifest.ModelManifestData = {
   },
 };
 
-const remoteClaudeManifestWithCompatibility = <Compatibility>(
-  compatibility: Compatibility,
+const remoteClaudeManifestWithCompatibility = (
+  compatibility: unknown,
 ): ModelManifest.ModelManifestData => ({
   ...REMOTE_CLAUDE_MANIFEST,
   providers: {
@@ -159,7 +159,6 @@ describe("ModelManifest service", () => {
     "ignores older remote edits without replacing the current manifest or disk cache",
     () => {
       let remote = { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" };
-
       return Effect.gen(function* () {
         const service = yield* ModelManifest.make;
         assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
@@ -217,7 +216,6 @@ describe("ModelManifest service", () => {
       const config = yield* ServerConfig.ServerConfig;
       const cachePath = path.join(config.stateDir, "model-manifest.json");
       const { updatedAt: _undated, ...undatedManifest } = REMOTE_MANIFEST;
-
       for (const stale of [
         undatedManifest,
         { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" },
@@ -252,17 +250,14 @@ describe("ModelManifest service", () => {
   it.effect("does not fetch when provider update checks are disabled", () =>
     Effect.gen(function* () {
       let fetchCount = 0;
-
       const service = yield* ModelManifest.make.pipe(
         Effect.provide(
           layerHttpClient(() => {
             fetchCount += 1;
-
             return Response.json(REMOTE_MANIFEST);
           }),
         ),
       );
-
       assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.deepStrictEqual(yield* service.forceRefresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.strictEqual(fetchCount, 0);

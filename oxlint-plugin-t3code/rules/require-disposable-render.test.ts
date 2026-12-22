@@ -5,7 +5,6 @@ import { createOxlintRuleHarness } from "../test/utils.ts";
 const browserTest = createOxlintRuleHarness("t3code/require-disposable-render", {
   filename: "Widget.browser.test.tsx",
 });
-
 const unitTest = createOxlintRuleHarness("t3code/require-disposable-render", {
   filename: "widget.test.tsx",
 });

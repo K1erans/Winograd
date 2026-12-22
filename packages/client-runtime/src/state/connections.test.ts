@@ -32,34 +32,21 @@ const makeCatalogHarness = Effect.fn("TestCatalog.makeHarness")(function* () {
   const state = yield* SubscriptionRef.make(
     connectionState({ phase: "connected", attempt: 1, generation: 1 }),
   );
-
-  // SAFETY: the catalog only compares session identity; it never calls into the session.
   const session = yield* SubscriptionRef.make(Option.some({} as RpcSession.RpcSession));
-
-  // SAFETY: the session generation atom only reads the supervisor's state and session.
   const supervisor = {
     state,
     session,
-  } satisfies Partial<
-    EnvironmentSupervisor.EnvironmentSupervisor["Service"]
-  > as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
-
+  } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
-  // SAFETY: the catalog atoms under test only follow streams through the registry.
   const registry = EnvironmentRegistry.EnvironmentRegistry.of({
     followStream,
-  } satisfies Partial<
-    EnvironmentRegistry.EnvironmentRegistry["Service"]
-  > as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-
+  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const catalog = createEnvironmentCatalogAtoms(
     Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
   );
-
   const atom = catalog.sessionGenerationAtom(ENVIRONMENT_ID);
   const atoms = AtomRegistry.make();
   const unmount = atoms.mount(atom);
@@ -70,7 +57,6 @@ const makeCatalogHarness = Effect.fn("TestCatalog.makeHarness")(function* () {
     }),
   );
   yield* Effect.yieldNow;
-
   /** Moves the supervisor to `next`, with a new session object when one is established. */
   const generationAfter = (
     next: SupervisorConnectionState,
@@ -81,13 +67,10 @@ const makeCatalogHarness = Effect.fn("TestCatalog.makeHarness")(function* () {
       Effect.andThen(Effect.yieldNow),
       Effect.map(() => atoms.get(atom)),
     );
-
   return { generation: () => atoms.get(atom), generationAfter };
 });
 
 const lastFailure = new ConnectionTransientError({ reason: "transport", detail: "Down." });
-
-// SAFETY: the catalog only compares session identity; it never calls into the session.
 const newSession = () => Option.some({} as RpcSession.RpcSession);
 
 describe("environment catalog atoms", () => {

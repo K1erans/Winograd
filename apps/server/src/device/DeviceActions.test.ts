@@ -19,7 +19,6 @@ const makeReady = (
 ) => {
   const calls: Call[] = [];
   const unused = Effect.die("Device actions run host commands, never device operations");
-
   const ready: DeviceHostReady = {
     nodePath: process.execPath,
     hub: { origin: "http://127.0.0.1:1" },
@@ -32,10 +31,9 @@ const makeReady = (
     },
     helpers,
     run: (command, args, options) => {
-      const call = options?.stdin ? { command, args, stdin: options.stdin } : { command, args };
+      const call = { command, args, ...(options?.stdin ? { stdin: options.stdin } : {}) };
       calls.push(call);
       const result = respond(call);
-
       return Effect.succeed({
         stdout: result.stdout ?? "",
         stderr: result.stderr ?? "",
@@ -43,7 +41,6 @@ const makeReady = (
       });
     },
   };
-
   return { ready, calls };
 };
 
@@ -64,7 +61,6 @@ describe("runDeviceAction", () => {
         const args = calls[0]!.args;
         expect(args.slice(0, 3)).toEqual(["-s", "emulator-5554", "shell"]);
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
         // adb joins arguments verbatim before the Android shell parses them.
         const stdout = yield* spawner.string(
           ChildProcess.make("/bin/sh", [
@@ -72,7 +68,6 @@ describe("runDeviceAction", () => {
             `am() { printf '%s\\0' "$@"; }\n${args.slice(3).join(" ")}`,
           ]),
         );
-
         expect(stdout.split("\0").slice(0, -1)).toEqual([
           "start",
           "-a",
@@ -93,7 +88,6 @@ describe("runDeviceAction", () => {
         const { ready, calls } = makeReady((call) =>
           call.args.join(" ").endsWith("shell wm size") ? { stdout: `${wmSize}\n` } : {},
         );
-
         yield* runDeviceAction(ready, "android", { type: "setOrientation", deviceId, value });
         expect(calls.at(-1)?.args.at(-1)).toBe(expected);
       }),
@@ -105,23 +99,17 @@ describe("readDeviceDetail", () => {
     Effect.gen(function* () {
       const { ready } = makeReady((call) => {
         const key = call.args.join(" ");
-
         if (key.endsWith("ui SIM-1 appearance")) return { stdout: "dark\n" };
-
         if (key.endsWith("ui SIM-1 content_size")) return { stdout: "extra-extra-large\n" };
-
         if (key.endsWith("ui SIM-1 increase_contrast")) return { stdout: "enabled\n" };
-
         if (key.includes("serve-sim-ax-settings status")) {
           return {
             stdout:
               '{"reduce-motion":"on","reduce-transparency":"off","show-borders":"off","voiceover":"off","liquid-glass":"tinted","color-filter":"grayscale"}',
           };
         }
-
         return { code: 1 };
       });
-
       const detail = yield* readDeviceDetail(ready, "ios", udid);
       expect(detail.settings).toEqual({
         appearance: "dark",
@@ -150,25 +138,18 @@ describe("readDeviceDetail", () => {
     Effect.gen(function* () {
       const { ready } = makeReady((call) => {
         const key = call.args.join(" ");
-
         if (key.endsWith("cmd uimode night")) return { stdout: "Night mode: yes\n" };
-
         if (key.endsWith("font_scale")) return { stdout: "0.85\n" };
-
         if (key.endsWith("animator_duration_scale")) return { stdout: "0\n" };
-
         if (key.endsWith("wifi_on")) return { stdout: "1\n" };
-
         if (key.endsWith("dumpsys window")) {
           return {
             stdout:
               "  mFocusedApp=ActivityRecord{155579877 u0 com.example.app/.MainActivity t15}\n  mCurrentFocus=Window{1a2b u0 com.example.app/com.example.app.MainActivity}\n",
           };
         }
-
         return { code: 1 };
       });
-
       const detail = yield* readDeviceDetail(ready, "android", "emulator-5554");
       expect(detail.settings).toEqual({
         appearance: "dark",

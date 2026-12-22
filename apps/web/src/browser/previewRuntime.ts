@@ -24,17 +24,14 @@ import { tunnelsEnvironmentLoopback } from "./browserTargetResolver";
 const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
-
     if (!tunnelsEnvironmentLoopback(target)) return true;
     const config = get(environmentServerConfigsAtom).get(environmentId);
-
     return config !== undefined && allowsPreviewTunnel(config);
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
 export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
   if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
-
   // Without its tunnel, another environment's tabs stream from it, as on the web.
   if (
     isPreviewSupportedInRuntime() &&
@@ -43,7 +40,6 @@ export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime 
   ) {
     return undefined;
   }
-
   return "server";
 }
 
@@ -55,11 +51,8 @@ export function alternatePreviewRuntime(
   snapshot: Pick<PreviewSessionSnapshot, "runtime"> | null | undefined,
 ): PreviewRuntime | null {
   if (!snapshot || !serverBrowser || !isPreviewSupportedInRuntime()) return null;
-
   if (environmentId === primaryEnvironmentId) return null;
-
   if (snapshot.runtime === "server") return desktopLoadsLoopback ? "desktop" : null;
-
   return "server";
 }
 
@@ -73,7 +66,6 @@ export function isPreviewAvailableFor(environmentId: EnvironmentId): boolean {
 
 export function usePreviewAvailable(environmentId: EnvironmentId | null): boolean {
   const serverBrowser = useEnvironmentSupportsServerBrowser(environmentId);
-
   return isPreviewSupportedInRuntime() || serverBrowser;
 }
 

@@ -115,37 +115,29 @@ export function SnapShotSetupDialog({
   const installHelper = backend === "hyprland" ? "install-hyprland-helper" : "install-kde-helper";
   const removeHelper = backend === "hyprland" ? "remove-hyprland-helper" : "remove-kde-helper";
   const accessReady = captureSetupAccessReady(state);
-
   const permissionStatus = usePermissionStatus(
     async () => {
       const refreshed = await onRefresh();
-
       if (!refreshed?.macPermissions) throw new Error("Permission status unavailable");
-
       return refreshed.macPermissions;
     },
     state.macPermissions ?? { screenRecording: false, accessibility: false },
     Boolean(state.macPermissions) && step === "access" && !busy,
   );
-
   const macPermissions = state.macPermissions ? permissionStatus.status : undefined;
-
   const macPermissionsReady =
     !macPermissions ||
     permissionStatus.isReady(
       includeAccessibility ? ["screenRecording", "accessibility"] : ["screenRecording"],
     );
-
   const shortcutReady = captureSetupShortcutReady(state, shortcutChanged);
   const install = extension?.status === "not-installed" || extension?.status === "update-required";
   const enable = extension?.status === "disabled";
-
   const changeStep = (next: CaptureSetupStep) => {
     onLeaveStep();
     setChecked(false);
     setStep(next);
   };
-
   const checkAgain = async () => {
     if (busy) return;
     setChecking(true);
@@ -153,7 +145,6 @@ export function SnapShotSetupDialog({
     const refreshed = await onRefresh().finally(() => setChecking(false));
     setChecked(refreshed !== undefined);
   };
-
   const accessCopy =
     state.message && !macPermissions
       ? {
@@ -209,9 +200,7 @@ export function SnapShotSetupDialog({
                           : gt`Allow each permission, then continue.`
                         : gt`Allow access when prompted to start capturing windows.`,
                 };
-
   const title = step === "access" ? accessCopy.title : gt`Choose your shortcut`;
-
   const description =
     step === "access"
       ? accessCopy.description
@@ -220,9 +209,7 @@ export function SnapShotSetupDialog({
         : state.mode === "portal"
           ? gt`Choose your keys, then approve the permission prompt if asked.`
           : gt`Use both Shift keys, or record a different shortcut.`;
-
   const stepIndex = SETUP_STEPS.findIndex(({ id }) => id === step);
-
   const details = [
     ...new Set(
       [
@@ -258,7 +245,6 @@ export function SnapShotSetupDialog({
             isStepDisabled={(index) => busy || index > stepIndex}
             onStepChange={(index) => {
               const next = SETUP_STEPS[index];
-
               if (next && next.id !== step) changeStep(next.id);
             }}
           />

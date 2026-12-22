@@ -6,18 +6,15 @@ import * as AcpError from "./errors.ts";
 const decodeNestedNumberPayload = Schema.decodeUnknownEffect(
   Schema.Struct({ profile: Schema.Struct({ token: Schema.Number }) }),
 );
-
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("effect-acp errors", () => {
   it.effect("keeps invalid extension payload values only in the exact schema cause", () =>
     Effect.gen(function* () {
       const secret = "acp-schema-payload-secret";
-
       const cause = yield* decodeNestedNumberPayload({ profile: { token: secret } }).pipe(
         Effect.flip,
       );
-
       const error = AcpError.AcpRequestError.invalidExtensionPayload("x/private", cause);
       const { cause: directCause, ...directDiagnostics } = error;
 
@@ -39,7 +36,6 @@ describe("effect-acp errors", () => {
         "x/private",
         cause,
       );
-
       const { cause: protocolCause, ...protocolDiagnostics } = protocolError;
       expect(protocolCause).toBe(cause);
       expect(protocolError).toMatchObject({

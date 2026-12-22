@@ -5,7 +5,6 @@ import {
   type NativeReviewDiffViewHandle,
   type NativeReviewDiffViewProps,
 } from "../diffs/nativeReviewDiffSurface";
-import { Predicate } from "effect";
 
 export function pullRequestDiffInitialPosition(
   targetFileId: string | undefined,
@@ -35,25 +34,19 @@ export function handlePullRequestDiffDebugEvent(
   },
 ) {
   const drawn = isNativeReviewDiffDrawEvent(event.nativeEvent);
-
   // Delivery outcomes and content mounts must reach the bridge even before rows decode.
   if (!drawn) input.onDebug(event);
-
   const decoded =
     event.nativeEvent.message === "rows-decoded" && event.nativeEvent.rows === input.rowCount;
-
   if (!drawn && !decoded) return;
-
   // Filtering replaces the native row payload asynchronously. Old draw events
   // must not consume the file jump or highlight the new payload's row indices.
   if (
-    Predicate.isNumber(event.nativeEvent.totalRows) &&
+    typeof event.nativeEvent.totalRows === "number" &&
     event.nativeEvent.totalRows !== input.rowCount
   )
     return;
-
   if (drawn) input.onDebug(event);
-
   if (
     input.targetFileId &&
     !input.jumpStarted() &&
@@ -61,20 +54,16 @@ export function handlePullRequestDiffDebugEvent(
     (!input.isIos || decoded)
   ) {
     input.setJumpStarted(true);
-
     if (input.focusIndex >= 0) return;
     void input.nativeView.current.scrollToFile(input.targetFileId, false).catch(() => {
       input.setJumpStarted(false);
     });
-
     return;
   }
-
   if (!drawn) return;
   const lastRow = event.nativeEvent.lastRowIndex;
-
   if (
-    Predicate.isNumber(lastRow) &&
+    typeof lastRow === "number" &&
     lastRow >= Math.min(input.rowCount - 40, input.lastShownRowIndex)
   )
     input.loadMore();

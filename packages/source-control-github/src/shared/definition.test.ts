@@ -30,7 +30,6 @@ describe("GitHub change request URLs", () => {
         remoteUrl: "http://token@github.acme.test:8443/team/default.git",
       }),
     ).toBe("http://github.acme.test:8443/platform/api/pull/7");
-
     for (const remoteUrl of [
       "git@github.acme.test:team/default.git",
       "git://github.acme.test/team/default.git",
@@ -46,7 +45,6 @@ describe("GitHub change request URLs", () => {
         remoteUrl,
       ).toBe("https://github.acme.test/platform/api/pull/9");
     }
-
     expect(
       definition.changeRequestUrl({
         host: "github.com",
@@ -60,7 +58,6 @@ describe("GitHub change request URLs", () => {
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
       definition.changeRequestUrlFromReferenceAutolink(new URL(url));
-
     expect(candidate("https://github.com/pingdotgg/t3code/issues/8600#issuecomment-1")).toBe(
       "https://github.com/pingdotgg/t3code/pull/8600#issuecomment-1",
     );
@@ -72,12 +69,30 @@ describe("GitHub change request URLs", () => {
   });
 });
 
+describe("GitHub commit URLs", () => {
+  const parseCommit = (url: string) => definition.parseCommitUrl(new URL(url), false);
+
+  it("reads pull request changes commit URLs and rejects ranges or files paths", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(parseCommit(`https://github.com/t3tools/t3code/pull/42/changes/${sha}`)).toEqual({
+      host: "github.com",
+      repository: "t3tools/t3code",
+      sha,
+    });
+    for (const url of [
+      `https://github.com/t3tools/t3code/pull/42/changes/${sha}..${sha}`,
+      `https://github.com/t3tools/t3code/pull/42/files/${sha}`,
+    ]) {
+      expect(parseCommit(url), url).toBeNull();
+    }
+  });
+});
+
 describe("GitHub CLI commands", () => {
   it("recognizes shell pull request creates, including gh's `new` alias", () => {
     for (const command of ["gh pr create --fill", "gh pr new --fill"]) {
       expect(definition.changeRequestCreateCommand.test(command), command).toBe(true);
     }
-
     expect(definition.changeRequestCreateCommand.test("gh pr view 7")).toBe(false);
   });
 });
@@ -119,9 +134,12 @@ describe("GitHub media URLs", () => {
       fetchUrl: "https://raw.githubusercontent.com/owner/repo/main/docs/shot.png",
       fileName: "shot.png",
     });
-    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")?.fetchUrl).toBe(
-      "https://github.com/owner/repo/assets/45952064/1a1842fb",
-    );
+    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual({
+      fetchUrl: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+      fileName: "1a1842fb",
+      kind: "unknown",
+      immutable: true,
+    });
     expect(media("https://media.githubusercontent.com/media/owner/repo/main/a.mp4")).toEqual({
       fetchUrl: "https://media.githubusercontent.com/media/owner/repo/main/a.mp4",
       fileName: "a.mp4",

@@ -1,16 +1,14 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import type { Types } from "effect";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
-
-type PreferencePatchVersions = Partial<Record<keyof MobilePreferences.Preferences, number>>;
+import { appAtomRegistry } from "./atom-registry";
 
 interface OptimisticPreferences {
   readonly values: Partial<MobilePreferences.Preferences>;
-  readonly versions: PreferencePatchVersions;
+  readonly versions: Partial<Record<keyof MobilePreferences.Preferences, number>>;
 }
 
 type PreferencesUpdate =
@@ -42,19 +40,16 @@ export function createMobilePreferencesState(
     Atom.keepAlive,
     Atom.withLabel("mobile:preferences:optimistic-patch"),
   );
-
   const confirmedPreferencesAtom = Atom.make<MobilePreferences.Preferences>({}).pipe(
     Atom.keepAlive,
     Atom.withLabel("mobile:preferences:confirmed"),
   );
-
   let nextPatchVersion = 0;
 
   const preferencesAtom = Atom.make((get) => {
     const stored = get(storedPreferencesAtom);
     const confirmed = get(confirmedPreferencesAtom);
     const optimistic = get(optimisticPatchAtom);
-
     return AsyncResult.map(stored, (preferences) => ({
       ...preferences,
       ...confirmed,
@@ -68,42 +63,36 @@ export function createMobilePreferencesState(
     version: number,
   ) => {
     const optimistic = registry.get(optimisticPatchAtom);
-    const values: Partial<Types.Mutable<MobilePreferences.Preferences>> = { ...optimistic.values };
-    const versions: PreferencePatchVersions = { ...optimistic.versions };
-
-    // SAFETY: a patch is a Partial<Preferences>, so its own keys are Preferences keys.
+    const values = { ...optimistic.values } as Record<string, unknown>;
+    const versions = { ...optimistic.versions } as Record<string, unknown>;
     for (const key of Object.keys(patch) as Array<keyof MobilePreferences.Preferences>) {
       if (optimistic.versions[key] === version) {
         delete values[key];
         delete versions[key];
       }
     }
-
-    registry.set(optimisticPatchAtom, { values, versions });
+    registry.set(optimisticPatchAtom, {
+      values: values as Partial<MobilePreferences.Preferences>,
+      versions: versions as Partial<Record<keyof MobilePreferences.Preferences, number>>,
+    });
   };
 
   // The optimistic patch lands when a save starts, before the store finishes writing.
   const stage = (update: PreferencesUpdate, registry: AtomRegistry.AtomRegistry) => {
     const currentPreferences = registry.get(preferencesAtom);
-
     const patch =
       "transform" in update
         ? update.transform(
             AsyncResult.isSuccess(currentPreferences) ? currentPreferences.value : {},
           )
         : update;
-
     const version = ++nextPatchVersion;
     const current = registry.get(optimisticPatchAtom);
     const versions = { ...current.versions };
-
-    // SAFETY: a patch is a Partial<Preferences>, so its own keys are Preferences keys.
     for (const key of Object.keys(patch) as Array<keyof MobilePreferences.Preferences>) {
       versions[key] = version;
     }
-
     registry.set(optimisticPatchAtom, { values: { ...current.values, ...patch }, versions });
-
     return { patch, version } as const;
   };
 
@@ -113,7 +102,6 @@ export function createMobilePreferencesState(
   ) {
     const store = yield* MobilePreferences.MobilePreferencesStore;
     const staged = yield* Effect.sync(() => stage(update, registry));
-
     return yield* (
       "transform" in update ? store.update(update.transform) : store.savePatch(staged.patch)
     ).pipe(
@@ -136,3 +124,27 @@ const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRun
 
 export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
 export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
+  return preferences.value.usageLimitsShowUsed === true;
+});
+
+export function resizeImageAttachmentsFromPreferences(
+  preferences: MobilePreferences.Preferences | undefined,
+): boolean {
+  return preferences?.resizeImageAttachments !== false;
+}
+
+export async function loadResizeImageAttachments(): Promise<boolean> {
+  const current = appAtomRegistry.get(mobilePreferencesAtom);
+  if (AsyncResult.isSuccess(current) && !current.waiting) {
+    return resizeImageAttachmentsFromPreferences(current.value);
+  }
+  const loaded = await Runtime.runtime
+    .runPromise(
+      MobilePreferences.MobilePreferencesStore.pipe(Effect.flatMap((store) => store.load)),
+    )
+    .catch(() => undefined);
+  return resizeImageAttachmentsFromPreferences(loaded);
+}

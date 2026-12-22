@@ -5,38 +5,32 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, plural, part } from "gt-react";
+import { type M, msg, plural, part } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { stackedThreadToast } from "./ui/toast";
-import { Predicate } from "effect";
 
 type TitleRegenerationResult = AtomCommandResult<ThreadTitleRegenerationOutcome | null, unknown>;
 
-function failureMessage(result: TitleRegenerationResult): string | null {
-  if (Predicate.isTagged(result, "Failure")) {
+function failureMessage(result: TitleRegenerationResult, m: M): string | null {
+  if (result._tag === "Failure") {
     if (isAtomCommandInterrupted(result)) return null;
     const error = squashAtomCommandFailure(result);
-
     return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
   }
-
   return result.value?.status === "failed"
     ? (result.value.message ?? m(msg("Title generation failed.")))
     : null;
 }
 
 function isKept(result: TitleRegenerationResult): boolean {
-  return Predicate.isTagged(result, "Success") && result.value?.status === "unchanged";
+  return result._tag === "Success" && result.value?.status === "unchanged";
 }
 
-export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>) {
+export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>, m: M) {
   const failures = results.flatMap((result) => {
-    const message = failureMessage(result);
-
+    const message = failureMessage(result, m);
     return message === null ? [] : [message];
   });
-
   if (failures.length > 0) {
     return stackedThreadToast({
       type: "error",
@@ -55,11 +49,8 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       description: failures[0],
     });
   }
-
   const kept = results.filter(isKept).length;
-
   if (kept === 0) return null;
-
   if (results.length === 1) {
     return stackedThreadToast({
       type: "info",
@@ -67,7 +58,6 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       description: m(msg("The current title already fits this thread.")),
     });
   }
-
   return stackedThreadToast({
     type: "info",
     title:

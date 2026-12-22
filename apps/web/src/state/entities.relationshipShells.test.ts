@@ -1,19 +1,19 @@
-import { ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { selectThreadRelationshipShells } from "./entities";
 
-type Projection = Parameters<typeof selectThreadRelationshipShells>[1];
-
-// SAFETY: the selector reads only id, forkedFrom, and lineage from each shell.
-const shell = (id: string, parentThreadId: string | null = null): OrchestrationV2ThreadShell =>
+const shell = (id: string, parentThreadId: string | null = null) =>
   ({
     id,
     forkedFrom: null,
     lineage: { parentThreadId, relationshipToParent: parentThreadId === null ? null : "fork" },
-  }) as never;
+  }) as unknown as OrchestrationV2ThreadShell;
 
-const threadId = ThreadId.make("current");
+const threadId = "current" as OrchestrationV2ThreadShell["id"];
 
 describe("selectThreadRelationshipShells", () => {
   it("keeps the thread, its parent, its children and the threads its projection names", () => {
@@ -27,9 +27,7 @@ describe("selectThreadRelationshipShells", () => {
       shell("unrelated"),
       shell("grandchild", "child"),
     ];
-
-    // SAFETY: the selector reads only these thread ids from the projection.
-    const projection: Projection = {
+    const projection = {
       thread: threads[0],
       subagents: [
         {
@@ -39,7 +37,10 @@ describe("selectThreadRelationshipShells", () => {
         { childThreadId: null },
       ],
       contextTransfers: [{ sourceThreadId: "transfer-source", targetThreadId: "current" }],
-    } as never;
+    } as unknown as Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "subagents" | "contextTransfers"
+    >;
 
     expect(
       selectThreadRelationshipShells(threadId, projection, threads).map((thread) => thread.id),

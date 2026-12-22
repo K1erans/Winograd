@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary spawns native capture tools and reads their temporary output with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns native capture tools and reads their temporary output with Node.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -40,20 +40,16 @@ export async function captureMacWindowSnapshot(
 ): Promise<{ readonly source: MacSnapShotSource; readonly png: Buffer }> {
   await runMacSnapShot(active.id, outputPath);
   const capturedPng = await NodeFSP.readFile(outputPath);
-
   if (
     capturedPng.length < PNG_SIGNATURE.length ||
     !capturedPng.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
   ) {
     throw new Error("macOS returned an invalid snapshot.");
   }
-
   const image = Electron.nativeImage.createFromBuffer(capturedPng);
-
   if (image.isEmpty()) throw new Error("macOS returned an invalid snapshot.");
   const size = image.getSize();
   const scale = Math.min(maxSize.width / size.width, maxSize.height / size.height, 1);
-
   const png =
     scale < 1
       ? image
@@ -64,9 +60,7 @@ export async function captureMacWindowSnapshot(
           })
           .toPNG()
       : capturedPng;
-
   if (png !== capturedPng) await NodeFSP.writeFile(outputPath, png);
-
   return {
     source: {
       name: active.title.trim() || active.owner.name.trim() || "Window",

@@ -20,6 +20,40 @@ const onHost = (project: ChangeRequestProjectIdentity, link: ReturnType<typeof p
   definition.isChangeRequestInRepository(project, link) ||
   definition.canReadChangeRequestOnHost(project, link);
 
+describe("Forgejo commit URLs", () => {
+  const sha = "a".repeat(40);
+  const commit = (url: string) => definition.parseCommitUrl?.(new URL(url)) ?? null;
+
+  it("reads a server mounted below `/-/`, but not GitLab's `/-/commit/` route", () => {
+    expect(commit(`https://forgejo.example.com/-/maria/project/commit/${sha}`)).toMatchObject({
+      repository: "-/maria/project",
+      sha,
+    });
+    expect(commit(`https://gitlab.com/groups/gitlab-org/-/commit/${sha}`)).toBeNull();
+  });
+
+  it("reads pull request commit URLs and rejects ranges or files paths", () => {
+    expect(commit(`https://codeberg.org/Owner/Repo/pulls/42/commits/${sha}`)).toEqual({
+      host: "codeberg.org",
+      repository: "owner/repo",
+      sha,
+    });
+    expect(
+      commit(`https://forgejo.example.com/-/maria/project/pulls/42/commits/${sha}`),
+    ).toMatchObject({
+      repository: "-/maria/project",
+      sha,
+    });
+    for (const url of [
+      `https://codeberg.org/owner/repo/pulls/42/commits/${sha}..${sha}`,
+      `https://codeberg.org/owner/repo/pulls/42/files/${sha}`,
+      `https://gitlab.com/groups/gitlab-org/-/pulls/42/commits/${sha}`,
+    ]) {
+      expect(commit(url), url).toBeNull();
+    }
+  });
+});
+
 describe("Forgejo change request URLs", () => {
   it("reads nested paths and keeps the server's port as the authority", () => {
     expect(parse("http://git.example.test:3000/Team/Repo/pulls/42/files")).toEqual({
@@ -53,7 +87,6 @@ describe("Forgejo change request URLs", () => {
     const [atThree, atFour] = [3000, 4000].map((port) =>
       identity(`http://forge.example:${port}/git/team/repo.git`),
     );
-
     const link = parse("http://forge.example:4000/git/team/repo/pulls/42");
     expect(definition.isChangeRequestInRepository(atFour!, link)).toBe(true);
     expect(onHost(atFour!, { ...link, repository: "git/team/other" })).toBe(true);
@@ -71,7 +104,6 @@ describe("Forgejo remotes", () => {
         baseUrl: `http://${host}:3000`,
       });
     }
-
     expect(
       recognizeRemoteWith(definition, "ssh://git@forgejo.example.test:2222/team/repo.git")?.baseUrl,
     ).toBe("https://forgejo.example.test");

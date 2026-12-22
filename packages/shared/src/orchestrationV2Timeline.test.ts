@@ -12,7 +12,6 @@ const runId = RunId.make("run:timeline-visibility");
 const nodeId = NodeId.make("node:timeline-visibility");
 const otherRunId = RunId.make("run:timeline-visibility:other");
 const otherNodeId = NodeId.make("node:timeline-visibility:other");
-
 type VisibilityInput = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
 const ordinaryStatuses = [
@@ -115,18 +114,18 @@ describe.each([
           nodeId,
         },
       ] satisfies ReadonlyArray<VisibilityInput["items"][number] & { id: string }>;
-
       const input = {
         runs: [
-          startedAt === undefined
-            ? { id: runId, status }
-            : { id: runId, status, startedAt: DateTime.makeUnsafe(startedAt) },
+          {
+            id: runId,
+            status,
+            ...(startedAt === undefined ? {} : { startedAt: DateTime.makeUnsafe(startedAt) }),
+          },
         ],
         attempts: [],
         items: rows,
       } satisfies VisibilityInput;
-
-      expect(rows.flatMap((item) => (isVisible({ ...input, item }) ? [item.id] : []))).toEqual(
+      expect(rows.filter((item) => isVisible({ ...input, item })).map((item) => item.id)).toEqual(
         [
           "queued",
           "start",
@@ -163,13 +162,11 @@ describe.each([
     visible: boolean;
   }>)("matches superseded roots and requests for $name results", (row) => {
     const item = { type: "run_interrupt_result", runId: row.runId, nodeId: row.nodeId } as const;
-
     const requests = row.requests.map((requestRunId) => ({
       type: "run_interrupt_request" as const,
       runId: requestRunId,
       nodeId: otherNodeId,
     }));
-
     for (const items of [
       [...requests, item],
       [item, ...requests],
@@ -194,6 +191,7 @@ describe("looksLikeInterimNarration", () => {
     ["Let me check the changed files.", true],
     ["I'm still running the build.", true],
     ["Let me know if you want changes.", false],
+    ["Let me summarise: the build passes.", false],
     ["No files were changed.", false],
   ])("%j is narration: %s", (text, expected) => {
     expect(looksLikeInterimNarration(text)).toBe(expected);

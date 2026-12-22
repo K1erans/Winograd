@@ -4,28 +4,19 @@ import { userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
-
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
-
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => {
-  const { AsyncResult } = await import("effect/reactivity");
-
-  return {
-    ...(await importOriginal()),
-    // SAFETY: the header only sends a title and awaits a successful result.
-    useOrchestrationCommand: (() =>
-      async ({ input }: { input: { title: string } }) => {
-        persisted.title = input.title;
-
-        return AsyncResult.success(undefined);
-      }) as never,
-  };
-});
-
+vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrchestrationCommand: (() =>
+    async ({ input }: { input: { title: string } }) => {
+      persisted.title = input.title;
+      return { _tag: "Success" };
+    }) as never,
+}));
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
@@ -65,7 +56,6 @@ it.each(["blur", "Enter"] as const)(
     await screen.rerender(header(persisted.title));
     openMenu.mockClear();
     const outside = screen.getByText("Outside rename");
-
     if (finish === "Enter") await userEvent.keyboard("{Enter}");
     else await outside.click();
 

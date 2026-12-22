@@ -17,7 +17,6 @@ function CommitOnBlurField({ onCommit }: { onCommit: (next: string) => void }) {
 describe("AppRouteModal", () => {
   it("commits a focused field when Esc closes it", async () => {
     const onCommit = vi.fn();
-
     await using _screen = await render(
       <AppRouteModal label="Settings">
         <CommitOnBlurField onCommit={onCommit} />
@@ -34,17 +33,14 @@ describe("AppRouteModal", () => {
   // regression: #42075. Navigation: Back (mod+[) leaves the Settings route without closing the dialog.
   it("commits a focused field when the route goes back", async () => {
     const onCommit = vi.fn();
-
     function SettingsRoute() {
       const pathname = useLocation({ select: (location) => location.pathname });
-
       return pathname.startsWith("/settings") ? (
         <AppRouteModal label="Settings">
           <CommitOnBlurField onCommit={onCommit} />
         </AppRouteModal>
       ) : null;
     }
-
     await using screen = await render(<SettingsRoute />, { router: "/" });
     // The app redirects /settings, and the router skips onBeforeNavigate after a redirect.
     screen.router!.routeTree.update({
@@ -59,5 +55,33 @@ describe("AppRouteModal", () => {
 
     await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
+  });
+
+  // regression: #59813. The lg inset (40px) is shorter than the Linux and macOS titlebar (52px).
+  it("clears a 52px native titlebar at lg width", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1200, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      configurable: true,
+      value: {
+        visible: true,
+        getTitlebarAreaRect: () => new DOMRect(0, 0, 1087, 52),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    });
+    using _overlay = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "windowControlsOverlay"),
+    };
+    await using _screen = await render(<AppRouteModal label="Settings">Settings</AppRouteModal>, {
+      router: "/settings/general",
+    });
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(52);
   });
 });

@@ -1,11 +1,11 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
-import { msg, T, useGT, select } from "gt-react";
+import { useMessages, msg, T, useGT, select } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-import { m } from "~/i18n/messages";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -18,7 +18,6 @@ import { readableFailure } from "./pullRequestDetail.logic";
 import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/pull-request-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { Predicate } from "effect";
 
 /** The pull request title, which the reader can rename in place when the host allows it. */
 export function PullRequestTitleEditor({
@@ -34,18 +33,16 @@ export function PullRequestTitleEditor({
   detail: PullRequestDetail;
   canWriteSourceControl: boolean;
 }) {
+  const m = useMessages();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-
   const [titleScope, setTitleScope] = useState<{
     readonly pullRequestKey: string;
     readonly text: string;
   } | null>(null);
-
   const titleDraft = titleScope?.pullRequestKey === pullRequestKey ? titleScope.text : null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
-
   const closeTitleEditor = () => {
     flushSync(() => setTitleScope(null));
     editButtonRef.current?.focus({ preventScroll: true });
@@ -53,22 +50,17 @@ export function PullRequestTitleEditor({
 
   const saveTitle = async (next: string) => {
     const title = next.trim();
-
     if (!canWriteSourceControl || titleSaving) return;
-
     if (title.length === 0 || title === detail.title) {
       closeTitleEditor();
-
       return;
     }
-
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
     closeTitleEditor();
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       setTitleScope({ pullRequestKey, text: title });
       toastManager.add({
         type: "error",
@@ -86,7 +78,10 @@ export function PullRequestTitleEditor({
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
-            <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug">
+            <h1
+              className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
+              dir={textDirection(detail.title)}
+            >
               {detail.title}
             </h1>
           }
@@ -102,7 +97,6 @@ export function PullRequestTitleEditor({
       </PullRequestDetailTitleRow>
     );
   }
-
   return (
     <div
       className="space-y-2"
@@ -110,7 +104,6 @@ export function PullRequestTitleEditor({
         if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) {
           return;
         }
-
         event.preventDefault();
         event.stopPropagation();
         closeTitleEditor();
@@ -121,6 +114,7 @@ export function PullRequestTitleEditor({
         size="sm"
         disabled={titleSaving}
         value={titleDraft}
+        dir={textDirection(titleDraft) ?? "auto"}
         aria-label={gt`${select(
           { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
           {
@@ -132,7 +126,6 @@ export function PullRequestTitleEditor({
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
           if (event.key === "Enter") {
             event.preventDefault();
             void saveTitle(titleDraft);

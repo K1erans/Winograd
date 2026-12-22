@@ -1,7 +1,6 @@
-import { Match, Predicate } from "effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
@@ -27,7 +26,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
-import { part, plural, T, useGT, Var } from "gt-react";
+import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -37,17 +36,18 @@ import {
   PanelsTopLeftIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -119,25 +119,20 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
         largest === null || element.clientHeight > largest.clientHeight ? element : largest,
       null,
     );
-
   if (scroller === null) return false;
   const page = scroller.clientHeight * 0.9;
-
-  const by = new Map<string, number>([
-    ["ArrowDown", 40],
-    ["ArrowUp", -40],
-    ["PageDown", page],
-    ["PageUp", -page],
-    [" ", event.shiftKey ? -page : page],
-  ]);
-
-  const delta = by.get(event.key);
-
+  const by: Record<string, number> = {
+    ArrowDown: 40,
+    ArrowUp: -40,
+    PageDown: page,
+    PageUp: -page,
+    " ": event.shiftKey ? -page : page,
+  };
+  const delta = by[event.key];
   if (event.key === "Home") scroller.scrollTop = 0;
   else if (event.key === "End") scroller.scrollTop = scroller.scrollHeight;
   else if (delta !== undefined) scroller.scrollBy({ top: delta });
   else return false;
-
   return true;
 }
 
@@ -145,16 +140,11 @@ const failureText = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
   const failure = squashAtomCommandFailure(result);
-
-  if (Predicate.isObjectOrArray(failure)) {
-    const problem = Predicate.hasProperty(failure, "problem") ? failure.problem : undefined;
-    const message = Predicate.hasProperty(failure, "message") ? failure.message : undefined;
-
-    if (Predicate.isString(problem) && problem !== "") return problem;
-
-    if (Predicate.isString(message) && message !== "") return message;
+  if (failure !== null && typeof failure === "object") {
+    const { problem, message } = failure as { problem?: unknown; message?: unknown };
+    if (typeof problem === "string" && problem !== "") return problem;
+    if (typeof message === "string" && message !== "") return message;
   }
-
   return String(failure);
 };
 
@@ -198,15 +188,10 @@ export type WorkflowsScope = "needs-you" | "all";
 /** Whether `tab` in the pane beside the queue shows `reference`. */
 const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubject) => {
   if (tab === null) return false;
-
   if ("thread" in tab) {
-    const address = reference.address;
-
-    return (
-      reference.kind === "thread" && Predicate.isObject(address) && address.threadId === tab.thread
-    );
+    const address = reference.address as { readonly threadId?: unknown } | null;
+    return reference.kind === "thread" && address?.threadId === tab.thread;
   }
-
   return tab.kind === reference.kind && tab.key === reference.key;
 };
 
@@ -256,22 +241,18 @@ export function WorkflowInbox({
   const gt = useGT();
   const wide = useMediaQuery("md");
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
   );
-
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
     reportFailure: false,
   });
-
   const [filter, setFilter] = useState<WorkflowInboxFilter>({
     text: "",
     kind: null,
     sort: "oldest",
   });
-
   const [workflow, setWorkflow] = useState(EVERY_WORKFLOW);
   const [showSkipped, setShowSkipped] = useState(false);
   // The row itself, not its key: one closed elsewhere stays shown where it was.
@@ -282,12 +263,14 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
-
+  // Read on demand: only the preview shows the draft, so typing re-renders it, not the list.
+  const registry = useContext(RegistryContext);
+  const reasonFor = (key: string) =>
+    registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
+  const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
-
   const root = useRef<HTMLDivElement | null>(null);
   const filterInput = useRef<HTMLInputElement | null>(null);
   const reasonInput = useRef<HTMLTextAreaElement | null>(null);
@@ -315,39 +298,30 @@ export function WorkflowInbox({
   // a run another invoked, or one this scope does not list. Picking a row leaves it.
   const [named, setNamed] = useState(selectedRunId);
   const [seenRunId, setSeenRunId] = useState(selectedRunId);
-
   if (selectedRunId !== seenRunId) {
     setSeenRunId(selectedRunId);
     setNamed(selectedRunId);
-
     if (selectedRunId !== null) setReading(true);
   }
-
   // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
   // after a link named it keeps it, though the pick lets go of the link.
   const wanted = named ?? picked?.runId ?? null;
-
   const lookUp =
     wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
-
   const unlisted = useEnvironmentQuery(
     lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
   );
-
   const snapshot =
     live.data === null ||
     (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
       ? undefined
       : withWorkflowRun(live.data, unlisted.data);
-
   const allRuns = scope === "all";
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
-
   /** A question still to decide here: open on the server and not answered in this session. */
   const askOpen = (ask: WorkflowInboxAsk | null): ask is WorkflowInboxAsk =>
     ask !== null && openKeys.has(ask.key) && !answered.has(ask.key);
-
   const groups =
     snapshot === undefined
       ? null
@@ -356,26 +330,20 @@ export function WorkflowInbox({
           listedWorkflowRuns(snapshot.runs, true).runs,
           snapshot.questions,
         );
-
   const nodes = groups === null ? [] : allWorkflowRunNodes(groups);
   const nodeById = new Map(nodes.map((node) => [node.run.runId, node]));
-
   // A run another invoked is reached through the piece of work it is part of.
   const rootOf = (runId: string) => {
     let node = nodeById.get(runId);
-
     while (node?.run.parentRunId != null && nodeById.has(node.run.parentRunId)) {
       node = nodeById.get(node.run.parentRunId);
     }
-
     return node?.run.runId ?? runId;
   };
-
   const skipped = snapshot === undefined ? 0 : listedWorkflowRuns(snapshot.runs, false).skipped;
   const workflowNames = groups?.workflows.filter((section) => !section.neverRan) ?? [];
   const section = workflowNames.find((candidate) => candidate.name === workflow) ?? null;
   const answeredRows = [...answered.values()].map((entry) => entry.row);
-
   const closedElsewhere =
     !allRuns &&
     picked !== null &&
@@ -385,7 +353,6 @@ export function WorkflowInbox({
     !answered.has(picked.key)
       ? picked
       : null;
-
   const queue = allRuns
     ? workflowInboxRunList(
         workflowInboxRunRows(
@@ -402,15 +369,12 @@ export function WorkflowInbox({
         closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
         filter,
       );
-
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
   // Under Needs you the list moves over answered rows; under All runs every run is a stop.
   const stops = (key: string) => allRuns || askOpen(queueByKey.get(key)?.ask ?? null);
-
   const names = (row: WorkflowInboxRow, runId: string | null) =>
     runId !== null &&
     (row.runId === runId || row.runId === rootOf(runId) || row.ask?.question.runId === runId);
-
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
@@ -418,7 +382,6 @@ export function WorkflowInbox({
   // Only once the runs have loaded can a link be said to name none of them.
   const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
   const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
-
   /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
   const listedRow = (row: WorkflowInboxRow) =>
     queueByKey.get(row.key) ??
@@ -427,7 +390,6 @@ export function WorkflowInbox({
       : queue.find((candidate) => candidate.ask?.key === row.ask?.key)) ??
     (allRuns ? queueByKey.get(`run:${rootOf(row.runId)}`) : undefined) ??
     null;
-
   // The pick follows across scopes: the same question, else the same run, else the first stop.
   const pickedRow =
     picked === null
@@ -438,7 +400,6 @@ export function WorkflowInbox({
             names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
         ) ??
         null);
-
   // Opening the picked question's run names that run; the question stays the one picked, even
   // while a filter hides it from the list.
   const selected: WorkflowInboxRow | null =
@@ -449,18 +410,15 @@ export function WorkflowInbox({
           ? null
           : (queueByKey.get(namedRow.key) ?? namedRow)
         : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
-
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
   const currentIndex = current === null ? -1 : queue.findIndex((row) => row.key === current.key);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
   // or a switch of scope never moves the detail to another run, including one a link opened.
   const shownRow = current ?? selected;
-
   if (shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))) {
     setPicked(shownRow);
   }
-
   const ask = selected?.ask ?? null;
   const deciding = askOpen(ask);
   // The run shows as the detail of a row that asks nothing, or in place of the question.
@@ -468,20 +426,17 @@ export function WorkflowInbox({
   const runShown = selected !== null && (ask === null || runOpen);
   const runNode = selected === null ? undefined : nodeById.get(selected.runId);
   const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
-
   const detail = useEnvironmentQuery(
     detailRunId === null
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
   );
-
   // A question asked by a run the row's run invoked: the row's own run lists items too.
   const rowDetail = useEnvironmentQuery(
     selected === null || selected.runId === detailRunId
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: selected.runId } }),
   );
-
   const links =
     selected === null
       ? null
@@ -489,48 +444,37 @@ export function WorkflowInbox({
           ...(detail.data?.references ?? []),
           ...(rowDetail.data?.references ?? []),
         ]);
-
   // A saved link can name any item the run lists, not only those with a view of their own.
   const runReferences = [
     ...(selected?.run?.subject === undefined ? [] : [selected.run.subject]),
     ...(detail.data?.references ?? []),
     ...(rowDetail.data?.references ?? []),
   ];
-
   // An item belongs to the run the link names; a link that names none shows no other run's.
   const shownReference =
     shownTab === null || selectedRunId === null
       ? null
       : (runReferences.find((reference) => showsReference(shownTab, reference)) ?? null);
-
   const referencesError = detail.error ?? rowDetail.error ?? null;
-
   const referencesLoaded =
     detail.data != null && (selected?.runId === detailRunId || rowDetail.data != null);
-
   const kindLabels = new Map(
     (snapshot?.workflows ?? []).flatMap((workflow) =>
       (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
     ),
   );
-
   const kindLabel = (kind: string) =>
     kindLabels.get(kind) ?? gt({ context: "workflow questions that have no kind" })`Other`;
-
   const kindCounts = new Map<string, number>();
-
   for (const row of open) {
     const kind = row.ask?.kind ?? "";
-
     if (!answered.has(row.key)) kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
   }
 
   const setIn = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
     const next = new Map(map);
-
     if (value === undefined) next.delete(key);
     else next.set(key, value);
-
     return next;
   };
 
@@ -538,103 +482,79 @@ export function WorkflowInbox({
   const takesLetters = (target: Element) => {
     if (isEditable(target)) return true;
     const widget = target.closest(LETTER_WIDGETS);
-
     return widget !== null && widget !== listbox.current;
   };
-
   /** Where focus is, which decides what the keys do and what the footer says they do. */
   const focusAreaOf = (target: EventTarget | null): FocusArea => {
     if (target === null || target === document.body) return "list";
-
     if (!(target instanceof Element)) return "outside";
-
     if (target === viewerScroll.current || target === runScroll.current) return "viewer";
-
     if (viewerBox.current?.contains(target) || runBox.current?.contains(target)) {
       return takesLetters(target) ? "viewer-widget" : "viewer-control";
     }
-
     if (target === listbox.current) return "list";
-
     if (root.current?.contains(target)) {
       if (isEditable(target)) return "field";
-
       return takesLetters(target) ? "widget" : "control";
     }
-
     return root.current?.closest("main")?.contains(target) && !takesLetters(target)
       ? "page"
       : "outside";
   };
-
   const focusList = () => listbox.current?.focus({ preventScroll: true });
-
   // On a narrow screen the list is hidden while the detail shows: it is shown first, then focused.
   const backToList = () => {
     if (wide || !reading) return focusList();
     setReading(false);
     refocusUnderLinked.current = listbox.current;
   };
-
   // A picked filter or order goes back to the list, once the picker has handed focus back to
   // its trigger; closing one without a pick leaves focus where it was.
   const filterApplied = useRef(false);
-
   const backToListOnceApplied = (open: boolean) => {
     if (open || !filterApplied.current) return;
     filterApplied.current = false;
     focusList();
   };
-
   // A view that is not mounted yet takes focus as it mounts; see `attachViewerScroll`.
   const focusViewer = () => {
     if (viewerScroll.current === null) viewerFocusPending.current = true;
     else viewerScroll.current.focus({ preventScroll: true });
   };
-
   const attachViewerScroll = (element: HTMLDivElement | null) => {
     viewerScroll.current = element;
-
     if (element !== null && viewerFocusPending.current) {
       viewerFocusPending.current = false;
       element.focus({ preventScroll: true });
     }
   };
-
   const attachRunScroll = (element: HTMLDivElement | null) => {
     runScroll.current = element;
-
     if (element !== null && runFocusPending.current) {
       runFocusPending.current = false;
       element.focus({ preventScroll: true });
     }
   };
-
   const focusRun = () => {
     if (runScroll.current === null) runFocusPending.current = true;
     else runScroll.current.focus({ preventScroll: true });
   };
-
   /** O: the run, read in the detail; for a question, shown in its place. */
   const openRunDetail = (opener: HTMLElement | null) => {
     if (selected === null) return;
     // On a narrow screen the detail takes the list's place to show it.
     setReading(true);
-
     if (ask !== null) {
       runOpenedFrom.current = opener;
       onOpenRunDetail(selected.runId);
     }
-
     focusRun();
   };
-
   const closeRun = () => {
     const opener = runOpenedFrom.current;
     runOpenedFrom.current = null;
     runFocusPending.current = false;
     const active = document.activeElement;
-
     if (active === document.body || runBox.current?.contains(active)) {
       // The question's header is hidden while the run shows; its button takes focus once shown.
       if (opener !== null && opener.closest("[hidden]") !== null) {
@@ -643,17 +563,14 @@ export function WorkflowInbox({
       } else if (opener?.isConnected) opener.focus({ preventScroll: true });
       else focusList();
     }
-
     onCloseRunDetail();
   };
-
   /** Esc in a layer: the linked item, then the run over the question, then back to the list. */
   const closeLayerOf = (target: EventTarget | null) => {
     if (target instanceof Node && viewerBox.current?.contains(target)) closeLinked();
     else if (runLayer) closeRun();
     else backToList();
   };
-
   const layerScrollOf = (target: EventTarget | null) =>
     target === viewerScroll.current ? viewerScroll.current : runScroll.current;
 
@@ -664,7 +581,6 @@ export function WorkflowInbox({
     // Only focus inside the closing view moves: anywhere else, it stays where the person put it.
     // Moved before the view unmounts, which would otherwise hand focus to the page header.
     const active = document.activeElement;
-
     if (active === document.body || viewerBox.current?.contains(active)) {
       // The run under the item is inert, and the chip that opened it hidden, until it closes;
       // either takes focus back after that render.
@@ -677,7 +593,6 @@ export function WorkflowInbox({
       } else if (opener?.isConnected) opener.focus({ preventScroll: true });
       else focusList();
     }
-
     onCloseLinked();
   };
 
@@ -685,7 +600,6 @@ export function WorkflowInbox({
   const follow = (row: WorkflowInboxRow | null) => {
     if (shownTab === null || row === null || row.key === current?.key) return;
     const primary = workflowInboxPrimaryLink(row);
-
     if (primary === null) return closeLinked();
     // The opener belonged to the row being left.
     openedFrom.current = null;
@@ -697,9 +611,7 @@ export function WorkflowInbox({
   // one, and anything else returns to the list.
   const keepFocusInQueue = (next: WorkflowInboxRow | null) => {
     const active = document.activeElement;
-
     if (!detailSection.current?.contains(active)) return;
-
     if (
       viewerBox.current?.contains(active) &&
       next !== null &&
@@ -713,20 +625,17 @@ export function WorkflowInbox({
     ) {
       runFocusPending.current = true;
     }
-
     focusList();
   };
 
   const pick = (key: string | null) => {
     const row = queue.find((candidate) => candidate.key === key) ?? null;
-
     if (row?.key !== current?.key) keepFocusInQueue(row);
     follow(row);
     setPicked(row);
     setNamed(null);
     setArmed(null);
     picks.current += 1;
-
     if (key !== null) setReading(true);
   };
 
@@ -746,10 +655,8 @@ export function WorkflowInbox({
   /** L: the subject, or else the first linked item, in place of the detail; again, closed. */
   const toggleLinked = () => {
     if (selected === null || links === null) return;
-
     if (shownReference !== null) return closeLinked();
     const target = links.inApp[0];
-
     if (target === undefined) return;
     setReading(true);
     // Opened while reading the run, it goes back to the run; else to the list.
@@ -762,12 +669,9 @@ export function WorkflowInbox({
     onOpenReference(selected.runId, target, null);
     focusViewer();
   };
-
   const openLink = (reference: WorkflowRunSubject, opener: HTMLButtonElement) => {
     if (selected === null) return;
-
     if (showsReference(shownTab, reference)) return closeLinked();
-
     if (shownTab === null) openedFrom.current = opener;
     onOpenReference(selected.runId, reference, opener);
     focusViewer();
@@ -775,47 +679,36 @@ export function WorkflowInbox({
 
   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
     const question = row.ask;
-
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
-    const reason = reasons.get(question.key)?.trim() ?? "";
-
+    const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
-
       return;
     }
-
     setArmed(null);
     const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
     setPending((current) => setIn(current, question.key, choice.value));
-
-    const answerInput = {
-      runId: question.question.runId,
-      name: question.question.name,
-      choice: choice.value,
-    };
-
     const result = await answer({
       environmentId,
-      input: reason === "" ? answerInput : { ...answerInput, reason },
+      input: {
+        runId: question.question.runId,
+        name: question.question.name,
+        choice: choice.value,
+        ...(reason === "" ? {} : { reason }),
+      },
     });
-
     setPending((current) => setIn(current, question.key, undefined));
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       setErrors((current) => setIn(current, question.key, failureText(result)));
-
       return;
     }
-
     // Kept as Needs you lists it, whichever scope it was answered in.
     const listed = open.find((candidate) => candidate.key === question.key) ?? row;
     setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
     setReasons((current) => setIn(current, question.key, undefined));
-
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
     if (!allRuns) advance(question.key, picksAtAnswer);
   };
@@ -823,28 +716,26 @@ export function WorkflowInbox({
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     const area = focusAreaOf(event.target);
-
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // The reason field's own way to send the choice it is armed with.
       if (
         event.key === "Enter" &&
         (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.target === reasonInput.current &&
         selected !== null &&
         ask !== null &&
         armed?.key === ask.key
       ) {
         const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-
         if (choice !== undefined) {
           event.preventDefault();
           void submit(selected, choice);
         }
       }
-
       return;
     }
-
     // A dialog keeps its keys. Not "any dialog on the page": the pull request view keeps a
     // non-modal composer popup mounted, and modals hold focus, so the target says enough.
     if (
@@ -853,9 +744,7 @@ export function WorkflowInbox({
     ) {
       return;
     }
-
     const escape = event.key === "Escape";
-
     // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
     // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.
     // A focused button's own Enter must not answer too, so arming from one hands focus to the
@@ -863,59 +752,46 @@ export function WorkflowInbox({
     const arm = (toList: boolean) => {
       if (!/^[1-9]$/.test(event.key) || !deciding) return false;
       const choice = ask.view.choices[Number(event.key) - 1];
-
       if (choice === undefined || pending.has(ask.key)) return false;
       event.preventDefault();
       setArmed({ key: ask.key, choice: choice.value });
-
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+      if (choice.requireReason && reasonFor(ask.key) === "") {
         reasonInput.current?.focus();
       } else if (toList) {
         focusList();
-
         // Narrow, the list is hidden while the detail shows: leaving the button is what counts.
         if (document.activeElement === event.target && event.target instanceof HTMLElement) {
           event.target.blur();
         }
       }
-
       return true;
     };
-
     const confirm = () => {
       if (selected === null || ask === null || armed?.key !== ask.key) return;
       const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-
       if (choice === undefined) return;
       event.preventDefault();
       void submit(selected, choice);
     };
-
     const navigate = () => {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
         pick(workflowInboxStep(queue, current?.key ?? null, event.key === "j" ? 1 : -1, stops));
-
         return true;
       }
-
       if (event.key === "l" && links !== null && links.inApp.length > 0) {
         event.preventDefault();
         toggleLinked();
-
         return true;
       }
-
       return false;
     };
-
     switch (area) {
       case "outside":
       case "viewer-widget":
         return;
       case "page":
         if (!arm(true)) navigate();
-
         return;
       // The run's and linked item's own controls keep their keys; letters they have no use for
       // move on.
@@ -924,7 +800,6 @@ export function WorkflowInbox({
           event.preventDefault();
           closeLayerOf(event.target);
         } else navigate();
-
         return;
       // A field or letter-taking picker of the list's own keeps its keys; Esc goes back to the list.
       case "field":
@@ -933,19 +808,16 @@ export function WorkflowInbox({
           event.preventDefault();
           backToList();
         }
-
         return;
       case "control":
         if (escape) {
           event.preventDefault();
           backToList();
         } else if (!arm(true)) navigate();
-
         return;
       // Reading the run or linked item: arrows and Page keys scroll it; J and K still move on.
       case "viewer": {
         const scroll = layerScrollOf(event.target);
-
         if (scroll !== null && scrollReading(scroll, event)) {
           event.preventDefault();
         } else if (escape) {
@@ -953,19 +825,15 @@ export function WorkflowInbox({
           closeLayerOf(event.target);
         } else if (event.key === "Enter") confirm();
         else if (!arm(false)) navigate();
-
         return;
       }
-
       case "list":
         break;
     }
-
     const move = (step: 1 | -1) => {
       event.preventDefault();
       pick(workflowInboxStep(queue, current?.key ?? null, step, stops));
     };
-
     switch (event.key) {
       case "j":
       case "ArrowDown":
@@ -979,12 +847,10 @@ export function WorkflowInbox({
         if (detailSection.current !== null && scrollReading(detailSection.current, event)) {
           event.preventDefault();
         }
-
         return;
       case "/":
         event.preventDefault();
         filterInput.current?.focus();
-
         return;
       case "Escape":
         if (armed !== null) {
@@ -997,35 +863,28 @@ export function WorkflowInbox({
           event.preventDefault();
           closeRun();
         }
-
         return;
       case "l":
         if (links === null || links.inApp.length === 0) return;
         event.preventDefault();
         toggleLinked();
-
         return;
       case "r":
         if (!deciding) return;
         event.preventDefault();
         reasonInput.current?.focus();
-
         return;
       case "o":
         if (selected === null) return;
         event.preventDefault();
-
         if (runLayer) closeRun();
         else openRunDetail(null);
-
         return;
       case "Enter":
         return confirm();
     }
-
     arm(false);
   });
-
   const onFocusMoved = useEffectEvent(() => {
     const focused = document.activeElement;
     setFocusArea(focusAreaOf(focused));
@@ -1038,18 +897,15 @@ export function WorkflowInbox({
           : null,
     );
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keys and focus for the list's shortcuts and their hints
   useEffect(() => {
     // Focus that leaves for another element is told by that element's focusin.
     const later = (event: FocusEvent) => {
       if (event.relatedTarget === null) queueMicrotask(onFocusMoved);
     };
-
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("focusin", onFocusMoved);
     document.addEventListener("focusout", later);
-
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusMoved);
@@ -1059,66 +915,52 @@ export function WorkflowInbox({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns DOM focus to what opened a layer once the layer has closed and that element is no longer inert or hidden
   useEffect(() => {
     const target = refocusUnderLinked.current;
-
     if (target === null || target.closest("[inert],[hidden]") !== null) return;
     refocusUnderLinked.current = null;
-
     if (target.isConnected) target.focus({ preventScroll: true });
   });
   // Before LegendList loads, a scroll can move the rendered rows without moving the DOM scroller.
   const listLoaded = useRef(false);
   const scrolledTo = useRef<string | null>(null);
   const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
-
   const scrollToPick = () => {
     const key = current?.key ?? null;
-
     // Hidden, the list has no size to scroll in: it scrolls once it shows again.
     if (!listLoaded.current || key === scrolledTo.current || list.current === null || listHidden) {
       return;
     }
-
     scrolledTo.current = key;
-
     if (currentIndex >= 0) {
       void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
     }
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the DOM scroller only when the picked row changes
   useEffect(scrollToPick);
-
   const handleListLoad = () => {
     listLoaded.current = true;
     scrollToPick();
   };
-
   // The list is where the keys work, so it takes focus when it appears and nothing else has it.
   // Once per list: a ref is called again on rerenders, some while focus is in passage.
   const claimedListbox = useRef<HTMLDivElement | null>(null);
-
   const attachListbox = (element: HTMLDivElement | null) => {
     listbox.current = element;
-
     if (element === null || claimedListbox.current === element) return;
     claimedListbox.current = element;
     listLoaded.current = false;
     scrolledTo.current = null;
     const active = document.activeElement;
-
     const idle =
       active === document.body ||
       (active instanceof Element &&
         element.closest("main")?.contains(active) === true &&
         !takesLetters(active));
-
     if (idle) element.focus({ preventScroll: true });
   };
 
   if (live.error) {
     return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
   }
-
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
     snapshot?.definition?.problem == null ? null : (
@@ -1139,10 +981,8 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
-
   // Only the server's answer says there is no such run; a dropped connection says why.
   const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
-
   const runProblem = namedMissing
     ? lookupFailed
       ? unlisted.error
@@ -1150,7 +990,6 @@ export function WorkflowInbox({
     : selectedRunId === null
       ? gt`This link does not say which run this is from.`
       : null;
-
   // Why the linked item cannot show, once that is known; null while it loads or when it shows.
   const viewerProblem =
     shownReference !== null
@@ -1162,7 +1001,6 @@ export function WorkflowInbox({
           : referencesLoaded
             ? gt`This run no longer lists it.`
             : null;
-
   const viewer =
     shownTab === null ? null : (
       <LinkedViewer
@@ -1177,12 +1015,10 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
-
   const leaveNamed = () => {
     setNamed(null);
     setReading(false);
   };
-
   const notHere = (
     <WorkflowsEmpty
       title={gt`This run is not here`}
@@ -1213,15 +1049,12 @@ export function WorkflowInbox({
       }
     />
   );
-
   if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
     // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
     if (viewer !== null) {
       return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
     }
-
     if (namedMissing) return notHere;
-
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
@@ -1255,11 +1088,9 @@ export function WorkflowInbox({
   }
 
   const previewHidden = !wide && !listHidden;
-
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
   );
-
   // With `decides`, the question is decided below the run, so the feed's way to it closes the run.
   const runFeed = (node: WorkflowRunNode, context: ReactNode, decides = false) => (
     <WorkflowRunFeed
@@ -1279,7 +1110,6 @@ export function WorkflowInbox({
       referencesAfter={linkActions}
     />
   );
-
   const loadingRun = (
     <p className="p-4 text-xs text-muted-foreground" role="status">
       <T>Loading the run…</T>
@@ -1449,7 +1279,6 @@ export function WorkflowInbox({
                 onLoad={handleListLoad}
                 renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
-
                   return (
                     <InboxRowItem
                       row={row}
@@ -1544,14 +1373,13 @@ export function WorkflowInbox({
               error={errors.get(ask.key) ?? null}
               armed={armed?.key === ask.key ? armed.choice : null}
               canAnswer={canAnswer}
-              reason={reasons.get(ask.key) ?? ""}
+              environmentId={environmentId}
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={KEY_AREAS.has(focusArea)}
-              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -1596,15 +1424,9 @@ export function WorkflowInbox({
   );
 }
 
-const ITEM_GLYPHS = {
-  pr: PullRequestGlyph.pullRequest,
-  issue: CircleDotIcon,
-  other: WorkflowIcon,
-};
-
 function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
-  const Icon = ITEM_GLYPHS[item];
-
+  const Icon =
+    item === "pr" ? PullRequestGlyph.pullRequest : item === "issue" ? CircleDotIcon : WorkflowIcon;
   return <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
@@ -1628,7 +1450,6 @@ function InboxList({
   readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
 }) {
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
-
   return (
     <LegendList<WorkflowInboxRow>
       ref={listRef}
@@ -1687,7 +1508,6 @@ function InboxRowItem({
   readonly onPick: () => void;
 }) {
   const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
-
   return (
     <div
       id={rowId(row.key)}
@@ -1700,7 +1520,7 @@ function InboxRowItem({
       className={cn(
         "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
         current
-          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "border-l-transparent hover:bg-accent/50",
         answered !== null && "text-muted-foreground",
       )}
@@ -1742,7 +1562,6 @@ function InboxRowItem({
 
 function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
   const phase = useWorkflowRunPhase(node, nowMs);
-
   return (
     <>
       <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
@@ -1754,12 +1573,13 @@ function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly no
 }
 
 function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
+  const m = useMessages();
   return (
     <span
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
+      {value === null ? null : formatRelativeTimeLabel(value, m, nowMs)}
     </span>
   );
 }
@@ -1774,14 +1594,13 @@ function InboxPreview({
   error,
   armed,
   canAnswer,
-  reason,
+  environmentId,
   reasonRef,
   steps,
   links,
   isShown,
   onOpenLink,
   keysHere,
-  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1801,7 +1620,7 @@ function InboxPreview({
   readonly error: string | null;
   readonly armed: string | null;
   readonly canAnswer: boolean;
-  readonly reason: string;
+  readonly environmentId: EnvironmentId;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly links: WorkflowInboxLinks;
@@ -1809,8 +1628,6 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
-  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
-  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1824,12 +1641,14 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
-
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1947,7 +1766,6 @@ function InboxPreview({
               {view.choices.map((choice, index) => {
                 const isArmed = choice.value === armed;
                 const isPending = choice.value === pending;
-
                 return (
                   <button
                     key={choice.value}
@@ -1982,9 +1800,12 @@ function InboxPreview({
               rows={2}
               className="mt-2"
               value={reason}
+              dir={textDirection(reason) ?? "auto"}
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+              onFocus={() => setReasonFocused(true)}
+              onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
@@ -2014,7 +1835,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
+                    {needsReason || reasonFocused
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"
@@ -2062,7 +1883,6 @@ function RunContext({
   readonly onBack: () => void;
 }) {
   const asks = ask.view.title.trim() === runTitle.trim() ? null : ask.view.title;
-
   return (
     <div className="mb-3 space-y-0.5">
       <div className="-ms-2.5 flex items-center gap-1">
@@ -2130,7 +1950,6 @@ function RunLayer({
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-
   return (
     // Its own stacking context: the timeline's marks must not show through a layer over it.
     <div
@@ -2183,13 +2002,10 @@ function LinkedViewer({
 }) {
   const gt = useGT();
   const openReferencePage = useOpenReferencePage(environmentId);
-
   // A subject read from the run list says nothing of its state; the panel only shows one it has.
   const full: WorkflowRunReference | null =
     reference === null ? null : { state: null, steps: [], origin: "step", ...reference };
-
   const openPage = full === null ? null : openReferencePage(full);
-
   return (
     <div ref={boxRef} className="absolute inset-0 isolate z-20 flex flex-col bg-background">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
@@ -2255,9 +2071,7 @@ function LinkedViewer({
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
 function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
   const steps = all.filter((step) => step.kind !== "ask");
-
   if (steps.length === 0) return null;
-
   return (
     <section className="mt-4 border-t pt-3">
       <h4 className="text-xs font-medium text-muted-foreground">
@@ -2300,7 +2114,6 @@ function QueueClear({
   readonly onShowAll: () => void;
 }) {
   const gt = useGT();
-
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
       <CheckIcon aria-hidden className="size-6 text-success" />
@@ -2359,15 +2172,15 @@ function ShortcutLegend({
   readonly deciding: boolean;
   readonly hasLinks: boolean;
 }) {
-  const backHint = Match.value(back).pipe(
-    Match.when("decision", () => <T>back to the decision</T>),
-    Match.when("run", () => <T>back to the run</T>),
-    Match.when("list", () => <T>back to the list</T>),
-    Match.exhaustive,
-  );
-
+  const backHint =
+    back === "decision" ? (
+      <T>back to the decision</T>
+    ) : back === "run" ? (
+      <T>back to the run</T>
+    ) : (
+      <T>back to the list</T>
+    );
   const gt = useGT();
-
   return (
     <footer
       aria-label={gt`Keyboard shortcuts`}

@@ -28,28 +28,19 @@ const PNG_BYTES = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
-interface BridgeStub {
-  (): BridgeStub;
-}
-
 const desktop = vi.hoisted(() => {
   // Any bridge call the panel makes that this test does not care about resolves to a stub.
-  const stub = (): BridgeStub =>
+  const stub = (): unknown =>
     new Proxy(() => stub(), { get: (_target, key) => (key === "then" ? undefined : stub()) });
-
   const preview = {
     captureScreenshot: vi.fn(),
     readArtifact: vi.fn<(id: string, maxBytes: number) => Promise<Uint8Array>>(),
     revealArtifact: vi.fn(async () => undefined),
     recording: stub(),
   };
-
   const bridge = new Proxy(preview, {
-    // SAFETY: `key in target` confirms the key names a property that exists on `preview`, so indexing by `keyof` reads its stored value.
     get: (target, key) => (key in target ? target[key as keyof typeof target] : stub()),
   });
-
-  // SAFETY: both slots start as `null` and are only ever set to a value of the asserted type (a tab id string, or a held compression gate) by the tests below.
   return {
     bridge,
     preview,
@@ -67,88 +58,75 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
-
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
-  // SAFETY: the stub bridge implements the members this test asserts on and answers every other member through the Proxy stub, so the panel never sees a missing member.
   previewBridge: desktop.bridge as never,
 }));
-
 // The desktop host owns tab state; every thread here shows one loaded desktop tab.
 vi.mock(import("~/previewStateStore"), async (original) => {
   const actual = await original();
-
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
-    // SAFETY: the panel passes real scoped thread refs, so forwarding `ref` to the real hook is sound, and the fake state mirrors the desktop and session shapes the panel reads.
-    useThreadPreviewState: ((ref: { threadId: string }) => ({
-      ...actual.useThreadPreviewState(ref as never),
-      activeTabId: "tab-1",
-      desktopByTabId: {
-        "tab-1": {
-          hasWebContents: true,
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          loading: false,
-          zoomFactor: 1,
-          pictureInPicture: false,
-          colorScheme: "system",
-          audioMuted: false,
-          audible: false,
-          controller: "none",
+    useThreadPreviewState: ((ref: { threadId: string } | null | undefined) => {
+      if (!ref) return actual.useThreadPreviewState(ref as never);
+      return {
+        ...actual.useThreadPreviewState(ref as never),
+        activeTabId: "tab-1",
+        desktopByTabId: {
+          "tab-1": {
+            hasWebContents: true,
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            loading: false,
+            zoomFactor: 1,
+            pictureInPicture: false,
+            colorScheme: "system",
+            audioMuted: false,
+            audible: false,
+            controller: "none",
+          },
         },
-      },
-      sessions: {
-        "tab-1": {
-          threadId: ref.threadId,
-          tabId: "tab-1",
-          runtime: "desktop",
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          updatedAt: "2026-07-13T00:00:00.000Z",
+        sessions: {
+          "tab-1": {
+            threadId: ref.threadId,
+            tabId: "tab-1",
+            runtime: "desktop",
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            updatedAt: "2026-07-13T00:00:00.000Z",
+          },
         },
-      },
-    })) as never,
+      };
+    }) as never,
   };
 });
-
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
 }));
-
 vi.mock(import("~/lib/imageCompression"), async (original) => {
   const actual = await original();
-
   return {
     ...actual,
     prepareImageForAttachment: async (
       ...args: Parameters<typeof actual.prepareImageForAttachment>
     ) => {
       const held = desktop.compression;
-
       if (held) {
         held.started = true;
         await held.gate;
       }
-
       return actual.prepareImageForAttachment(...args);
     },
   };
 });
-
 vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => desktop.recordingRuntimeTabId,
@@ -175,23 +153,19 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
   );
-
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
-
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
   return { app: stack.move(), router, threads };
 }
 
-// SAFETY: every id passed here comes from `threadWithHistory` ids in this file, which are valid thread id strings.
 const draftOf = (threadId: string) =>
   useComposerDraftStore
     .getState()
@@ -209,7 +183,6 @@ const saved = (kind: "screenshot" | "recording") =>
 
 async function saveCapture(kind: "screenshot" | "recording") {
   const artifact = saved(kind);
-
   if (kind === "recording") {
     desktop.stopBrowserRecording.mockResolvedValue(artifact);
     desktop.preview.readArtifact.mockResolvedValue(new Uint8Array([1, 2, 3]));
@@ -219,11 +192,9 @@ async function saveCapture(kind: "screenshot" | "recording") {
     desktop.preview.readArtifact.mockResolvedValue(PNG_BYTES);
     await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
   }
-
   await expect
     .element(page.getByText(kind === "screenshot" ? "Screenshot saved" : "Recording saved"))
     .toBeVisible();
-
   return artifact;
 }
 

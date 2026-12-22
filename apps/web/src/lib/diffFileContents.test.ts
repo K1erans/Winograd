@@ -17,9 +17,7 @@ function parsePartialFileDiff(patch: string): FileDiffMetadata {
   const renderable = getRenderablePatch(patch, "diff-panel:light", {
     compactPartialHunkOffsets: true,
   });
-
   if (renderable?.kind !== "files") throw new Error("Expected a parsed patch.");
-
   return renderable.files[0]!;
 }
 
@@ -40,7 +38,6 @@ function partialFileDiff(): FileDiffMetadata {
     " line 33",
     "",
   ].join("\n");
-
   return parsePartialFileDiff(patch);
 }
 
@@ -79,6 +76,11 @@ describe("createGitDiffFileContentsLoader", () => {
       oldLines: originalLines,
       newLines: changedLines.map((line, index) => (index === 30 ? "edited since" : line)),
     },
+    {
+      name: "only differ in a non-breaking space",
+      oldLines: originalLines,
+      newLines: changedLines.map((line, index) => (index === 30 ? "line\u00a031" : line)),
+    },
   ])("rejects contents that $name", async ({ oldLines, newLines }) => {
     const loader = loaderReturning(toContents(oldLines), toContents(newLines));
 
@@ -101,7 +103,6 @@ describe("createGitDiffFileContentsLoader", () => {
       "\\ No newline at end of file",
       "",
     ].join("\n");
-
     const loaded = await loaderReturning(
       "a\nb\n  c\nd\ne",
       "a\nb\nc\nd\nE",

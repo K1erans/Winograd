@@ -20,11 +20,9 @@ describe("settings selection across disconnected environments", () => {
     },
   ])("$name", ({ selected, toggles, expected }) => {
     let next: ReadonlySet<EnvironmentId> | null = selected;
-
     for (const id of toggles) {
       next = toggleSettingsEnvironment(next, connected, id, all);
     }
-
     expect(next).toEqual(expected === null ? null : new Set(expected));
   });
 });

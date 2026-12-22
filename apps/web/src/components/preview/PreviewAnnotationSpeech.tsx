@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
@@ -17,7 +18,8 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDictationShortcut, type DictationKeyHandlers } from "~/speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
 
 /**
@@ -38,14 +40,12 @@ export function PreviewAnnotationSpeech({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const thread = useThreadShell(threadRef);
+  const workspace = useAtomValue(environmentThreadShells.threadWorkspaceAtom(threadRef));
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const projectId = thread?.projectId ?? draftThread?.projectId ?? null;
-
+  const projectId = workspace?.projectId ?? draftThread?.projectId ?? null;
   const project = useProject(
     projectId ? scopeProjectRef(threadRef.environmentId, projectId) : null,
   );
-
   const draft = useRef({ text: "", cursor: 0, selectionEnd: 0 });
   const keys = useRef<DictationKeyHandlers | null>(null);
   const guestFocused = useRef(false);
@@ -54,22 +54,20 @@ export function PreviewAnnotationSpeech({
     const onFocus = () => {
       guestFocused.current = false;
     };
-
     window.addEventListener("focus", onFocus);
     window.addEventListener("focusin", onFocus);
-
     return () => {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("focusin", onFocus);
     };
   }, []);
-
   const speech = useEnvironmentSpeechInput({
     environmentId: threadRef.environmentId,
     projectId,
     projectName: project?.title,
     ownerKey: JSON.stringify(["preview-annotation", threadRef, tabId, config.sessionId]),
     offerSetup: false,
+    readsLevel: true,
     readDraft: () => ({
       text: draft.current.text,
       selection: { start: draft.current.cursor, end: draft.current.selectionEnd },
@@ -79,15 +77,12 @@ export function PreviewAnnotationSpeech({
       void publish(current.current.voiceState, { text: next, cursor: selection.start });
     },
   });
-
   const subscribeKeys = useStableCallback((handlers: DictationKeyHandlers) => {
     keys.current = handlers;
-
     return () => {
       keys.current = null;
     };
   });
-
   const shortcutLabel = useDictationShortcut({
     keybindings,
     speech,
@@ -98,9 +93,7 @@ export function PreviewAnnotationSpeech({
     ownsFocus: () => guestFocused.current,
     subscribeKeys,
   });
-
   const { available, state, preview, freezesEditor, blocksSubmission, level } = speech;
-
   const voiceState = {
     tabId,
     sessionId: config.sessionId,
@@ -114,13 +107,11 @@ export function PreviewAnnotationSpeech({
     freezesEditor,
     blocksSubmission,
   };
-
   const current = useRef({ speech, voiceState });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed speech actions and state to the desktop IPC listener
   useEffect(() => {
     current.current = { speech, voiceState };
   });
-
   const publish = useStableCallback(
     async (voice: typeof voiceState, nextDraft: { text: string; cursor: number } | null) => {
       try {
@@ -130,12 +121,11 @@ export function PreviewAnnotationSpeech({
         toastManager.add({
           type: "error",
           title: gt`Could not update annotation voice input`,
-          description: thrownErrorMessage(error, m) ?? String(error),
+          description: thrownErrorMessage(error, messages) ?? String(error),
         });
       }
     },
   );
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors every committed voice state change into the preview guest
   useEffect(() => {
     void publish(voiceState, null);
@@ -151,13 +141,10 @@ export function PreviewAnnotationSpeech({
             cursor: Math.min(event.cursor, event.text.length),
             selectionEnd: Math.min(event.selectionEnd ?? event.cursor, event.text.length),
           };
-
           if (event.action === "focus" || event.action === "key" || event.action === "start")
             guestFocused.current = true;
-
           if (event.action === "blur") guestFocused.current = false;
           const value = current.current.speech;
-
           switch (event.action) {
             case "focus":
             case "sync":
@@ -194,7 +181,6 @@ export function PreviewAnnotationSpeech({
       ),
     [tabId, config.sessionId, publish, navigate],
   );
-
   return (
     <VoiceInputSetup
       environmentId={speech.transcriptionEnvironmentId}

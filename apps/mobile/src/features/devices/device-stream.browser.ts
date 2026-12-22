@@ -11,20 +11,9 @@ declare global {
   }
 }
 
-/** What the viewer posts to React Native over the WebView bridge. */
-type DeviceStreamPost =
-  | {
-      readonly type: "status";
-      readonly status: "connecting" | "streaming" | "error";
-      readonly detail: string | undefined;
-    }
-  | { readonly type: "unauthorized" }
-  | { readonly type: "input"; readonly connected: boolean };
-
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
-// SAFETY: the client only passes marked message strings through this resolver, never other values.
 const keepMarked = ((message: string) => message) as NonNullable<
   Parameters<typeof createDeviceStreamClient>[3]
 >;
@@ -41,12 +30,8 @@ export function command(button: "home" | "back" | "appSwitcher" | "rotate") {
 
 export function start(configuration: DeviceStreamConfiguration) {
   stop();
-
-  const post = (message: DeviceStreamPost) => {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
-    window.ReactNativeWebView.postMessage(JSON.stringify(message));
-  };
-
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
+  const post = (message: object) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
   const { colors, platform } = configuration;
   Object.assign(document.documentElement.style, { height: "100%", overflow: "hidden" });
   Object.assign(document.body.style, {
@@ -104,24 +89,20 @@ export function start(configuration: DeviceStreamConfiguration) {
   let pointerId: number | null = null;
   let inputConnected = false;
   let streaming = false;
-
   const reportStatus = (status: "connecting" | "streaming" | "error", detail?: string) => {
     if (activeClient !== client) return;
     streaming = status === "streaming";
     inputStatus.style.display = streaming && !inputConnected ? "block" : "none";
     post({ type: "status", status, detail });
   };
-
   const layout = (screen: DeviceScreenSize | null) => {
     const landscape =
       screen?.orientation === "landscape_left" || screen?.orientation === "landscape_right";
-
     const aspect = screen
       ? landscape
         ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height)
         : Math.min(screen.width, screen.height) / Math.max(screen.width, screen.height)
       : 9 / 19.5;
-
     const rotation =
       platform === "ios" && screen && screen.width <= screen.height
         ? screen.orientation === "landscape_left"
@@ -132,11 +113,9 @@ export function start(configuration: DeviceStreamConfiguration) {
               ? 180
               : 0
         : 0;
-
     const sideways = Math.abs(rotation) === 90;
     frame.style.width = `min(100cqw, ${aspect * 100}cqh)`;
     frame.style.height = `min(100cqh, ${100 / aspect}cqw)`;
-
     for (const media of [canvas, image]) {
       Object.assign(media.style, {
         position: "absolute",
@@ -149,13 +128,10 @@ export function start(configuration: DeviceStreamConfiguration) {
       });
     }
   };
-
   layout(null);
-
   const unauthorized = () => {
     if (activeClient === client) post({ type: "unauthorized" });
   };
-
   const client = createDeviceStreamClient(
     configuration,
     canvas,
@@ -179,10 +155,8 @@ export function start(configuration: DeviceStreamConfiguration) {
     },
     keepMarked,
   );
-
   activeClient = client;
   client.setMjpegImage(image);
-
   const touch = (event: PointerEvent, phase: "begin" | "move" | "end") => {
     const rect = frame.getBoundingClientRect();
     client.sendTouch(
@@ -191,7 +165,6 @@ export function start(configuration: DeviceStreamConfiguration) {
       Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
     );
   };
-
   frame.addEventListener("pointerdown", (event) => {
     if (!inputConnected || pointerId !== null) return;
     event.preventDefault();
@@ -203,17 +176,16 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("pointermove", (event) => {
     if (pointerId === event.pointerId) touch(event, "move");
   });
-
   const endTouch = (event: PointerEvent) => {
     if (pointerId !== event.pointerId) return;
     pointerId = null;
     touch(event, "end");
   };
-
   frame.addEventListener("pointerup", endTouch);
   frame.addEventListener("pointercancel", endTouch);
   frame.addEventListener("lostpointercapture", endTouch);
   frame.addEventListener("keydown", (event) => {
+    if (!inputConnected) return;
     event.preventDefault();
     client.sendKey(event, "down");
   });

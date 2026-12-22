@@ -1,17 +1,16 @@
 import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A worktree thread stopped mid-turn and moved to the project checkout runs its next message",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
-
     // The question recording waits for an answer, so the turn is running in its new worktree.
     const started = await runPromise(
-      createState(T3_HOME).cli(
+      makeState(T3_HOME).cli(
         [
           "thread",
           "start",
@@ -29,8 +28,6 @@ test(
         [2],
       ),
     );
-
-    // SAFETY: `thread start --json` prints the started thread, which always has its id.
     await t3.open(JSON.parse(started.stdout) as { threadId: string });
 
     const stop = screen.getByRole("button", "Stop generation");

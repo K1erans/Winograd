@@ -9,7 +9,6 @@ import {
 } from "./composerContextUndo";
 
 const binary = new File(["binary"], "context.png", { type: "image/png" });
-
 const image = {
   type: "image",
   id: "annotation-1",
@@ -19,7 +18,6 @@ const image = {
   previewUrl: "blob:annotation",
   file: binary,
 } satisfies ComposerImageAttachment;
-
 const annotation = {
   id: "annotation-1",
   pageUrl: "https://example.com",
@@ -45,7 +43,6 @@ function retention(): RetainedAttachmentContextPayloads {
 describe("reconcileAttachmentContextReferences", () => {
   it("restores an annotation and its screenshot attachment after undo", () => {
     const retained = retention();
-
     const removed = reconcileAttachmentContextReferences({
       referencedContextIds: new Set(),
       files: [],
@@ -53,7 +50,6 @@ describe("reconcileAttachmentContextReferences", () => {
       previewAnnotations: [annotation],
       retained,
     });
-
     expect(removed.annotationIdsToRemove).toEqual(["annotation-1"]);
 
     const restored = reconcileAttachmentContextReferences({
@@ -63,7 +59,6 @@ describe("reconcileAttachmentContextReferences", () => {
       previewAnnotations: [],
       retained,
     });
-
     expect(restored.annotationsToRestore).toEqual([{ annotation, image }]);
     expect(restored.annotationsToRestore[0]?.annotation.screenshot?.dataUrl).toBe(
       "data:image/png;base64,YmluYXJ5",

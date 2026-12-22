@@ -1,10 +1,9 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture serves a local Git remote.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture serves a local Git remote.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
-import { Predicate } from "effect";
 
 test(
   "A clone reply leaves a newly opened command palette open",
@@ -14,11 +13,9 @@ test(
     const thread = await t3.thread({ project, title: "Current work", messages: ["Start"] });
     const remote = NodeHttp.createServer();
     await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
-
     try {
       const address = remote.address();
-
-      if (!address || Predicate.isString(address)) throw new Error("No Git fixture port");
+      if (!address || typeof address === "string") throw new Error("No Git fixture port");
 
       await browser.addInitScript(() => {
         const starts = new WeakMap<WebSocket, string>();
@@ -34,7 +31,6 @@ test(
               if (request?._tag === "Request" && request.tag === "projectClone.start") {
                 starts.set(this, String(request.id));
               }
-
               if (
                 released &&
                 request?._tag === "Request" &&
@@ -44,12 +40,9 @@ test(
               }
             }
           }
-
           return send.call(this, data);
         };
-
         const listen = WebSocket.prototype.addEventListener;
-        // SAFETY: Overloaded DOM method signature cannot be implemented directly without narrowing.
         WebSocket.prototype.addEventListener = function (
           this: WebSocket,
           type: string,
@@ -59,20 +52,12 @@ test(
           if (type !== "message" || typeof listener !== "function") {
             return listen.call(this, type, listener, options);
           }
-
           return listen.call(
             this,
             type,
             (event: Event) => {
-              if (!(event instanceof MessageEvent)) {
-                listener.call(this, event);
-
-                return;
-              }
-
-              const { data } = event;
+              const { data } = event as MessageEvent;
               const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
               if (
                 wire.some(
                   (message) =>
@@ -91,7 +76,6 @@ test(
                 );
               } else {
                 listener.call(this, event);
-
                 if (
                   wire.some(
                     (message) =>
@@ -126,7 +110,6 @@ test(
       await palette.getByRole("combobox").fill("Current work");
       await browser.evaluate(() => {
         document.dispatchEvent(new Event("release-palette-clone-start"));
-
         return null;
       });
       // A search sent after the release is answered only after the clone reply's

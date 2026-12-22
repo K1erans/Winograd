@@ -1,9 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import * as Schema from "effect/Schema";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { AndroidFoldError, setAndroidFold, type AndroidFoldPosture } from "./deviceFold";
@@ -23,6 +23,7 @@ export function DeviceAndroidFoldControls(props: {
   readonly screenHeight: number | undefined;
   readonly renewAccess: () => Promise<DeviceHubAccess | null>;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +42,6 @@ export function DeviceAndroidFoldControls(props: {
   if (!fold?.supported || !props.visible) return null;
 
   const setAngle = (angle: number) => setView((current) => ({ ...current, angle }));
-
   const change = (posture: AndroidFoldPosture) => {
     if (busy.current || !props.enabled) return;
     busy.current = true;
@@ -50,18 +50,14 @@ export function DeviceAndroidFoldControls(props: {
     setAngle(posture === "closed" ? 0 : 180);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 12_000);
-
     const send = (access: DeviceHubAccess) =>
       setAndroidFold(access, props.deviceId, posture, controller.signal);
-
     void send(props.access)
       .catch(async (cause: unknown) => {
         // Hub tickets expire after a few minutes, while the panel stays open much longer.
         if (!(isAndroidFoldError(cause) && cause.status === 401)) throw cause;
         const renewed = await props.renewAccess();
-
         if (!renewed || controller.signal.aborted) throw cause;
-
         return send(renewed);
       })
       .then((next) => setView({ fold: next, angle: foldAngle(next) }))

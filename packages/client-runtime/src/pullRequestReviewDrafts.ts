@@ -7,18 +7,15 @@ export type PendingReviewComment = PullRequestReviewCommentDraft & {
   readonly headSha: string;
   readonly code: string;
 };
-
 export type ReviewDraft = {
   readonly summary: string;
   readonly comment: string;
   readonly comments: readonly PendingReviewComment[];
 };
-
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = { summary: "", comment: "", comments: [] };
 
 export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | null, id?: string) {
   if (!id || headSha === null) return {};
-
   return draft.comments.some((comment) => comment.id === id && comment.headSha !== headSha)
     ? { draftId: id }
     : { resetOnReload: { replacingDraftId: undefined } };
@@ -39,8 +36,7 @@ export function pullRequestReviewKey(params: {
     params.number,
   ]);
 }
-
-export const ReviewDraftDocument = Schema.Struct({
+const ReviewDraftDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
@@ -58,7 +54,12 @@ export const ReviewDraftDocument = Schema.Struct({
     }),
   ),
 });
+const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraftDocument));
 
+/** A missing file starts empty; one that does not decode throws, so callers never save over it. */
+export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
+  return raw === undefined ? {} : decodeDocument(raw).drafts;
+}
 export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraft): ReviewDraft {
   return {
     ...current,
@@ -84,9 +85,7 @@ function samePosition(
   right: PendingReviewComment["position"],
 ) {
   if (left.kind === "added" && right.kind === "added") return left.newLine === right.newLine;
-
   if (left.kind === "deleted" && right.kind === "deleted") return left.oldLine === right.oldLine;
-
   return (
     left.kind === "context" &&
     right.kind === "context" &&

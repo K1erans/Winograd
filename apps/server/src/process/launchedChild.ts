@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the Claude SDK's spawn hook takes a ChildProcess-shaped object.
+// oxlint-disable effecttsgo/node-builtin-import -- the Claude SDK's spawn hook takes a ChildProcess-shaped object.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
@@ -60,16 +60,12 @@ class LaunchedChild extends NodeEvents.EventEmitter {
   kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
     if (this.exitCode !== null || this.signalCode !== null) return false;
     this.killed = true;
-
     if (this.pid === undefined) {
       this.pendingSignal = signal;
-
       return true;
     }
-
     try {
       process.kill(this.pid, signal);
-
       return true;
     } catch {
       return false;
@@ -81,12 +77,10 @@ class LaunchedChild extends NodeEvents.EventEmitter {
 const write = (target: NodeStream.PassThrough, chunk: Uint8Array) =>
   Effect.callback<void>((resume) => {
     if (target.destroyed || target.write(chunk)) return resume(Effect.void);
-
     const done = () => {
       target.off("drain", done).off("close", done);
       resume(Effect.void);
     };
-
     target.on("drain", done).on("close", done);
   });
 
@@ -101,14 +95,11 @@ export const makeLaunch =
     const child = new LaunchedChild(options.stdio);
     const { signal } = options;
     const abort = () => child.kill();
-
     if (signal?.aborted) child.kill();
     else signal?.addEventListener("abort", abort, { once: true });
-
     const inputs = child.stdio.flatMap((stream, fd) =>
       stream !== null && fd !== 1 && fd !== 2 ? [[fd, stream] as const] : [],
     );
-
     const launch = Effect.gen(function* () {
       const handle = yield* spawner.spawn(
         ChildProcess.make(command, args, {
@@ -123,7 +114,6 @@ export const makeLaunch =
           ),
         }),
       );
-
       for (const [fd, stream] of inputs) {
         // Like a closed pipe, a failed input discards what is written after it.
         yield* Stream.run(
@@ -134,7 +124,6 @@ export const makeLaunch =
           Effect.forkScoped,
         );
       }
-
       const outputs = yield* Effect.forEach(
         [
           [handle.stdout, child.stdout],
@@ -149,15 +138,9 @@ export const makeLaunch =
               ),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.forkScoped);
-
       child.pid = handle.pid;
       child.emit("spawn");
-
       if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
-
-      // SAFETY: the cause is read only through optional chaining and String(), so a non-Error
-      // cause yields no match; SIGNAL_EXIT captures the signal name Effect copied from Node's exit
-      // report, and the fallback is the SIGKILL literal.
       const [code, exitSignal] = yield* handle.exitCode.pipe(
         Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
         Effect.catch((error) =>
@@ -168,11 +151,9 @@ export const makeLaunch =
           ]),
         ),
       );
-
       signal?.removeEventListener("abort", abort);
       child.exitCode = code;
       child.signalCode = exitSignal;
-
       // Node destroys a child's stdin on exit; ending each input closes its pipe.
       for (const [, stream] of inputs) stream.end();
       child.emit("exit", code, exitSignal);
@@ -182,14 +163,11 @@ export const makeLaunch =
       Effect.catch((error) =>
         Effect.sync(() => {
           signal?.removeEventListener("abort", abort);
-
           for (const stream of child.stdio) stream?.end();
           child.emit("error", error.cause instanceof Error ? error.cause : error);
         }),
       ),
     );
-
     Effect.runFork(launch);
-
     return child;
   };

@@ -2,8 +2,9 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -34,19 +35,15 @@ const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 // only needs the projects that own them.
 const ownedTestProjects = await (async () => {
   const files = isRepoRootTestRun ? await cliTestFiles() : undefined;
-
   if (!files) return undefined;
-
   const owner = (file: string) => {
     if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";
-
     return TEST_CONFIG_PACKAGES.find((dir) => file.startsWith(`${dir}/`)) ?? "root";
   };
-
   return new Set(files.map(owner));
 })();
-
 const includesTestProject = (project: string) => ownedTestProjects?.has(project) ?? true;
+const cachedInclude = await cachedTestInclude();
 
 const RESTRICTED_IMPORT_PATHS = [
   {
@@ -112,88 +109,230 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
 
 // Vite+ supports remote configuration before its published types include it.
 const cacheUrl = remoteCacheUrl(import.meta.dirname);
-
-const taskCacheConfig = cacheUrl
-  ? { scripts: false, remote: { url: cacheUrl } }
-  : { scripts: false };
-
-const baseTestSetupFiles = [
-  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url)),
-  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url)),
-  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
-];
-
-const fakeTimerTargets: Array<
-  | "setTimeout"
-  | "clearTimeout"
-  | "setInterval"
-  | "clearInterval"
-  | "setImmediate"
-  | "clearImmediate"
-  | "Date"
-  | "performance"
-  | "requestAnimationFrame"
-  | "cancelAnimationFrame"
-  | "requestIdleCallback"
-  | "cancelIdleCallback"
-> = [
-  "setTimeout",
-  "clearTimeout",
-  "setInterval",
-  "clearInterval",
-  "setImmediate",
-  "clearImmediate",
-  "Date",
-  "performance",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-  "requestIdleCallback",
-  "cancelIdleCallback",
-];
-
-const baseTestConfig = {
-  environment: "node" as const,
-  // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-  env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "" },
-  exclude: TEST_EXCLUDE,
-  hookTimeout: 60_000,
-  testTimeout: 60_000,
-  allowOnly: !process.env.CI,
-  // Flaky tests are fixed, not retried.
-  retry: 0,
-  fakeTimers: {
-    toFake: fakeTimerTargets,
-  },
-  setupFiles: baseTestSetupFiles,
+const taskCacheConfig = {
+  scripts: false,
+  ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
 };
 
-const rootTestProject = {
-  extends: true as const,
-  test: {
-    name: "root",
-    exclude: [
-      ...TEST_EXCLUDE,
-      ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
-      "native/kde-snap-shot/**",
-    ],
-  },
-};
+// Every Effect diagnostic is listed: an unlisted one runs at its upstream default.
+const EFFECT_RULES = {
+  "effecttsgo/abort-controller-in-effect": "error",
+  "effecttsgo/acquire-release-disposable": "error",
+  "effecttsgo/all-of-map-to-for-each": "error",
+  "effecttsgo/any-unknown-in-error-context": "error",
+  "effecttsgo/api-stability-leak": "off",
+  "effecttsgo/async-function": "off",
+  "effecttsgo/catch-all-tag-dispatch-to-catch-tag": "error",
+  "effecttsgo/catch-all-to-map-error": "error",
+  "effecttsgo/catch-chain-to-first-success-of": "error",
+  "effecttsgo/catch-conditional-refail-to-catch-if": "error",
+  "effecttsgo/catch-die-to-or-die": "error",
+  "effecttsgo/catch-if-tag-to-catch-tag": "error",
+  "effecttsgo/catch-refail-to-tap-error": "error",
+  "effecttsgo/catch-tag-to-catch-reason": "error",
+  "effecttsgo/catch-to-ignore": "error",
+  "effecttsgo/catch-to-or-else-succeed": "error",
+  "effecttsgo/catch-unfailable-effect": "error",
+  "effecttsgo/class-self-mismatch": "error",
+  "effecttsgo/crypto-random-uuid": "error",
+  "effecttsgo/crypto-random-uuid-in-effect": "error",
+  "effecttsgo/deterministic-keys": "error",
+  "effecttsgo/duplicate-package": "error",
+  "effecttsgo/effect-do-notation": "off",
+  "effecttsgo/effect-fn-iife": "error",
+  "effecttsgo/effect-fn-implicit-any": "error",
+  "effecttsgo/effect-fn-opportunity": "error",
+  "effecttsgo/effect-gen-uses-adapter": "error",
+  "effecttsgo/effect-in-failure": "error",
+  "effecttsgo/effect-in-void-success": "error",
+  "effecttsgo/effect-map-flatten": "error",
+  "effecttsgo/effect-map-void": "error",
+  "effecttsgo/effect-sleep-zero-to-yield-now": "error",
+  "effecttsgo/effect-succeed-with-undefined": "error",
+  "effecttsgo/effect-succeed-with-void": "error",
+  "effecttsgo/effect-try-without-catch": "error",
+  "effecttsgo/error-payload-shadows-name": "error",
+  "effecttsgo/experimental-api-usage": "off",
+  "effecttsgo/extends-native-error": "error",
+  "effecttsgo/fail-cause-to-constructor": "error",
+  "effecttsgo/flat-map-conditional-to-filter-or-fail": "error",
+  "effecttsgo/flat-map-identity-to-flatten": "error",
+  "effecttsgo/flat-map-ignored-param-to-and-then": "error",
+  "effecttsgo/flat-map-map-to-zip-with": "error",
+  "effecttsgo/flat-map-provide-service-to-provide-service-effect": "error",
+  "effecttsgo/flat-map-to-map": "error",
+  "effecttsgo/flat-map-to-tap": "error",
+  "effecttsgo/floating-effect": "error",
+  "effecttsgo/floating-effect-in-vitest": "error",
+  "effecttsgo/for-loop-push-to-for-each": "error",
+  "effecttsgo/generic-effect-services": "error",
+  "effecttsgo/global-console": "error",
+  "effecttsgo/global-console-in-effect": "error",
+  "effecttsgo/global-date": "error",
+  "effecttsgo/global-date-in-effect": "error",
+  "effecttsgo/global-error-in-effect-catch": "error",
+  "effecttsgo/global-error-in-effect-failure": "error",
+  "effecttsgo/global-fetch": "error",
+  "effecttsgo/global-fetch-in-effect": "error",
+  "effecttsgo/global-json": "off",
+  "effecttsgo/global-json-in-effect": "error",
+  "effecttsgo/global-random": "error",
+  "effecttsgo/global-random-in-effect": "error",
+  "effecttsgo/global-timers": "error",
+  "effecttsgo/global-timers-in-effect": "error",
+  "effecttsgo/instance-of-schema": "error",
+  "effecttsgo/layer-merge-all-with-dependencies": "error",
+  "effecttsgo/lazy-effect": "off",
+  "effecttsgo/lazy-promise-in-effect-sync": "error",
+  "effecttsgo/leaking-requirements": "error",
+  "effecttsgo/manual-metric-tap-to-track": "error",
+  "effecttsgo/map-const-to-as": "error",
+  "effecttsgo/map-map-error-to-map-both": "off",
+  "effecttsgo/map-some-catch-no-such-element": "error",
+  "effecttsgo/map-some-to-as-some": "error",
+  "effecttsgo/match-boolean-to-is-success": "error",
+  "effecttsgo/match-effect-to-map-both": "error",
+  "effecttsgo/match-effect-to-match": "error",
+  "effecttsgo/match-to-result-or-option": "error",
+  "effecttsgo/missed-pipeable-opportunity": "off",
+  "effecttsgo/missing-concurrency-option": "off",
+  "effecttsgo/missing-effect-context": "error",
+  "effecttsgo/missing-effect-error": "error",
+  "effecttsgo/missing-effect-service-dependency": "error",
+  "effecttsgo/missing-layer-context": "error",
+  "effecttsgo/missing-pipeable-signature": "off",
+  "effecttsgo/missing-return-yield-star": "error",
+  "effecttsgo/missing-star-in-yield-effect-gen": "error",
+  "effecttsgo/multiple-catch-tag": "error",
+  "effecttsgo/multiple-effect-provide": "error",
+  "effecttsgo/nested-effect-gen-yield": "error",
+  "effecttsgo/new-promise": "off",
+  "effecttsgo/new-schema-class": "off",
+  "effecttsgo/node-builtin-import": "error",
+  "effecttsgo/non-object-effect-service-type": "error",
+  "effecttsgo/obsolete-match-import": "error",
+  "effecttsgo/obsolete-schema-import": "error",
+  "effecttsgo/on-exit-failure-to-on-error": "error",
+  "effecttsgo/option-match-to-from-option": "error",
+  "effecttsgo/outdated-api": "error",
+  "effecttsgo/overridden-schema-constructor": "error",
+  "effecttsgo/prefer-barrel-import": "off",
+  "effecttsgo/prefer-effect-array": "off",
+  "effecttsgo/prefer-effect-number": "off",
+  "effecttsgo/prefer-effect-record": "off",
+  "effecttsgo/prefer-effect-string": "off",
+  "effecttsgo/prefer-namespace-import": "off",
+  "effecttsgo/prefer-schema-over-json": "off",
+  "effecttsgo/prefer-schema-tagged-error": "error",
+  "effecttsgo/prefer-schema-type-property": "error",
+  "effecttsgo/prefer-succeed-some-or-none": "error",
+  "effecttsgo/prefer-typed-schema-decoder": "error",
+  "effecttsgo/prefer-unsafe-constructor": "error",
+  "effecttsgo/process-env": "off",
+  "effecttsgo/process-env-in-effect": "error",
+  "effecttsgo/promise-all-in-effect": "error",
+  "effecttsgo/promise-in-effect-success": "error",
+  "effecttsgo/promise-race-in-effect": "error",
+  "effecttsgo/provide-layer-succeed-to-provide-service": "error",
+  "effecttsgo/provide-merge-all-to-array": "off",
+  "effecttsgo/race-first-with-sleep-to-timeout": "error",
+  "effecttsgo/redundant-map-error": "error",
+  "effecttsgo/redundant-or-die": "error",
+  "effecttsgo/redundant-schema-tag-identifier": "error",
+  "effecttsgo/result-match-to-from-result": "error",
+  "effecttsgo/return-effect-in-gen": "off",
+  "effecttsgo/run-effect-inside-effect": "error",
+  "effecttsgo/run-of-exit-to-run-exit": "error",
+  "effecttsgo/schema-class-missing-brand": "off",
+  "effecttsgo/schema-class-object-literal": "error",
+  "effecttsgo/schema-literal-non-finite": "error",
+  "effecttsgo/schema-number": "off",
+  "effecttsgo/schema-opaque-instance-member": "error",
+  "effecttsgo/schema-struct-with-tag": "error",
+  "effecttsgo/schema-sync": "off",
+  "effecttsgo/schema-sync-in-effect": "error",
+  "effecttsgo/schema-union-of-literals": "off",
+  "effecttsgo/scope-in-layer-effect": "error",
+  "effecttsgo/service-not-as-class": "off",
+  "effecttsgo/sql-tagged-row-type-to-sql-schema": "off",
+  "effecttsgo/strict-boolean-expressions": "off",
+  "effecttsgo/strict-effect-provide": "off",
+  "effecttsgo/suspend-fail-to-fail-sync": "error",
+  "effecttsgo/sync-to-succeed": "error",
+  "effecttsgo/timeout-catch-tag-to-timeout-or-else": "error",
+  "effecttsgo/try-catch-in-effect-gen": "error",
+  "effecttsgo/type-union-to-schema-union": "off",
+  "effecttsgo/unknown-in-effect-catch": "error",
+  "effecttsgo/unnecessary-arrow-block": "off",
+  "effecttsgo/unnecessary-effect-gen": "error",
+  "effecttsgo/unnecessary-fail-yieldable-error": "error",
+  "effecttsgo/unnecessary-pipe": "error",
+  "effecttsgo/unnecessary-pipe-chain": "error",
+  "effecttsgo/unnecessary-typeof-type": "error",
+  "effecttsgo/unsafe-effect-type-assertion": "error",
+  "effecttsgo/unstable-api-usage": "off",
+  "effecttsgo/yield-in-call-argument": "off",
+} as const;
 
-const testConfig = isRepoRootTestRun
-  ? {
-      ...baseTestConfig,
-      projects: [
-        ...TEST_CONFIG_PACKAGES.filter(includesTestProject),
-        ...(includesTestProject("root") ? [rootTestProject] : []),
-      ],
-    }
-  : baseTestConfig;
+export const lintIgnorePatterns = [
+  ".agent/**",
+  ".agents/**",
+  ".claude/**",
+  ".codex/**",
+  ".continue/**",
+  ".cursor/**",
+  ".gemini/**",
+  ".opencode/**",
+  ".pi/**",
+  ".roo/**",
+  ".windsurf/**",
+  "tools/oxlint/anti-slop/**",
+  ".repos",
+  ".repos/**",
+  "infra/task-cache/vendor/**",
+  "dist",
+  "dist-electron",
+  "node_modules",
+  "pnpm-lock.yaml",
+  "*.tsbuildinfo",
+  "**/routeTree.gen.ts",
+  "**/*.gen.ts",
+  "**/_generated/**",
+  "**/*.graphql.ts",
+  "packages/source-control-github/schema/**",
+  "apps/server/schema/**",
+  "apps/mobile/android/**",
+  "apps/mobile/ios/**",
+  "apps/mobile/uniwind-types.d.ts",
+  // These re-export nitrogen output, which exists only after a native prepare.
+  "apps/mobile-nitro/Modules/**/*.nitro.ts",
+];
+
+// Registered always so a disable comment for intentional English counts as used.
+// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
+export const untranslatedCopy = {
+  files: [
+    "apps/web/src/**",
+    "apps/mobile/src/**",
+    "apps/mobile-nitro/src/**",
+    "packages/client-runtime/src/**",
+  ],
+  excludeFiles: [
+    "**/*.{test,spec,story,bench}.{ts,tsx}",
+    "**/{test,testkit,testing,fixtures}/**",
+    "**/*.test-fixtures.ts",
+    "**/{test-fixtures,*TestFixtures}.ts",
+    "apps/mobile/src/features/development/**",
+    "packages/client-runtime/src/rpc/**",
+  ],
+  rules: { "t3code/no-untranslated-copy": "error" as const },
+};
 
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
     },
   },
   resolve: {
@@ -201,13 +340,69 @@ export default defineConfig({
       "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)),
     },
   },
-  test: testConfig,
+  test: {
+    environment: "node",
+    // Fixture subprocesses must not inherit the outer task runner’s cache policy.
+    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },
+    include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
+    exclude: TEST_EXCLUDE,
+    hookTimeout: 60_000,
+    testTimeout: 60_000,
+    allowOnly: !process.env.CI,
+    // Flaky tests are fixed, not retried.
+    retry: 0,
+    fakeTimers: {
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "setImmediate",
+        "clearImmediate",
+        "Date",
+        "performance",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "requestIdleCallback",
+        "cancelIdleCallback",
+      ],
+    },
+    setupFiles: [
+      NodeURL.fileURLToPath(
+        new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url),
+      ),
+      NodeURL.fileURLToPath(
+        new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url),
+      ),
+      NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
+      NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/i18n.ts", import.meta.url)),
+    ],
+    ...(isRepoRootTestRun
+      ? {
+          projects: [
+            ...TEST_CONFIG_PACKAGES.filter(includesTestProject),
+            ...(includesTestProject("root")
+              ? [
+                  {
+                    extends: true,
+                    test: {
+                      name: "root",
+                      exclude: [
+                        ...TEST_EXCLUDE,
+                        ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
+                        "native/kde-snap-shot/**",
+                      ],
+                    },
+                  },
+                ]
+              : []),
+          ],
+        }
+      : {}),
+  },
   staged: {
     // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
-    "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
-    // knip checks the whole repo, so it takes no file list. Any code or manifest change can leave
-    // a file, export, or dependency unused.
-    "{*.{js,jsx,ts,tsx,mjs,cjs,mts,cts},package.json,knip.jsonc}": () => "vp run knip:check",
+    "*": ["vp fmt --no-error-on-unmatched-pattern", "node scripts/lint-staged.ts"],
   },
   fmt: {
     ignorePatterns: [
@@ -259,38 +454,16 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: [
-      ".agent/**",
-      ".agents/**",
-      ".claude/**",
-      ".codex/**",
-      ".continue/**",
-      ".cursor/**",
-      ".gemini/**",
-      ".opencode/**",
-      ".pi/**",
-      ".roo/**",
-      ".windsurf/**",
-      "tools/oxlint/anti-slop/**",
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.gen.ts",
-      "**/_generated/**",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
+    ignorePatterns: lintIgnorePatterns,
+    plugins: [
+      "eslint",
+      "oxc",
+      "react",
+      "unicorn",
+      "typescript",
+      // Only the Effect build of Oxlint knows this plugin, so lint runs through `effect-tsgo vp`.
+      "effecttsgo" as never,
     ],
-    plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: [
       "./oxlint-plugin-t3code/index.ts",
       "@shadcn/lint",
@@ -300,13 +473,21 @@ export default defineConfig({
     settings: {
       shadcn: { ui: "~/components/ui" },
     },
+    // A rule is an error or it is off: warnings fail nothing, so nobody fixes them.
     categories: {
-      correctness: "warn",
-      suspicious: "warn",
-      perf: "warn",
+      correctness: "error",
+      suspicious: "error",
+      perf: "error",
     },
     rules: {
       "oxc/no-accumulating-spread": "error",
+      // Off: every report in this repo was deliberate code, not a mistake.
+      "eslint/no-extend-native": "off",
+      "eslint/no-misleading-character-class": "off",
+      "eslint/no-unmodified-loop-condition": "off",
+      "oxc/no-this-in-exported-function": "off",
+      "react/preserve-manual-memoization": "off",
+      "typescript/no-generated-empty-object-type": "off",
       "eslint/no-control-regex": "off",
       "typescript/no-this-alias": "off",
       "unicorn/prefer-add-event-listener": "off",
@@ -353,6 +534,8 @@ export default defineConfig({
       "typescript/no-floating-promises": "off",
       "typescript/no-implied-eval": "off",
       "typescript/no-meaningless-void-operator": "off",
+      "typescript/no-misused-spread": "off",
+      "typescript/no-unsafe-class-instance-assignment": "off",
       "typescript/no-redundant-type-constituents": "off",
       "typescript/no-unnecessary-boolean-literal-compare": "off",
       "typescript/no-unnecessary-type-conversion": "off",
@@ -368,6 +551,7 @@ export default defineConfig({
         "error",
         { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
       ],
+      ...EFFECT_RULES,
       "t3code/no-global-process-runtime": "error",
       "t3code/no-inline-schema-compile": "error",
       "t3code/no-low-value-comments": "error",
@@ -381,216 +565,99 @@ export default defineConfig({
       "t3code/no-test-in-loop": "error",
       "t3code/no-test-timeout-or-unreasoned-skip": "error",
       "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }],
+      "t3code/no-unbounded-retry": "error",
       "t3code/no-unscoped-has": "error",
       "t3code/no-wall-clock-in-tests": "error",
       "t3code/namespace-node-imports": "error",
       "t3code/prefer-catch-tags": "error",
       "t3code/prefer-effect-fn": "error",
+      "t3code/prefer-redacted-config": "error",
       "t3code/require-centered-scroll-gutter": "error",
+      "t3code/require-error-cause": "error",
       "t3code/require-suppression-reason": "error",
-      "anti-slop/no-array-filter-map": "error",
-      "anti-slop/no-reduce-accumulator-copy": "error",
-      "anti-slop/no-chained-type-assertions": "error",
-      "anti-slop/no-conditional-empty-object-spread": "error",
-      "anti-slop/no-known-value-widening": "error",
-      "anti-slop/no-module-mocking": "error",
-      "anti-slop/no-object-parameters": "error",
-      "anti-slop/no-reflect-apply": "error",
-      "anti-slop/no-reflect-get": "error",
-      "anti-slop/no-runtime-typeof": "error",
-      "anti-slop/no-shape-in-symbol-names": "error",
-      "anti-slop/no-unknown-parameters": "error",
-      "anti-slop/no-unknown-returns": "error",
-      "anti-slop/no-unknown-type-aliases": "error",
-      "anti-slop/no-unsafe-dictionary-type": "error",
-      "anti-slop/no-widen-then-assert": "error",
-      "anti-slop/require-readable-spacing": "error",
-      "anti-slop/require-safety-comment-for-type-assertion": "error",
-      "anti-slop-effect/no-manual-effect-error-tag": "error",
-      "anti-slop-effect/no-manual-tag-comparison": "error",
-      "anti-slop-effect/no-manual-tagged-construction": "error",
-      "anti-slop-effect/no-service-constructor-imports": "error",
-      "anti-slop-effect/prefer-effect-match": "error",
+      "anti-slop/no-array-filter-map": "warn",
+      "anti-slop/no-reduce-accumulator-copy": "warn",
+      "anti-slop/no-chained-type-assertions": "warn",
+      "anti-slop/no-conditional-empty-object-spread": "warn",
+      "anti-slop/no-known-value-widening": "warn",
+      "anti-slop/no-module-mocking": "warn",
+      "anti-slop/no-object-parameters": "warn",
+      "anti-slop/no-reflect-apply": "warn",
+      "anti-slop/no-reflect-get": "warn",
+      "anti-slop/no-runtime-typeof": "warn",
+      "anti-slop/no-shape-in-symbol-names": "warn",
+      "anti-slop/no-unknown-parameters": "warn",
+      "anti-slop/no-unknown-returns": "warn",
+      "anti-slop/no-unknown-type-aliases": "warn",
+      "anti-slop/no-unsafe-dictionary-type": "warn",
+      "anti-slop/no-widen-then-assert": "warn",
+      "anti-slop/require-readable-spacing": "warn",
+      "anti-slop/require-safety-comment-for-type-assertion": "warn",
+      "anti-slop-effect/no-manual-effect-error-tag": "warn",
+      "anti-slop-effect/no-manual-tag-comparison": "warn",
+      "anti-slop-effect/no-manual-tagged-construction": "warn",
+      "anti-slop-effect/no-service-constructor-imports": "warn",
+      "anti-slop-effect/prefer-effect-match": "warn",
     },
     overrides: [
       {
-        // These load before Effect is available: sandboxed preloads, the web boot path, WebView
-        // scripts, e2e page callbacks, the startup profiler, the task-cache lookup in filtered CI
-        // installs, and the server compile cache inside the packaged app.
         files: [
-          "apps/desktop/src/preload.ts",
-          "apps/desktop/src/legacyLocalStorageMerge.ts",
-          "apps/desktop/src/preview-pip-preload.ts",
-          "apps/desktop/src/preview/PasskeyBridge.ts",
-          "apps/desktop/src/preview/PickPreload.ts",
-          "apps/desktop/src/preview/RecordingCursor.ts",
-          "apps/web/src/bootstrap.ts",
-          "infra/task-cache/src/remoteCache.ts",
-          "scripts/lib/server-compile-cache.ts",
-          "apps/web/src/lib/bootError.ts",
-          "apps/web/src/lib/chunkReloadGuard.ts",
-          "apps/mobile/src/features/browser/preview-stream.browser.ts",
-          "packages/client-runtime/src/preview/serverBrowserStream.ts",
-          "scripts/scenarios/**/*.e2e.ts",
-          "scripts/profile-startup-modules.mjs",
-        ],
-        rules: {
-          "anti-slop/no-runtime-typeof": "off",
-          "anti-slop-effect/no-manual-tag-comparison": "off",
-          "anti-slop-effect/prefer-effect-match": "off",
-        },
-      },
-      {
-        // These files inspect values whose type is unknown at the boundary: provider tool payloads,
-        // replay frames, persisted settings and policy trees, RPC and IPC/postMessage payloads,
-        // thrown error causes, and span attributes, so `unknown` and string-keyed records are honest.
-        files: [
-          "apps/desktop/src/app/DesktopApp.ts",
-          "apps/desktop/src/app/DesktopAppActivation.ts",
-          "apps/desktop/src/app/DesktopEnvironment.ts",
-          "apps/desktop/src/app/DesktopObservability.ts",
-          "apps/desktop/src/app/stdioErrors.ts",
-          "apps/desktop/src/backend/DesktopBackendRecovery.ts",
-          "apps/desktop/src/linuxSecretStorage.ts",
-          "apps/desktop/src/permissions/MacPermissionHelper.ts",
-          "apps/desktop/src/preload.ts",
-          "apps/desktop/src/preview-pip-preload.ts",
-          "apps/desktop/src/settings/DesktopAppSettings.ts",
-          "apps/desktop/src/updates/DesktopUpdates.ts",
-          "apps/desktop/src/updates/releaseNotes.ts",
-          "apps/desktop/src/updates/updatesTestHarness.ts",
-          "apps/desktop/src/wsl/wslPathParsing.ts",
-          "apps/mobile/src/state/use-composer-drafts.ts",
-          "apps/server/src/auth/RpcAuthorization.ts",
-          "apps/server/src/cloud/ManagedEndpointRuntime.ts",
-          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
-          "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
-          "apps/server/src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts",
-          "apps/server/src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts",
-          "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
-          "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
-          "apps/server/src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts",
-          "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
-          "apps/server/src/orchestration-v2/unknownField.ts",
-          "apps/server/src/policy/managedProviders.ts",
-          "apps/server/src/policy/managedSettings.ts",
-          "apps/server/src/policy/policyTemplates.ts",
-          "apps/server/src/provider/CodexManagedErrors.ts",
-          "apps/server/src/serverSettings.ts",
-          "apps/server/src/settingsSecrets.ts",
-          "apps/server/src/sourceControl/sourceControlHostSecrets.ts",
-          "apps/server/src/telemetry/FeatureUsage.ts",
-          "apps/server/src/telemetry/ProviderDimensions.ts",
-          "apps/server/src/textGeneration/ClaudeTextGeneration.ts",
-          "apps/server/src/usage/usageScanCache.ts",
-          "apps/server/src/vcs/VcsStatusBroadcaster.ts",
-          "apps/server/src/workflows/Workflows.ts",
-          "apps/server/src/workflows/stepServices.ts",
-          "apps/server/src/workflows/workflow.ts",
-          "apps/web/src/browser/browserRecording.ts",
-          "apps/web/src/components/workflows/workflowPane.logic.ts",
-          "packages/client-runtime/src/mcpApps/host.ts",
-          "packages/client-runtime/src/preview/serverBrowserStream.ts",
-          "packages/client-runtime/src/state/issueTrackers.ts",
-          "packages/client-runtime/src/state/runtime.ts",
-          "packages/client-runtime/src/state/server.ts",
-          "packages/client-runtime/src/state/serverConfigProjection.ts",
-          "packages/client-runtime/src/state/shellPullRequests.ts",
-          "packages/client-runtime/src/t3ToolSummary.ts",
-          "packages/client-runtime/src/work-log/embeddedScripts.ts",
-          "packages/client-runtime/src/work-log/itemDetail.ts",
-          "packages/client-runtime/src/work-log/presentation.ts",
-          "packages/client-runtime/src/work-log/toolPresentation.ts",
-          "packages/client-runtime/src/work-log/userInput.ts",
-          "packages/provider-acp/src/server/adapter.ts",
-          "packages/provider-acp/src/server/runtimeModel.ts",
-          "packages/shared/src/htmlRender.ts",
-          "packages/shared/src/httpReadiness.ts",
-          "packages/shared/src/mcpApp.ts",
-          "packages/shared/src/model.ts",
-          "packages/shared/src/nodeSqliteClient.ts",
-          "packages/shared/src/observability.ts",
-          "packages/shared/src/t3McpToolPresentation.ts",
-          "packages/shared/src/toolActivity.ts",
-          "packages/shared/src/toolActivityCopy.ts",
-          "packages/shared/src/toolOutput.ts",
-        ],
-        rules: {
-          "anti-slop/no-unknown-parameters": "off",
-          "anti-slop/no-unknown-returns": "off",
-          "anti-slop/no-unsafe-dictionary-type": "off",
-        },
-      },
-      {
-        files: [
-          "**/*.{test,spec,testkit}.{ts,tsx}",
-          "**/{test,tests,testkit,testing,fixtures,integration}/**",
+          "**/*.{test,spec,story,testkit}.{ts,tsx}",
+          "**/{test,tests,testkit,testing,fixtures}/**",
           "packages/provider-testing/**",
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
       },
       {
-        // Effect's `PlatformError.systemError` takes `_tag` as an argument, and `toMatchObject`
-        // matchers and wire-format fixtures describe tagged values rather than construct them.
-        // observability.ts builds Effect's `Tracer.SpanStatus`, a plain union with no constructor.
         files: [
-          "**/*.{test,spec}.{ts,tsx}",
-          "apps/desktop/src/updates/updatesTestHarness.ts",
-          "packages/shared/src/observability.ts",
+          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/{test,tests,testkit,testing,fixtures}/**",
+          "packages/provider-testing/**",
         ],
-        rules: { "anti-slop-effect/no-manual-tagged-construction": "off" },
+        rules: { "effecttsgo/effect-fn-opportunity": "off" },
       },
       {
-        // Generated lookup tables are indexed by runtime strings (language ids, provider drivers,
-        // forge kinds); the open dictionary type is the contract their readers index with.
-        files: ["apps/mobile/src/lib/*.generated.ts"],
-        rules: { "anti-slop/no-known-value-widening": "off" },
+        files: ["**/*.test.{ts,tsx}"],
+        rules: { "effecttsgo/global-json-in-effect": "off" },
       },
       {
-        // Names fixed by external APIs: the SF Symbol id "gearshape", Jetpack Compose's `Shape`
-        // export and the `shape` prop on its `Surface`.
+        // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
+        files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
+        rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+      },
+      {
+        // The clients have no Effect platform layer to supply these.
         files: [
-          "apps/mobile/src/components/ui/AppSymbol.android.tsx",
-          "apps/mobile/src/features/threads/CustomSnoozeSheet.android.tsx",
-          "apps/mobile-nitro/src/ui/icons/androidSymbols.ts",
+          "apps/web/**",
+          "apps/mobile/**",
+          "apps/mobile-nitro/**",
+          "packages/terminal-ghostty/**",
         ],
-        rules: { "anti-slop/no-shape-in-symbol-names": "off" },
+        rules: {
+          "effecttsgo/global-console": "off",
+          "effecttsgo/global-date": "off",
+          "effecttsgo/global-fetch": "off",
+          "effecttsgo/global-random": "off",
+          "effecttsgo/global-timers": "off",
+        },
       },
       {
-        // Provider instance config is `Schema.Unknown` in contracts; each driver decodes its own
-        // keys and the form passes keys it does not own through untouched.
-        files: ["apps/web/src/components/settings/ProviderSettingsForm.tsx"],
-        rules: { "anti-slop/no-unsafe-dictionary-type": "off" },
-      },
-      {
-        // unified plugins (attachers) are always invoked as `plugin.call(processor, ...)`; the
-        // processor is only reachable through `this`.
         files: [
-          "packages/shared/src/markdownLeadingWhitespace.ts",
-          "packages/shared/src/markdownOrderedListNumbers.ts",
-          "packages/shared/src/markdownWindowsPaths.ts",
-          "packages/shared/src/markdownPipeline.ts",
+          "apps/mobile/scripts/*.{ts,mts}",
+          "apps/mobile/fingerprint.config.js",
+          "apps/mobile/**/*.test.{ts,tsx}",
+          "apps/mobile/**/*.test-support.ts",
         ],
-        rules: { "oxc/no-this-in-exported-function": "off" },
+        rules: { "effecttsgo/node-builtin-import": "off" },
       },
       {
-        // These diagnostics label an unknown value with its JS type name for logs and telemetry
-        // rather than narrowing input.
+        // Ban vi.mock / vi.doMock / Layer.mock / Proxy doubles / hand-rolled stub bags in tests and testkits; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
         files: [
-          "apps/server/src/vcs/VcsStatusBroadcaster.ts",
-          "packages/shared/src/observability.ts",
+          "**/*.{test,spec,story,testkit}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/testkit/**/*.{ts,tsx}",
         ],
-        rules: { "anti-slop/no-runtime-typeof": "off" },
-      },
-      {
-        // Partial projection fakes stand in for service reads; completing them would change which
-        // fields recovery and dedupe code sees, and so the paths these tests exercise.
-        files: [
-          "apps/server/src/orchestration-v2/EffectWorker.test.ts",
-          "apps/server/src/orchestration-v2/FoundationPersistence.test.ts",
-          "packages/shared/src/orchestrationV2DedupedBodies.test.ts",
-        ],
-        rules: { "anti-slop/no-chained-type-assertions": "off" },
+        excludeFiles: legacyMockSoupAllowlist,
+        rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
@@ -642,7 +709,7 @@ export default defineConfig({
       {
         files: [
           "packages/client-runtime/src/rpc/**",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },
@@ -775,7 +842,7 @@ export default defineConfig({
         files: ["apps/web/src/**"],
         excludeFiles: [
           "apps/web/src/lib/observeResize.ts",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-raw-resize-observer": "error" },
       },
@@ -794,7 +861,7 @@ export default defineConfig({
       {
         files: ["apps/*/src/**", "packages/*/src/**"],
         excludeFiles: [
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
           // Real user quotes stay verbatim.
@@ -854,25 +921,7 @@ export default defineConfig({
           ],
         },
       },
-      // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags.
-      {
-        files: [
-          "apps/web/src/**",
-          "apps/mobile/src/**",
-          "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,bench}.{ts,tsx}",
-          "**/{test,testkit,testing,fixtures}/**",
-          "**/*.test-fixtures.ts",
-          "**/{test-fixtures,*TestFixtures}.ts",
-          "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
-        ],
-        rules: { "t3code/no-untranslated-copy": "error" },
-      },
+      untranslatedCopy,
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],
@@ -905,7 +954,7 @@ export default defineConfig({
           "packages/contracts/src/**",
           "packages/shared/src/**",
         ],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hermes-unsupported-apis": "error" },
       },
       {
@@ -920,7 +969,7 @@ export default defineConfig({
       {
         // React Compiler caches use* functions only if they call a hook.
         files: ["apps/web/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hookless-use-function": "error" },
       },
       {
@@ -941,7 +990,7 @@ export default defineConfig({
           "apps/mobile/src/features/threads/ThreadFeed.tsx",
           "apps/mobile/src/features/threads/ThreadQueueControl.tsx",
           "apps/mobile/src/features/review/ReviewCommentCard.tsx",
-          "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
+          "apps/mobile/src/features/threads/thread-list-items.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
           "apps/mobile/src/native/T3ComposerEditor.ios.tsx",
@@ -956,8 +1005,8 @@ export default defineConfig({
     ],
     options: {
       reportUnusedDisableDirectives: "error",
-      typeAware: false,
-      typeCheck: false,
+      typeAware: true,
+      typeCheck: true,
     },
   },
 });

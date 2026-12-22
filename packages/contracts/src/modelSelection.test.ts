@@ -15,7 +15,6 @@ it.effect("ModelSelection migrates legacy `provider` field to `instanceId`", () 
       model: "gpt-5-codex",
       options: [{ id: "reasoningEffort", value: "high" }],
     });
-
     assert.strictEqual(parsed.instanceId, ProviderInstanceId.make("codex"));
     assert.strictEqual(parsed.model, "gpt-5-codex");
     assert.deepStrictEqual(parsed.options, [{ id: "reasoningEffort", value: "high" }]);
@@ -29,7 +28,6 @@ it.effect("ModelSelection prefers explicit instanceId over legacy provider", () 
       instanceId: "codex_personal",
       model: "gpt-5-codex",
     });
-
     assert.strictEqual(parsed.instanceId, ProviderInstanceId.make("codex_personal"));
   }),
 );
@@ -50,7 +48,6 @@ it.effect(
           nested: { foo: 1 },
         },
       });
-
       assert.deepStrictEqual(decoded.options, [
         { id: "effort", value: "max" },
         { id: "fastMode", value: true },

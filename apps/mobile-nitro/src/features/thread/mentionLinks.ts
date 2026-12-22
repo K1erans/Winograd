@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -13,6 +12,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
 } from "../../state/threads.ts";
+import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -26,7 +26,7 @@ import {
   mentionModels,
   type MentionSkill,
 } from "./mentionLinks.logic.ts";
-import { messageChipColor } from "./threadLinkChips.ts";
+import { messageChipColor, messageTextColor } from "./threadLinkChips.logic.ts";
 
 export type { MentionLinkTarget };
 
@@ -45,31 +45,25 @@ const decodeThreadKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, Th
 const threadSkillsAtom = Atom.family((key: string) => {
   const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
   const ref = { environmentId, threadId };
-
   return Atom.make((get): ReadonlyArray<MentionSkill> => {
     const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
     const instanceId = shell?.modelSelection.instanceId;
-
     const provider = (get(serverEnvironment.providersValueAtom(environmentId)) ?? []).find(
       (candidate) => candidate.instanceId === instanceId,
     );
-
     if (provider === undefined) return NO_SKILLS;
-
     const cwd =
       get(environmentThreadDetails.worktreePathAtom(ref)) ??
       get(projectAtomOrNone(environmentId, shell?.projectId))?.workspaceRoot;
-
-    const skills = resolveProviderSkillsForCwd(provider, cwd).map(
-      ({ name, displayName, path }): MentionSkill => ({ name, displayName, path }),
-    );
-
+    const skills = resolveProviderMentionSkillsForCwd(
+      provider,
+      cwd,
+      get(serverEnvironment.skillMentionsAtom(environmentId)),
+    ).map(({ name, displayName, path }): MentionSkill => ({ name, displayName, path }));
     const previous = Option.getOrUndefined(get.self<ReadonlyArray<MentionSkill>>());
-
     return previous?.length === skills.length &&
       previous.every((skill, index) => {
         const next = skills[index]!;
-
         return (
           skill.name === next.name &&
           skill.displayName === next.displayName &&
@@ -86,19 +80,15 @@ const modelMentionsAtom = Atom.family((key: string) => {
   const [environment = "", ...sources] = key.split("\n");
   const environmentId = EnvironmentId.make(environment);
   const wanted = new Set(sources);
-
   return Atom.make((get): ReadonlyArray<MentionModel> => {
     const models = mentionModels(
       get(serverEnvironment.providersValueAtom(environmentId)) ?? [],
       wanted,
     );
-
     const previous = Option.getOrUndefined(get.self<ReadonlyArray<MentionModel>>());
-
     return previous?.length === models.length &&
       previous.every((model, index) => {
         const next = models[index]!;
-
         return (
           model.source === next.source &&
           model.label === next.label &&
@@ -111,9 +101,19 @@ const modelMentionsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel("nitro:model-mentions"));
 });
 
+/** The models `text` names, as the environment's providers label them. */
+export function useMentionedModels(
+  environmentId: EnvironmentId,
+  text: string,
+): ReadonlyArray<MentionModel> {
+  const sources = useMemo(() => mentionedModelSources(text), [text]);
+  return useAtomValue(
+    sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,
+  );
+}
+
 export function hasMentionCandidates(text: string): boolean {
   const candidates = mentionCandidates(text);
-
   return candidates.skills || candidates.models;
 }
 
@@ -126,6 +126,7 @@ export function hasMentionCandidates(text: string): boolean {
 export function useMentionLinks(
   threadRef: ScopedThreadRef,
   text: string,
+  variant?: MarkdownStyleVariant,
 ): {
   readonly linksJson: string;
   readonly target: (url: string) => MentionLinkTarget | null;
@@ -134,36 +135,26 @@ export function useMentionLinks(
   const typography = useAppearanceTypography();
   const { environmentId, threadId } = threadRef;
   const candidates = mentionCandidates(text);
-
   const sources = useMemo(
     () => (candidates.models ? mentionedModelSources(text) : []),
     [candidates.models, text],
   );
-
   const threadSkills = useAtomValue(
     candidates.skills ? threadSkillsAtom(JSON.stringify([environmentId, threadId])) : noSkillsAtom,
   );
-
   const models = useAtomValue(
     sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,
   );
-
   const { regular, medium } = typography.nativeUiFonts;
-
   return useMemo(() => {
     const skills = mentionedSkills(text, threadSkills);
-
-    const body = flattenThemeColor(
-      theme.variables["--color-md-body"],
-      theme.variables["--color-screen"],
-    );
-
+    const body = messageTextColor(theme, variant);
     return {
       linksJson: mentionLinksJson(skills, models, {
-        color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent)),
+        color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent, body)),
         fontFamily: medium === regular ? "" : medium,
       }),
       target: (url: string) => mentionLinkTarget(url, skills, models),
     };
-  }, [text, threadSkills, models, theme, regular, medium]);
+  }, [text, threadSkills, models, theme, variant, regular, medium]);
 }

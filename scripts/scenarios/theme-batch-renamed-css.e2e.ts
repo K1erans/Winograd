@@ -12,7 +12,6 @@ test(
 
     await browser.evaluate(() => {
       const files = new DataTransfer();
-
       for (const name of ["nyx-one.json", "nyx-two.json"]) {
         files.items.add(
           new File(
@@ -30,14 +29,11 @@ test(
           ),
         );
       }
-
       const target = document.querySelector('input[type="file"]')?.parentElement;
-
       if (!target) throw new Error("No theme file drop target");
       target.dispatchEvent(
         new DragEvent("drop", { dataTransfer: files, bubbles: true, cancelable: true }),
       );
-
       return null;
     });
 
@@ -47,9 +43,7 @@ test(
       .poll(() =>
         browser.evaluate(() => {
           const page = document.querySelector("[data-settings-page-scroll]");
-
           if (!page) throw new Error("No Appearance settings page");
-
           return getComputedStyle(page).outlineWidth;
         }),
       )

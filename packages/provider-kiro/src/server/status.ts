@@ -1,3 +1,4 @@
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ModelCapabilities,
@@ -18,11 +19,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
-import {
-  KIRO_AGENT_CONFIG_ID,
-  KIRO_SUPPORTED_RUNTIME_MODES,
-  createKiroAcpRuntime,
-} from "./acpSupport.ts";
+import { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
@@ -36,20 +33,16 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import { Predicate } from "effect";
 
 const KIRO_DRIVER_KIND = ProviderDriverKind.make("kiro");
-
 const KIRO_PRESENTATION = {
   displayName: "Kiro",
   showInteractionModeToggle: false,
   supportedRuntimeModes: KIRO_SUPPORTED_RUNTIME_MODES,
 } as const;
-
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const KIRO_DEFAULT_MODEL_SLUG = "default";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
-
 const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
     slug: KIRO_DEFAULT_MODEL_SLUG,
@@ -58,7 +51,6 @@ const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
     capabilities: EMPTY_CAPABILITIES,
   },
 ];
-
 const KIRO_API_KEY_ENV = "KIRO_API_KEY";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 
@@ -73,7 +65,6 @@ const kiroModels = (
 ) =>
   providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES).map((model) => {
     const descriptors = model.capabilities?.optionDescriptors ?? [];
-
     return agents === undefined || descriptors.some((descriptor) => descriptor.id === agents.id)
       ? model
       : {
@@ -105,9 +96,8 @@ export const buildInitialKiroProviderSnapshot = Effect.fn(
   "KiroProvider.buildInitialKiroProviderSnapshot",
 )(function* (settings: KiroSettings): Effect.fn.Return<ServerProviderDraft> {
   const now = yield* DateTime.now;
-
   return snapshot(settings, DateTime.formatIso(now), {
-    installed: settings.enabled,
+    installed: false,
     version: null,
     status: "warning",
     auth: { status: "unknown" },
@@ -124,7 +114,6 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
 ) {
   const command = settings.binaryPath || "kiro-cli";
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
-
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -140,7 +129,6 @@ const KiroWhoami = Schema.fromJsonString(
     email: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
-
 const decodeKiroWhoami = Schema.decodeUnknownOption(KiroWhoami);
 
 /**
@@ -153,79 +141,62 @@ export function kiroAuthFromWhoami(
   environment: NodeJS.ProcessEnv,
 ): ServerProviderAuth {
   if (output === undefined) return { status: "unknown" };
-
   if (output.code !== 0) {
     return output.stdout.includes('"account":null')
       ? { status: "unauthenticated" }
       : { status: "unknown" };
   }
-
   const firstLine = output.stdout.trimStart().split("\n", 1)[0] ?? "";
   const account = Option.getOrUndefined(decodeKiroWhoami(firstLine.trim()));
-
   if (account?.accountType === "ApiKey" || environment[KIRO_API_KEY_ENV]?.trim()) {
     return { status: "authenticated", type: "api_key", label: "Kiro API key" };
   }
-
-  return account?.email
-    ? {
-        status: "authenticated",
-        label: "Kiro account",
-        email: account.email,
-      }
-    : {
-        status: "authenticated",
-        label: "Kiro account",
-      };
+  return {
+    status: "authenticated",
+    label: "Kiro account",
+    ...(account?.email ? { email: account.email } : {}),
+  };
 }
 
-const KIRO_EFFORT_LABELS = {
-  none: "None",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-} as const;
-
-type KiroEffortLevel = keyof typeof KIRO_EFFORT_LABELS;
-
-interface KiroModelEffort {
-  readonly levels: ReadonlyArray<KiroEffortLevel>;
-  readonly defaultLevel: KiroEffortLevel;
-}
-
-const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
-const CLAUDE_4_6_EFFORT_LEVELS = ["low", "medium", "high", "max"] as const;
-const GPT_5_6_EFFORT_LEVELS = ["none", ...CLAUDE_EFFORT_LEVELS] as const;
-const KIMI_K3_EFFORT_LEVELS = ["low", "high", "max"] as const;
+const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_4_6_EFFORT_LEVELS = ["low", "medium", "high", "max"];
+const GPT_5_6_EFFORT_LEVELS = ["none", ...CLAUDE_EFFORT_LEVELS];
+const KIMI_K3_EFFORT_LEVELS = ["low", "high", "max"];
 
 /**
  * Reasoning levels per Kiro model id and its default level, copied from what
  * Kiro 2.32.0 advertises, since `--list-models` names none. Unlisted models take
  * no effort; the adapter sends only a level the live session offers.
  */
-const KIRO_MODEL_EFFORT: ReadonlyMap<string, KiroModelEffort> = new Map([
-  ["claude-fable-5.1", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-opus-5.5", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" }],
-  ["claude-opus-5", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-opus-4.8", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-opus-4.7", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "xhigh" }],
-  ["claude-opus-4.6", { levels: CLAUDE_4_6_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-sonnet-5.5", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-sonnet-5", { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["claude-sonnet-4.6", { levels: CLAUDE_4_6_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["gpt-5.6-sol", { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["gpt-5.6-terra", { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["gpt-5.6-luna", { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" }],
-  ["kimi-k3", { levels: KIMI_K3_EFFORT_LEVELS, defaultLevel: "max" }],
-]);
+const KIRO_MODEL_EFFORT: Readonly<
+  Record<string, { readonly levels: ReadonlyArray<string>; readonly defaultLevel: string }>
+> = {
+  "claude-fable-5.1": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-opus-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" },
+  "claude-opus-5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-opus-4.8": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-opus-4.7": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "xhigh" },
+  "claude-opus-4.6": { levels: CLAUDE_4_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-sonnet-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-sonnet-5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-sonnet-4.6": { levels: CLAUDE_4_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "gpt-5.6-sol": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "gpt-5.6-terra": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "gpt-5.6-luna": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "kimi-k3": { levels: KIMI_K3_EFFORT_LEVELS, defaultLevel: "max" },
+};
+const KIRO_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  none: "None",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+};
 
 function kiroModelCapabilities(modelId: string): ModelCapabilities {
-  const effort = KIRO_MODEL_EFFORT.get(modelId);
-
+  const effort = KIRO_MODEL_EFFORT[modelId];
   if (effort === undefined) return EMPTY_CAPABILITIES;
-
   return createModelCapabilities({
     optionDescriptors: [
       buildSelectOptionDescriptor({
@@ -233,7 +204,7 @@ function kiroModelCapabilities(modelId: string): ModelCapabilities {
         label: "Reasoning",
         options: effort.levels.map((level) => ({
           value: level,
-          label: KIRO_EFFORT_LABELS[level],
+          label: KIRO_EFFORT_LABELS[level] ?? level,
           isDefault: level === effort.defaultLevel,
         })),
       }),
@@ -252,7 +223,6 @@ const KiroModelList = Schema.fromJsonString(
     default_model: Schema.optional(Schema.String),
   }),
 );
-
 const decodeKiroModelList = Schema.decodeUnknownOption(KiroModelList);
 
 /**
@@ -266,11 +236,9 @@ function kiroModelsFromList(
 ): ReadonlyArray<ServerProviderModel> | undefined {
   if (output === undefined || output.code !== 0) return undefined;
   const list = Option.getOrUndefined(decodeKiroModelList(output.stdout.trim()));
-
   if (list === undefined || list.models.length === 0) return undefined;
   const defaultId = list.default_model ?? KIRO_FALLBACK_DEFAULT_MODEL;
   const listedDefault = list.models.find((model) => model.model_id === defaultId);
-
   const defaultModel: ServerProviderModel = {
     slug: KIRO_DEFAULT_MODEL_SLUG,
     // Named after the model it runs, so a named default isn't hidden behind "Kiro default".
@@ -282,7 +250,6 @@ function kiroModelsFromList(
     // advertises its effort option and a level could not be applied.
     capabilities: EMPTY_CAPABILITIES,
   };
-
   const models = list.models.map((model) =>
     model === listedDefault
       ? defaultModel
@@ -293,7 +260,6 @@ function kiroModelsFromList(
           capabilities: kiroModelCapabilities(model.model_id),
         },
   );
-
   // New threads select "default", so it is listed even when Kiro's list leaves its default out.
   return models.includes(defaultModel) ? models : [defaultModel, ...models];
 }
@@ -327,75 +293,45 @@ const KiroConfigTemplate = Schema.Struct({
     }),
   ),
 });
-
 const decodeKiroConfigTemplate = Schema.decodeUnknownOption(KiroConfigTemplate);
-const decodeKiroJson = Schema.decodeUnknownOption(Schema.Json);
-
-type KiroConfigTemplateInput =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | ReadonlyArray<KiroConfigTemplateInput>
-  | { readonly [key: string]: KiroConfigTemplateInput };
-
-interface MutableKiroAgentChoice {
-  id: string;
-  label: string;
-  description?: string;
-  isDefault?: boolean;
-}
 
 /**
  * The thread's agent picker, from Kiro's `_kiro/config/template` result, without
  * opening a session. The template reads no workspace, so a project's
  * `.kiro/agents` are not offered.
  */
-function kiroAgentDescriptor(
-  template: KiroConfigTemplateInput,
-): ProviderOptionDescriptor | undefined {
+function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | undefined {
   const decoded = Option.getOrUndefined(decodeKiroConfigTemplate(template));
-
   const mode = decoded?.configOptions.find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID && option.type === "select",
   );
-
-  const defaultAgent = Predicate.isString(mode?.currentValue) ? mode.currentValue : undefined;
-
+  const defaultAgent = typeof mode?.currentValue === "string" ? mode.currentValue : undefined;
   const choices = (mode?.options ?? []).flatMap((choice) => {
     const id = choice.value.trim();
     const label = choice.name.trim() || id;
     const description = choice.description?.trim();
-
-    if (id.length === 0) return [];
-
-    const entry: MutableKiroAgentChoice = { id, label };
-
-    if (description) entry.description = description;
-
-    if (id === defaultAgent) entry.isDefault = true;
-
-    return [entry];
+    return id.length === 0
+      ? []
+      : [
+          {
+            id,
+            label,
+            ...(description ? { description } : {}),
+            ...(id === defaultAgent ? { isDefault: true } : {}),
+          },
+        ];
   });
-
   // One agent is nothing to choose between.
   if (choices.length < 2) return undefined;
-
-  return defaultAgent !== undefined && choices.some((choice) => choice.isDefault)
-    ? {
-        id: KIRO_AGENT_CONFIG_ID,
-        label: "Agent",
-        type: "select",
-        options: choices,
-        currentValue: defaultAgent,
-      }
-    : {
-        id: KIRO_AGENT_CONFIG_ID,
-        label: "Agent",
-        type: "select",
-        options: choices,
-      };
+  return {
+    id: KIRO_AGENT_CONFIG_ID,
+    label: "Agent",
+    type: "select",
+    options: choices,
+    ...(defaultAgent !== undefined && choices.some((choice) => choice.isDefault)
+      ? { currentValue: defaultAgent }
+      : {}),
+  };
 }
 
 /**
@@ -407,20 +343,15 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
 ) {
-  const runtime = yield* createKiroAcpRuntime({
+  const { makeKiroAcpRuntime } = yield* loadProviderModule(() => import("./acpSupport.ts"));
+  const runtime = yield* makeKiroAcpRuntime({
     settings,
     environment,
     cwd: yield* HostProcess.WorkingDirectory,
     clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
   });
-
   yield* runtime.initialize();
-  const template = decodeKiroJson(yield* runtime.request("_kiro/config/template", {}));
-
-  return Option.match(template, {
-    onNone: () => undefined,
-    onSome: kiroAgentDescriptor,
-  });
+  return kiroAgentDescriptor(yield* runtime.request("_kiro/config/template", {}));
 }, Effect.scoped);
 
 export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(function* (
@@ -432,7 +363,6 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom
 > {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-
   if (!settings.enabled) {
     return snapshot(settings, checkedAt, {
       installed: false,
@@ -443,18 +373,16 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
     });
   }
 
-  const probeEnvironment = providerProbeEnvironment(environment);
-
+  // Short-lived probes can interrupt Kiro's updater and leave a partial installer on disk.
+  const probeEnvironment = { ...providerProbeEnvironment(environment), KIRO_NO_AUTO_UPDATE: "1" };
   const versionResult = yield* runKiroCli(settings, ["--version"], probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("kiro", VERSION_PROBE_TIMEOUT_MS, environment),
     ),
     Effect.result,
   );
-
   if (Result.isFailure(versionResult) || Option.isNone(versionResult.success)) {
     const missing = Result.isFailure(versionResult) && isCommandMissingCause(versionResult.failure);
-
     return snapshot(settings, checkedAt, {
       installed: !missing,
       version: null,
@@ -465,10 +393,8 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
         : "Failed to run `kiro-cli --version`.",
     });
   }
-
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput);
-
   if (versionOutput.code !== 0) {
     return snapshot(settings, checkedAt, {
       installed: true,
@@ -487,12 +413,10 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("kiro", AUTH_PROBE_TIMEOUT_MS, environment)),
     Effect.result,
   );
-
   const auth = kiroAuthFromWhoami(
     Result.isSuccess(whoamiResult) ? Option.getOrUndefined(whoamiResult.success) : undefined,
     environment,
   );
-
   if (auth.status === "unauthenticated") {
     return snapshot(settings, checkedAt, {
       installed: true,
@@ -502,7 +426,6 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
       message: "Kiro CLI is installed but not signed in. Run `kiro-cli login`.",
     });
   }
-
   // Signed out, `--list-models` starts a browser login instead, and the agent
   // probe fails to start, so both run only once `whoami` has confirmed the
   // account. Without an agent list the composer shows no agent picker.
@@ -532,22 +455,19 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
           { concurrency: "unbounded" },
         )
       : [undefined, undefined];
-
-  const finalProbe: ProviderProbeResult =
-    auth.status === "authenticated"
-      ? {
-          installed: true,
-          version,
-          status: "ready",
-          auth,
-        }
-      : {
-          installed: true,
-          version,
-          status: "warning",
-          auth,
-          message: "Could not confirm the Kiro sign-in. Run `kiro-cli whoami` to check.",
-        };
-
-  return snapshot(settings, checkedAt, finalProbe, listed, agents);
+  return snapshot(
+    settings,
+    checkedAt,
+    {
+      installed: true,
+      version,
+      status: auth.status === "authenticated" ? "ready" : "warning",
+      auth,
+      ...(auth.status === "authenticated"
+        ? {}
+        : { message: "Could not confirm the Kiro sign-in. Run `kiro-cli whoami` to check." }),
+    },
+    listed,
+    agents,
+  );
 });

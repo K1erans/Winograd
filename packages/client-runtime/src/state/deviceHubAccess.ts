@@ -26,11 +26,9 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
   prepared: PreparedConnection,
 ) {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
-
   // Each attempt signs its own URL, so the bare-path fallback carries a matching DPoP proof.
   return yield* issueWebSocketTicketWithFallback("media", (use) =>
     executeAuthenticatedEnvironmentHttpRequest({
@@ -57,13 +55,10 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
     const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
     const wsBase = httpBase.replace(/^http/, "ws");
-
     if (input.prepared.httpAuthorization === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-
     const ticket = yield* mintMediaTicket(input.prepared);
-
     return {
       httpBase,
       wsBase,

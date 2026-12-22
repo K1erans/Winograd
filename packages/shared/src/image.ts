@@ -1,6 +1,7 @@
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],
+  ["jfif", "image/jpeg"],
   ["jpeg", "image/jpeg"],
   ["jpg", "image/jpeg"],
   ["png", "image/png"],
@@ -23,7 +24,6 @@ export function isSvgAttachment(attachment: {
   readonly mimeType: string;
 }): boolean {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-
   return (
     mimeType === "image/svg+xml" ||
     ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.svg$/i.test(attachment.name))
@@ -35,15 +35,12 @@ export function imageMimeType(attachment: {
   readonly mimeType: string;
 }): string | null {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-
+  if (mimeType === "image/jpg") return "image/jpeg";
   if (SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) return mimeType;
-
   if (mimeType.startsWith("image/")) return null;
-
   // Infer from filenames only for missing or generic MIME types; extensions must not override a definite type.
   if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType)) return null;
   const dotIndex = attachment.name.lastIndexOf(".");
-
   return dotIndex < 0
     ? null
     : (IMAGE_MIME_TYPE_BY_EXTENSION.get(
@@ -58,19 +55,14 @@ export function imageMimeType(attachment: {
 export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
   const startsWith = (signature: readonly number[], offset = 0) =>
     signature.every((byte, index) => bytes[offset + index] === byte);
-
   if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
-
   if (startsWith([0xff, 0xd8, 0xff])) return "image/jpeg";
-
   if (
     startsWith([0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) ||
     startsWith([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
   )
     return "image/gif";
-
   if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8))
     return "image/webp";
-
   return null;
 }

@@ -56,7 +56,6 @@ it("does not suggest copying a command that installs an incompatible latest vers
     checkedAt: provider.checkedAt,
     message: null,
   };
-
   const compatibility = {
     status: "supported" as const,
     latestVersionStatus: "broken" as const,
@@ -64,7 +63,6 @@ it("does not suggest copying a command that installs an incompatible latest vers
     recommendedRange: null,
     recommendedVersion: null,
   };
-
   expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toBeNull();
   expect(
     getProviderVersionAdvisoryPresentation(advisory, { ...compatibility, status: "broken" }, false),
@@ -87,7 +85,6 @@ it("shows compatibility in the version popover even when the installed version i
     checkedAt: provider.checkedAt,
     message: null,
   };
-
   const compatibility = {
     status: "broken" as const,
     latestVersionStatus: "broken" as const,
@@ -95,7 +92,6 @@ it("shows compatibility in the version popover even when the installed version i
     recommendedRange: null,
     recommendedVersion: "1.9.0",
   };
-
   expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toEqual({
     title: "Known broken version",
     detail: compatibility.message,

@@ -6,18 +6,14 @@ function setup() {
   const root = document.createElement("div");
   document.body.append(root);
   let dispose: (() => void) | undefined;
-
   const row = (id: string, parent?: string) => {
     const element = document.createElement("button");
     element.dataset.sidebarRow = id;
-
     if (parent) element.dataset.sidebarParent = parent;
     element.textContent = id;
     root.append(element);
-
     return element;
   };
-
   return {
     root,
     row,
@@ -34,7 +30,6 @@ function setup() {
 function press(target: HTMLElement, key: string, init: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
   target.dispatchEvent(event);
-
   return event;
 }
 
@@ -67,7 +62,6 @@ describe("sidebar keyboard navigation", () => {
     group.addEventListener("click", () => {
       const expanded = group.getAttribute("aria-expanded") === "true";
       group.setAttribute("aria-expanded", String(!expanded));
-
       if (expanded) tree.root.querySelector('[data-sidebar-row="thread"]')?.remove();
       else tree.row("thread", "project");
     });
@@ -77,7 +71,6 @@ describe("sidebar keyboard navigation", () => {
     expect(group.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(group);
     press(group, "ArrowRight");
-    // SAFETY: the ArrowRight above moved focus onto a sidebar row element.
     const child = document.activeElement as HTMLElement;
     expect(child.dataset.sidebarRow).toBe("thread");
     press(child, "ArrowLeft");
@@ -97,7 +90,6 @@ describe("sidebar keyboard navigation", () => {
     const spacer = document.createElement("div");
     spacer.textContent = "Empty list space";
     tree.root.append(spacer);
-
     for (const target of [text, spacer]) {
       first.focus();
       await userEvent.click(target);

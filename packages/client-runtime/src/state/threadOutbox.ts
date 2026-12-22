@@ -9,7 +9,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Predicate from "effect/Predicate";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -39,59 +38,48 @@ export function resolveThreadOutboxDeliveryAction(input: {
     if (input.threadExists) {
       return "remove";
     }
-
     // Wait for live shells; an unsynchronized list can hide delivered creations and cause duplicate re-issuance.
     return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
   }
-
   if (!input.threadExists) {
     return input.shellStatus === "live" &&
       (input.familyRead === undefined || input.familyRead === "settled")
       ? "remove"
       : "wait";
   }
-
   return input.environmentConnected ? "send" : "wait";
 }
 
-function errorMessage(cause: unknown): string | null {
-  if (cause instanceof Error) {
-    return cause.message;
+function errorMessage(error: unknown): string | null {
+  if (error instanceof Error) {
+    return error.message;
   }
-
-  if (Predicate.isObjectOrArray(cause) && Predicate.hasProperty(cause, "message")) {
-    return Predicate.isString(cause.message) ? cause.message : null;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return typeof error.message === "string" ? error.message : null;
   }
-
-  return Predicate.isString(cause) ? cause : null;
+  return typeof error === "string" ? error : null;
 }
 
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
-export function shouldRetryThreadOutboxDelivery(cause: unknown): boolean {
-  if (Predicate.isObjectOrArray(cause)) {
-    if (
-      Predicate.isTagged(cause, "OrchestrationDispatchCommandError") ||
-      Predicate.isTagged(cause, "EnvironmentAuthorizationError")
-    ) {
-      return false;
-    }
-
-    if (
-      Predicate.isTagged(cause, "ConnectionTransientError") ||
-      Predicate.isTagged(cause, "RpcClientError") ||
-      Predicate.isTagged(cause, "EnvironmentRpcUnavailableError") ||
-      Predicate.isTagged(cause, "EnvironmentNotRegisteredError")
-    ) {
-      return true;
-    }
-
-    // A shared upload's failure decides by what made the upload fail.
-    if (Predicate.isTagged(cause, "AttachmentUploadError")) {
-      return "cause" in cause && shouldRetryThreadOutboxDelivery(cause.cause);
+export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
+  if (typeof error === "object" && error !== null && "_tag" in error) {
+    switch (error._tag) {
+      case "OrchestrationDispatchCommandError":
+      case "EnvironmentAuthorizationError":
+        return false;
+      case "ConnectionTransientError":
+      case "RpcClientError":
+      case "EnvironmentRpcUnavailableError":
+      case "EnvironmentNotRegisteredError":
+        return true;
+      // A shared upload's failure decides by what made the upload fail.
+      case "AttachmentUploadError":
+        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
+      default:
+        break;
     }
   }
-
-  return isTransportConnectionErrorMessage(errorMessage(cause));
+  return isTransportConnectionErrorMessage(errorMessage(error));
 }
 
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */
@@ -117,7 +105,6 @@ export function pendingThreadCreationShell(
 ): EnvironmentThreadShell {
   const { creation } = input;
   const timestamp = DateTime.makeUnsafe(input.createdAt);
-
   return presentThreadShell(input.environmentId, {
     id: input.threadId,
     projectId: creation.projectId,

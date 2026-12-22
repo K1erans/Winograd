@@ -15,9 +15,10 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -27,6 +28,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -40,11 +42,10 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
+  type ServerSettings,
 } from "@t3tools/contracts";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -53,9 +54,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
+import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -83,40 +85,31 @@ export function AgentRequestCard(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const { projectedItem } = props;
-
-  const content = Match.value(projectedItem.item.type).pipe(
-    Match.when("secret_request", () => (
+  const content =
+    projectedItem.item.type === "secret_request" ? (
       <SecretRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    )),
-    Match.when("feedback_request", () => (
+    ) : projectedItem.item.type === "feedback_request" ? (
       <FeedbackRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    )),
-    Match.when("handoff_request", () => (
+    ) : projectedItem.item.type === "handoff_request" ? (
       <HandoffRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    )),
-    Match.when("link_request", () => (
+    ) : projectedItem.item.type === "link_request" ? (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
-    )),
-    Match.orElse(() => null),
-  );
-
+    ) : null;
   return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
 }
 
 /** A selectable chip, like apps/mobile's small Chip. */
-function Chip(props: {
+export function Chip(props: {
   readonly label: string;
   readonly selected: boolean;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         height: 32,
         justifyContent: "center",
@@ -125,8 +118,8 @@ function Chip(props: {
         borderWidth: 1,
       }}
       style={{
-        background: props.selected ? `${theme.primary}1a` : theme.inputBackground,
-        borderColor: props.selected ? theme.primary : theme.border,
+        background: props.selected ? theme.primary : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.groupedCard,
         cornerRadius: 16,
         opacity: props.disabled ? 0.5 : 1,
       }}
@@ -134,7 +127,7 @@ function Chip(props: {
       <Text
         fontSize={14}
         fontWeight="medium"
-        color={props.selected ? theme.foreground : theme.secondary}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -143,7 +136,23 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
+
+type FillSecret = (value: string, consume: () => void) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** apps/mobile's paste fill: the newest pending one-value request in the thread takes the key. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+  /** Takes the key out of the draft; called only once the user confirms. */
+  consume: () => void,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
+}
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -151,14 +160,11 @@ function SecretRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
-
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
-
   if (display.kind === "pending") {
     return <PendingSecretRequest environmentId={props.environmentId} item={item} />;
   }
-
   return (
     <RequestOutcome
       icon={
@@ -187,16 +193,23 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
-
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
@@ -204,16 +217,15 @@ function PendingSecretRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
+  const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
-
     if (input === null) return;
     setSubmitting(true);
     setError(null);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.answerSecretRequest,
@@ -221,27 +233,49 @@ function PendingSecretRequest(props: {
       // The failure cause holds the request; keep it out of the console.
       answerOptions,
     );
-
     setSubmitting(false);
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       setReference("");
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
   };
-
   const guarded = async (run: () => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
-
     try {
       await run();
     } finally {
       inFlight.current = false;
     }
   };
-
+  // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
+  const fill = useEffectEvent((value: string, consume: () => void) => {
+    const [input] = inputs;
+    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    void guarded(async () => {
+      const confirmed = await confirmAlert({
+        title: item.label,
+        message: privacyNote,
+        confirmTitle: mNow(msg("Save securely")),
+      });
+      if (!confirmed) return;
+      consume();
+      await send({ type: "save", values: { [input.key]: value } });
+    });
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // Registers the mounted request as a paste target for this thread.
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take: FillSecret = (value, consume) => fill(value, consume);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({
@@ -259,30 +293,25 @@ function PendingSecretRequest(props: {
         })),
         confirmText: mNow(msg("Save securely")),
       });
-
       if (typed === undefined) return;
       await send({
         type: "save",
         values: Object.fromEntries(inputs.map((input, index) => [input.key, typed[index] ?? ""])),
       });
     });
-
   const saveReference = () =>
     guarded(async () => {
       if (source === null) return;
-
       if (secretRequestReference(source, reference) === undefined) {
         setError(source.invalidReferenceMessage);
-
         return;
       }
-
       await send({ type: "reference", source, reference });
     });
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} />
+      <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -355,11 +384,19 @@ function PendingSecretRequest(props: {
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
           <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
-          <Text fontSize={12} color={theme.muted} layout={{ flex: 1 }}>
-            {privacyNote}
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+            {privacyLabel}
           </Text>
+          <MenuOverlay
+            items={[]}
+            onSelect={() => {}}
+            accessibilityTitle={privacyLabel}
+            onPress={() => alert(item.label, privacyNote)}
+          />
         </View>
         <Button
           label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
@@ -382,14 +419,11 @@ function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
   const [open, setOpen] = useState(false);
-
   if (item.type !== "feedback_request") return null;
   const display = feedbackRequestDisplay(item, visibility, m);
-
   if (display.kind === "pending") {
     return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
   }
-
   return (
     <View layout={{ gap: 8 }}>
       <RequestOutcome
@@ -418,11 +452,9 @@ function PendingFeedbackRequest(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
-
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
@@ -435,7 +467,6 @@ function PendingFeedbackRequest(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.answerFeedbackRequest,
@@ -453,8 +484,7 @@ function PendingFeedbackRequest(props: {
       inFlight.current = false;
       setSubmitting(false);
     });
-
-    if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     setError(feedbackRequestFailureMessage(squashAtomCommandFailure(result), mNow));
   };
 
@@ -518,7 +548,6 @@ function FeedbackPreview(props: { readonly preview: AgentFeedbackPreview }) {
   const m = useMessages();
   const { preview } = props;
   const [outlineOpen, setOutlineOpen] = useState(false);
-
   return (
     <View layout={{ gap: 8 }}>
       {feedbackPreviewFields(preview, m).map((field) => (

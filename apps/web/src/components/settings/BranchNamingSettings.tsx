@@ -1,7 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
 import { BranchNamingMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -14,8 +13,6 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-const isBranchNamingMode = Schema.is(BranchNamingMode);
 
 const MODES = {
   static: msg("Static prefix"),
@@ -63,7 +60,9 @@ export function BranchNamingSettings() {
           <Select
             value={modeMixed ? null : settings.branchNamingMode}
             onValueChange={(value) => {
-              if (isBranchNamingMode(value)) updateSettings({ branchNamingMode: value });
+              if (BranchNamingMode.literals.includes(value as BranchNamingMode)) {
+                updateSettings({ branchNamingMode: value as BranchNamingMode });
+              }
             }}
           >
             <SelectTrigger size="sm" aria-label={gt`Worktree branch naming`}>
@@ -117,7 +116,6 @@ export function BranchNamingSettings() {
               defaultValue={prefixMixed ? "" : settings.branchNamePrefix}
               onBlur={(event) => {
                 const value = event.target.value.trim();
-
                 if (prefixEdited.current && (prefixMixed || value !== settings.branchNamePrefix))
                   updateSettings({ branchNamePrefix: value });
                 prefixEdited.current = false;
@@ -144,6 +142,7 @@ export function BranchNamingSettings() {
           <div className="mt-3 max-w-2xl pb-3.5">
             <Textarea
               key={`${scopeKey}:${instructionsMixed}:${settings.branchNameInstructions}`}
+              dir="auto"
               aria-label={gt`Branch naming instructions`}
               onChange={() => {
                 instructionsEdited.current = true;
@@ -157,7 +156,6 @@ export function BranchNamingSettings() {
               }
               onBlur={(event) => {
                 const value = event.target.value.trim();
-
                 if (
                   instructionsEdited.current &&
                   (instructionsMixed || value !== settings.branchNameInstructions)

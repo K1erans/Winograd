@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
+import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { makeThreadProjectionFixture } from "./test-fixtures";
@@ -16,7 +19,7 @@ import {
 
 describe("threadRoutes", () => {
   it("matches only the thread's own route pathname", () => {
-    const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
+    const ref = scopeThreadRef("env-1" as never, ThreadId.make("thread-1"));
 
     expect(isThreadRoutePathname("/env-1/thread-1", ref)).toBe(true);
     expect(isThreadRoutePathname("/env-1/thread-1/", ref)).toBe(true);
@@ -26,11 +29,7 @@ describe("threadRoutes", () => {
     expect(isThreadRoutePathname("/draft/thread-1", ref)).toBe(false);
     expect(isThreadRoutePathname("/env-1/thread-1/extra", ref)).toBe(false);
 
-    const encodedRef = scopeThreadRef(
-      EnvironmentId.make("env space"),
-      ThreadId.make("mcp:example/part"),
-    );
-
+    const encodedRef = scopeThreadRef("env space" as never, ThreadId.make("mcp:example/part"));
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart", encodedRef)).toBe(true);
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart/", encodedRef)).toBe(true);
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample/part", encodedRef)).toBe(false);
@@ -42,7 +41,7 @@ describe("threadRoutes", () => {
     expect(
       isThreadRoutePathname(
         "/env-1/mcp%253Aexample",
-        scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("mcp%3Aexample")),
+        scopeThreadRef("env-1" as never, ThreadId.make("mcp%3Aexample")),
       ),
     ).toBe(true);
   });
@@ -52,9 +51,9 @@ describe("threadRoutes", () => {
 
     expect(
       resolveActiveThreadRouteRef(target, {
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as never,
         threadId: ThreadId.make("draft-thread"),
-        promotedTo: scopeThreadRef(EnvironmentId.make("env-2"), ThreadId.make("server-thread")),
+        promotedTo: scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
       }),
     ).toEqual({
       environmentId: "env-2",
@@ -64,7 +63,7 @@ describe("threadRoutes", () => {
       resolveActiveThreadRouteRef(
         target,
         null,
-        scopeThreadRef(EnvironmentId.make("env-2"), ThreadId.make("server-thread")),
+        scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
       ),
     ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
   });
@@ -148,10 +147,10 @@ describe("threadRoutes", () => {
         unlistedThreadDetail: {
           ...EMPTY_ENVIRONMENT_THREAD_STATE,
           status: "synchronizing",
-          error: Option.some("Connection interrupted"),
+          error: Option.some(new ThreadSyncError({ detail: "Connection interrupted" })),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,
@@ -173,7 +172,6 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         draftThreadExists: false,
       };
-
       expect(
         resolveThreadRouteRenderState({
           ...route,

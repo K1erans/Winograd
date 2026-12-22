@@ -37,7 +37,6 @@ const terminal = {
   lineEnd: 5,
   text: "build failed\nretry",
 };
-
 const image = {
   version: 1 as const,
   kind: "image" as const,
@@ -48,7 +47,6 @@ const image = {
   mimeType: "image/png",
   sizeBytes: 123,
 };
-
 const annotation = {
   version: 1 as const,
   kind: "preview-annotation" as const,
@@ -75,7 +73,6 @@ describe("mobile composer context", () => {
         value: "y".repeat(8_000),
       })),
     };
-
     expect(composerContextSendBlockReason({ version: 1, records: [record] })).toBeNull();
     expect(
       composerContextSendBlockReason({
@@ -92,7 +89,6 @@ describe("mobile composer context", () => {
     expect(composerMentionPath("@src/Checkout.tsx")).toBe("src/Checkout.tsx");
     expect(composerMentionPath('@"src/My Checkout.tsx"')).toBe("src/My Checkout.tsx");
     expect(composerMentionPath("[Checkout.tsx](src/Checkout.tsx)")).toBe("src/Checkout.tsx");
-
     const mention = {
       version: 1 as const,
       kind: "mention" as const,
@@ -100,7 +96,6 @@ describe("mobile composer context", () => {
       label: "Checkout.tsx",
       path: "src/Checkout.tsx",
     };
-
     expect(
       composerMentionPath(formatComposerContextReference(mention), {
         version: 1,
@@ -119,7 +114,6 @@ describe("mobile composer context", () => {
 
   it("keeps exact source positions and repeated references alongside existing native tokens", () => {
     const reference = formatComposerContextReference(terminal);
-
     const citation = serializeAssistantCitation({
       version: 1,
       environmentId: EnvironmentId.make("remote"),
@@ -131,25 +125,20 @@ describe("mobile composer context", () => {
       prefix: "",
       suffix: "",
     });
-
     const text = `Use $babysit with $disabled $agentOnly $HOME $PATH $anything $notaskill $20 $20k and [app.ts](src/app.ts) with ${reference} then ${reference} (${citation}),${citation}!`;
-
     const babysit: ServerProviderSkill = {
       name: "babysit",
       path: "/skills/babysit",
       enabled: true,
     };
-
     const disabled = { ...babysit, name: "disabled", enabled: false };
     const agentOnly = { ...babysit, name: "agentOnly", userInvocable: false };
     const skills = [babysit, disabled, agentOnly];
-
     const tokens = composerContextEditorTokens(
       text,
       collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
       composerSkillLabels(skills),
     );
-
     expect(tokens.map((token) => token.source)).toEqual([
       "$babysit",
       "[app.ts](src/app.ts)",
@@ -158,7 +147,6 @@ describe("mobile composer context", () => {
       citation,
       citation,
     ]);
-
     for (const token of tokens) expect(text.slice(token.start, token.end)).toBe(token.source);
     expect(
       composerContextEditorTokens(
@@ -176,13 +164,11 @@ describe("mobile composer context", () => {
         .filter((token) => token.type === "skill")
         .map((token) => token.source),
     ).toEqual(["$HOME"]);
-
     const promoted = [
       babysit,
       { ...disabled, enabled: true },
       { ...agentOnly, userInvocable: true },
     ];
-
     expect(
       composerContextEditorTokens(
         text,
@@ -208,7 +194,6 @@ describe("mobile composer context", () => {
       version: 1,
       records: [terminal, annotation, image],
     };
-
     expect(
       referencedComposerContext(formatComposerContextReference(annotation), context)?.records,
     ).toEqual([annotation, image]);
@@ -221,14 +206,11 @@ describe("mobile composer context", () => {
       [{ id: "local-image" }],
       [{ id: "uploaded-image" }],
     );
-
     expect(context?.records).toEqual([terminal, { ...image, attachmentId: "uploaded-image" }]);
-
     const prompt = projectComposerContextForProvider({
       text: formatComposerContextReference(terminal),
       records: context!.records,
     });
-
     expect(prompt).toContain("4 | build failed\n5 | retry");
     expect(prompt).not.toContain('unavailable="true"');
   });
@@ -259,19 +241,15 @@ describe("host context compatibility", () => {
       state: "open" as const,
       isDraft: false,
     };
-
     const record = pullRequestComposerContext(metadata, "pr-42", "src/checkout.ts");
     expect(record.filePath).toBe("src/checkout.ts");
-
     const prompt = projectComposerContextForProvider({
       text: formatComposerContextReference(record),
       records: [record],
     });
-
     expect(prompt).toContain(metadata.url);
     expect(prompt).toContain("src/checkout.ts");
     expect(composerContextSendBlockReason({ version: 1, records: [record] })).toBeNull();
-
     const large = pullRequestComposerContext(
       {
         ...metadata,
@@ -282,7 +260,6 @@ describe("host context compatibility", () => {
       "pr-42",
       `src/${"[long file]".repeat(500)}.ts`,
     );
-
     expect(composerContextSendBlockReason({ version: 1, records: [large] })).toBeNull();
   });
 });

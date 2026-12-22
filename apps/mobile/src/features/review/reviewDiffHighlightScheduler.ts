@@ -14,11 +14,9 @@ export function createReviewDiffHighlightScheduler(
     clearTimeout(timer);
     timer = undefined;
   };
-
   const flush = () => {
     cancel();
     requestedRange = visibleRange;
-
     if (visibleRange) request(visibleRange);
   };
 
@@ -30,22 +28,17 @@ export function createReviewDiffHighlightScheduler(
       ) {
         return;
       }
-
       visibleRange = nextRange;
       cancel();
-
       if (!requestedRange) {
         // Native publishes a pre-jump range and its initial destination together.
         // Yield once so the destination wins before sending an unabortable source RPC.
         timer = setTimeout(flush, 0);
-
         return;
       }
-
       const movedRows =
         Math.abs(nextRange.firstRowIndex - requestedRange.firstRowIndex) +
         Math.abs(nextRange.lastRowIndex - requestedRange.lastRowIndex);
-
       if (movedRows >= 20) {
         flush();
       } else if (movedRows > 0) {
@@ -57,7 +50,6 @@ export function createReviewDiffHighlightScheduler(
       const previousRange = visibleRange;
       requestedRange = undefined;
       visibleRange = requestedRange;
-
       return previousRange;
     },
     cancel,

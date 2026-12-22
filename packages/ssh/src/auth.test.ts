@@ -11,7 +11,6 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { buildSshChildEnvironment, isSshAuthFailure } from "./auth.ts";
-import { Predicate } from "effect";
 
 describe("ssh auth", () => {
   it.effect("detects ssh auth failures from common permission denied messages", () =>
@@ -35,7 +34,6 @@ describe("ssh auth", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
-
       const env = yield* buildSshChildEnvironment({
         authSecret: "super-secret",
         interactiveAuth: true,
@@ -61,7 +59,6 @@ describe("ssh auth", () => {
       const path = yield* Path.Path;
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
       const dir = path.join(temp, "askpass");
-
       const cases = [
         {
           banner: "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
@@ -93,16 +90,13 @@ describe("ssh auth", () => {
           runAsNode: undefined,
         },
       ];
-
       for (const testCase of cases) {
         const spawned: Array<ReadonlyArray<string>> = [];
-
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.sync(() => {
-            if (Predicate.isTagged(command, "StandardCommand")) {
+            if (command._tag === "StandardCommand") {
               spawned.push([command.command, ...command.args].map(String));
             }
-
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(123),
               stdout: Stream.empty,
@@ -119,7 +113,6 @@ describe("ssh auth", () => {
             });
           }),
         );
-
         const env = yield* buildSshChildEnvironment({
           authSecret: "super-secret",
           interactiveAuth: true,
@@ -157,12 +150,10 @@ describe("ssh auth", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-
       const askpassPath = () =>
         buildSshChildEnvironment({ interactiveAuth: true, authSecret: "pw" }).pipe(
           Effect.map((env) => env.SSH_ASKPASS ?? ""),
         );
-
       const runtimeDirectoryOf = (askpass: string) => path.dirname(path.dirname(askpass));
 
       const first = yield* askpassPath();
@@ -174,14 +165,12 @@ describe("ssh auth", () => {
       assert.equal(yield* fs.exists(recreated), true);
 
       const cachedOwner = yield* fs.stat(runtimeDirectoryOf(recreated));
-
       const otherUser = yield* askpassPath().pipe(
         Effect.provideService(
           HostProcess.UserId,
           (Option.getOrUndefined(cachedOwner.uid) ?? 0) + 1,
         ),
       );
-
       assert.notEqual(otherUser, recreated);
 
       yield* fs.remove(runtimeDirectoryOf(recreated), { recursive: true });

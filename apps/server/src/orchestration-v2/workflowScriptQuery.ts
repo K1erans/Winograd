@@ -19,6 +19,5 @@ export const readWorkflowScript = Effect.fn("orchestration.readWorkflowScript")(
         }),
     ),
   );
-
   return { scriptPath: file.path, contents: file.contents, truncated: file.truncated };
 });

@@ -82,7 +82,6 @@ export function PullRequestCandidatePicker<T>({
       value={null}
       onValueChange={(key) => {
         const candidate = candidates.find((entry) => candidateKey(entry) === key);
-
         if (candidate) onSelect(candidate);
       }}
       open={open}
@@ -90,10 +89,8 @@ export function PullRequestCandidatePicker<T>({
         // Item-press closure steals search focus and the next keystroke.
         if (!nextOpen && details.reason === "item-press") {
           details.cancel();
-
           return;
         }
-
         onOpenChange(nextOpen);
       }}
     >

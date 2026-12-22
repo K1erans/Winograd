@@ -33,8 +33,8 @@ function failure(code: OrchestratorMcpFailure["code"], message: string): Orchest
   return new OrchestratorMcpFailure({ code, message });
 }
 
-function errorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function stablePart(value: string): string {
@@ -126,14 +126,12 @@ const make = Effect.gen(function* () {
     }
 
     const threadId = input.threadId ?? scope.thread?.threadId;
-
     if (threadId === undefined) {
       return yield* failure(
         "target_required",
         "Pass threadId: this MCP client is not running inside a T3 thread.",
       );
     }
-
     const shell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(
@@ -144,7 +142,6 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-
     if (shell === null || shell.deletedAt !== null) {
       return yield* threadNotFound(
         threadManagement,
@@ -153,17 +150,14 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
-
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
-
     const updateCommandId = commandId({
       scope,
       threadId,
       action: input.action,
       requestKey,
     });
-
     const dispatched = yield* threadManagement
       .dispatch(
         metadataCommand({
@@ -180,11 +174,9 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-
     const metadataEvent = dispatched.storedEvents.find(
       (stored) => stored.event.type === "thread.metadata-updated",
     );
-
     // Retries may find stored events compacted away; answer from the projection.
     const thread =
       metadataEvent?.event.type === "thread.metadata-updated"
@@ -192,14 +184,12 @@ const make = Effect.gen(function* () {
         : yield* threadManagement
             .getThreadShell(threadId)
             .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
-
     if (thread === null) {
       return yield* failure(
         "orchestration_error",
         `Thread ${threadId} metadata update completed without a resultant state.`,
       );
     }
-
     return resultFromThread({
       action: input.action,
       commandId: updateCommandId,

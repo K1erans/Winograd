@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "The worktree draft can include a tracked repository after its first commit",
@@ -21,7 +21,7 @@ test(
         yield* fs.makeDirectory(repository);
         yield* fs.writeFileString(path.join(folder, "t3.json"), '{"defaultThreadEnvMode":"local"}');
         yield* run("git", ["init", "--initial-branch=main"], { cwd: repository });
-        const { stdout } = yield* createState(T3_HOME).cli(["project", "add", folder]);
+        const { stdout } = yield* makeState(T3_HOME).cli(["project", "add", folder]);
         const projectId = /Added project (\S+) /.exec(stdout)?.[1];
 
         if (!projectId) throw new Error("The fixture project was not added");

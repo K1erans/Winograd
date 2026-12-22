@@ -9,9 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./composerAttachmentPreviewRetention", () => ({
   retainComposerAttachmentFileForPreview: mocks.retain,
 }));
-
 vi.mock("./attachmentDownload", () => ({ shareLocalAttachment: mocks.share }));
-
 vi.mock("expo-file-system", () => ({
   File: class {
     constructor(readonly uri: string) {}

@@ -27,17 +27,23 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 
-const SECRET_PROVIDER_KINDS = {
+const SECRET_PROVIDER_KINDS: Readonly<
+  Record<string, { readonly name: string; readonly icon: Icon }>
+> = {
   one_password: { name: "1Password", icon: OnePasswordIcon },
-} satisfies Readonly<Record<string, { readonly name: string; readonly icon: Icon }>>;
+};
 
 export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
-  const { scope, environment } = useSettingsScope();
+  const { scope, environment, configPending } = useSettingsScope();
   const connected = environment?.connection.phase === "connected";
-
   return (
     <SettingsPageContainer>
       {connected &&
@@ -56,6 +62,12 @@ export function SecretsSettingsPanel() {
           environment={environment}
           projectScoped={scope.kind === "project" || scope.kind === "checkout"}
         />
+      ) : configPending ? (
+        <SettingsSection {...setting("secret-providers")}>
+          <div className="px-4 py-3">
+            <SettingsLoadingNotice />
+          </div>
+        </SettingsSection>
       ) : (
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
@@ -81,7 +93,6 @@ function EnvironmentSecretProviders({
   const gt = useGT();
   const environmentId = environment.environmentId;
   const sessionState = useEnvironmentSessionState(environmentId);
-
   // The server requires the same grant for secret providers as for provider settings.
   const access = classifyProviderEnvironmentAccess({
     connectionPhase: environment.connection.phase,
@@ -92,24 +103,18 @@ function EnvironmentSecretProviders({
       hasError: sessionState.hasError,
     }),
   });
-
   const readOnly = access.kind !== "editable" || projectScoped;
   const providers = useEnvironmentSettings(environmentId, (settings) => settings.secretProviders);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-
   const [dialog, setDialog] = useState<
     null | { readonly mode: "add" } | { readonly mode: "edit"; readonly id: SecretProviderId }
   >(null);
-
-  // SAFETY: `providers` is keyed by SecretProviderId; Object.entries only widens keys to string.
   const entries = Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>;
   const editingConfig = dialog?.mode === "edit" ? providers[dialog.id] : undefined;
-
   const editing =
     dialog?.mode === "edit" && editingConfig !== undefined
       ? { id: dialog.id, config: editingConfig }
       : undefined;
-
   return (
     <>
       <SettingsSection
@@ -125,7 +130,7 @@ function EnvironmentSecretProviders({
       >
         {projectScoped ? (
           <p className="px-4 pt-3 text-xs text-muted-foreground">
-            <T>Environment-wide setting. Select an environment to change it.</T>
+            <T>Environment-wide setting. Select All projects to change it.</T>
           </p>
         ) : null}
         {entries.length === 0 ? (
@@ -136,12 +141,10 @@ function EnvironmentSecretProviders({
         ) : (
           entries.map(([id, config]) => {
             const classified = classifySecretProvider(config);
-
             const kind =
               classified.kind === "unsupported"
                 ? undefined
                 : SECRET_PROVIDER_KINDS[classified.kind];
-
             return (
               <SettingsRow
                 key={id}
@@ -220,7 +223,6 @@ function RemoveSecretProviderButton({
   readonly onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
-
   return (
     <>
       <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
@@ -267,7 +269,6 @@ function SecretProviderUses({
 }) {
   const messages = useMessages();
   const uses = secretProviderUses(useEnvironmentSettings(environmentId), id, messages);
-
   if (uses.length === 0) {
     return (
       <AlertDialogDescription>
@@ -277,7 +278,6 @@ function SecretProviderUses({
       </AlertDialogDescription>
     );
   }
-
   return (
     <>
       <AlertDialogDescription>

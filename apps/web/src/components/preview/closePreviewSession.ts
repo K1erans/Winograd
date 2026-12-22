@@ -8,10 +8,13 @@ import type {
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";
-import { beginPreviewSessionClose, cancelPreviewSessionClose } from "~/previewStateStore";
+import {
+  beginPreviewSessionClose,
+  cancelPreviewSessionClose,
+  markPreviewSessionClosing,
+} from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { Predicate } from "effect";
 
 interface ClosePreviewSessionInput<E> {
   readonly closePreview: (input: {
@@ -33,22 +36,18 @@ export async function closePreviewSession<E>(
     appAtomRegistry.get(primaryEnvironmentIdAtom),
     input.snapshot,
   );
-
-  if (!keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
-
+  let fallbackTabId: string | undefined;
+  if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
+  else fallbackTabId = beginPreviewSessionClose(input.threadRef, input.tabId);
   const result = await input.closePreview({
     environmentId: input.threadRef.environmentId,
     input: { threadId: input.threadRef.threadId, tabId: input.tabId },
   });
-
-  if (Predicate.isTagged(result, "Failure")) {
-    cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId);
-
+  if (result._tag === "Failure") {
+    cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId, fallbackTabId);
     return result;
   }
-
   if (keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
-
   if (input.snapshot) {
     useClosedViewStore.getState().remember({
       kind: "browser",
@@ -56,6 +55,5 @@ export async function closePreviewSession<E>(
       snapshot: input.snapshot,
     });
   }
-
   return result;
 }

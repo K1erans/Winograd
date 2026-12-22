@@ -16,17 +16,14 @@ it("hides macOS setup only while permissions and the shortcut are all in place",
     message: null,
     macPermissions: { screenRecording: true, accessibility: true },
   };
-
   expect(snapShotSetupComplete(ready, true)).toBe(true);
   expect(snapShotSetupComplete({ ...ready, macPermissions: undefined }, true)).toBe(false);
   expect(snapShotSetupComplete({ ...ready, shortcutRegistered: false }, true)).toBe(false);
-
   const revoked = {
     ...ready,
     macPermissions: { screenRecording: true, accessibility: false },
     message: "Allow Accessibility in System Settings, then restart Winograd.",
   };
-
   expect(snapShotSetupComplete(revoked, true)).toBe(false);
   expect(snapShotStatus(revoked, true)).toBe("Capture needs attention");
   expect(snapShotSetupButtonLabel(revoked)).toBe("Continue setup");

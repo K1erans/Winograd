@@ -14,9 +14,9 @@ const fileSystemMocks = vi.hoisted(() => {
     readonly contents: string;
 
     constructor(parent: string | Directory, nameOrContents: string) {
-      this.name = Predicate.isString(parent) ? parent : nameOrContents;
-      this.parentDirectory = Predicate.isString(parent) ? new Directory() : parent;
-      this.contents = Predicate.isString(parent) ? nameOrContents : "";
+      this.name = typeof parent === "string" ? parent : nameOrContents;
+      this.parentDirectory = typeof parent === "string" ? new Directory() : parent;
+      this.contents = typeof parent === "string" ? nameOrContents : "";
     }
 
     get exists(): boolean {
@@ -31,12 +31,10 @@ const fileSystemMocks = vi.hoisted(() => {
     async write(contents: string): Promise<void> {
       files.set(this.name, contents.slice(0, 1));
       record();
-
       if (failNextWrite) {
         failNextWrite = false;
         throw new Error("interrupted write");
       }
-
       files.set(this.name, contents);
       record();
     }
@@ -46,12 +44,10 @@ const fileSystemMocks = vi.hoisted(() => {
       record();
       files.set(destination.name, files.get(this.name)!.slice(0, 1));
       record();
-
       if (destination.name.endsWith(failRelocationTo) && failRelocationTo) {
         failRelocationTo = "";
         throw new Error("copy failed after partial destination write");
       }
-
       files.set(destination.name, files.get(this.name)!);
       record();
     }
@@ -60,21 +56,17 @@ const fileSystemMocks = vi.hoisted(() => {
       // Expo removes the destination before attempting the native move.
       files.delete(destination.name);
       record();
-
       if (destination.name.endsWith(failRelocationTo) && failRelocationTo) {
         failRelocationTo = "";
         throw new Error("move failed after destination removal");
       }
-
       // Android can fall back to copy-and-delete after native moves fail.
       files.set(destination.name, files.get(this.name)!.slice(0, 1));
       record();
-
       if (failRelocationTo === "partial") {
         failRelocationTo = "";
         throw new Error("move failed during fallback copy");
       }
-
       files.set(destination.name, files.get(this.name)!);
       files.delete(this.name);
       this.name = destination.name;
@@ -110,16 +102,13 @@ const fileSystemMocks = vi.hoisted(() => {
     },
     trackOperations() {
       snapshots = [];
-
       return snapshots;
     },
     setEntries(next: File[]) {
       files.clear();
-
       for (const file of next) {
         files.set(file.name, file.contents);
       }
-
       failNextWrite = false;
       failRelocationTo = "";
       snapshots = undefined;
@@ -138,7 +127,6 @@ import {
   removeIncomingShareDraft,
   writeIncomingShareDraft,
 } from "./incoming-share-storage";
-import { Predicate } from "effect";
 
 const VALID_DRAFT = {
   schemaVersion: 1,
@@ -171,7 +159,6 @@ describe("incoming share storage", () => {
       await removeIncomingShareDraft(VALID_DRAFT.id);
       await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([]);
     }
-
     expect(snapshots.length).toBeGreaterThan(0);
   });
 });

@@ -20,7 +20,6 @@ import {
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
-import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -29,7 +28,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -49,12 +48,10 @@ import {
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
-import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
-import { Predicate } from "effect";
+import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
-
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS = 5;
 const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
@@ -200,22 +197,17 @@ const resolveTailscaleLocalTarget = (
 ): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
     const devUrl = new URL(state.devUrl);
-
     if (devUrl.protocol !== "http:") {
       return new DevServerNotProxiableError({ devUrl: state.devUrl });
     }
-
     const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
-
     return devUrl.hostname !== "[::1]" && isLoopbackHost(devUrl.hostname)
       ? { localPort }
       : { localPort, localHost: devUrl.hostname };
   }
-
   if (state.host !== undefined && !isWildcardHost(state.host)) {
     return { localPort: state.port, localHost: formatHostForUrl(state.host) };
   }
-
   return { localPort: state.port };
 };
 
@@ -240,13 +232,10 @@ const formatPairOutput = (input: {
     "",
   ].join("\n");
 
-type EnvironmentProbeResult = Data.TaggedEnum<{
-  descriptor: { readonly descriptor: ExecutionEnvironmentDescriptor };
-  unreachable: {};
-  "not-a-t3-server": {};
-}>;
-
-const EnvironmentProbeResult = Data.taggedEnum<EnvironmentProbeResult>();
+type EnvironmentProbeResult =
+  | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
+  | { readonly _tag: "unreachable" }
+  | { readonly _tag: "not-a-t3-server" };
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
@@ -256,23 +245,19 @@ const probeEnvironmentDescriptor: (
   function* (baseUrl: string) {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
-
     const response = yield* client.execute(request).pipe(
       Effect.timeout(PAIR_PROBE_TIMEOUT),
-      Effect.mapError(() => EnvironmentProbeResult.unreachable()),
+      Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
-
     // Gateway errors identify stale proxy mappings that pairing may repair.
     if (response.status === 502 || response.status === 503 || response.status === 504) {
-      return EnvironmentProbeResult.unreachable();
+      return { _tag: "unreachable" } as const;
     }
-
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-      Effect.mapError(() => EnvironmentProbeResult["not-a-t3-server"]()),
+      Effect.mapError(() => ({ _tag: "not-a-t3-server" }) as const),
     );
-
-    return EnvironmentProbeResult.descriptor({ descriptor });
+    return { _tag: "descriptor", descriptor } as const;
   },
   Effect.catch((outcome) => Effect.succeed(outcome)),
 );
@@ -290,7 +275,6 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   const bases: Array<string> = [];
   let inLinkedWorktree = false;
   const hasExplicitBaseDir = explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0;
-
   if (hasExplicitBaseDir) {
     bases.push(yield* resolveBaseDir(explicitBaseDir));
   } else {
@@ -299,7 +283,6 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     // migrations, so falling back to the shared home could migrate the live
     // install with unreleased schema.
     const worktreeHome = yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
-
     if (worktreeHome !== undefined) {
       bases.push(worktreeHome);
       inLinkedWorktree = true;
@@ -310,7 +293,6 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   }
 
   const checkedStatePaths: Array<string> = [];
-
   for (const baseDir of new Set(bases)) {
     for (const variant of ["userdata", "dev"] as const) {
       const derivedPaths = yield* ServerConfig.deriveServerPaths(
@@ -318,26 +300,20 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
         {},
       );
-
       const statePath = derivedPaths.serverRuntimeStatePath;
       checkedStatePaths.push(statePath);
       const state = yield* readPersistedServerRuntimeState(statePath);
-
       if (Option.isNone(state)) {
         continue;
       }
-
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
       if (!isProcessAlive(state.value.pid)) {
         continue;
       }
-
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);
-
-      if (!Predicate.isTagged(probed, "descriptor")) {
+      if (probed._tag !== "descriptor") {
         continue;
       }
-
       return {
         baseDir,
         variant,
@@ -346,9 +322,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
       } satisfies DiscoveredPairTarget;
     }
   }
-
   const baseDirArgs = hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [];
-
   return yield* new NoRunningServerError({
     checkedStatePaths,
     inLinkedWorktree,
@@ -365,13 +339,11 @@ const makePairServerConfig = Effect.fn(function* (input: {
   const { baseDir, variant, state } = input.target;
   // Worktree dev servers can use `userdata`; only the recorded devUrl marks a dev server.
   const devUrl = state.devUrl !== undefined ? new URL(state.devUrl) : undefined;
-
   const derivedPaths = yield* ServerConfig.deriveServerPaths(
     baseDir,
     variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
     {},
   );
-
   return ServerConfig.make({
     logLevel: input.logLevel,
     traceMinLevel: "Info",
@@ -411,39 +383,31 @@ const makePairServerConfig = Effect.fn(function* (input: {
 });
 
 const awaitEnvironmentDescriptor = Effect.fn(function* (baseUrl: string) {
-  let last: EnvironmentProbeResult = EnvironmentProbeResult.unreachable();
-
+  let last: EnvironmentProbeResult = { _tag: "unreachable" };
   for (let attempt = 0; attempt < TAILSCALE_PROBE_ATTEMPTS; attempt += 1) {
     last = yield* probeEnvironmentDescriptor(baseUrl);
-
-    if (Predicate.isTagged(last, "descriptor")) {
+    if (last._tag === "descriptor") {
       return last;
     }
-
     yield* Effect.sleep(TAILSCALE_PROBE_RETRY_DELAY);
   }
-
   return last;
 });
 
 const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase")(
   function* (input: { readonly target: DiscoveredPairTarget; readonly servePort: number }) {
     const notes: Array<string> = [];
-
     const status = yield* readTailscaleStatus.pipe(
       Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
     );
-
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
-
     // Without the capability `tailscale serve` blocks on an enablement URL
     // until it times out, which names neither the setting nor where to change it.
     if (status.httpsServeEnabled === false) {
       return yield* new TailscaleServeNotEnabledError();
     }
-
     const baseUrl = buildTailscaleHttpsBaseUrl({
       magicDnsName: status.magicDnsName,
       servePort: input.servePort,
@@ -451,64 +415,48 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
 
     // Only unreachable ports or this environment's mappings are safe to reconfigure.
     const existing = yield* probeEnvironmentDescriptor(baseUrl);
-
-    if (Predicate.isTagged(existing, "descriptor")) {
+    if (existing._tag === "descriptor") {
       if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
-
       // A dev backend also answers /.well-known, but /pair needs the web origin.
       if (input.target.state.devUrl === undefined) {
         return { baseUrl, notes };
       }
     }
-
-    if (Predicate.isTagged(existing, "not-a-t3-server")) {
+    if (existing._tag === "not-a-t3-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
 
     const localTarget = resolveTailscaleLocalTarget(input.target.state);
-
     if (isDevServerNotProxiableError(localTarget)) {
       return yield* localTarget;
     }
-
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
     const platform = yield* HostProcess.Platform;
-
     const holder = yield* readTailscaleServeRootHolder(input.servePort, {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
     }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
-
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-
-    yield* ensureTailscaleServe(
-      localTarget.localHost !== undefined
-        ? {
-            localPort: localTarget.localPort,
-            servePort: input.servePort,
-            localHost: localTarget.localHost,
-          }
-        : { localPort: localTarget.localPort, servePort: input.servePort },
-    ).pipe(
+    yield* ensureTailscaleServe({
+      localPort: localTarget.localPort,
+      servePort: input.servePort,
+      ...(localTarget.localHost !== undefined ? { localHost: localTarget.localHost } : {}),
+    }).pipe(
       Effect.mapError((cause) => {
-        const diagnostic = Predicate.isTagged(cause, "TailscaleCommandExitError")
-          ? cause.stderrDiagnostic
-          : undefined;
-
+        const diagnostic =
+          cause._tag === "TailscaleCommandExitError" ? cause.stderrDiagnostic : undefined;
         if (diagnostic === "unsupported-target" && localTarget.localHost !== undefined) {
           return new TailscaleServeTargetRefusedError({ localHost: localTarget.localHost });
         }
-
         // Only Linux tailscaled has an operator; elsewhere a denial needs another fix.
         if (diagnostic === "permission-denied" && platform === "linux") {
           return new TailscaleOperatorRequiredError({ cause });
         }
-
         return new TailscaleServeFailedError({ servePort: input.servePort, cause });
       }),
     );
@@ -517,8 +465,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     );
 
     const probed = yield* awaitEnvironmentDescriptor(baseUrl);
-
-    if (Predicate.isTagged(probed, "descriptor")) {
+    if (probed._tag === "descriptor") {
       if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
       }
@@ -527,7 +474,6 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
       );
     }
-
     return { baseUrl, notes };
   },
 );
@@ -540,21 +486,12 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-
-    return yield* environmentAuth.createPairingLink(
-      Option.isSome(input.ttl)
-        ? {
-            scopes: input.scopes,
-            subject: "one-time-token",
-            label: Option.getOrElse(input.label, () => "wino pair"),
-            ttl: input.ttl.value,
-          }
-        : {
-            scopes: input.scopes,
-            subject: "one-time-token",
-            label: Option.getOrElse(input.label, () => "wino pair"),
-          },
-    );
+    return yield* environmentAuth.createPairingLink({
+      scopes: input.scopes,
+      subject: "one-time-token",
+      label: Option.getOrElse(input.label, () => "wino pair"),
+      ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
+    });
   }).pipe(
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(
@@ -613,17 +550,13 @@ export const pairCommand = Command.make("pair", {
       // for another protocol's server would never be accepted by it. Refuse
       // before any local layer opens (and migrates) that database.
       const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
-
       if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
         const platform = yield* HostProcess.Platform;
-
         const baseDirArgs =
           explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
             ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
             : "";
-
         const serverVersion = target.descriptor.serverVersion;
-
         return yield* new IncompatibleServerProtocolError({
           serverVersion,
           serverProtocolVersion,
@@ -636,38 +569,36 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
-
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
-
         if (!ManagedLimits.allowsRemoteClients(policy)) {
           return yield* ManagedLimits.refuseRemoteClients(
             policy,
             "so Tailscale Serve cannot be turned on",
           );
         }
-
         const resolved = yield* resolveTailscalePairingBase({
           target,
           servePort: flags.tailscaleServePort,
         });
-
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+          const upCommand = yield* resolveHostCliHint(
+            "up",
+            Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
+          );
           notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, run `wino up`, or re-run with --tailscale.",
+            `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(
             "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
           );
         }
-
         if (target.variant === "dev" && target.state.devUrl === undefined) {
           notes.push(
             "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
@@ -676,14 +607,12 @@ export const pairCommand = Command.make("pair", {
       }
 
       const config = yield* makePairServerConfig({ target, logLevel });
-
       const issued = yield* mintPairingLink({
         config,
         scopes: flags.scopes,
         ttl: flags.ttl,
         label: flags.label,
       });
-
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
 
       yield* Console.log(
@@ -696,6 +625,6 @@ export const pairCommand = Command.make("pair", {
           notes,
         }),
       );
-    }).pipe(Effect.provide(FetchHttpClient.layer)),
+    }),
   ),
 );

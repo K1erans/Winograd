@@ -25,7 +25,6 @@ describe("pending reactions", () => {
       [reaction({ content: "rocket", count: 2, actors: ["a", "b"] })],
       pending([["thumbs-up", true]]),
     );
-
     expect(applied).toEqual([
       { content: "thumbs-up", count: 1, actors: [], viewerHasReacted: true },
       { content: "rocket", count: 2, actors: ["a", "b"], viewerHasReacted: false },
@@ -53,7 +52,7 @@ describe("pending reactions", () => {
     ).toEqual([]);
   });
 
-  it("keeps only unsaved toggles the host has not reported yet", () => {
+  it("keeps in-flight toggles and saved toggles the host has not reported yet", () => {
     const retained = retainPendingPullRequestReactions(
       [reaction({ viewerHasReacted: true }), reaction({ content: "rocket" })],
       new Map([
@@ -61,9 +60,14 @@ describe("pending reactions", () => {
         ["rocket", { reacted: true }],
         ["eyes", { reacted: true, saved: true }],
         ["laugh", { reacted: false }],
+        ["thumbs-up", { reacted: false, saved: true }],
       ]),
     );
-
-    expect([...retained]).toEqual([["rocket", { reacted: true }]]);
+    expect([...retained]).toEqual([
+      ["heart", { reacted: true }],
+      ["rocket", { reacted: true }],
+      ["eyes", { reacted: true, saved: true }],
+      ["laugh", { reacted: false }],
+    ]);
   });
 });

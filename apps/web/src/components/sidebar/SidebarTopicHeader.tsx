@@ -15,12 +15,11 @@ import {
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
 import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
-import { msg, part, plural, useGT } from "gt-react";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -105,6 +104,7 @@ export function SidebarTopicHeader(props: {
 
   const gt = useGT();
   const dot = useHiddenThreadsDot(hiddenThreads);
+  const m = useMessages();
   const detailId = useId();
   const countId = `${detailId}-count`;
   const canRename = useAtomValue(threadEnvironment.renameTopic.permissionAtom(environmentId));

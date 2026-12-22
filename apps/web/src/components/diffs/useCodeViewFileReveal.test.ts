@@ -7,7 +7,6 @@ function viewer(initialItems: ReadonlyArray<string>) {
   const items = new Set(initialItems);
   const scrolls: CodeViewScrollTarget[] = [];
   const collapsed = new Set<string>();
-
   return {
     items,
     collapsed,

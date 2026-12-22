@@ -25,14 +25,11 @@ const OPTIMISTIC_SELECTION_TIMEOUT_MS = 1_000;
 
 function cachedFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArray<FileTreeNode> {
   const cached = fileTreeCache.get(entries);
-
   if (cached !== undefined) {
     return cached;
   }
-
   const tree = buildFileTree(entries);
   fileTreeCache.set(entries, tree);
-
   return tree;
 }
 
@@ -61,10 +58,8 @@ const FileTreeRow = function FileTreeRow(props: {
       onPress={() => {
         if (node.kind === "directory") {
           props.onPressDirectory(node.path, !props.expanded);
-
           return;
         }
-
         props.onPressFile(node.path);
       }}
       className={cn(
@@ -126,18 +121,16 @@ export function FileTreeBrowser(props: {
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
+  readonly bottomPadding?: number;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
   const gt = useGT();
-
   const [pendingSelection, setPendingSelection] = useState<{
     readonly path: string;
     readonly selectedPathAtPress: string | null;
   } | null>(null);
-
   const headerInset = useContentTopInset();
   const bottomInset = useContentBottomInset();
-
   const {
     onLoadDirectory,
     onPreviewFile,
@@ -145,16 +138,13 @@ export function FileTreeBrowser(props: {
     loadingDirectories,
     selectedPath: controlledSelectedPath,
   } = props;
-
   const pendingSelectionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selectedPath =
     pendingSelection?.selectedPathAtPress === controlledSelectedPath
       ? pendingSelection.path
       : controlledSelectedPath;
-
   const tree = cachedFileTree(props.entries);
-
   const visibleNodes = flattenFileTree({
     nodes: tree,
     expanded: expandedPaths,
@@ -176,7 +166,6 @@ export function FileTreeBrowser(props: {
         visit(node.children);
       }
     };
-
     visit(tree);
   }, [tree, expandedPaths, onLoadDirectory]);
 
@@ -194,22 +183,18 @@ export function FileTreeBrowser(props: {
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
-
-      if (next.has(path)) {
+      if (!expand) {
         next.delete(path);
       } else {
         next.add(path);
       }
-
       return next;
     });
   };
-
   const handleSelectFile = (path: string) => {
     if (pendingSelectionTimeoutRef.current !== null) {
       clearTimeout(pendingSelectionTimeoutRef.current);
     }
-
     setPendingSelection({
       path,
       selectedPathAtPress: controlledSelectedPath,
@@ -220,12 +205,15 @@ export function FileTreeBrowser(props: {
     }, OPTIMISTIC_SELECTION_TIMEOUT_MS);
     onSelectFile(path);
   };
-
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
       item={item}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={expandedPaths.has(item.node.path)}
+      expanded={
+        props.searchResultPaths !== null
+          ? item.node.kind === "directory"
+          : expandedPaths.has(item.node.path)
+      }
       loading={loadingDirectories.has(item.node.path)}
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}
@@ -253,7 +241,7 @@ export function FileTreeBrowser(props: {
       recycleItems
       maintainVisibleContentPosition
       extraData={extraData}
-      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
+      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 + (props.bottomPadding ?? 0) }}
       refreshControl={
         <RefreshControl refreshing={props.isRefreshing} onRefresh={props.onRefresh} />
       }

@@ -18,12 +18,9 @@ function isEchoedInMountedThread(message: AcknowledgedThreadMessage): boolean {
     environmentId: message.environmentId,
     threadId: message.threadId,
   });
-
   const node = appAtomRegistry.getNodes().get(stateAtom);
-
   if (node === undefined) return false;
   const loaded: Option.Option<Atom.Type<typeof stateAtom>> = node.valueOption();
-
   return Option.match(loaded, {
     onNone: () => false,
     onSome: (thread) =>
@@ -41,11 +38,9 @@ function writeAcknowledgedThreadMessages(
 ) {
   const current = appAtomRegistry.get(acknowledgedThreadMessagesAtom);
   const next = update(current).filter((entry) => !isEchoedInMountedThread(entry));
-
   if (next.length === current.length && next.every((entry, index) => entry === current[index])) {
     return;
   }
-
   appAtomRegistry.set(acknowledgedThreadMessagesAtom, next);
 }
 

@@ -20,14 +20,9 @@ const illegalInvocation = (): never => {
   throw new TypeError("Illegal invocation");
 };
 
-type InvokeCeremony = Parameters<typeof installPasskeyBridge>[0];
-
-type CeremonyReply = Awaited<ReturnType<InvokeCeremony>>;
-
-const install = (respond: (channel: string) => CeremonyReply | Promise<CeremonyReply>) => {
+const install = (respond: (channel: string) => unknown) => {
   const nativeCreate = vi.fn(async () => "native-create");
   const nativeGet = vi.fn(async () => "native-get");
-
   class FakeCredentialsContainer {
     create() {
       return nativeCreate();
@@ -36,7 +31,6 @@ const install = (respond: (channel: string) => CeremonyReply | Promise<CeremonyR
       return nativeGet();
     }
   }
-
   class FakePublicKeyCredential {
     get id() {
       return illegalInvocation();
@@ -45,34 +39,28 @@ const install = (respond: (channel: string) => CeremonyReply | Promise<CeremonyR
       return illegalInvocation();
     }
   }
-
   class FakeAttestationResponse {
     get clientDataJSON() {
       return illegalInvocation();
     }
   }
-
   class FakeAssertionResponse {
     get signature() {
       return illegalInvocation();
     }
   }
-
   vi.stubGlobal("CredentialsContainer", FakeCredentialsContainer);
   vi.stubGlobal("PublicKeyCredential", FakePublicKeyCredential);
   vi.stubGlobal("AuthenticatorAttestationResponse", FakeAttestationResponse);
   vi.stubGlobal("AuthenticatorAssertionResponse", FakeAssertionResponse);
 
-  const invoke = vi.fn<InvokeCeremony>(async (channel) => respond(channel));
+  const invoke = vi.fn(async (channel: string, _publicKey: unknown) => respond(channel));
   installPasskeyBridge(invoke);
-  const container = new FakeCredentialsContainer();
-
   return {
     invoke,
     nativeCreate,
     nativeGet,
-    // SAFETY: installPasskeyBridge patched create and get onto the stubbed container's prototype.
-    credentials: container as FakeCredentialsContainer & CredentialsContainer,
+    credentials: new FakeCredentialsContainer() as unknown as CredentialsContainer,
     FakePublicKeyCredential,
     FakeAttestationResponse,
     FakeAssertionResponse,
@@ -89,16 +77,13 @@ describe("installPasskeyBridge", () => {
       success: true,
       data: assertionData,
     }));
-
     const challenge = new Uint8Array([0, 1, 2, 3]).subarray(1);
 
-    // SAFETY: a successful passkey sign-in resolves with a PublicKeyCredential.
     const credential = (await credentials.get({
       publicKey: {
         challenge,
         rpId: "example.com",
         allowCredentials: [{ type: "public-key", id: new Uint8Array([1, 2, 3]) }],
-        // SAFETY: a page may pass extensions the bridge does not know; it must drop them.
         extensions: { onHint: () => {} } as AuthenticationExtensionsClientInputs,
       },
     })) as PublicKeyCredential;
@@ -112,7 +97,6 @@ describe("installPasskeyBridge", () => {
         extensions: {},
       },
     ]);
-    // SAFETY: a sign-in credential carries an assertion response.
     const response = credential.response as AuthenticatorAssertionResponse;
     assert.instanceOf(credential, FakePublicKeyCredential);
     assert.instanceOf(response, FakeAssertionResponse);
@@ -120,7 +104,6 @@ describe("installPasskeyBridge", () => {
     assert.deepStrictEqual(bytesOf(credential.rawId), [1, 2, 3]);
     assert.deepStrictEqual(bytesOf(response.signature), [6, 7]);
     assert.deepStrictEqual(bytesOf(response.userHandle), [8]);
-    // SAFETY: the bridge decodes PRF results into ArrayBuffers.
     assert.deepStrictEqual(
       bytesOf(credential.getClientExtensionResults().prf?.results?.first as ArrayBuffer),
       [9],
@@ -145,12 +128,11 @@ describe("installPasskeyBridge", () => {
 
     const pending = credentials
       .get({ publicKey: { challenge: new Uint8Array([1]) }, signal: controller.signal })
-      .catch((error) => error);
-
+      .catch((error: unknown) => error);
     controller.abort();
 
     const error = await pending;
     assert.instanceOf(error, DOMException);
-    assert.strictEqual(error.name, "AbortError");
+    assert.strictEqual((error as DOMException).name, "AbortError");
   });
 });

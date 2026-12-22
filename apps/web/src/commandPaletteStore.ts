@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import {
@@ -22,7 +22,6 @@ let returnFocus: { element: HTMLElement | null; href: string; focusRequest: numb
 export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
   const state = useCommandPaletteStore.getState();
   const next = reduceCommandPaletteUiState(state, action);
-
   if (!state.open && next.open) {
     // The workspace turns inert before the popup mounts, which blurs the opener.
     returnFocus = {
@@ -31,7 +30,6 @@ export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
       focusRequest: getWorkspaceFocusRequestVersion(),
     };
   }
-
   useCommandPaletteStore.setState(next, true);
 }
 
@@ -47,17 +45,32 @@ export function getCommandPaletteReturnFocus(): HTMLElement | boolean {
   )
     return false;
   const { element } = returnFocus;
-
   return element?.isConnected && !element.matches(":disabled") ? element : true;
 }
 
 /** The element the palette opened from, while focus is still inside the palette. */
 export function getCommandPaletteOpener(): HTMLElement | null {
   const active = document.activeElement;
-
   if (!returnFocus || !active?.closest("[data-command-palette]")) return null;
-
   return returnFocus.element;
+}
+
+let mountedPopups = 0;
+
+/** True while the palette popup is on screen, including its closing animation. */
+export function isCommandPalettePopupMounted(): boolean {
+  return mountedPopups > 0;
+}
+
+/** Called from inside the popup, so it counts exactly while the popup element is in the DOM. */
+export function useCommandPalettePopupMount(): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Every keydown listener asks whether the popup is on screen; a counter kept at commit time spares them a document query per keystroke.
+  useLayoutEffect(() => {
+    mountedPopups += 1;
+    return () => {
+      mountedPopups -= 1;
+    };
+  }, []);
 }
 
 // The palette is only mounted on app-shell routes (not /pair, sign-in or
@@ -76,10 +89,8 @@ export function useCommandPaletteMount(): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The palette's mount gates its global shortcuts, and leaving the route while it is open calls no close handler, so only unmount can reset the store.
   useEffect(() => {
     mountedPalettes += 1;
-
     return () => {
       mountedPalettes -= 1;
-
       if (mountedPalettes === 0) {
         useCommandPaletteStore.setState(
           (state) => ({ ...INITIAL_STATE, session: state.session + 1 }),

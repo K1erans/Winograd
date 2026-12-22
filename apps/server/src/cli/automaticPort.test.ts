@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,8 +9,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
-
-const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
 
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
 const NETSTAT_PATH = "/windows/c/Windows/System32/netstat.exe";
@@ -42,8 +41,7 @@ interface Scenario {
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
   const reserved = [...(scenario.reservedPorts ?? [50_001])];
-
-  const net: NetService.NetServiceApi = {
+  const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
     hasListenerOnHost: () => Effect.succeed(false),
@@ -56,10 +54,8 @@ const select = (scenario: Scenario) => {
           : preferred,
       ),
   };
-
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
-
     if (input.command === "wslpath") {
       if (scenario.wslpathMissing) {
         return Effect.fail(
@@ -67,17 +63,15 @@ const select = (scenario: Scenario) => {
             command: input.command,
             argumentCount: input.args.length,
             cause: PlatformError.systemError({
-              _tag: NOT_FOUND_TAG,
+              _tag: "NotFound",
               module: "ChildProcess",
               method: "spawn",
             }),
           }),
         );
       }
-
       return Effect.succeed(output(`${NETSTAT_PATH}\n`));
     }
-
     if (input.args.includes("tcpv6")) {
       return Effect.succeed(
         output(
@@ -86,11 +80,10 @@ const select = (scenario: Scenario) => {
         ),
       );
     }
-
     return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
   };
-
   const layer = Layer.mergeAll(
+    Layer.succeed(HostProcess.Platform, "linux"),
     Layer.succeed(NetService.NetService, net),
     Layer.succeed(ProcessRunner.ProcessRunner, { run }),
     FileSystem.layerNoop({
@@ -99,18 +92,16 @@ const select = (scenario: Scenario) => {
           ? Effect.succeed(scenario.kernelRelease)
           : Effect.fail(
               PlatformError.systemError({
-                _tag: NOT_FOUND_TAG,
+                _tag: "NotFound",
                 module: "FileSystem",
                 method: "readFileString",
               }),
             ),
     }),
   );
-
   return Effect.gen(function* () {
     const selectAutomaticPort = yield* AutomaticPort.make;
     const port = yield* selectAutomaticPort(3773, scenario.host);
-
     return { port, commands };
   }).pipe(Effect.provide(layer));
 };

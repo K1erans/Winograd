@@ -5,6 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
@@ -26,11 +27,9 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadGuestShare } from "./ThreadGuestShareBar";
-import { Predicate } from "effect";
 
 const TITLE = msg("Share with guest");
 const COPY_FEEDBACK_DURATION_MS = 1200;
-
 const PENDING_MESSAGES_NOTICE = msg(
   "Send or dismiss pending guest messages in the thread before creating a new link.",
 );
@@ -49,47 +48,35 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { environmentId, threadId } = route.params;
-
   const threadRef = useMemo(
     () => scopeThreadRef(environmentId, threadId),
     [environmentId, threadId],
   );
-
   const guestShare = useThreadGuestShare(threadRef);
-
   const shareExpired = useDeadlinePassed(
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
-
   const activeShare = shareExpired ? null : guestShare;
-
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
-
   // From the thread list the detail loads only now; until it does, an active link is unknown and a
   // new link would end it without the warning.
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const threadLoaded = thread !== null;
-
   const threadDeleted = useAtomValue(
     environmentThreadDetails.statusAtom(threadRef),
     (status) => status === "deleted",
   );
-
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
-
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
-
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
   );
-
   const copied = copiedAtMs !== null && !copyFeedbackEnded;
   const creating = state.status === "creating";
   const close = () => navigation.goBack();
@@ -99,25 +86,18 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const create = async () => {
     if (hasPendingMessages) {
       Dialog.alert(gt`Guest messages are waiting`, m(PENDING_MESSAGES_NOTICE));
-
       return;
     }
-
     setState({ status: "creating" });
     const result = await createGuestShare({ environmentId, input: { threadId } });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
-
       return;
     }
-
     if (isAtomCommandInterrupted(result)) {
       setState({ status: "idle" });
-
       return;
     }
-
     const error = squashAtomCommandFailure(result);
     setState({
       status: "failed",
@@ -128,10 +108,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const copy = async (url: string) => {
     if (!(await tryCopyTextWithHaptic(url, { target: "guest link" }))) {
       Dialog.alert(gt`Could not copy`, gt`Try again.`);
-
       return;
     }
-
     setCopiedAtMs(Date.now());
   };
 
@@ -146,7 +124,6 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createdShareExpired = useDeadlinePassed(
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
-
   const createdLink =
     state.status === "created" &&
     !createdShareExpired &&
@@ -220,7 +197,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               <Text className="text-sm text-foreground-muted">
                 {threadDeleted
                   ? gt`This thread was deleted.`
-                  : (threadLoadError ?? gt`Checking for an active link…`)}
+                  : threadLoadError !== null
+                    ? threadErrorText(threadLoadError, m)
+                    : gt`Checking for an active link…`}
               </Text>
             ) : activeShare !== null ? (
               <Text className="text-sm text-foreground">

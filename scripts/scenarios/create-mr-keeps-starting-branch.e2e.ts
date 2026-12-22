@@ -14,7 +14,6 @@ test(
     const project = await t3.project("demo");
     const remote = `${project}-remote.git`;
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
-
     const mergeRequest = {
       iid: 42,
       title: "Other branch work",
@@ -25,7 +24,6 @@ test(
       target_project_id: 1,
       web_url: "https://gitlab.scenario.invalid/example/demo/-/merge_requests/42",
     };
-
     writeFakeCli({
       directory: `${T3_HOME}/bin`,
       name: "glab",
@@ -39,7 +37,6 @@ test(
       } else console.log("[]");
     `,
     });
-
     const localSsh = writeFakeCli({
       directory: `${project}/../bin`,
       name: "local-git-ssh",
@@ -47,7 +44,6 @@ test(
       const result = spawnSync("git-upload-pack", [${JSON.stringify(remote)}], { stdio: "inherit" });
       process.exit(result.status ?? 1);`,
     });
-
     await git("init", "--bare", "--initial-branch=main", remote);
     await git("config", "user.name", "Scenario");
     await git("config", "user.email", "scenario@example.invalid");
@@ -66,14 +62,11 @@ test(
     await git("commit", "--allow-empty", "-m", "Feature work");
 
     const input = { project, title: "Feature work", messages: ["Start"] };
-
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error) => {
+    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay."))
         throw error;
-
       return t3.thread(input);
     });
-
     // Apply the external checkout while Git is pushing, after it resolved the source ref.
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -85,7 +78,7 @@ test(
       ),
     );
 
-    await t3.open(thread);
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Create MR", { exact: true }).tap();
     await screen.getByText(/^Opened MR #42$|^Created MR$|^Action failed$/).waitFor();

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FIFO gates must be released with a synchronous
+// oxlint-disable effecttsgo/node-builtin-import -- FIFO gates must be released with a synchronous
 // open on the main thread, because the Effect FileSystem queues behind the pinned libuv pool.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeChildProcess from "node:child_process";
@@ -9,7 +9,7 @@ import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentSessionImportSource,
-  type OrchestrationProjectShell,
+  EventId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -29,30 +30,11 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
-import { Predicate } from "effect";
-
-const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => ({
-  id: ProjectId.make("project-1"),
-  title: "Imported",
-  workspaceRoot,
-  defaultModelSelection: null,
-  scripts: [],
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-});
-
-const layerProjectStore = (importedWorkspaceRoots: ReadonlyArray<string>) =>
-  Layer.mock(ProjectStore.ProjectStoreV2)({
-    listShells: () =>
-      Effect.succeed(
-        importedWorkspaceRoots.map((workspaceRoot) => makeProjectShell(workspaceRoot)),
-      ),
-  });
 
 interface ScannerTestInput {
   readonly claudeHomePath: string;
@@ -65,37 +47,67 @@ interface ScannerTestInput {
     readonly cwd: string;
     readonly sources: ReadonlyArray<AgentSessionImportSource>;
   };
-  readonly processRunner?: Layer.Layer<ProcessRunner.ProcessRunner>;
 }
 
-const layerRuntimeRepository = (imported: ScannerTestInput["importedTranscripts"]) =>
-  Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({
-    list: () =>
-      Effect.sync(() =>
-        (imported?.sources ?? []).map((source): ProviderSessionRuntime.ProviderSessionRuntime => ({
-          threadId: ThreadId.make(
-            `import:${source.providerInstanceId}:${source.providerSessionId}`,
-          ),
+const layerSeededStores = (input: ScannerTestInput) => {
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
+  const layerRuntimeRepository = ProviderSessionRuntime.layer.pipe(Layer.provide(layerDatabase));
+  const layerStores = Layer.mergeAll(layerProjectStore, layerRuntimeRepository);
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const timestamp = "2026-01-01T00:00:00.000Z";
+      for (const [index, workspaceRoot] of (input.importedWorkspaceRoots ?? []).entries()) {
+        const projectId = ProjectId.make(`project-${index + 1}`);
+        yield* projectStore.apply({
+          type: "project.created",
+          eventId: EventId.make(`seed:project:${index + 1}`),
+          sequence: index + 1,
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: timestamp,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: {
+            projectId,
+            title: "Imported",
+            workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        });
+      }
+      for (const source of input.importedTranscripts?.sources ?? []) {
+        const threadId = ThreadId.make(
+          `import:${source.providerInstanceId}:${source.providerSessionId}`,
+        );
+        yield* runtimes.upsert({
+          threadId,
           providerName: source.provider,
           providerInstanceId: source.providerInstanceId,
           adapterKey: source.provider,
           runtimeMode: "full-access",
           status: "stopped",
-          lastSeenAt: "2026-01-01T00:00:00.000Z",
+          lastSeenAt: timestamp,
           resumeCursor: null,
-          runtimePayload: { cwd: imported?.cwd, importedTranscripts: [source] },
-        })),
-      ),
-  });
+          runtimePayload: { cwd: input.importedTranscripts?.cwd },
+        });
+        yield* runtimes.recordImportedTranscript({ threadId, source });
+      }
+    }),
+  ).pipe(Layer.provide(layerStores));
+  return Layer.mergeAll(layerStores, layerSeed);
+};
 
 const layerScannerTest = (input: ScannerTestInput) =>
-  (input.processRunner === undefined
-    ? AgentSessionScanner.layer
-    : Layer.effect(AgentSessionScanner.AgentSessionScanner, AgentSessionScanner.make).pipe(
-        Layer.provide(input.processRunner),
-      )
-  ).pipe(
-    Layer.provide(
+  AgentSessionScanner.layer.pipe(
+    Layer.provideMerge(
       Layer.mergeAll(
         ServerSettings.layerTest({
           providerInstances: {
@@ -128,8 +140,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
           input.claudeHomePath,
           input.configBaseDir ?? { prefix: "t3code-scanner-config-" },
         ),
-        layerProjectStore(input.importedWorkspaceRoots ?? []),
-        layerRuntimeRepository(input.importedTranscripts),
+        layerSeededStores(input),
       ),
     ),
   );
@@ -137,14 +148,12 @@ const layerScannerTest = (input: ScannerTestInput) =>
 const runScan = (input: ScannerTestInput) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
 const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-
     return yield* scanner.recentThreads(input.workspaceRoot).pipe(
       Stream.runCollect,
       Effect.map((outcomes) => Array.from(outcomes)),
@@ -154,15 +163,12 @@ const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceR
 const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
-      outcomes.flatMap((outcome) =>
-        Predicate.isTagged(outcome, "Importable") ? [outcome.thread] : [],
-      ),
+      outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
     ),
   );
 
 const makeTempDir = Effect.fn("AgentSessionScanner.test.makeTempDir")(function* (prefix: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-
   return yield* fileSystem.makeTempDirectoryScoped({ prefix });
 });
 
@@ -213,7 +219,6 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
     const claudeHomePath = yield* makeTempDir("t3code-large-id-claude-");
     const codexHomePath = yield* makeTempDir("t3code-large-id-codex-");
     const workspace = yield* makeTempDir("t3code-large-id-workspace-");
-
     const filePath = path.join(
       codexHomePath,
       "sessions",
@@ -222,10 +227,8 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
       "24",
       "rollout-identity.jsonl",
     );
-
     const replacementPath = `${filePath}.replacement`;
     const savedPath = `${filePath}.saved`;
-
     for (const [target, sessionId] of [
       [filePath, "original-session"],
       [replacementPath, "replaced-session"],
@@ -249,25 +252,20 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
     // Adjacent NTFS IDs round to the same number; birthtimes can also collide.
     const birthtime = Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(nowMs)));
     const ids = new Map<bigint, bigint>();
-
     const effectIdentity = (target: string, info: FileSystem.File.Info) => {
       if (target !== filePath) return info;
       const realInode = Option.getOrThrow(info.ino);
       const inode = ids.get(realInode) ?? (ids.size === 0 ? originalInode : replacementInode);
       ids.set(realInode, inode);
-
       return { ...info, ino: Option.some(inode), birthtime };
     };
-
     let opens = 0;
-
     const simulatedFileSystem = FileSystem.FileSystem.of({
       ...fileSystem,
       stat: (target) =>
         fileSystem.stat(target).pipe(Effect.map((info) => effectIdentity(target, info))),
       open: (target, options) => {
         if (target === filePath) opens += 1;
-
         return fileSystem.open(target, options).pipe(
           Effect.map((file) => ({
             ...file,
@@ -277,14 +275,17 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
         );
       },
     });
-
-    const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
-      Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
-      Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
+    const built = yield* Layer.build(
+      layerScannerTest({ claudeHomePath, codexHomePath }).pipe(
+        Layer.provide(Layer.succeed(FileSystem.FileSystem, simulatedFileSystem)),
+      ),
     );
-
+    const scanner = Context.get(built, AgentSessionScanner.AgentSessionScanner);
+    const settings = Context.get(built, ServerSettings.ServerSettingsService);
     return {
       scanner,
+      settings,
+      codexHomePath,
       workspace,
       opens: () => opens,
       replace: Effect.gen(function* () {
@@ -471,6 +472,49 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect.each(["environment", "settings"] as const)(
+      "discovers Pi projects with an absolute sessionDir from global %s",
+      (source) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fs = yield* FileSystem.FileSystem;
+          const agent = yield* makeTempDir("pi-agent-");
+          const sessionDir = yield* makeTempDir("pi-history-");
+          const cwd = yield* makeTempDir("pi-project-");
+          yield* fs.writeFileString(
+            path.join(agent, "settings.json"),
+            JSON.stringify({
+              sessionDir: source === "settings" ? sessionDir : yield* makeTempDir("pi-unused-"),
+            }),
+          );
+          yield* writeTranscript({
+            filePath: path.join(sessionDir, "2026-01-03_pi.jsonl"),
+            contents: encodeTranscriptRecord({ type: "session", version: 3, id: "pi", cwd }) + "\n",
+            mtimeMs: Date.parse("2026-01-03T00:00:00Z"),
+          });
+          const result = yield* runScan({
+            claudeHomePath: yield* makeTempDir("claude-"),
+            codexHomePath: yield* makeTempDir("codex-"),
+            providerInstances: {
+              [ProviderInstanceId.make("pi")]: {
+                driver: ProviderDriverKind.make("pi"),
+                enabled: true,
+                environment: [
+                  { name: "PI_CODING_AGENT_DIR", value: agent, sensitive: false },
+                  {
+                    name: "PI_CODING_AGENT_SESSION_DIR",
+                    value: source === "environment" ? sessionDir : "",
+                    sensitive: false,
+                  },
+                ],
+              },
+            },
+          });
+          expect(result.candidates).toHaveLength(1);
+          expect(result.candidates[0]?.path).toBe(cwd);
+        }),
+    );
+
     it.effect("honors provider instance home directory environment variables", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -511,7 +555,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: Date.parse(mtime),
           });
         }
-
         yield* writeTranscript({
           filePath: path.join(claudeEnvironmentHome, "projects", "-actual", "session.jsonl"),
           contents: claudeSessionLine(claudeWorkspace),
@@ -709,24 +752,20 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const configBaseDir = yield* fileSystem.realPath(
           yield* makeTempDir("t3code-scanner-base-"),
         );
-
         const links = yield* makeTempDir("t3code-workspace-links-");
         const unknown = yield* makeTempDir("t3code-workspace-unknown-");
         yield* fileSystem.makeDirectory(path.join(configBaseDir, "state-repo"));
         yield* fileSystem.symlink(path.join(configBaseDir, "state-repo"), path.join(links, "repo"));
         const hiddenCheckouts: Array<string> = [];
-
         for (const [main, config] of [
           [unknown, null],
           [path.join(links, "repo"), "[core]\n"],
         ] as const) {
           const gitDir = path.join(main, ".git", "worktrees", "wt");
           yield* fileSystem.makeDirectory(gitDir, { recursive: true });
-
           if (config !== null) {
             yield* fileSystem.writeFileString(path.join(main, ".git", "config"), config);
           }
-
           yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
           const checkout = yield* makeTempDir("t3code-workspace-hidden-wt-");
           yield* fileSystem.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
@@ -742,7 +781,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           worktreeOnlyCheckout,
           ...hiddenCheckouts,
         ];
-
         for (const [index, cwd] of sessionDirectories.entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
@@ -797,7 +835,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* Effect.sync(() => {
           const git = (...args: string[]) =>
             NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
-
           git("init");
           git(
             "-c",
@@ -842,7 +879,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
         expect(
           outcomes.flatMap((outcome) =>
-            Predicate.isTagged(outcome, "Importable")
+            outcome._tag === "Importable"
               ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
               : [],
           ),
@@ -851,6 +888,84 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { sessionId: "in-worktree", worktree: { path: worktree, branch } },
         ]);
       }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "imports a whitespace-ending worktree apart from its trimmed sibling",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const repo = yield* makeTempDir("t3code-workspace-repo-");
+          const worktree = path.join(repo, ".claude", "worktrees", "feature");
+          yield* Effect.sync(() => {
+            const git = (...args: string[]) =>
+              NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+            git("init");
+            git(
+              "-c",
+              "user.name=Test",
+              "-c",
+              "user.email=test@example.com",
+              "-c",
+              "commit.gpgsign=false",
+              "commit",
+              "--allow-empty",
+              "-m",
+              "Initial commit",
+            );
+            git("worktree", "add", "-b", "feature", worktree);
+            git("worktree", "add", "-b", "feature-spaced", `${worktree} `);
+          });
+
+          for (const [index, [cwd, sessionId]] of [
+            [worktree, "in-worktree"],
+            [`${worktree} `, "in-spaced-worktree"],
+          ].entries()) {
+            yield* writeTranscript({
+              filePath: path.join(
+                claudeHomePath,
+                "projects",
+                `-slug-${index}`,
+                `${sessionId}.jsonl`,
+              ),
+              contents: `${JSON.stringify({
+                type: "user",
+                cwd,
+                sessionId,
+                message: { role: "user", content: "Fix the project" },
+              })}\n${JSON.stringify({
+                type: "assistant",
+                sessionId,
+                message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+              })}\n`,
+              mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
+            });
+          }
+
+          const input = { claudeHomePath, codexHomePath };
+          const { candidates } = yield* runScan(input);
+          expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+            { path: repo, threadCount: 2 },
+          ]);
+          const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
+          expect(
+            outcomes.flatMap((outcome) =>
+              outcome._tag === "Importable"
+                ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
+                : [],
+            ),
+          ).toEqual([
+            { sessionId: "in-worktree", worktree: { path: worktree, branch: "feature" } },
+            {
+              sessionId: "in-spaced-worktree",
+              worktree: { path: `${worktree} `, branch: "feature-spaced" },
+            },
+          ]);
+        }),
     );
 
     it.effect("finds the cwd on a later line when the first records carry none", () =>
@@ -870,6 +985,43 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 
         expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+      }),
+    );
+
+    it.effect("reads cwds from short records exactly as the streaming reader does", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const prefix = "t3code-workspace-";
+        const { firstKey, lastKey, noisy, budgeted, overBudget } = yield* Effect.all({
+          firstKey: makeTempDir(prefix),
+          lastKey: makeTempDir(prefix),
+          noisy: makeTempDir(prefix),
+          budgeted: makeTempDir(prefix),
+          overBudget: makeTempDir(prefix),
+        });
+        const transcripts = {
+          duplicate: `{"cwd":${JSON.stringify(firstKey)},"cwd":${JSON.stringify(lastKey)}}\n`,
+          noisy: `\nnot json\n{"type":"summary"}\r\n${claudeSessionLine(noisy)}`,
+          // Blank lines count toward the 1,000 records read from one transcript.
+          budgeted: `${"{}\n\n".repeat(499)}{}\n${claudeSessionLine(budgeted)}`,
+          overBudget: `${"{}\n\n".repeat(500)}${claudeSessionLine(overBudget)}`,
+        };
+        for (const [name, contents] of Object.entries(transcripts)) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", `-${name}`, "a.jsonl"),
+            contents,
+            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+          });
+        }
+
+        const result = yield* runScan({ claudeHomePath, codexHomePath });
+
+        expect(result.candidates.map((candidate) => candidate.path).toSorted()).toEqual(
+          [firstKey, noisy, budgeted].toSorted(),
+        );
+        expect(result.truncated).toBe(true);
       }),
     );
 
@@ -1077,7 +1229,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ].join("\n"),
           mtimeMs: nowMs - 60 * 60 * 1000,
         });
-
         const piMessage = (
           id: string,
           parentId: string | null,
@@ -1090,7 +1241,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             timestamp: "2026-08-24T11:00:00.000Z",
             message,
           });
-
         // The user rewound to the first prompt; the abandoned branch stays in the file.
         yield* writeTranscript({
           filePath: path.join(piAgentDir, "sessions", "--selected--", "2026-08-24_pi.jsonl"),
@@ -1230,7 +1380,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fileSystem.makeDirectory(otherDir, { recursive: true });
 
         const projectId = "019a5f00-0000-7000-8000-000000000001";
-
         const chats = [
           {
             id: "019a5f00-0000-7000-8000-00000000000a",
@@ -1254,9 +1403,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             message: "Rewound with no project",
           },
         ];
-
         const rolloutPaths: Array<string> = [];
-
         for (const [index, chat] of chats.entries()) {
           const filePath = path.join(
             codexHomePath,
@@ -1266,7 +1413,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "08",
             `rollout-2026-11-08T08-0${index}-00-${"rolloutId" in chat ? `${chat.id}_${chat.rolloutId}` : chat.id}.jsonl`,
           );
-
           rolloutPaths.push(filePath);
           yield* writeTranscript({
             filePath,
@@ -1284,11 +1430,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: nowMs - 60_000 + index,
           });
         }
-
         // Codex records a chat's project only in its state DB; the rollout keeps the original cwd.
         yield* Effect.sync(() => {
           const db = new NodeSqlite.DatabaseSync(path.join(codexHomePath, "state_5.sqlite"));
-
           try {
             db.exec(`
               CREATE TABLE projects (
@@ -1320,7 +1464,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             );
             db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
             const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
-
             for (const [index, chat] of chats.entries()) {
               insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
             }
@@ -1334,7 +1477,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           codexHomePath,
           workspaceRoot: projectDir,
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-
         expect(threads.map((thread) => thread.title).toSorted()).toEqual([
           "Rewound with no project",
           "Started in the project",
@@ -1344,7 +1486,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
           Effect.provideService(HostProcess.HomeDirectory, homeDir),
         );
-
         expect(
           result.candidates
             .map(({ path, threadCount }) => ({ path, threadCount }))
@@ -1356,6 +1497,165 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports Codex history whose base rollout was archived", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const threadId = "019a0000-0000-7000-8000-000000000001";
+        const rolloutId = "019a0000-0000-7000-8000-000000000002";
+        const prompt = (message: string) =>
+          encodeTranscriptRecord({ type: "event_msg", payload: { type: "user_message", message } });
+        const baseHistory = [
+          encodeTranscriptRecord({
+            type: "session_meta",
+            payload: { id: threadId, cwd: workspace, history_mode: "paginated" },
+          }),
+          prompt("Earlier request"),
+          encodeTranscriptRecord({
+            type: "response_item",
+            payload: {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "Earlier reply" }],
+            },
+          }),
+        ]
+          .map((record) => `${record}\n`)
+          .join("");
+
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "archived_sessions",
+            `rollout-2026-08-24T10-00-00-${threadId}.jsonl`,
+          ),
+          contents: baseHistory,
+          mtimeMs: nowMs - 60_000,
+        });
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "sessions",
+            "2026",
+            "08",
+            "24",
+            `rollout-2026-08-24T11-00-00-${threadId}_${rolloutId}.jsonl`,
+          ),
+          contents: [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: threadId,
+                cwd: workspace,
+                history_mode: "paginated",
+                history_base: {
+                  thread_id: threadId,
+                  end_ordinal_exclusive: 3,
+                  end_byte_offset: Buffer.byteLength(baseHistory),
+                },
+              },
+            }),
+            prompt("Latest request"),
+          ].join("\n"),
+          mtimeMs: nowMs,
+        });
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
+          ["Earlier request", "Earlier reply", "Latest request"],
+        ]);
+      }),
+    );
+
+    it.effect("counts a rewound Codex thread once in discovery and the 100-thread import", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspaceRoot = yield* makeTempDir("t3code-workspace-");
+        const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+        const ids = Array.from(
+          { length: 100 },
+          (_, i) => `019a0000-0000-7000-8000-${String(i).padStart(12, "0")}`,
+        );
+        // A rewind starts a new rollout without deleting the first one.
+        for (const [index, id] of [ids[0]!, ...ids].entries()) {
+          const suffix = index === 0 ? `${id}_019a0000-0000-7000-8000-000000000100` : id;
+          yield* writeTranscript({
+            filePath: path.join(dir, `rollout-2026-08-24T10-00-00-${suffix}.jsonl`),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: workspaceRoot } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: `Prompt ${index}` },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - index * 1000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([100]);
+        const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual(ids);
+        expect(threads[0]?.title).toBe("Prompt 0");
+      }),
+    );
+
+    it.effect(
+      "imports a rewound Codex thread from its rewound rollout when both have the same mtime",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const workspaceRoot = yield* makeTempDir("t3code-workspace-");
+          const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+          const id = "019a0000-0000-7000-8000-000000000001";
+          // A copy or a coarse-timestamp filesystem can give both rollouts the same mtime.
+          for (const [name, message] of [
+            [`rollout-2026-08-24T10-00-00-${id}.jsonl`, "Original prompt"],
+            [
+              `rollout-2026-08-24T11-00-00-${id}_019a0000-0000-7000-8000-000000000100.jsonl`,
+              "Prompt after the rewind",
+            ],
+          ] as const) {
+            yield* writeTranscript({
+              filePath: path.join(dir, name),
+              contents: [
+                encodeTranscriptRecord({
+                  type: "session_meta",
+                  payload: { id, cwd: workspaceRoot },
+                }),
+                encodeTranscriptRecord({
+                  type: "event_msg",
+                  payload: { type: "user_message", message },
+                }),
+              ].join("\n"),
+              mtimeMs: nowMs - 1000,
+            });
+          }
+
+          const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+          expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
+            ["Prompt after the rewind"],
+          ]);
+        }),
+    );
+
     it.effect("excludes Codex subagents from discovery and the recent-thread budget", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1364,14 +1664,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
-
         const subagentSources = [
           { subagent: { thread_spawn: { parent_thread_id: "session-100", depth: 1 } } },
           { subagent: "review" },
           { subagent: { other: "guardian" } },
           { subAgent: "compact" },
         ];
-
         // Newer subagents would exhaust the 100-transcript import budget before any parent.
         const sources = [
           ...Array.from({ length: 100 }, (_, index) => subagentSources[index % 4]),
@@ -1380,11 +1678,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           null,
           { custom: "launcher" },
         ];
-
         const fileSystem = yield* FileSystem.FileSystem;
         // Rollouts imported before subagents were excluded still have import records.
         const legacyImports: Array<AgentSessionImportSource> = [];
-
         for (const [index, source] of sources.entries()) {
           const filePath = path.join(
             codexHomePath,
@@ -1394,7 +1690,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "24",
             `rollout-${index}.jsonl`,
           );
-
           yield* writeTranscript({
             filePath,
             contents: [
@@ -1410,7 +1705,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               .join("\n"),
             mtimeMs: nowMs - index * 60_000,
           });
-
           if (index >= 100) continue;
           const stats = yield* fileSystem.stat(filePath);
           legacyImports.push(
@@ -1435,9 +1729,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const outcomes = yield* Stream.runCollect(scanner.recentThreads(workspace));
           expect(
             outcomes.map((outcome) =>
-              Predicate.isTagged(outcome, "Importable")
-                ? outcome.thread.providerSessionId
-                : outcome._tag,
+              outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
             ),
           ).toEqual(["session-100", "session-101", "session-102", "session-103"]);
         }).pipe(
@@ -1461,7 +1753,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-large-image-codex-");
         const workspace = yield* makeTempDir("t3code-large-image-workspace-");
         const sessionId = "large-image-session";
-
         const contents = [
           { type: "queue-operation", operation: "enqueue", sessionId },
           { type: "queue-operation", operation: "dequeue", sessionId },
@@ -1494,7 +1785,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ]
           .map((record) => encodeTranscriptRecord(record))
           .join("\n");
-
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-large-image", `${sessionId}.jsonl`),
           contents,
@@ -1519,12 +1809,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-repeat-import-claude-");
         const codexHomePath = yield* makeTempDir("t3code-repeat-import-codex-");
         const workspace = yield* makeTempDir("t3code-repeat-import-workspace-");
-
         const sessionIds = Array.from(
           { length: 102 },
           (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
         );
-
         for (const [index, sessionId] of sessionIds.entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
@@ -1544,33 +1832,72 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }
 
         const completed: Array<AgentSessionImportSource> = [];
-
         const imported = yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-
+          const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
           while (true) {
             const outcomes = yield* scanner
               .recentThreads(workspace, completed)
               .pipe(Stream.runCollect);
-
             const added = Array.from(outcomes).flatMap((outcome) =>
-              Predicate.isTagged(outcome, "Importable") ? [outcome.source] : [],
+              outcome._tag === "Importable" ? [outcome.source] : [],
             );
-
             if (added.length === 0) return completed;
             completed.push(...added);
+            for (const source of added) {
+              const threadId = ThreadId.make(
+                `import:${source.providerInstanceId}:${source.providerSessionId}`,
+              );
+              yield* runtimes.upsert({
+                threadId,
+                providerName: source.provider,
+                providerInstanceId: source.providerInstanceId,
+                adapterKey: source.provider,
+                runtimeMode: "full-access",
+                status: "stopped",
+                lastSeenAt: "2026-01-01T00:00:00.000Z",
+                resumeCursor: null,
+                runtimePayload: { cwd: workspace },
+              });
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+            }
           }
         }).pipe(
           Effect.provide(
             layerScannerTest({
               claudeHomePath,
               codexHomePath,
-              importedTranscripts: { cwd: workspace, sources: completed },
             }),
           ),
         );
 
         expect(imported.map((source) => source.providerSessionId).toSorted()).toEqual(sessionIds);
+      }),
+    );
+
+    it.effect("ignores scanned sessions after disabling an instance or changing its home", () =>
+      Effect.gen(function* () {
+        const { scanner, settings, codexHomePath, workspace, opens } =
+          yield* makeFileIdentityFixture();
+        const instanceId = ProviderInstanceId.make("codex");
+        const update = (enabled: boolean, homePath: string) =>
+          settings.updateProviderInstance({
+            operation: "upsert",
+            instanceId,
+            instance: { driver: ProviderDriverKind.make("codex"), enabled, config: { homePath } },
+          });
+        const read = scanner.recentThreads(workspace).pipe(Stream.runCollect);
+        expect((yield* scanner.scan).candidates).toHaveLength(1);
+        const before = opens();
+
+        yield* update(false, codexHomePath);
+        expect.soft(yield* read).toHaveLength(0);
+        yield* update(true, yield* makeTempDir("t3code-other-codex-"));
+        expect.soft(yield* read).toHaveLength(0);
+        expect.soft(opens()).toBe(before);
+
+        yield* update(true, codexHomePath);
+        expect((yield* read)[0]?._tag).toBe("Importable");
       }),
     );
 
@@ -1581,28 +1908,23 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const initial = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
         const imported = initial[0];
         expect(imported?._tag).toBe("Importable");
-
         if (imported?._tag !== "Importable") return;
         const legacy = decodeImportSource({ ...imported.source, inode: 42 });
         const opensBeforeCompleted = fixture.opens();
         const completed = yield* scanner.recentThreads(workspace, [legacy]).pipe(Stream.runCollect);
         expect(completed[0]?._tag).toBe("AlreadyImported");
         expect(fixture.opens()).toBe(opensBeforeCompleted);
-
         const wrongProvider = yield* scanner
           .recentThreads(workspace, [{ ...imported.source, provider: "claudeAgent" }])
           .pipe(Stream.runCollect);
-
         expect(wrongProvider[0]?._tag).toBe("Importable");
 
         yield* fixture.replace;
-
         const replaced = yield* scanner
           .recentThreads(workspace, [imported.source])
           .pipe(Stream.runCollect);
-
-        expect(replaced[0]?._tag).toBe("Importable");
         expect(replaced[0]).toMatchObject({
+          _tag: "Importable",
           thread: { providerSessionId: "replaced-session" },
           source: { size: imported.source.size, mtimeMs: imported.source.mtimeMs },
         });
@@ -1617,10 +1939,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-long-claude-");
         const codexHomePath = yield* makeTempDir("t3code-long-codex-");
         const workspace = yield* makeTempDir("t3code-long-workspace-");
-
-        const record = (fields: Record<string, Schema.Json>) =>
+        const record = (fields: Record<string, unknown>) =>
           encodeTranscriptRecord({ sessionId: "first-session", ...fields });
-
         const toolResult = record({
           type: "user",
           cwd: path.join(workspace, "later-cwd"),
@@ -1629,7 +1949,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }],
           },
         });
-
         // Claude Code's own command output is not a message and must not take a history slot.
         const commandOutput = record({
           type: "user",
@@ -1638,7 +1957,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             content: "<local-command-stdout>Compacted</local-command-stdout>",
           },
         });
-
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-slug", "long-session.jsonl"),
           contents: [
@@ -1653,6 +1971,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             // Small tool records exceed the real 32 MiB selected-history budget in aggregate.
             ...Array.from({ length: 20_000 }, () => toolResult),
             record({ type: "user", message: { role: "user", content: "Latest prompt" } }),
+            record({
+              type: "attachment",
+              attachment: {
+                type: "queued_command",
+                prompt: "Sent mid-turn",
+                commandMode: "prompt",
+              },
+            }),
             record({
               type: "assistant",
               message: {
@@ -1683,6 +2009,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               { role: "user", text: "First prompt" },
               { role: "assistant", text: "First reply" },
               { role: "user", text: "Latest prompt" },
+              { role: "user", text: "Sent mid-turn" },
             ],
           },
         ]);
@@ -1718,7 +2045,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
                 Effect.map(({ candidates }) => candidates.map(({ path }) => path)),
               ),
             );
-
             yield* Effect.scoped(
               Effect.gen(function* () {
                 yield* awaitGateReader(path.join(repo, ".git", "config"));
@@ -1727,7 +2053,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
               }),
             );
           }
-
           // Hangs if the scans left libuv pool threads stuck in open().
           yield* fileSystem.readFileString(transcriptPath);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -1777,6 +2102,144 @@ describe("parseAgentSessionTranscript", () => {
       expect(thread?.messages.at(-1)?.text).toBe(`Message ${count - 1}`);
     },
   );
+
+  it("omits the Claude Desktop scratch workspace reminder from imported user text", () => {
+    const reminder =
+      "<system-reminder>\nThe user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it: /fixture.\n</system-reminder>";
+    const quoted = "<system-reminder>Example quoted by the user</system-reminder>";
+    const indented = "    const answer = 42;\n    console.log(answer);";
+    const notification = "<task-notification>example</task-notification>\nExplain this XML.";
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        ...[
+          reminder,
+          `${reminder}\nReview the fixture.`,
+          `${reminder}\r\n${indented}`,
+          `${reminder}\n${notification}`,
+          quoted,
+        ].map((content) =>
+          encodeTranscriptRecord({
+            type: "user",
+            sessionId: "claude-session",
+            message: { role: "user", content },
+          }),
+        ),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread).toMatchObject({
+      title: "Review the fixture.",
+      messages: [
+        { role: "user", text: "Review the fixture." },
+        { role: "user", text: indented },
+        { role: "user", text: notification },
+        { role: "user", text: quoted },
+        { role: "assistant", text: "Fixture answer" },
+      ],
+    });
+  });
+
+  it("derives a Claude import title from the prompt rather than the context injected ahead of it", () => {
+    const tag = '<project id="chan_fixture" type="project">';
+    const context = `${tag}\nSynthetic project context\n</project>`;
+    const reminder = "<system-reminder>\nSynthetic worktree notice\n</system-reminder>";
+    const prompt = `${reminder}\n${context}\nReview the fixture.`;
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        ...[tag, context, reminder, prompt].map((content) =>
+          encodeTranscriptRecord({
+            type: "user",
+            sessionId: "claude-session",
+            message: { role: "user", content },
+          }),
+        ),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread).toMatchObject({
+      title: "Review the fixture.",
+      messages: [
+        { role: "user", text: tag },
+        { role: "user", text: context },
+        { role: "user", text: reminder },
+        { role: "user", text: prompt },
+        { role: "assistant", text: "Fixture answer" },
+      ],
+    });
+  });
+
+  it("titles a Claude import after the prompt, not the IDE context sent with it", () => {
+    const opened =
+      "<ide_opened_file>The user opened the file /fixture/src/app.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>";
+    const selection =
+      "<ide_selection>The user selected the lines 1 to 2 from /fixture/src/app.ts:\nconst a = 1;\n\nThis may or may not be related to the current task.</ide_selection>";
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({
+          type: "user",
+          sessionId: "claude-session",
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: opened },
+              { type: "text", text: selection },
+              { type: "text", text: "Rename the fixture constant." },
+            ],
+          },
+        }),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread?.title).toBe("Rename the fixture constant.");
+  });
+
+  it("uses the request as the Pi import title after expanded files or skills", () => {
+    const skill =
+      '<skill name="fixture-review" location="/fixture/skills/fixture-review/SKILL.md">\nReferences are relative to /fixture/skills/fixture-review.\n\nReview the fixture.\n</skill>';
+    const parse = (prompt: string) =>
+      AgentSessionScanner.parseAgentSessionTranscript({
+        contents: [
+          encodeTranscriptRecord({ type: "session", id: "pi-session" }),
+          encodeTranscriptRecord({ type: "message", message: { role: "user", content: prompt } }),
+          encodeTranscriptRecord({
+            type: "message",
+            message: { role: "assistant", content: [{ type: "text", text: "Fixture answer" }] },
+          }),
+        ].join("\n"),
+        source: "pi",
+        providerInstanceId: ProviderInstanceId.make("pi"),
+        fallbackSessionId: "fallback",
+        lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+      });
+    expect(parse(`${skill}\n\nRename the fixture constant.`)?.title).toBe(
+      "Rename the fixture constant.",
+    );
+    expect(parse(skill)?.title).toBe("/skill:fixture-review");
+
+    const prompt = [
+      '<file name="/demo/build.log">',
+      "error TS2322 near <file>",
+      "</file>",
+      '<file name="/demo/shot.png"></file>',
+      "Why did the build fail?",
+      "<file>\nexample\n</file>",
+    ].join("\n");
+    const thread = parse(prompt);
+    expect(thread?.title).toBe("Why did the build fail?");
+    expect(thread?.messages[0]?.text).toBe(prompt);
+  });
 
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
@@ -1857,6 +2320,184 @@ describe("parseAgentSessionTranscript", () => {
         { role: "assistant", text: "The provider request failed" },
       ],
     });
+  });
+
+  it("keeps a Claude prompt sent mid-turn, which Claude stores as a queued_command attachment", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        JSON.stringify({
+          type: "user",
+          sessionId: "claude-session",
+          message: { role: "user", content: "Run the tests" },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: "Also fix the lint errors",
+            commandMode: "prompt",
+          },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: "<task-notification>done</task-notification>",
+            commandMode: "task-notification",
+          },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: '<agent-message from="a7997689">Subagent report</agent-message>',
+            commandMode: "prompt",
+            isMeta: true,
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "claude-session",
+          message: {
+            role: "assistant",
+            model: "claude-sonnet-5",
+            content: [{ type: "text", text: "Tests pass and lint is fixed" }],
+          },
+        }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+
+    expect(thread?.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: "user", text: "Run the tests" },
+      { role: "user", text: "Also fix the lint errors" },
+      { role: "assistant", text: "Tests pass and lint is fixed" },
+    ]);
+  });
+
+  it("titles a Codex session started with a ! shell command after the request", () => {
+    const userText = (text: string) =>
+      encodeTranscriptRecord({
+        type: "response_item",
+        payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+      });
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        // Codex records `!cat notes.md` as a user turn holding this envelope.
+        userText(
+          "<user_shell_command>\n<command>\ncat notes.md\n</command>\n<result>\nExit code: 0\nDuration: 0.0226 seconds\nOutput:\n</user_shell_command> ends the envelope\n</result>\n</user_shell_command>",
+        ),
+        userText("<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>"),
+        userText("Fix the failing login test"),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Fix the failing login test");
+  });
+
+  it("titles a Codex session whose first prompt carries an image after the prompt text", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        // Codex wraps each attached image in name tags ahead of the prompt text.
+        encodeTranscriptRecord({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [
+              { type: "input_text", text: '<image name=[Image #1] path="/tmp/project/shot.png">' },
+              { type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgo=" },
+              { type: "input_text", text: "</image>" },
+              { type: "input_text", text: "Why is this button red?" },
+            ],
+          },
+        }),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Why is this button red?");
+  });
+
+  it("titles a Codex session opened with /review after the next request", () => {
+    const message = (role: "user" | "assistant", text: string) =>
+      encodeTranscriptRecord({
+        type: "response_item",
+        payload: {
+          type: "message",
+          role,
+          content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+        },
+      });
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        // Codex records the outcome of `/review` as a user turn in this envelope.
+        message(
+          "user",
+          "<user_action>\n  <context>User initiated a review task, but was interrupted. If user asks about this, tell them to re-initiate a review with `/review` and wait for it to complete.</context>\n  <action>review</action>\n  <results>\n  None.\n  </results>\n</user_action>",
+        ),
+        message(
+          "assistant",
+          "Review was interrupted. Please re-run /review and wait for it to complete.",
+        ),
+        message("user", "Fix the failing login test"),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Fix the failing login test");
+  });
+
+  it("titles a Codex session whose attached image could not be read after the prompt text", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        // `codex exec -i shot.png` with a missing file records the read error in place of the image.
+        encodeTranscriptRecord({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Codex could not read the local image at `/tmp/project/shot.png`: No such file or directory (os error 2)",
+              },
+              { type: "input_text", text: "Why is this button red?" },
+            ],
+          },
+        }),
+        encodeTranscriptRecord({
+          type: "event_msg",
+          payload: { type: "user_message", message: "Why is this button red?" },
+        }),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Why is this button red?");
   });
 
   it("uses the canonical Codex event when its turn has generated response context", () => {

@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
-import { Predicate } from "effect";
 
 type EventType = "open" | "message" | "error" | "close";
 
@@ -16,12 +15,6 @@ interface NativeEvents {
     readonly reason: string;
     readonly wasClean: boolean;
   };
-}
-
-/** The browser fields this socket adds to effect's event: an error's message and a close's cleanliness. */
-interface DispatchedEvent extends Socket.WebSocketEvent {
-  readonly message?: string;
-  readonly wasClean?: boolean;
 }
 
 export interface NativeModule {
@@ -59,7 +52,7 @@ export class Connection implements Socket.WebSocketLike {
     this.#sockets = sockets;
     this.#id = sockets.native.connect(
       url,
-      protocols === undefined ? [] : Predicate.isString(protocols) ? [protocols] : protocols,
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
     );
     sockets.register(this.#id, this);
   }
@@ -70,7 +63,6 @@ export class Connection implements Socket.WebSocketLike {
     options?: { readonly once?: boolean },
   ): void {
     const entries = this.#listeners.get(type) ?? [];
-
     if (entries.some((entry) => entry.listener === listener)) return;
     entries.push({ listener, once: options?.once === true });
     this.#listeners.set(type, entries);
@@ -78,7 +70,6 @@ export class Connection implements Socket.WebSocketLike {
 
   removeEventListener(type: EventType, listener: (event: Socket.WebSocketEvent) => void): void {
     const entries = this.#listeners.get(type);
-
     if (entries === undefined) return;
     this.#listeners.set(
       type,
@@ -90,11 +81,9 @@ export class Connection implements Socket.WebSocketLike {
     if (this.readyState === Connection.CONNECTING) {
       throw new Error("InvalidStateError: WebSocket is still connecting");
     }
-
     // Browsers drop writes after close instead of throwing.
     if (this.readyState !== Connection.OPEN) return;
-
-    if (Predicate.isString(data)) {
+    if (typeof data === "string") {
       this.#sockets.native.sendText(this.#id, data);
     } else {
       this.#sockets.native.sendBinary(this.#id, data);
@@ -135,15 +124,13 @@ export class Connection implements Socket.WebSocketLike {
     });
   }
 
-  #dispatch(type: EventType, event: DispatchedEvent): void {
+  #dispatch(type: EventType, event: Socket.WebSocketEvent & Record<string, unknown>): void {
     const entries = this.#listeners.get(type);
-
     if (entries === undefined || entries.length === 0) return;
     this.#listeners.set(
       type,
       entries.filter((entry) => !entry.once),
     );
-
     for (const entry of entries) entry.listener(event);
   }
 }
@@ -174,7 +161,6 @@ export class Sockets {
 
   dispose(): void {
     for (const subscription of this.#subscriptions) subscription.remove();
-
     for (const socket of this.#open.values()) {
       socket.close(1001);
       socket.handleClose({ id: 0, code: 1001, reason: "", wasClean: false });
@@ -191,10 +177,9 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
       (sockets) => (url, options) => {
-        if (options !== undefined && !Predicate.isString(options) && !Array.isArray(options)) {
+        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
           throw new TypeError("WebSocket client options are not supported by the native WebSocket");
         }
-
         return new Connection(sockets, url, options);
       },
     ),

@@ -8,11 +8,9 @@ import {
 describe("ACP Registry icon cache", () => {
   const stored = new Map<string, Response>();
   const match = vi.fn(async (url: string) => stored.get(url)?.clone());
-
   const put = vi.fn(async (url: string, response: Response) => {
     stored.set(url, response.clone());
   });
-
   const fetchIcon = vi.fn();
 
   beforeEach(() => {

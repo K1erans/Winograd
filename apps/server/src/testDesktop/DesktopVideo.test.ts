@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Fake timers drive the encoder, the viewer and the still wait.
+// oxlint-disable effecttsgo/global-timers -- Fake timers drive the encoder, the viewer and the still wait.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { reduceBelowKbps, type EncoderFactory } from "./DesktopEncoder.ts";
 import { DesktopVideo } from "./DesktopVideo.ts";

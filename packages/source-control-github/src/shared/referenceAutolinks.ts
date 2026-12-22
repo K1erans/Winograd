@@ -1,44 +1,36 @@
 import type { ReferenceAutolink } from "@t3tools/source-control-core/shared/definition";
 
-// GitHub's autolinked references: `#12`, `repo#12` and `owner/repo#12`; a SHA of 7 to 40
-// characters, optionally `repo@` or `owner/repo@` qualified; `@user` and `@org/team`.
+// GitHub's autolinked references: `#12`, `GH-12`, `repo#12` and `owner/repo#12`; a SHA of 7
+// to 40 characters, optionally `repo@` or `owner/repo@` qualified; `@user` and `@org/team`.
 const REFERENCE =
-  /(?<![\w./\\-])(?:([\w.-]+\/[\w.-]+|[\w-]+)?#([1-9]\d*)|(?:([\w.-]+\/[\w.-]+|[\w-]+)@)?([a-f\d]{7,40})(?![\w])|@([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[a-z\d][a-z\d-]*)?))(?![\w])/giu;
-
-const CANDIDATE = /[#@]|\b[a-f\d]{7,40}\b/iu;
+  /(?<![\w./\\-])(?:([\w.-]+\/[\w.-]+|[\w-]+)?#([1-9]\d*)|(?:([\w.-]+\/[\w.-]+|[\w-]+)@|(?<!#))([a-f\d]{7,40})(?![\w/\\@-]|\.{1,3}\w)|@([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[a-z\d][a-z\d-]*)?)|GH-([1-9]\d*))(?![\w])/giu;
+gitHubReferenceAutolinks.candidate = /#\d|@|GH-\d|[a-f\d]{7}/iu;
 const SHORT_SHA_LENGTH = 7;
 
 export function gitHubReferenceAutolinks(
   text: string,
   repositoryUrl: string,
 ): ReadonlyArray<ReferenceAutolink> {
-  if (!CANDIDATE.test(text)) return [];
+  if (!gitHubReferenceAutolinks.candidate.test(text)) return [];
   let url: URL;
-
   try {
     url = new URL(repositoryUrl);
   } catch {
     return [];
   }
-
   const [owner, repo] = url.pathname.split("/").filter(Boolean);
-
   if (!owner || !repo || !/^https?:$/u.test(url.protocol)) return [];
-
   const repository = (qualifier: string | undefined) =>
     qualifier?.includes("/") ? qualifier : qualifier ? `${qualifier}/${repo}` : `${owner}/${repo}`;
-
   const links: ReferenceAutolink[] = [];
-
   for (const match of text.matchAll(REFERENCE)) {
-    const [matched, issueRepo, number, commitRepo, sha, mention] = match;
-
-    if (number) {
+    const [matched, issueRepo, number, commitRepo, sha, mention, prefixedIssue] = match;
+    if (number || prefixedIssue) {
       links.push({
         index: match.index,
         text: matched,
         label: matched,
-        url: `${url.origin}/${repository(issueRepo)}/issues/${number}`,
+        url: `${url.origin}/${repository(issueRepo)}/issues/${number ?? prefixedIssue}`,
         kind: "reference",
       });
     } else if (sha) {
@@ -62,6 +54,5 @@ export function gitHubReferenceAutolinks(
       });
     }
   }
-
   return links;
 }

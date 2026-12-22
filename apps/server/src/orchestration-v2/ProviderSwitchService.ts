@@ -33,7 +33,7 @@ export class ProviderSwitchPlanError extends Schema.TaggedError<ProviderSwitchPl
   },
 ) {}
 
-export interface ProviderSwitchServiceV2Api {
+export interface ProviderSwitchServiceV2Shape {
   readonly plan: (input: {
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
@@ -45,7 +45,7 @@ export interface ProviderSwitchServiceV2Api {
 
 export class ProviderSwitchServiceV2 extends Context.Service<
   ProviderSwitchServiceV2,
-  ProviderSwitchServiceV2Api
+  ProviderSwitchServiceV2Shape
 >()("wino/orchestration-v2/ProviderSwitchService/ProviderSwitchServiceV2") {}
 
 const isLiveProviderSession = (
@@ -60,13 +60,11 @@ export const layer: Layer.Layer<
   ProviderSwitchServiceV2,
   Effect.gen(function* () {
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
-
     return ProviderSwitchServiceV2.of({
       plan: Effect.fn("ProviderSwitchService.plan")(
         function* ({ projection, targetModelSelection }) {
           const current = projection.thread.modelSelection;
           const instanceChanged = current.instanceId !== targetModelSelection.instanceId;
-
           const getMetadata = (instanceId: typeof current.instanceId) =>
             adapters.getMetadata !== undefined
               ? adapters.getMetadata(instanceId)
@@ -82,30 +80,24 @@ export const layer: Layer.Layer<
                     ),
                   ),
                 );
-
           const currentInstance = yield* Effect.option(getMetadata(current.instanceId));
           const targetInstance = yield* Effect.option(getMetadata(targetModelSelection.instanceId));
           const targetAdapter = yield* Effect.option(adapters.get(targetModelSelection.instanceId));
-
           const currentSessions = projection.providerSessions
             .filter((session) => session.providerInstanceId === current.instanceId)
             .toSorted(
               (left, right) =>
                 DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
             );
-
           const currentSession = currentSessions.find(isLiveProviderSession);
-
           const negotiatedCapabilities =
             currentSession?.capabilities ?? currentSessions[0]?.capabilities;
-
           const currentProviderThread = projection.providerThreads.find(
             (thread) =>
               thread.id === projection.thread.activeProviderThreadId &&
               thread.providerInstanceId === current.instanceId &&
               thread.nativeThreadRef !== null,
           );
-
           const selectionTransition =
             current.instanceId === targetModelSelection.instanceId &&
             !modelSelectionsEqual(current, targetModelSelection) &&
@@ -121,81 +113,46 @@ export const layer: Layer.Layer<
                     sessionCapabilities: negotiatedCapabilities,
                   })
               : undefined;
-
           // A selection change keeps the thread where it is. A shared session's cwd is the
           // workspace of whichever thread opened it, not a move of this thread.
           const workspace =
             projection.thread.worktreePath ?? currentSession?.cwd ?? "<unresolved-workspace>";
-
           const transition =
             Option.isNone(targetInstance) || Option.isNone(targetAdapter)
               ? ({
                   type: "reject",
                   reason: "The target provider instance is unavailable.",
                 } as const)
-              : decideProviderSessionTransition(
-                  selectionTransition === undefined
-                    ? {
-                        current:
-                          Option.isNone(currentInstance) ||
-                          (currentSession === undefined && currentProviderThread === undefined)
-                            ? null
-                            : {
-                                driver: currentInstance.value.driver,
-                                continuationIdentity: {
-                                  driverKind: currentInstance.value.driver,
-                                  continuationKey: currentInstance.value.continuationKey,
-                                },
-                                modelSelection: current,
-                                runtimeMode: projection.thread.runtimeMode,
-                                interactionMode: projection.thread.interactionMode,
-                                workspace,
-                              },
-                        target: {
-                          driver: targetInstance.value.driver,
+              : decideProviderSessionTransition({
+                  current:
+                    Option.isNone(currentInstance) ||
+                    (currentSession === undefined && currentProviderThread === undefined)
+                      ? null
+                      : {
+                          driver: currentInstance.value.driver,
                           continuationIdentity: {
-                            driverKind: targetInstance.value.driver,
-                            continuationKey: targetInstance.value.continuationKey,
+                            driverKind: currentInstance.value.driver,
+                            continuationKey: currentInstance.value.continuationKey,
                           },
-                          modelSelection: targetModelSelection,
+                          modelSelection: current,
                           runtimeMode: projection.thread.runtimeMode,
                           interactionMode: projection.thread.interactionMode,
                           workspace,
-                          available: targetInstance.value.enabled,
                         },
-                      }
-                    : {
-                        current:
-                          Option.isNone(currentInstance) ||
-                          (currentSession === undefined && currentProviderThread === undefined)
-                            ? null
-                            : {
-                                driver: currentInstance.value.driver,
-                                continuationIdentity: {
-                                  driverKind: currentInstance.value.driver,
-                                  continuationKey: currentInstance.value.continuationKey,
-                                },
-                                modelSelection: current,
-                                runtimeMode: projection.thread.runtimeMode,
-                                interactionMode: projection.thread.interactionMode,
-                                workspace,
-                              },
-                        target: {
-                          driver: targetInstance.value.driver,
-                          continuationIdentity: {
-                            driverKind: targetInstance.value.driver,
-                            continuationKey: targetInstance.value.continuationKey,
-                          },
-                          modelSelection: targetModelSelection,
-                          runtimeMode: projection.thread.runtimeMode,
-                          interactionMode: projection.thread.interactionMode,
-                          workspace,
-                          available: targetInstance.value.enabled,
-                        },
-                        selectionTransition,
-                      },
-                );
-
+                  target: {
+                    driver: targetInstance.value.driver,
+                    continuationIdentity: {
+                      driverKind: targetInstance.value.driver,
+                      continuationKey: targetInstance.value.continuationKey,
+                    },
+                    modelSelection: targetModelSelection,
+                    runtimeMode: projection.thread.runtimeMode,
+                    interactionMode: projection.thread.interactionMode,
+                    workspace,
+                    available: targetInstance.value.enabled,
+                  },
+                  ...(selectionTransition === undefined ? {} : { selectionTransition }),
+                });
           if (transition.type === "reject") {
             return yield* new ProviderSwitchPlanError({
               threadId: projection.thread.id,
@@ -203,24 +160,19 @@ export const layer: Layer.Layer<
               cause: transition.reason,
             });
           }
-
           const releaseProviderSessionIds = projection.providerSessions
             .filter((session) => {
               if (!isLiveProviderSession(session)) return false;
-
               if (transition.type === "restart_and_resume") {
                 // Release only the replaced session; peers can serve pooled or delegated bindings.
                 return session.id === currentSession?.id;
               }
-
               if (transition.type === "create_with_handoff") {
                 return session.providerInstanceId !== targetModelSelection.instanceId;
               }
-
               return false;
             })
             .map((session) => session.id);
-
           return {
             instanceChanged,
             releaseProviderSessionIds,

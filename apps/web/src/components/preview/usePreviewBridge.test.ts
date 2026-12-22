@@ -1,14 +1,7 @@
-import {
-  ThreadId,
-  type DesktopPreviewTabState,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
-import * as Data from "effect/Data";
+import { ThreadId, type DesktopPreviewTabState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildReportInput } from "./usePreviewBridge";
-
-const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
 
 const favicon = {
   dataUrl: "data:image/png;base64,AAAA",
@@ -41,32 +34,25 @@ describe("buildReportInput", () => {
     const threadId = ThreadId.make("thread-1");
     const tabId = "tab-1";
     const url = "http://localhost:3000/app";
-
-    let lastReport: Pick<
-      Parameters<typeof buildReportInput>[0],
-      "lastReportedUrl" | "lastReportedKind" | "lastReportedTitle"
-    > = {
-      lastReportedUrl: null,
-      lastReportedKind: null,
-      lastReportedTitle: null,
+    let lastReport = {
+      lastReportedUrl: null as string | null,
+      lastReportedKind: null as DesktopPreviewTabState["navStatus"]["kind"] | null,
+      lastReportedTitle: null as string | null,
     };
-
     const report = (nextState: DesktopPreviewTabState) => {
       const result = buildReportInput({ threadId, tabId, state: nextState, ...lastReport });
-
       if (result) {
         lastReport = result;
       }
-
       return result?.input.navStatus ?? null;
     };
 
     const loaded = state({ kind: "Success", url, title: "Original title" });
-    expect(report(loaded)).toEqual(NavStatus.Success({ url, title: "Original title" }));
+    expect(report(loaded)).toEqual({ _tag: "Success", url, title: "Original title" });
     expect(report(loaded)).toBeNull();
 
     const retitled = state({ kind: "Success", url, title: "Updated title" });
-    expect(report(retitled)).toEqual(NavStatus.Success({ url, title: "Updated title" }));
+    expect(report(retitled)).toEqual({ _tag: "Success", url, title: "Updated title" });
     expect(
       report({
         ...retitled,

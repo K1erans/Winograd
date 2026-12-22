@@ -41,21 +41,16 @@ import {
   type T3Team,
   type Template,
 } from "./LinearApi.graphql.ts";
-import { Predicate } from "effect";
 
-export type { IssueFilter, IssueUpdateInput } from "../../schema/linear.graphql.ts";
-
+export type { IssueFilter } from "../../schema/linear.graphql.ts";
 export type {
   LinearComment,
   LinearIssue,
   LinearReaction,
   LinearUser,
 } from "./LinearApi.graphql.ts";
-
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
-
 export type LinearAttachment = Attachment;
-
 export type LinearHistoryEntry = IssueHistory;
 
 export const KIND = LINEAR_KIND;
@@ -72,9 +67,7 @@ const LinearTemplateData = Schema.Struct({
   labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   assigneeId: Schema.optional(Schema.NullOr(Schema.String)),
 });
-
 type LinearTemplateData = typeof LinearTemplateData.Type;
-
 const decodeTemplateData = Schema.decodeUnknownOption(
   Schema.Union([Schema.fromJsonString(LinearTemplateData), LinearTemplateData]),
 );
@@ -85,8 +78,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-
-type LinearIssueDetail = NonNullable<T3Issue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -178,29 +170,20 @@ class LinearAuth extends GraphQLMiddleware.Service<LinearAuth, { requires: Linea
 
 const LinearGroup = LinearApiGraphQLGroup.middleware(LinearAuth);
 
-interface IssueTrackerErrorInput {
-  tracker: typeof KIND;
-  operation: string;
-  reason: IssueTrackerError["reason"];
-  detail: string;
-  retryAt?: number;
-  cause?: unknown;
-}
-
 const fail = (
   operation: string,
   reason: IssueTrackerError["reason"],
   detail: string,
   extra: { readonly retryAt?: number; readonly cause?: unknown } = {},
-) => {
-  const fields: IssueTrackerErrorInput = { tracker: KIND, operation, reason, detail };
-
-  if (extra.retryAt !== undefined) fields.retryAt = extra.retryAt;
-
-  if (extra.cause !== undefined) fields.cause = extra.cause;
-
-  return new IssueTrackerError(fields);
-};
+) =>
+  new IssueTrackerError({
+    tracker: KIND,
+    operation,
+    reason,
+    detail,
+    ...(extra.retryAt === undefined ? {} : { retryAt: extra.retryAt }),
+    ...(extra.cause === undefined ? {} : { cause: extra.cause }),
+  });
 
 const hasCode = (errors: ReadonlyArray<GraphQLClientError.GraphQLError>, code: string) =>
   errors.some((error) => error.extensions?.["code"] === code);
@@ -208,7 +191,6 @@ const hasCode = (errors: ReadonlyArray<GraphQLClientError.GraphQLError>, code: s
 /** Linear's reset headers are UTC epoch milliseconds, not the seconds-from-now of `Retry-After`. */
 function resetAtFromHeader(value: string | undefined, now: number): number | undefined {
   const resetAt = /^\d+$/u.test(value?.trim() ?? "") ? Number(value) : Number.NaN;
-
   return Number.isSafeInteger(resetAt) && resetAt > now ? resetAt : undefined;
 }
 
@@ -219,23 +201,16 @@ const toTrackerError = (
   now: number,
 ): IssueTrackerError => {
   const reason = error.reason;
-
-  if (
-    !Predicate.isTagged(reason, "ResponseError") &&
-    !Predicate.isTagged(reason, "TransportError")
-  ) {
+  if (reason._tag !== "ResponseError" && reason._tag !== "TransportError") {
     return fail(operation, "failed", "Linear returned an unexpected body.", { cause: error });
   }
-
-  const errors = Predicate.isTagged(reason, "ResponseError") ? reason.errors : [];
+  const errors = reason._tag === "ResponseError" ? reason.errors : [];
   const headers = reason.headers ?? Headers.empty;
-
   if (reason.status === 429 || hasCode(errors, "RATELIMITED")) {
     const retryAt = resetAtFromHeader(
       headers["x-ratelimit-requests-reset"] ?? headers["x-ratelimit-complexity-reset"],
       now,
     );
-
     return fail(
       operation,
       "rate-limited",
@@ -243,15 +218,12 @@ const toTrackerError = (
       retryAt === undefined ? {} : { retryAt },
     );
   }
-
   if (reason.status === 401 || reason.status === 403 || hasCode(errors, "AUTHENTICATION_ERROR")) {
     return fail(operation, "unauthenticated", "Linear rejected the API key.");
   }
-
-  if (Predicate.isTagged(reason, "ResponseError")) {
+  if (reason._tag === "ResponseError") {
     return fail(operation, "failed", errors[0]?.message.trim() || "Linear refused the request.");
   }
-
   return reason.status === undefined
     ? fail(operation, "failed", "Linear could not be reached.", { cause: error })
     : fail(operation, "failed", `Linear returned HTTP ${reason.status} with an unexpected body.`);
@@ -276,7 +248,6 @@ export const make = Effect.gen(function* () {
           GraphQLMiddleware.mapRequest((request) =>
             Effect.gen(function* () {
               const token = yield* LinearToken;
-
               // A personal API key goes in as-is; `Bearer` is for OAuth tokens, which this is not.
               return { ...request, headers: Headers.set(request.headers, "authorization", token) };
             }),
@@ -308,7 +279,6 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<A, IssueTrackerError> {
     yield* Effect.annotateCurrentSpan({ "linear.operation": operation });
     const key = token ?? (yield* storedToken(operation));
-
     return yield* run(client).pipe(
       Effect.catch((error) =>
         Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -350,7 +320,8 @@ export const make = Effect.gen(function* () {
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -376,9 +347,7 @@ export const make = Effect.gen(function* () {
     call("getTeam", (linear) => linear.T3Team({ key })).pipe(
       Effect.map((data) => {
         const team = data.teams.nodes[0];
-
         if (team === undefined) return null;
-
         return {
           team: {
             ...team,

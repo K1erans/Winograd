@@ -1,10 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type { OrchestrationV2ThreadShell, Project } from "@t3tools/contracts";
-import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  Project,
+  ThreadId,
+} from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { projectThreadAwarenessV2 } from "./agentAwareness.ts";
+import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -14,7 +19,6 @@ const project = {
 
 describe("projectThreadAwarenessV2", () => {
   const updatedAt = DateTime.makeUnsafe(NOW);
-
   const v2Thread = (
     overrides: Partial<
       Pick<
@@ -30,9 +34,9 @@ describe("projectThreadAwarenessV2", () => {
       >
     > = {},
   ) => ({
-    id: ThreadId.make("thread-2"),
+    id: "thread-2" as ThreadId,
     lineage: {
-      rootThreadId: ThreadId.make("thread-2"),
+      rootThreadId: "thread-2" as ThreadId,
       parentThreadId: null,
       relationshipToParent: null,
     },
@@ -56,7 +60,7 @@ describe("projectThreadAwarenessV2", () => {
   ] as const)("%s while a monitor wakes the thread", (_, latestRunBackgroundWake, tasks, phase) => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
           status: "completed",
@@ -73,13 +77,13 @@ describe("projectThreadAwarenessV2", () => {
   ] as const)("does not publish %s %s activity", (status, kind) => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
           status,
           lineage: {
-            rootThreadId: ThreadId.make("parent"),
-            parentThreadId: ThreadId.make("parent"),
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
             ...(kind === "subagent"
               ? { relationshipToParent: "subagent" }
               : { relationshipToParent: "fork", sideChat: true }),
@@ -89,13 +93,72 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("lets a side chat's wait on the user reach its parent, but not its own cards", () => {
+    const sideChat = (overrides: Parameters<typeof v2Thread>[0]) =>
+      subagentUserWait({
+        creationSource: "web",
+        ...v2Thread({
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+          ...overrides,
+        }),
+      });
+    expect(
+      sideChat({
+        status: "completed",
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+        ],
+      }),
+    ).toEqual({ id: "background:login", waitsForInput: true });
+    expect(
+      sideChat({
+        activityRunStatus: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("side-chat-approval"),
+          kind: "command",
+          createdAt: updatedAt,
+          blocking: true,
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps a subagent's link card waiting on the user after its run ends", () => {
+    const finishedChild = (userOnly: boolean) =>
+      subagentUserWait({
+        creationSource: "mcp",
+        ...v2Thread({
+          status: "completed",
+          activityRunStatus: null,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-link-card"),
+            kind: "user_input",
+            createdAt: updatedAt,
+            userOnly,
+          },
+        }),
+      });
+    expect(finishedChild(true)).toEqual({ id: "request-link-card", waitsForInput: true });
+    // An ordinary question from a finished subagent still does not reach the user.
+    expect(finishedChild(false)).toBeNull();
+  });
+
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
-        // SAFETY: MCP-launched threads store `delegatedFrom: null` at runtime, and the projector
-        // only reads it through a `!= null` check, so null behaves as an absent link.
+        // MCP-launched threads store `delegatedFrom: null` at runtime.
         thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
       })?.phase,
     ).toBe("completed");
@@ -107,7 +170,7 @@ describe("projectThreadAwarenessV2", () => {
   ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
           status,
@@ -124,7 +187,7 @@ describe("projectThreadAwarenessV2", () => {
     (status) => {
       expect(
         projectThreadAwarenessV2({
-          environmentId: EnvironmentId.make("env-1"),
+          environmentId: "env-1" as EnvironmentId,
           project,
           thread: v2Thread({ status, settledOverride: "settled" }),
         }),
@@ -137,7 +200,7 @@ describe("projectThreadAwarenessV2", () => {
     (kind) => {
       expect(
         projectThreadAwarenessV2({
-          environmentId: EnvironmentId.make("env-1"),
+          environmentId: "env-1" as EnvironmentId,
           project,
           thread: v2Thread({
             status: "completed",
@@ -163,6 +226,11 @@ describe("projectThreadAwarenessV2", () => {
       [{ taskId: "tests", kind: "command", awaited: true }],
     ],
     [
+      "a sign-in only the user can approve",
+      "waiting_for_input",
+      [{ taskId: "login", kind: "command", awaited: true, needsUserAction: true }],
+    ],
+    [
       "a dev server and a subagent",
       "running",
       [
@@ -173,7 +241,7 @@ describe("projectThreadAwarenessV2", () => {
   ] as const)("reports a completed run waiting on %s as %s", (_case, phase, tasks) => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({ status: "completed", pendingBackgroundTasks: tasks }),
       }),
@@ -182,7 +250,7 @@ describe("projectThreadAwarenessV2", () => {
 
   it("reports an async question as input while the run keeps working", () => {
     const input = {
-      environmentId: EnvironmentId.make("env-1"),
+      environmentId: "env-1" as EnvironmentId,
       project,
       thread: v2Thread({
         pendingRuntimeRequest: {
@@ -193,7 +261,6 @@ describe("projectThreadAwarenessV2", () => {
         },
       }),
     };
-
     expect(projectThreadAwarenessV2(input)).toMatchObject({
       phase: "waiting_for_input",
       headline: "Waiting for input",
@@ -203,7 +270,7 @@ describe("projectThreadAwarenessV2", () => {
   it("does not present authentication refreshes as user approvals", () => {
     expect(
       projectThreadAwarenessV2({
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
           pendingRuntimeRequest: {

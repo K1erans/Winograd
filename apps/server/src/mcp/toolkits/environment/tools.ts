@@ -25,6 +25,7 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
+  environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
@@ -36,7 +37,6 @@ const PreferenceFields = {
     truncated: Schema.Boolean,
   }),
 };
-
 const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -50,7 +50,6 @@ const shared = {
     McpSignIn.McpSignIn,
   ],
 };
-
 const Machine = Schema.Struct({
   pressure: Schema.Struct({
     memory: HostPressureLevel,
@@ -67,7 +66,6 @@ const Machine = Schema.Struct({
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
 });
-
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
@@ -85,13 +83,13 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    environmentName: ServerSettingsPatch.fields.environmentName,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
@@ -100,16 +98,13 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);
-
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
-
 const McpValueWrite = Schema.Union([
   Schema.String,
   Schema.Struct({ secretRef: SecretRef, prefix: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ stored: Schema.Literal(true) }),
 ]);
-
 const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
   Schema.Struct({
     enabled: Schema.optionalKey(Schema.Boolean),
@@ -125,12 +120,10 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
       }),
     ),
   });
-
 const mcpShared = {
   ...shared,
   dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
 };
-
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
@@ -145,7 +138,6 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
@@ -160,7 +152,6 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
-
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,

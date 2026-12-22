@@ -45,7 +45,6 @@ export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean 
       ? NO_PERMISSION
       : threadHandoffEnvironment.start.permissionAtom(environmentId),
   );
-
   return useAtomValue(
     environmentServerConfigsAtom,
     (configs) =>
@@ -61,13 +60,10 @@ export function useLinkableMachines(
 ): ReadonlyArray<LinkableMachine> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-
   const links = useAtomValue(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
   );
-
   if (!enabled) return [];
-
   return linkableMachines({
     environments: [...presentations.entries()].map(([id, presentation]) => ({
       ...presentation,
@@ -91,18 +87,14 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const mayPair = useAtomValue(
     peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
   );
-
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const quiet = { reportFailure: false, reportDefect: false } as const;
-
   const connect = async () => {
     setState({ phase: "connecting" });
-
     const outcome = await connectLinkedEnvironment({
       label: target.label,
       requestPairing: async () => {
         if (!mayPair) return null;
-
         const result = await runAtomCommand(
           appAtomRegistry,
           peerLinkEnvironment.pairClient,
@@ -112,8 +104,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           },
           quiet,
         );
-
-        return AsyncResult.isSuccess(result) ? result.value : null;
+        return result._tag === "Success" ? result.value : null;
       },
       reaches: async (host) => {
         const result = await runAtomCommand(
@@ -122,8 +113,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           { host, environmentId: target.environmentId },
           quiet,
         );
-
-        return AsyncResult.isSuccess(result) && result.value;
+        return result._tag === "Success" && result.value;
       },
       pair: async ({ host, pairingCode }) => {
         const result = await runAtomCommand(
@@ -135,20 +125,16 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           },
           quiet,
         );
-
-        return AsyncResult.isSuccess(result);
+        return result._tag === "Success";
       },
     });
-
     setState(
       outcome.type === "unreachable"
         ? { phase: "unreachable", label: outcome.label }
         : { phase: "idle" },
     );
-
     return outcome;
   };
-
   return { state, connect };
 }
 
@@ -166,8 +152,7 @@ export async function mintPairingCodeOn(
     { environmentId, input: access },
     { reportFailure: false },
   );
-
-  return AsyncResult.isSuccess(result)
+  return result._tag === "Success"
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }

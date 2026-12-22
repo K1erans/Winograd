@@ -22,7 +22,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
 import { useProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { openProjectNestingDialog, useProjectNestingSupported } from "../../projectNesting";
-import { useProject, useProjects, useThreadShells } from "../../state/entities";
+import { useProject, useProjects, useQuietThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -143,7 +143,7 @@ function ProjectPageContent(props: {
   const hasSubProjects = family.subProjectPaths.size > 0;
 
   // Subagents, side chats and workflow steps live under their thread, not in project lists.
-  const allThreads = useThreadShells().filter(
+  const allThreads = useQuietThreadShells().filter(
     (thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage),
   );
 

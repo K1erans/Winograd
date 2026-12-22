@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import { msg, useGT } from "gt-react-native";
+import { useMessages, msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,7 +9,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { m } from "../../i18n/messages";
+
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -24,7 +24,6 @@ type LocalPreviewRouteScreenProps = StaticScreenProps<{
 
 export function LocalPreviewRouteScreen({ route }: LocalPreviewRouteScreenProps) {
   const navigation = useNavigation();
-
   return (
     <LocalPreviewScreen
       environmentId={EnvironmentId.make(route.params.environmentId)}
@@ -44,14 +43,13 @@ export function LocalPreviewScreen(props: {
   readonly onClose: () => void;
   readonly onMaximize?: (url: string) => void;
 }) {
+  const m = useMessages();
   const { environmentId, onMaximize } = props;
   const gt = useGT();
   const initialUrl = forDevice(props.url);
-
   const environmentLabel =
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
     gt({ context: "stands in for an environment name in a sentence" })`the environment`;
-
   const { themeVariables } = useAppearancePreferences();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
@@ -68,23 +66,18 @@ export function LocalPreviewScreen(props: {
   const open = (value: string) => {
     const normalized = normalizedOrNull(value);
     const next = normalized === null ? null : forDevice(normalized);
-
     if (next === null) {
       Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
-
       return;
     }
-
     setFailed(false);
     setRequested(next);
     void webView.current?.loadUrl(next);
   };
-
   const retry = () => {
     setFailed(false);
     void webView.current?.reload();
   };
-
   const back = () => void webView.current?.goBack();
   const canGoBack = page?.canGoBack ?? false;
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
@@ -128,11 +121,9 @@ export function LocalPreviewScreen(props: {
               onAccess={(available) => setDisconnected(!available)}
               onLoadError={(failure) => {
                 if (failure.unsupported) return setUnsupported(failure.description);
-
                 // A link to another port fails with that port's address, not the one typed earlier.
                 if (failure.url) setRequested(failure.url);
                 setDebug(failure.debug);
-
                 // Without a cause, a refused tunnel request reported through onAccess stands in.
                 if (failure.cause) setDisconnected(failure.cause === "environment");
                 setOutdated(failure.cause === "outdated");
@@ -212,7 +203,6 @@ export function LocalPreviewScreen(props: {
 function portOf(value: string): string {
   try {
     const url = new URL(value);
-
     return url.port || (url.protocol === "https:" ? "443" : "80");
   } catch {
     return "?";

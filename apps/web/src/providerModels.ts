@@ -13,9 +13,7 @@ import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
-
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-
 const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "opencode",
@@ -73,7 +71,6 @@ function getProviderSnapshot(
   provider: ProviderDriverKind,
 ): ServerProvider | undefined {
   const defaultInstanceId = defaultInstanceIdForDriver(provider);
-
   return providers.find((candidate) => candidate.instanceId === defaultInstanceId);
 }
 
@@ -82,11 +79,9 @@ export function resolveSelectableProvider(
   provider: ProviderDriverKind | ProviderInstanceId | null | undefined,
 ): ProviderDriverKind {
   const requestedEntry = providers.find((candidate) => candidate.instanceId === provider);
-
   if (requestedEntry?.enabled) {
     return requestedEntry.driver;
   }
-
   return providers.find((candidate) => candidate.enabled)?.driver ?? DEFAULT_DRIVER_KIND;
 }
 
@@ -99,11 +94,9 @@ export function getProviderModelCapabilities(
   const slug = resolveSelectableModel(provider, model, models);
   const selectedModel = models.find((candidate) => candidate.slug === slug);
   const caps = selectedModel?.capabilities ?? EMPTY_CAPABILITIES;
-
   if (includePlanAgent) {
     return caps;
   }
-
   return withoutPlanAgentOption(caps);
 }
 
@@ -114,19 +107,16 @@ function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
       if (descriptor.type !== "select" || descriptor.id !== "agent") {
         return [descriptor];
       }
-
       const options = descriptor.options.filter((option) => option.id !== "plan");
-
       if (options.length === 0) {
         return [];
       }
-
+      const { currentValue: storedValue, ...rest } = descriptor;
       const currentValue =
-        descriptor.currentValue && options.some((option) => option.id === descriptor.currentValue)
-          ? descriptor.currentValue
-          : (options.find((option) => option.isDefault)?.id ?? options[0]?.id);
-
-      return [currentValue ? { ...descriptor, options, currentValue } : { ...descriptor, options }];
+        storedValue && options.some((option) => option.id === storedValue)
+          ? storedValue
+          : options.find((option) => option.isDefault)?.id;
+      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
     }),
   };
 }
@@ -136,7 +126,6 @@ export function getDefaultServerModel(
   provider: ProviderDriverKind,
 ): string {
   const models = getProviderModels(providers, provider);
-
   return (
     models.find((model) => model.isDefault && !model.isCustom)?.slug ??
     models.find((model) => !model.isCustom)?.slug ??

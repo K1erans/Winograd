@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import type {
   EventId,
   MessageId,
@@ -22,12 +24,12 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
-
   return result && result.length > 0 ? result : undefined;
 }
 
@@ -38,21 +40,16 @@ export function subagentThreadTitle(input: {
   readonly ordinal: number;
 }): string {
   const detail = trimmed(input.title) ?? trimmed(input.prompt);
-
   if (detail === undefined) {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
-
   if (detail.length <= 72) return detail;
-  let end = 69;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  let prefix = "";
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
+    if (prefix.length + segment.length > 69) break;
+    prefix += segment;
   }
-
-  return `${detail.slice(0, end)}...`;
+  return `${prefix}...`;
 }
 
 export function makeSubagentChildThread(input: {
@@ -68,8 +65,13 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  const { delegatedFrom: _delegatedFrom, ...inherited } = input.parentThread;
-
+  // Nor does a subagent take part in its parent's move, or join its group.
+  const {
+    delegatedFrom: _delegatedFrom,
+    handoff: _handoff,
+    group: _group,
+    ...inherited
+  } = input.parentThread;
   return {
     ...inherited,
     createdBy: input.createdBy,
@@ -80,6 +82,7 @@ export function makeSubagentChildThread(input: {
     titleRenamed: false,
     linkedPullRequest: null,
     pullRequests: [],
+    issues: [],
     historyOrigin: undefined,
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
@@ -110,11 +113,6 @@ export function makeSubagentChildThread(input: {
   };
 }
 
-export interface SubagentConversationArtifacts {
-  readonly message: OrchestrationV2ConversationMessage;
-  readonly turnItem: OrchestrationV2TurnItem;
-}
-
 export function makeSubagentConversationArtifacts(input: {
   readonly messageId: MessageId;
   readonly senderThreadId?: ThreadId;
@@ -129,8 +127,11 @@ export function makeSubagentConversationArtifacts(input: {
   readonly workflowScript?: boolean;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
-}): SubagentConversationArtifacts {
-  let message: OrchestrationV2ConversationMessage = {
+}): {
+  readonly message: OrchestrationV2ConversationMessage;
+  readonly turnItem: OrchestrationV2TurnItem;
+} {
+  const message: OrchestrationV2ConversationMessage = {
     createdBy: "agent",
     creationSource: "provider",
     id: input.messageId,
@@ -138,21 +139,18 @@ export function makeSubagentConversationArtifacts(input: {
     runId: null,
     nodeId: input.rootNodeId,
     role: input.role,
+    ...(input.role === "user" && input.senderThreadId !== undefined
+      ? { senderThreadId: input.senderThreadId }
+      : {}),
+    ...(input.role === "user" && input.workflowScript !== undefined
+      ? { workflowScript: input.workflowScript }
+      : {}),
     text: input.text,
     attachments: [],
     streaming: false,
     createdAt: input.now,
     updatedAt: input.now,
   };
-
-  if (input.role === "user" && input.senderThreadId !== undefined) {
-    message = { ...message, senderThreadId: input.senderThreadId };
-  }
-
-  if (input.role === "user" && input.workflowScript !== undefined) {
-    message = { ...message, workflowScript: input.workflowScript };
-  }
-
   const base = {
     id: input.turnItemId,
     threadId: input.threadId,
@@ -171,37 +169,36 @@ export function makeSubagentConversationArtifacts(input: {
     messageId: input.messageId,
     text: input.text,
   };
-
-  let turnItem: OrchestrationV2TurnItem;
-
-  if (input.role === "user") {
-    let userItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> = {
-      ...base,
-      createdBy: "agent",
-      creationSource: "provider",
-      type: "user_message",
-      inputIntent: "turn_start",
-      attachments: [],
-    };
-
-    if (input.senderThreadId !== undefined) {
-      userItem = { ...userItem, senderThreadId: input.senderThreadId };
-    }
-
-    if (input.workflowScript !== undefined) {
-      userItem = { ...userItem, workflowScript: input.workflowScript };
-    }
-
-    turnItem = userItem;
-  } else {
-    turnItem = {
-      ...base,
-      type: "assistant_message",
-      streaming: false,
-    };
-  }
-
+  const turnItem: OrchestrationV2TurnItem =
+    input.role === "user"
+      ? {
+          ...base,
+          createdBy: "agent",
+          creationSource: "provider",
+          type: "user_message",
+          ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+          ...(input.workflowScript === undefined ? {} : { workflowScript: input.workflowScript }),
+          inputIntent: "turn_start",
+          attachments: [],
+        }
+      : {
+          ...base,
+          type: "assistant_message",
+          streaming: false,
+        };
   return { message, turnItem };
+}
+
+const THINKING_LEVEL_SUFFIXES = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/** Some agents (e.g. Antigravity) report the model ID with its thinking level appended. */
+function reportsRequestedModel(requestedModel: string, executedModel: string): boolean {
+  if (executedModel === requestedModel) return true;
+  const prefix = `${requestedModel}-`;
+  return (
+    executedModel.startsWith(prefix) &&
+    THINKING_LEVEL_SUFFIXES.has(executedModel.slice(prefix.length))
+  );
 }
 
 /** A delegated result, led by a note when the provider reported running another model than requested. */
@@ -210,7 +207,7 @@ export function withExecutedModelNote(
   requestedModel: string,
   executedModel: string | null | undefined,
 ): string {
-  return executedModel == null || executedModel === requestedModel
+  return executedModel == null || reportsRequestedModel(requestedModel, executedModel)
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;
 }
@@ -236,7 +233,6 @@ export function subagentStopNotice(
     derive.runSignalTurnItem({ runId: run.id, signal: PROVIDER_STOP_REASON_SIGNAL }),
     derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
   ];
-
   return projection.turnItems.find(
     (
       item,
@@ -256,7 +252,6 @@ function withStopNotice(
   text: string,
 ): string {
   const notice = subagentStopNotice(projection, run);
-
   return notice === undefined ? text : `${text}\n\n${notice.message}`;
 }
 
@@ -272,13 +267,14 @@ export function monitorUpdateRunIds(
   runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
 ) {
   const updateRunIds = new Set(
-    messages.flatMap((message) =>
-      message.notification?.source.kind === "monitor" && message.notification.outcome === "updated"
-        ? [message.runId]
-        : [],
-    ),
+    messages
+      .filter(
+        (message) =>
+          message.notification?.source.kind === "monitor" &&
+          message.notification.outcome === "updated",
+      )
+      .map((message) => message.runId),
   );
-
   return new Set(
     runs.flatMap((run) =>
       (run.status === "completed" || run.status === "queued") && updateRunIds.has(run.id)
@@ -301,7 +297,6 @@ export function delegatedTaskReportRuns(
 ): ReadonlyArray<OrchestrationV2Run> {
   if (run.status !== "completed") return [];
   const monitorRuns = monitorUpdateRunIds(projection.messages, projection.runs);
-
   const earlier = projection.runs
     .filter(
       (candidate) =>
@@ -312,12 +307,10 @@ export function delegatedTaskReportRuns(
         runRanAfter(run, candidate),
     )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1));
-
   const end = earlier.findIndex(
     (candidate) =>
       candidate.status !== "completed" || candidate.delegatedTaskId !== run.delegatedTaskId,
   );
-
   return end === -1 ? earlier : earlier.slice(0, end);
 }
 
@@ -332,7 +325,6 @@ export function subagentResultForRun(
   run: OrchestrationV2Run,
 ) {
   const result = resultOfRun(projection, run);
-
   if (
     run.status !== "completed" ||
     result.messageId !== null ||
@@ -340,29 +332,24 @@ export function subagentResultForRun(
     subagentStopNotice(projection, run) !== undefined
   )
     return result;
-
   for (const earlier of delegatedTaskReportRuns(
     { runs: projection.runs ?? [], messages: projection.messages },
     run,
   )) {
     const report = resultOfRun(projection, earlier);
-
     if (report.messageId !== null || report.turnItemId !== null) return report;
   }
-
   return result;
-}
-
-interface SubagentRunResult {
-  readonly text: string;
-  readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
-  readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
 }
 
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
-): SubagentRunResult {
+): {
+  readonly text: string;
+  readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
+  readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+} {
   const turnItem =
     projection.turnItems
       .filter(
@@ -374,14 +361,12 @@ function resultOfRun(
           candidate.text.trim().length > 0,
       )
       .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
-
   const messages = projection.messages.filter(
     (candidate) =>
       candidate.runId === run.id &&
       candidate.role === "assistant" &&
       candidate.text.trim().length > 0,
   );
-
   // Prefer turn item order; providers can finalize messages with identical timestamps.
   const message =
     messages.find((candidate) => candidate.id === turnItem?.messageId) ??
@@ -391,21 +376,17 @@ function resultOfRun(
         DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
     )[0] ??
     null;
-
   const failure =
     run.status === "failed"
       ? projection.turnItems
           .filter((item) => item.runId === run.id && item.type === "error")
           .toSorted((left, right) => right.ordinal - left.ordinal)[0]
       : undefined;
-
   const reportBeforeFailure =
     failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
       ? (message?.text ?? turnItem.text)
       : undefined;
-
   const report = message?.text ?? turnItem?.text;
-
   const text =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined
@@ -420,12 +401,10 @@ function resultOfRun(
           ? "Child task completed without an assistant result."
           : `Child task ended with status ${run.status}.`),
     );
-
   const executedModel = latestProviderTurnForAttempt(
     projection.providerTurns,
     run.activeAttemptId,
   )?.model;
-
   return {
     text:
       executedModel === undefined
@@ -471,21 +450,17 @@ export function delegatedTaskProgress(
 ) {
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
-
   const monitorRuns = monitorUpdateRunIds(
     projection.messages,
     options?.unsettled === true
       ? projection.runs.filter((run) => run.status === "queued")
       : projection.runs,
   );
-
   const workRuns = projection.runs.filter(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
-
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
-
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>
@@ -494,19 +469,15 @@ export function delegatedTaskProgress(
         : [],
     ),
   );
-
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
-
   const children =
     projection.subagents.some(subagentHoldsCompletion) ||
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
-
   const resultRun = workRuns
     .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
-
   return {
     state:
       active || awaitsUserRun || resultRun === undefined
@@ -540,50 +511,49 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
   }) {
     const { now, status, subagentId, completedAt = now } = input;
     const subagent = input.projection.subagents.find((entry) => entry.id === subagentId);
-
     if (subagent?.origin !== "provider_native") return [];
     const node = input.projection.nodes.find((entry) => entry.id === subagentId);
-
     const item = input.projection.turnItems.find(
       (entry) => entry.type === "subagent" && entry.subagentId === subagentId,
     );
-
-    const scope =
-      subagent.runId === null
-        ? {
-            threadId: subagent.threadId,
-            nodeId: subagentId,
-            providerInstanceId: subagent.providerInstanceId,
-            occurredAt: now,
-          }
-        : {
-            threadId: subagent.threadId,
-            runId: subagent.runId,
-            nodeId: subagentId,
-            providerInstanceId: subagent.providerInstanceId,
-            occurredAt: now,
-          };
-
+    const scope = {
+      threadId: subagent.threadId,
+      ...(subagent.runId === null ? {} : { runId: subagent.runId }),
+      nodeId: subagentId,
+      providerInstanceId: subagent.providerInstanceId,
+      occurredAt: now,
+    };
     const events: Array<OrchestrationV2DomainEvent> = [];
-
-    if (
-      isOrchestrationV2WorkActive(subagent.status) &&
-      !writtenIds(input.emitted, "subagent.updated").has(subagentId)
-    ) {
-      const nextSubagent =
-        input.result === undefined
-          ? { ...subagent, status, completedAt, updatedAt: now }
-          : { ...subagent, status, completedAt, updatedAt: now, result: input.result };
-
+    // An idle worker is already settled. Only the live session could still attest it was waiting.
+    if (subagent.parked === true && subagent.status === "idle") {
+      if (writtenIds(input.emitted, "subagent.updated").has(subagentId)) return events;
       events.push({
         ...scope,
         id: yield* input.allocateEventId(),
         type: "subagent.updated",
         driver: subagent.driver,
-        payload: nextSubagent,
+        payload: { ...Struct.omit(subagent, ["parked"]), updatedAt: now },
+      });
+      return events;
+    }
+    if (
+      isOrchestrationV2WorkActive(subagent.status) &&
+      !writtenIds(input.emitted, "subagent.updated").has(subagentId)
+    ) {
+      events.push({
+        ...scope,
+        id: yield* input.allocateEventId(),
+        type: "subagent.updated",
+        driver: subagent.driver,
+        payload: {
+          ...subagent,
+          status,
+          completedAt,
+          updatedAt: now,
+          ...(input.result === undefined ? {} : { result: input.result }),
+        },
       });
     }
-
     if (
       node !== undefined &&
       isOrchestrationV2WorkActive(node.status) &&
@@ -596,25 +566,24 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
         payload: { ...node, status, completedAt },
       });
     }
-
     if (
       item !== undefined &&
       isOrchestrationV2WorkActive(item.status) &&
       !writtenIds(input.emitted, "turn-item.updated").has(item.id)
     ) {
-      const nextItem =
-        input.result === undefined
-          ? { ...item, status, completedAt, updatedAt: now }
-          : { ...item, status, completedAt, updatedAt: now, result: input.result };
-
       events.push({
         ...scope,
         id: yield* input.allocateEventId(),
         type: "turn-item.updated",
-        payload: nextItem,
+        payload: {
+          ...item,
+          status,
+          completedAt,
+          updatedAt: now,
+          ...(input.result === undefined ? {} : { result: input.result }),
+        },
       });
     }
-
     return events;
   },
 );
@@ -638,15 +607,12 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
   const endedNodeIds = writtenIds(input.emitted, "node.updated");
   const endedItemIds = writtenIds(input.emitted, "turn-item.updated");
   const endedProviderTurnIds = writtenIds(input.emitted, "provider-turn.updated");
-
   const scope = {
     threadId: input.threadId,
     providerInstanceId: input.providerInstanceId,
     occurredAt: now,
   };
-
   const events: Array<OrchestrationV2DomainEvent> = [];
-
   for (const node of input.projection.nodes) {
     if (
       node.kind !== "root_turn" ||
@@ -655,7 +621,6 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
     ) {
       continue;
     }
-
     if (!endedNodeIds.has(node.id)) {
       events.push({
         ...scope,
@@ -665,7 +630,6 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
         payload: { ...node, status, completedAt },
       });
     }
-
     for (const item of input.projection.turnItems) {
       if (
         item.nodeId !== node.id ||
@@ -675,38 +639,26 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
       ) {
         continue;
       }
-
-      const nextStatus =
-        status === "completed" &&
-        (item.type === "command_execution" || item.type === "dynamic_tool")
-          ? "failed"
-          : status;
-
-      const nextPayload: OrchestrationV2TurnItem =
-        item.type === "reasoning" || item.type === "assistant_message"
-          ? {
-              ...item,
-              status: nextStatus,
-              completedAt,
-              updatedAt: now,
-              streaming: false,
-            }
-          : {
-              ...item,
-              status: nextStatus,
-              completedAt,
-              updatedAt: now,
-            };
-
       events.push({
         ...scope,
         id: yield* input.allocateEventId(),
         type: "turn-item.updated",
         nodeId: node.id,
-        payload: nextPayload,
+        payload: {
+          ...item,
+          status:
+            status === "completed" &&
+            (item.type === "command_execution" || item.type === "dynamic_tool")
+              ? "failed"
+              : status,
+          completedAt,
+          updatedAt: now,
+          ...(item.type === "reasoning" || item.type === "assistant_message"
+            ? { streaming: false }
+            : {}),
+        },
       });
     }
-
     for (const providerTurn of input.projection.providerTurns) {
       if (
         providerTurn.nodeId !== node.id ||
@@ -716,7 +668,6 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
       ) {
         continue;
       }
-
       events.push({
         ...scope,
         id: yield* input.allocateEventId(),
@@ -726,6 +677,5 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
       });
     }
   }
-
   return events;
 });

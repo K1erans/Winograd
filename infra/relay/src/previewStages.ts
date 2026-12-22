@@ -15,7 +15,6 @@ export function isPreviewStage(stage: string): boolean {
 export function isPreviewTunnelName(name: string, stage: string): boolean {
   if (!isPreviewStage(stage)) return false;
   const prefix = managedEndpointTunnelNamePrefix(stage);
-
   return name.startsWith(prefix) && MANAGED_ENDPOINT_KEY_PATTERN.test(name.slice(prefix.length));
 }
 
@@ -28,11 +27,9 @@ export function isPreviewTunnelRecordName(
   if (!isPreviewStage(stage)) return false;
   const name = recordName.toLowerCase();
   const suffix = `.${tunnelZoneName.trim().toLowerCase()}`;
-
   if (!name.endsWith(suffix)) return false;
   const label = name.slice(0, -suffix.length);
   const labelPrefix = `${stage}-`;
-
   return (
     label.startsWith(labelPrefix) &&
     MANAGED_ENDPOINT_KEY_PATTERN.test(label.slice(labelPrefix.length))
@@ -54,11 +51,6 @@ export interface SweepRecord {
   readonly content?: string | null | undefined;
 }
 
-export interface PreviewSweepTargets {
-  readonly tunnels: ReadonlyArray<SweepTunnel>;
-  readonly records: ReadonlyArray<SweepRecord>;
-}
-
 // Records are matched through the tunnel they point at, not just by name, so a
 // record that happens to share the label is never deleted unless it targets one
 // of this stage's tunnels.
@@ -67,19 +59,16 @@ export function previewSweepTargets(input: {
   readonly tunnelZoneName: string;
   readonly tunnels: ReadonlyArray<SweepTunnel>;
   readonly records: ReadonlyArray<SweepRecord>;
-}): PreviewSweepTargets {
+}): { readonly tunnels: ReadonlyArray<SweepTunnel>; readonly records: ReadonlyArray<SweepRecord> } {
   const tunnels = input.tunnels.filter(
     (tunnel) => tunnel.name != null && isPreviewTunnelName(tunnel.name, input.stage),
   );
-
   const tunnelContents = new Set(tunnels.map((tunnel) => tunnelCnameContent(tunnel.id)));
-
   const records = input.records.filter(
     (record) =>
       isPreviewTunnelRecordName(record.name, input.stage, input.tunnelZoneName) &&
       record.content != null &&
       tunnelContents.has(record.content),
   );
-
   return { tunnels, records };
 }

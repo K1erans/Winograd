@@ -15,13 +15,11 @@ export function PullRequestActivityFilters({
   readonly hiddenCount: number;
 }) {
   const gt = useGT();
-
   const kinds = [
     { id: "all", title: gt`All activity` },
     { id: "comments", title: gt({ context: "activity filter" })`Comments` },
     { id: "commits", title: gt({ context: "activity filter" })`Commits` },
   ] as const;
-
   return (
     <View className="mb-4 flex-row items-center justify-between gap-3">
       <Menu
@@ -29,7 +27,6 @@ export function PullRequestActivityFilters({
         actions={kinds.map((kind) => ({ ...kind, state: value.kind === kind.id ? "on" : "off" }))}
         onPressAction={({ nativeEvent }) => {
           const kind = kinds.find((item) => item.id === nativeEvent.event);
-
           if (kind) onChange({ ...value, kind: kind.id });
         }}
       >

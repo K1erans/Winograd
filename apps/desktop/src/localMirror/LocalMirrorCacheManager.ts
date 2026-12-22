@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off nodeBuiltinImport:off -- Runs inside Desktop UtilityProcess cache lifecycle manager outside Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/node-builtin-import -- Runs inside Desktop UtilityProcess cache lifecycle manager outside Effect runtime.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

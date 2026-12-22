@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // Viewer IDs are assigned synchronously by the media socket callback.
 import * as NodeCrypto from "node:crypto";
 import type { GuestOutput } from "./runtime/protocol.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off nodeBuiltinImport:off -- Desktop Standby CoW Worktree Pool and predictive pre-warm coordinator running inside Electron UtilityProcess.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/node-builtin-import -- Desktop Standby CoW Worktree Pool and predictive pre-warm coordinator running inside Electron UtilityProcess.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

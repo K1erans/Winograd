@@ -47,20 +47,17 @@ const RPC_TRACE_CONTEXT = {
 const encodeGetThreadProjectionInput = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.getThreadProjection.input),
 );
-
 const encodeGetThreadProjectionOutput = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.getThreadProjection.output),
 );
-
 const encodeDispatchCommandInput = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.input),
 );
-
 const encodeDispatchCommandOutput = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.output),
 );
 
-function encodedBytes<Value>(value: Value): number {
+function encodedBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
@@ -77,7 +74,6 @@ function encodedRpcRequestBytes(input: {
     ...RPC_TRACE_CONTEXT,
     headers: [],
   } satisfies RpcMessage.RequestEncoded;
-
   return encodedBytes(request);
 }
 
@@ -90,7 +86,6 @@ function encodedRpcSuccessBytes(input: {
     requestId: input.requestId,
     exit: { _tag: "Success", value: input.value },
   } satisfies RpcMessage.ResponseExitEncoded;
-
   return encodedBytes(response);
 }
 
@@ -118,7 +113,6 @@ function makeLargeProjection(): OrchestrationV2ThreadProjection {
         completedAt: v2Now,
         updatedAt: v2Now,
       };
-
       return {
         position: index,
         visibility: "local",
@@ -148,40 +142,25 @@ const layerTestRandom = Layer.succeed(
   SecureRandom.make((size) => new Uint8Array(size)),
 );
 
-interface ProjectionRequest {
-  readonly threadId: string;
-}
-
-type FakeRpcMethods = {
-  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
-};
-
-// SAFETY: the benchmark stubs only the RPC methods startThreadTurn calls.
-const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
-
 const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* (input: {
   readonly projection: OrchestrationV2ThreadProjection;
-  readonly projectionRequests: Array<ProjectionRequest>;
+  readonly projectionRequests: Array<unknown>;
   readonly projectionResponseBytes: { value: number };
   readonly commands: OrchestrationV2Command[];
 }) {
-  const client = fakeRpcClient({
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: ProjectionRequest) =>
+  const client = {
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: unknown) =>
       Effect.sync(() => {
         input.projectionRequests.push(requestInput);
         input.projectionResponseBytes.value += encodedBytes(input.projection);
-
         return input.projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.sync(() => {
         input.commands.push(command);
-
         return { sequence: input.commands.length };
       }),
-  });
-
-  // SAFETY: startThreadTurn only reads `environment.capabilities` from the initial config.
+  } as unknown as WsRpcProtocolClient;
   const session: RpcSession.RpcSession = {
     client,
     initialConfig: Effect.succeed({
@@ -199,7 +178,6 @@ const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* 
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
-
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -215,10 +193,9 @@ describe("routine command transport budget", () => {
   it.effect("dispatches an implicit-auto message without a full projection round trip", () =>
     Effect.gen(function* () {
       const projection = makeLargeProjection();
-      const projectionRequests: ProjectionRequest[] = [];
+      const projectionRequests: unknown[] = [];
       const projectionResponseBytes = { value: 0 };
       const commands: OrchestrationV2Command[] = [];
-
       const supervisor = yield* makeSupervisor({
         projection,
         projectionRequests,
@@ -241,54 +218,44 @@ describe("routine command transport budget", () => {
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       const command = commands[0]!;
-
       if (command.type !== "message.dispatch") {
         throw new Error(`Expected message.dispatch, received ${command.type}`);
       }
-
       if ("projection" in receipt) {
         throw new Error("Expected a dispatch receipt");
       }
-
       const { deliveryIntent: _deliveryIntent, ...formerCommand } = command;
 
       const historicalApplicationBytes =
         encodedBytes(projection) + encodedBytes(formerCommand) + encodedBytes(receipt);
-
       const projectionRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 0,
         tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
         payload: encodeGetThreadProjectionInput({ threadId: v2ThreadId }),
       });
-
       const projectionResponseRpcJsonBytes = encodedRpcSuccessBytes({
         requestId: 0,
         value: encodeGetThreadProjectionOutput(projection),
       });
-
       const formerDispatchRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 1,
         tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
         payload: encodeDispatchCommandInput(formerCommand),
       });
-
       const currentDispatchRequestRpcJsonBytes = encodedRpcRequestBytes({
         requestId: 1,
         tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
         payload: encodeDispatchCommandInput(command),
       });
-
       const receiptRpcJsonBytes = encodedRpcSuccessBytes({
         requestId: 1,
         value: encodeDispatchCommandOutput(receipt),
       });
-
       const formerRpcJsonBytes =
         projectionRequestRpcJsonBytes +
         projectionResponseRpcJsonBytes +
         formerDispatchRequestRpcJsonBytes +
         receiptRpcJsonBytes;
-
       const currentRpcJsonBytes = currentDispatchRequestRpcJsonBytes + receiptRpcJsonBytes;
 
       expect(encodedBytes(projection)).toBe(HISTORICAL_FULL_PROJECTION_APPLICATION_BYTES);

@@ -36,12 +36,10 @@ import { ScrollView, useWindowDimensions, View } from "react-native";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const durationAmounts = Array.from({ length: 99 }, (_, index) => index + 1);
-
 const modes = [
   { value: "date", label: msg("Date and time") },
   { value: "duration", label: msg("Duration") },
 ] as const;
-
 const units = [
   { value: "minutes", label: msg("Minutes") },
   { value: "hours", label: msg("Hours") },
@@ -63,7 +61,6 @@ export function CustomSnoozeSheet(props: {
   const { themeVariables: colors, themeAppearance } = useAppearancePreferences();
   const popoverWidth = Math.min(360, width - 32);
   const popoverHeight = Math.min(error ? 364 : 324, height - 96);
-
   const updateDate = (value: Date) => {
     setDate(value);
     setError(null);
@@ -74,19 +71,15 @@ export function CustomSnoozeSheet(props: {
       mode === "date"
         ? { mode, date: localSnoozeDate(date), time: localSnoozeTime(date) }
         : { mode, amount: String(amount), unit };
-
     const snoozedUntil = resolveCustomSnooze(input, new Date());
-
     if (!snoozedUntil) {
       setError(
         mode === "date"
           ? gt`Choose a date and time in the future.`
           : gt`Enter a positive duration.`,
       );
-
       return;
     }
-
     props.onSnooze(snoozedUntil);
     props.onClose();
   };
@@ -231,7 +224,6 @@ function SnoozePopoverNavigation(props: {
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-
   return (
     <VStack modifiers={[frame({ width: props.width, height: props.height })]}>
       <RNHostView>

@@ -39,8 +39,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { SettingsScopeProvider, useSettingsScope } from "../settings/SettingsScopeContext";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
+import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import {
-  ScheduledRelativeLabel,
   ScheduledTaskEditorDialog,
   type ScheduledTaskTemplateDraft,
   scheduledTaskCreatePermissionsAtom,
@@ -626,10 +626,10 @@ function ScheduledTaskListSkeleton() {
     <div role="status" aria-label={gt`Loading scheduled tasks…`} className="flex flex-col gap-1">
       {SKELETON_ROWS.map((row) => (
         <div key={row} aria-hidden className="flex items-center gap-4 p-3">
-          <Skeleton variant="block" className="size-10" />
+          <Skeleton shape="block" className="size-10" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <Skeleton variant="pill" className="h-4 w-40" />
-            <Skeleton variant="pill" className="h-3 w-full max-w-sm" />
+            <Skeleton shape="pill" className="h-4 w-40" />
+            <Skeleton shape="pill" className="h-3 w-full max-w-sm" />
           </div>
         </div>
       ))}

@@ -1,4 +1,3 @@
-import { Predicate } from "effect";
 import { create } from "zustand";
 import {
   readSearchQueryHistory,
@@ -13,14 +12,12 @@ let lastStoredValue: string | null | undefined;
 function readQueries(fallback: ReadonlyArray<string>): ReadonlyArray<string> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-
     if (raw === lastStoredValue) return fallback;
     lastStoredValue = raw;
     const saved: unknown = JSON.parse(raw ?? "null");
-    const state = Predicate.hasProperty(saved, "state") ? saved.state : null;
-
+    const state = saved && typeof saved === "object" && "state" in saved ? saved.state : null;
     return readSearchQueryHistory(
-      Predicate.hasProperty(state, "queries") ? state.queries : undefined,
+      state && typeof state === "object" && "queries" in state ? state.queries : undefined,
     );
   } catch {
     return fallback;
@@ -44,7 +41,6 @@ export const useSearchQueryHistoryStore = create<{
     set({ queries });
     persistQueries(queries);
   };
-
   return {
     queries: readQueries([]),
     remember: (query) => update(rememberSearchQuery(readQueries(get().queries), query)),
@@ -56,6 +52,5 @@ if (typeof window !== "undefined") {
   const unsubscribe = subscribeLocalStorageKey(STORAGE_KEY, () => {
     useSearchQueryHistoryStore.setState((state) => ({ queries: readQueries(state.queries) }));
   });
-
   import.meta.hot?.dispose(unsubscribe);
 }

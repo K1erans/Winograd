@@ -1,13 +1,14 @@
 import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
-import * as DeviceProfiles from "@t3tools/client-runtime/device/shape-profile";
+import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
@@ -17,48 +18,41 @@ import { DevicePhoneViewport } from "./DevicePhoneViewport";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
+import { deviceScreenKey } from "./deviceStreamScreen";
 import {
-  deviceScreenKey,
   deviceStreamSessionAtom,
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,
 } from "./deviceStreamSession";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
+import { isPressMove } from "~/lib/pressPointer";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
 );
-
 const NO_AX_ELEMENTS: ReadonlyArray<DeviceAxElement> = [];
-
 const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>, never>()).pipe(
   Atom.withLabel("device-ax-elements:none"),
 );
-
 const CONTROLS_RAIL_WIDTH = 56;
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
-
   const landscape =
     screen.orientation === "landscape_left" || screen.orientation === "landscape_right";
-
   const w = landscape
     ? Math.max(screen.width, screen.height)
     : Math.min(screen.width, screen.height);
-
   const h = landscape
     ? Math.min(screen.width, screen.height)
     : Math.max(screen.width, screen.height);
-
   return w / h;
 }
 
 // serve-sim sends raw portrait framebuffers even when iOS reports landscape; rotate the display.
 function screenRotation(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (platform !== "ios" || !screen || screen.width > screen.height) return 0;
-
   switch (screen.orientation) {
     case "landscape_left":
       return 90;
@@ -114,22 +108,20 @@ export function DeviceStreamView(props: {
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
   const resetViewRef = useRef<(() => void) | null>(null);
-
   const onResetReady = (reset: (() => void) | null) => {
     resetViewRef.current = reset;
   };
-
   const onInputCancel = (cancel: (() => void) | null) => {
     cancelPhoneInputRef.current = cancel;
   };
-
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
+  const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
-
   const session = useAtomValue(
     access && props.visible
       ? deviceStreamSessionAtom({
+          resolve,
           environmentId: props.environmentId,
           hostId: props.hostId,
           platform: props.platform,
@@ -140,31 +132,23 @@ export function DeviceStreamView(props: {
         })
       : NO_SESSION_ATOM,
   );
-
   const client = session?.stream ?? null;
   const canvas = session?.canvas ?? null;
-
   const { status, detail, hasFrame, screen, mjpegUrl, mjpegGeneration, duoControl } =
     session?.state ?? IDLE_DEVICE_STREAM_STATE;
-
   const inputState = session?.state.input ?? IDLE_DEVICE_STREAM_STATE.input;
   const phoneUnavailable = session?.state.phoneUnavailable ?? false;
-
   const foldAngle = useAtomValue(
     androidFoldViewAtom(deviceScreenKey(props.environmentId, props.hostId, props.deviceId)),
   ).angle;
-
   const attachMjpegImage = (image: HTMLImageElement | null) => {
     if (!client || !image) return;
     client.setMjpegImage(image);
-
     return () => client.setMjpegImage(null);
   };
-
   const mountCanvas = (node: HTMLDivElement | null) => {
     if (!node || !canvas) return;
     node.append(canvas);
-
     return () => canvas.remove();
   };
 
@@ -172,10 +156,8 @@ export function DeviceStreamView(props: {
 
   const retainingFrame =
     status === "connecting" && hasFrame && inputState.connected && screen !== null;
-
   // MJPEG draws into an <img> that goes blank while it reconnects, so only a canvas is kept.
   const retainingCanvasFrame = retainingFrame && !mjpegUrl;
-
   const showPhone =
     props.allowPhoneView &&
     (status === "streaming" || retainingFrame) &&
@@ -185,15 +167,12 @@ export function DeviceStreamView(props: {
     !mjpegUrl &&
     !props.axOverlay &&
     (!isDuo || screen?.supportsHingeAngle === true);
-
   const controlsInset = props.renderControls && !showPhone ? CONTROLS_RAIL_WIDTH : 0;
 
   // Fit the frame in both dimensions; pinned CSS height plus a width clamp distorts aspect-ratio.
   const [host, setHost] = useState({ width: 0, height: 0 });
-
   const hostRef = (element: HTMLDivElement | null) => {
     if (!element) return;
-
     const update = () => {
       const rect = element.getBoundingClientRect();
       setHost((current) =>
@@ -202,18 +181,14 @@ export function DeviceStreamView(props: {
           : { width: rect.width, height: rect.height },
       );
     };
-
     update();
-
     return observeResize(element, update);
   };
-
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
   const rotation = screenRotation(props.platform, screen);
 
   const sideways = rotation === 90 || rotation === -90;
-
   const mediaStyle: React.CSSProperties = sideways
     ? {
         width: frame.height,
@@ -222,40 +197,42 @@ export function DeviceStreamView(props: {
         top: (frame.height - frame.width) / 2,
         transform: `rotate(${rotation}deg)`,
       }
-    : rotation
-      ? { width: frame.width, height: frame.height, transform: `rotate(${rotation}deg)` }
-      : { width: frame.width, height: frame.height };
+    : {
+        width: frame.width,
+        height: frame.height,
+        ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
+      };
 
   const axResult = useAtomValue(
     props.axOverlay && access && props.visible
       ? deviceAxElementsAtom({ access, platform: props.platform, deviceId: props.deviceId })
       : NO_AX_ATOM,
   );
-
   const axElements = AsyncResult.getOrElse(axResult, () => NO_AX_ELEMENTS);
 
-  const activePointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const activePointer = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pointer ownership when its device input connection disconnects or is replaced
   useEffect(() => {
     if (!client || !inputState.connected) return;
-
     return () => {
       activePointer.current = null;
     };
   }, [client, inputState.connected]);
-
   const normalizedPoint = (event: React.PointerEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width;
     const y = (event.clientY - rect.top) / rect.height;
-
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   };
 
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
-
-    if (pointer?.id !== event.pointerId) return;
+    if (pointer?.pointerId !== event.pointerId) return;
     activePointer.current = null;
     const { x, y } = event.type === "lostpointercapture" ? pointer : normalizedPoint(event);
     client?.sendTouch("end", x, y);
@@ -273,18 +250,14 @@ export function DeviceStreamView(props: {
             : null;
 
   const keyboardSource = deviceKeyboard(props.platform, props.deviceName ?? "");
-
   const resetView = () => {
     if (!isDuo) {
       const orientation = keyboardAttached ? "landscape_right" : "portrait";
-
       if (screen?.orientation !== orientation) client?.setOrientation(orientation);
     }
-
     resetViewRef.current?.();
   };
-
-  const profile = DeviceProfiles.resolveDeviceBodyProfile({
+  const profile = resolveDeviceShape({
     platform: props.platform,
     name: props.deviceName ?? "",
     portraitAspect: Math.min(aspect, 1 / aspect),
@@ -334,7 +307,6 @@ export function DeviceStreamView(props: {
                     attached: keyboardAttached,
                     toggle: () => {
                       cancelPhoneInput();
-
                       if (!keyboardAttached && screen?.orientation !== "landscape_right")
                         client?.setOrientation("landscape_right");
                       setKeyboardAttached(!keyboardAttached);
@@ -368,10 +340,8 @@ export function DeviceStreamView(props: {
           props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-
+          if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
-
           // Let browser paste chords fire the paste event.
           if (
             (event.ctrlKey && (event.key === "v" || event.key === "V")) ||
@@ -379,9 +349,8 @@ export function DeviceStreamView(props: {
           ) {
             return;
           }
-
           event.preventDefault();
-          client?.sendKey(event.nativeEvent, "down");
+          client.sendKey(event.nativeEvent, "down");
         }}
         onPaste={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -400,15 +369,21 @@ export function DeviceStreamView(props: {
             if (event.button !== 0 || !inputState.connected || activePointer.current !== null)
               return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            event.currentTarget.parentElement?.focus();
+            (event.currentTarget.parentElement as HTMLElement | null)?.focus();
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              x,
+              y,
+            };
             client?.sendTouch("begin", x, y);
           }}
           onPointerMove={(event) => {
-            if (activePointer.current?.id !== event.pointerId) return;
+            const pointer = activePointer.current;
+            if (!pointer || !isPressMove(pointer, event)) return;
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = { ...pointer, x, y };
             client?.sendTouch("move", x, y);
           }}
           onPointerUp={endPointer}

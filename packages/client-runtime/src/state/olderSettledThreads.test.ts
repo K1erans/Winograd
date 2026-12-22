@@ -20,6 +20,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -32,6 +33,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
@@ -42,18 +44,10 @@ import {
   type OlderSettledPages,
 } from "./olderSettledThreads.ts";
 
-type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
-
-function fixture<T>(value: Fixture<T>): T {
-  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
-  return value as T;
-}
-
 const DAY = 24 * 60 * 60 * 1000;
 const environmentId = EnvironmentId.make("env-a");
 const project = ProjectId.make("project-a");
 const before = DateTime.formatIso(DateTime.makeUnsafe(50 * DAY));
-
 const older: OlderSettled = {
   before,
   beforeMs: 50 * DAY,
@@ -68,7 +62,7 @@ const row = (
     readonly subagent?: boolean;
   },
 ) =>
-  fixture<OrchestrationV2ThreadShell>({
+  ({
     id: ThreadId.make(id),
     projectId: project,
     lineage: {
@@ -79,7 +73,7 @@ const row = (
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
     createdAt: DateTime.makeUnsafe((input.createdDay ?? 1) * DAY),
-  });
+  }) as unknown as OrchestrationV2ThreadShell;
 
 describe("settled shelf listing", () => {
   const pages = (frontier: OlderSettledPages["frontier"]): OlderSettledPages => ({
@@ -87,7 +81,6 @@ describe("settled shelf listing", () => {
     frontier,
     status: "ready",
   });
-
   const at = (day: number) => DateTime.formatIso(DateTime.makeUnsafe(day * DAY));
 
   it("lists rows at or above the highest frontier still loading", () => {
@@ -112,7 +105,6 @@ it("counts older threads the client does not hold, once", () => {
     { source: row("paged-old", { settledDay: 20 }), environmentId },
     { source: row("recent", { settledDay: 60 }), environmentId },
   ];
-
   const olderSettled = () => older;
   expect(
     unloadedOlderSettledCount({
@@ -130,7 +122,6 @@ it("counts older threads the client does not hold, once", () => {
   ).toBe(0);
   // Two projects in one environment: each subtracts only its own loaded rows.
   const other = ProjectId.make("project-b");
-
   const twoProjects = (): OlderSettled => ({
     ...older,
     counts: new Map([
@@ -138,7 +129,6 @@ it("counts older threads the client does not hold, once", () => {
       [other, 10],
     ]),
   });
-
   expect(
     unloadedOlderSettledCount({
       olderSettled: twoProjects,
@@ -153,13 +143,11 @@ it("counts older threads the client does not hold, once", () => {
 
 describe("wantedOlderSettledPages", () => {
   const otherEnvironment = EnvironmentId.make("env-b");
-
   const full = (settledAt: string): OlderSettledPages => ({
     reads: [],
     frontier: { settledAt, threadId: ThreadId.make("t") },
     status: "ready",
   });
-
   const wanted = (input: {
     readonly requested?: ReadonlyMap<EnvironmentId, number>;
     readonly environments: ReadonlyMap<EnvironmentId, { readonly pages: OlderSettledPages }>;
@@ -180,7 +168,6 @@ describe("wantedOlderSettledPages", () => {
       [environmentId, { pages: full("2026-01-10T00:00:00.000Z") }],
       [otherEnvironment, { pages: full("2026-01-20T00:00:00.000Z") }],
     ]);
-
     expect(wanted({ environments, listed: 9, visible: 10 })).toEqual(
       new Map([[otherEnvironment, 1]]),
     );
@@ -230,39 +217,32 @@ const makeAtoms = Effect.fn(function* () {
         OrchestrationV2GetShellSnapshotError
       >
     >();
-
   const requests: unknown[] = [];
-
   // Each request, with a signal for when its read is stopped.
   const requestLog = yield* Queue.unbounded<{
     readonly input: unknown;
     readonly stopped: Deferred.Deferred<void>;
   }>();
-
-  const reply = <Input>(input: Input) =>
+  const reply = (input: unknown) =>
     Effect.gen(function* () {
       requests.push(input);
       const stopped = yield* Deferred.make<void>();
       yield* Queue.offer(requestLog, { input, stopped });
-
       return yield* Effect.flatten(Queue.take(replies)).pipe(
         Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
       );
     });
-
-  const client = fixture<WsRpcProtocolClient>({
+  const client = {
     [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: reply,
     [ORCHESTRATION_V2_WS_METHODS.searchThreads]: reply,
-  });
-
-  const session = fixture<RpcSession.RpcSession>({
+  } as unknown as WsRpcProtocolClient;
+  const session = {
     client,
-    initialConfig: Effect.succeed({}),
+    initialConfig: Effect.succeed({} as never),
     ready: Effect.void,
     probe: Effect.void,
     closed: Effect.never,
-  });
-
+  } as unknown as RpcSession.RpcSession;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -279,36 +259,31 @@ const makeAtoms = Effect.fn(function* () {
     disconnect: Effect.void,
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
-        EnvironmentRegistry.EnvironmentRegistry.of(
-          fixture<EnvironmentRegistry.EnvironmentRegistry["Service"]>({ run, followStream }),
-        ),
+        EnvironmentRegistry.EnvironmentRegistry.of({
+          run,
+          followStream,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
       ),
       // The test's clock, so the count re-read's wait moves with `TestClock.adjust`.
       Layer.succeed(Clock.Clock, yield* Clock.Clock),
     ),
   );
-
   const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
     AsyncResult.success(EMPTY_SHELL_STATE),
   );
-
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
-
   return {
     replies,
     requests,
@@ -332,20 +307,42 @@ const shellSnapshot = (input: {
   readonly asOfSequence: number;
   readonly count: number;
 }) =>
-  Option.some(
-    fixture<OrchestrationV2ShellSnapshot>({
-      schemaVersion: 1,
-      snapshotSequence: input.sequence,
-      projects: [],
-      threads: [row("recent", { settledDay: 60 })],
-      archivedThreads: [],
-      olderSettled: {
-        before,
-        asOfSequence: input.asOfSequence,
-        counts: [{ projectId: project, count: input.count }],
-      },
-    }),
-  );
+  Option.some({
+    schemaVersion: 1,
+    snapshotSequence: input.sequence,
+    projects: [],
+    threads: [row("recent", { settledDay: 60 })],
+    archivedThreads: [],
+    olderSettled: {
+      before,
+      asOfSequence: input.asOfSequence,
+      counts: [{ projectId: project, count: input.count }],
+    },
+  } as unknown as OrchestrationV2ShellSnapshot);
+
+// A live shell over `threads`, cut at day 50 with the snapshot's count of 30.
+const liveSnapshot = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, sequence = 3) =>
+  ({
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects: [],
+    threads,
+    archivedThreads: [],
+    olderSettled: { before, asOfSequence: 3, counts: [{ projectId: project, count: 30 }] },
+  }) as unknown as OrchestrationV2ShellSnapshot;
+
+const patched = (
+  threadId: string,
+  sequence: number,
+  patch: Record<string, unknown>,
+): ShellStreamEvent =>
+  ({
+    kind: "thread.patched",
+    sequence,
+    location: "active",
+    threadId: ThreadId.make(threadId),
+    patch,
+  }) as unknown as ShellStreamEvent;
 
 describe("createOlderSettledThreadAtoms", () => {
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
@@ -364,11 +361,9 @@ describe("createOlderSettledThreadAtoms", () => {
 
       setShell({ snapshot, generation: 1 });
       expect(registry.get(atoms.pagesAtom(scope, 0)).frontier).toEqual({ settledAt: before });
-
       const full = Array.from({ length: 25 }, (_, index) =>
         row(`full-${String(index).padStart(2, "0")}`, { settledDay: 40 - index }),
       );
-
       yield* Queue.offer(
         replies,
         Effect.succeed({ snapshotSequence: 3, threads: full, counts: [] }),
@@ -388,10 +383,12 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(done.status).toBe("ready");
       // The second page continues from the first page's last row.
       expect(requests).toEqual([
-        { before: { settledAt: before }, limit: 25 },
+        { before: { settledAt: before }, limit: 25, compactShell: true, compactIds: true },
         {
           before: { settledAt: DateTime.formatIso(full[24]!.settledAt!), threadId: full[24]!.id },
           limit: 25,
+          compactShell: true,
+          compactIds: true,
         },
       ]);
 
@@ -445,6 +442,34 @@ describe("createOlderSettledThreadAtoms", () => {
         (result) => AsyncResult.getOrElse(result, () => null)?.snapshotSequence === 8,
       );
       expect(requests).toEqual([input, input]);
+    }),
+  );
+
+  it.effect("re-reads counts when a single-row patch moves a thread into the older set", () =>
+    Effect.gen(function* () {
+      const { atoms, registry, setShell, requests } = yield* makeAtoms();
+      let snapshot = liveSnapshot([
+        row("running", { createdDay: 60 }),
+        row("pre-cut", { createdDay: 10 }),
+      ]);
+      const patch = (threadId: string, sequence: number, fields: Record<string, unknown>) => {
+        snapshot = applyShellStreamEvent(snapshot, patched(threadId, sequence, fields));
+        setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      };
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      const olderSettled = atoms.olderSettledAtom(environmentId);
+      registry.mount(olderSettled);
+      const fromSnapshot = registry.get(olderSettled);
+
+      patch("running", 4, { itemCount: 1 });
+      patch("pre-cut", 5, { itemCount: 1 });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(olderSettled)).toBe(fromSnapshot);
+      expect(requests).toHaveLength(0);
+
+      patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
+      yield* TestClock.adjust("500 millis");
+      expect(requests).toHaveLength(1);
     }),
   );
 });

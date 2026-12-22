@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -25,7 +24,6 @@ const authAnswer = (input: { stdout?: unknown; stderr?: unknown; exitCode?: numb
   stderr: input.stderr === undefined ? "" : encodeJson(input.stderr),
   exitCode: ChildProcessSpawner.ExitCode(input.exitCode ?? 0),
 });
-
 const failure = (code: string, status: number | null) => ({
   schemaVersion: 1,
   error: { code, status, message: `Failure ${code}` },
@@ -64,11 +62,9 @@ const layerFor = (
 describe("GitCafeSourceControlProvider", () => {
   it("reads a signed-in account and keeps transient failures apart from sign-out", () => {
     const { parseAuth } = GitCafeSourceControlProvider;
-
     const signedIn = parseAuth(
       authAnswer({ stdout: { schemaVersion: 1, data: { host: "git.cafe", username: "alice" } } }),
     );
-
     assert.strictEqual(signedIn.status, "authenticated");
     assert.deepStrictEqual(signedIn.account, Option.some("alice"));
     assert.strictEqual(
@@ -76,7 +72,6 @@ describe("GitCafeSourceControlProvider", () => {
         .status,
       "unauthenticated",
     );
-
     for (const [code, status] of [
       ["FORBIDDEN", 403],
       ["NETWORK_ERROR", null],
@@ -92,10 +87,8 @@ describe("GitCafeSourceControlProvider", () => {
     "resolves the repository from the remote %s",
     ([remoteUrl, host]) => {
       const urls: Array<string> = [];
-
       const client = HttpClient.make((request) => {
         urls.push(request.url);
-
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -103,7 +96,6 @@ describe("GitCafeSourceControlProvider", () => {
           ),
         );
       });
-
       const context = {
         provider: {
           kind: SourceControlProviderKind.make("gitcafe"),
@@ -113,7 +105,6 @@ describe("GitCafeSourceControlProvider", () => {
         remoteName: "origin",
         remoteUrl,
       };
-
       return Effect.gen(function* () {
         const provider = yield* GitCafeSourceControlProvider.make;
         assert.strictEqual(provider.kind, "gitcafe");
@@ -153,10 +144,8 @@ describe("GitCafeSourceControlProvider", () => {
     "reads a bare owner/name on git.cafe without a remote, and no other host's pulls",
     () => {
       const urls: Array<string> = [];
-
       const client = HttpClient.make((request) => {
         urls.push(request.url);
-
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -164,7 +153,6 @@ describe("GitCafeSourceControlProvider", () => {
           ),
         );
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafeSourceControlProvider.make;
         assert.deepStrictEqual(
@@ -175,14 +163,12 @@ describe("GitCafeSourceControlProvider", () => {
             sshUrl: "ssh@git.cafe:team/project.git",
           },
         );
-
         const foreign = yield* provider
           .getChangeRequest({
             cwd: "/repo",
             reference: "https://example.com/team/project/pulls/42",
           })
           .pipe(Effect.flip);
-
         assert.strictEqual(foreign._tag, "SourceControlProviderError");
         assert.deepStrictEqual(urls, ["https://git.cafe/api/repos/team/project"]);
       }).pipe(
@@ -218,7 +204,6 @@ describe("GitCafeSourceControlProvider", () => {
     ["an ssh:// remote", "ssh://ssh@git.cafe/team/project.git", "ssh@git.cafe:fork/project.git"],
   ] as const)("checks a fork out over the transport of %s", ([, remoteUrl, expected]) => {
     const remotes: Array<string> = [];
-
     const client = HttpClient.make((request) =>
       Effect.succeed(
         HttpClientResponse.fromWeb(
@@ -241,7 +226,6 @@ describe("GitCafeSourceControlProvider", () => {
         ),
       ),
     );
-
     const context =
       remoteUrl === undefined
         ? undefined
@@ -254,33 +238,21 @@ describe("GitCafeSourceControlProvider", () => {
             remoteName: "origin",
             remoteUrl,
           };
-
     return Effect.gen(function* () {
       const provider = yield* GitCafeSourceControlProvider.make;
-
       for (const route of ["pull", "pulls"]) {
-        yield* provider.checkoutChangeRequest(
-          context === undefined
-            ? {
-                cwd: "/repo",
-                reference: `https://git.cafe/team/project/${route}/7`,
-              }
-            : {
-                cwd: "/repo",
-                reference: `https://git.cafe/team/project/${route}/7`,
-                context,
-              },
-        );
+        yield* provider.checkoutChangeRequest({
+          cwd: "/repo",
+          reference: `https://git.cafe/team/project/${route}/7`,
+          ...(context === undefined ? {} : { context }),
+        });
       }
-
       assert.deepStrictEqual(remotes, [expected, expected]);
-
-      const pull = yield* provider.getChangeRequest(
-        context === undefined
-          ? { cwd: "/repo", reference: "https://git.cafe/team/project/pulls/7" }
-          : { cwd: "/repo", reference: "https://git.cafe/team/project/pulls/7", context },
-      );
-
+      const pull = yield* provider.getChangeRequest({
+        cwd: "/repo",
+        reference: "https://git.cafe/team/project/pulls/7",
+        ...(context === undefined ? {} : { context }),
+      });
       assert.strictEqual(pull.baseRefName, "main\u00a0");
     }).pipe(
       Effect.provide(
@@ -291,7 +263,6 @@ describe("GitCafeSourceControlProvider", () => {
               git: {
                 ensureRemote: (input) => {
                   remotes.push(input.url);
-
                   return Effect.succeed("gitcafe");
                 },
                 listLocalBranchNames: () => Effect.succeed([]),
@@ -311,14 +282,12 @@ describe("GitCafeSourceControlProvider", () => {
 
   it.effect("opens a pull request from a fork over REST with the body file's text", () => {
     const sent: Array<{ method: string; url: string; body: unknown }> = [];
-
     const client = HttpClient.make((request) => {
-      const body = Predicate.isTagged(request.body, "Uint8Array")
-        ? decodeJson(new TextDecoder().decode(request.body.body))
-        : undefined;
-
+      const body =
+        request.body._tag === "Uint8Array"
+          ? decodeJson(new TextDecoder().decode(request.body.body))
+          : undefined;
       sent.push({ method: request.method, url: request.url, body });
-
       return Effect.succeed(
         HttpClientResponse.fromWeb(
           request,
@@ -332,7 +301,6 @@ describe("GitCafeSourceControlProvider", () => {
         ),
       );
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafeSourceControlProvider.make;
       yield* provider.createChangeRequest({

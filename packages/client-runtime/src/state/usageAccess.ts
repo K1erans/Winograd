@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function resolveUsageAccess(
@@ -17,7 +17,7 @@ export function resolveUsageAccess(
     readonly session: SessionGrantInput | null;
     readonly hasSessionError: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (input.hasSessionError) {
     return {
@@ -26,7 +26,6 @@ export function resolveUsageAccess(
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
   }
-
   if (input.session === null) {
     // An unprepared offline connection cannot finish its session check. Keep
     // it out of pending totals until the connection starts another attempt.
@@ -34,16 +33,13 @@ export function resolveUsageAccess(
       input.connectionPhase === "connected" ||
       input.connectionPhase === "connecting" ||
       input.connectionPhase === "reconnecting";
-
     return {
       canReadDiagnostics: false,
       isPending,
       error: isPending ? null : resolve(msg("This environment is not connected.")),
     };
   }
-
   const canReadDiagnostics = sessionGrantsScope(input.session, AuthDiagnosticsReadScope);
-
   return {
     canReadDiagnostics,
     isPending: false,
@@ -64,10 +60,8 @@ export function unansweredUsageAccessRequests(input: {
   readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
 }): readonly UsageAccessRequest[] {
   const { config } = input;
-
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
   if (!input.canAnswer || config === null) return [];
-
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
       config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
@@ -79,15 +73,14 @@ export function unansweredUsageAccessRequests(input: {
 }
 
 /** What usage access lets Winograd read for an agent, as the short note beside its switch. */
-export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
+export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {
   switch (driver) {
     case "claudeAgent":
     case "grok":
+    case "antigravity":
       return resolve(msg("Session history and sign-in"));
     case "opencode":
       return resolve(msg("Usage database and Go key"));
-    case "antigravity":
-      return resolve(msg("Conversation history"));
     case "cursor":
       return resolve(msg("Account usage from Cursor"));
     default:

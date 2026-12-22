@@ -4,9 +4,7 @@ import type { ReviewParsedDiff } from "../review/reviewModel";
 function keepFiles(parsed: ReviewParsedDiff, keep: (path: string) => boolean): ReviewParsedDiff {
   if (parsed.kind !== "files") return parsed;
   const files = parsed.files.filter((file) => keep(file.path));
-
   if (files.length === parsed.files.length) return parsed;
-
   return {
     ...parsed,
     files,
@@ -22,7 +20,6 @@ export function filterPullRequestTestFiles(
   includePath?: string,
 ): ReviewParsedDiff {
   if (!hideTestFiles) return parsed;
-
   return keepFiles(parsed, (path) => path === includePath || !isTestChangedFile(path));
 }
 
@@ -34,7 +31,6 @@ export function viewedFilePaths(
 ) {
   const viewed =
     parsed.kind === "files" ? parsed.files.map((file) => file.path).filter(isViewed) : [];
-
   return { viewed, hidden: viewed.filter((path) => !isKept(path)) };
 }
 
@@ -45,18 +41,21 @@ export function filterPullRequestViewedFiles(
   return keepFiles(parsed, (path) => !hiddenPaths.has(path));
 }
 
-/** Patches to load around `index` (or from the top): the next three files the review will show. */
+/** Patches to load around `index` (or from the top): the next files the review will show. */
 export function shownPatchIndices(
   files: ReadonlyArray<{ readonly path: string }>,
   hideTestFiles: boolean,
   index: number | null,
+  count = 3,
 ): ReadonlyArray<number> {
-  const shown = files.flatMap((file, position) =>
-    hideTestFiles && isTestChangedFile(file.path) ? [] : [position],
-  );
-
-  if (index === null) return shown.slice(0, 3);
-  const position = shown.indexOf(index);
-
-  return position < 0 ? [index] : shown.slice(position, position + 3);
+  const isShown = (position: number) => {
+    const file = files[position];
+    return file !== undefined && !(hideTestFiles && isTestChangedFile(file.path));
+  };
+  if (index !== null && !isShown(index)) return [index];
+  const shown: number[] = [];
+  for (let position = index ?? 0; position < files.length && shown.length < count; position += 1) {
+    if (isShown(position)) shown.push(position);
+  }
+  return shown;
 }

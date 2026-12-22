@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
-import * as Predicate from "effect/Predicate";
+
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -8,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
   ProviderInstanceId,
@@ -29,6 +29,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -45,6 +46,7 @@ export function ProviderAuthenticationSection({
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
@@ -55,7 +57,6 @@ export function ProviderAuthenticationSection({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, commands);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
-  // SAFETY: an empty object holds no entries, so it is a valid Record<string, string>.
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -64,43 +65,38 @@ export function ProviderAuthenticationSection({
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
-
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
-
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
     !signedIn &&
     !query.error &&
     auth?.methods === undefined;
-
   const needsExternalSetup =
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
-
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
-      : auth?.phase === "verifying"
-        ? usesCredentials
-          ? gt`Checking credentials and loading models…`
-          : gt`Checking your account…`
-        : interaction?.type === "terminal"
-          ? gt`Complete sign-in in the terminal below.`
-          : interaction?.type === "credentials"
-            ? gt`Enter your credentials below.`
-            : gt`Finish signing in in your browser.`
+      : ((interaction ? null : auth?.message) ??
+        (auth?.phase === "verifying"
+          ? usesCredentials
+            ? gt`Checking credentials and loading models…`
+            : gt`Checking your account…`
+          : interaction?.type === "terminal"
+            ? gt`Complete sign-in in the terminal below.`
+            : interaction?.type === "credentials"
+              ? gt`Enter your credentials below.`
+              : gt`Finish signing in in your browser.`))
     : signedIn
       ? gt`Signed in.`
       : isDiscovering
@@ -110,12 +106,10 @@ export function ProviderAuthenticationSection({
           : usesCredentials
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
-
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
-
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
@@ -127,11 +121,9 @@ export function ProviderAuthenticationSection({
     setPending(true);
     setError(null);
     let succeeded = false;
-
     try {
       const result = await command();
-
-      if (Predicate.isTagged(result, "Success")) succeeded = true;
+      if (result._tag === "Success") succeeded = true;
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setError(
@@ -143,16 +135,13 @@ export function ProviderAuthenticationSection({
     } catch {
       setError(gt`Provider sign-in failed. Try again.`);
     }
-
     pendingRef.current = false;
     setPending(false);
-
     return succeeded;
   }
 
   async function send(response: ProviderAuthResponse) {
     if (!auth?.flowId || !interaction) return false;
-
     return run(() =>
       respond({
         environmentId,
@@ -163,26 +152,19 @@ export function ProviderAuthenticationSection({
 
   async function openBrowser() {
     if (!url || readOnly) return;
-
     if (!isWebUrl(url)) {
       setError(gt`This sign-in link is not a web address, so it was not opened.`);
-
       return;
     }
-
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
     // Reserve tabs before awaiting consent; browsers block later opens.
     const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
-
     if (pending) pending.opener = null;
-
     try {
       if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
         pending?.close();
-
         return;
       }
-
       if (pending) pending.location.href = url;
       else await ensureLocalApi().shell.openExternal(url);
       setError(null);
@@ -233,7 +215,7 @@ export function ProviderAuthenticationSection({
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
-              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
+              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-auto min-w-44!">
                 <SelectValue>
                   {auth?.methods?.find((method) => method.id === methodId)?.name ??
                     gt`Provider default`}
@@ -280,10 +262,8 @@ export function ProviderAuthenticationSection({
                           "Failed to copy Provider sign-in link to the clipboard.",
                         ),
                       });
-
                       void (async () => {
                         await copied;
-
                         if (interaction?.type === "browser" && interaction.requiresConsent)
                           await send({ type: "browser", action: "accept" });
                       })().catch(() => setError(gt`Could not copy the sign-in link.`));
@@ -334,10 +314,13 @@ export function ProviderAuthenticationSection({
                   void run(() =>
                     start({
                       environmentId,
-                      input:
-                        methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { instanceId, methodId }
-                          : { instanceId },
+                      input: {
+                        instanceId,
+                        callbackMode: readProviderAuthCallbackMode(environmentId),
+                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+                          ? { methodId }
+                          : {}),
+                      },
                     }),
                   )
                 }
@@ -408,7 +391,6 @@ export function ProviderAuthenticationSection({
                   outputOffset={interaction.outputOffset}
                   onResponse={(response) => {
                     if (readOnly || !auth?.flowId) return;
-
                     for (
                       let offset = 0;
                       offset < Math.max(1, response.data.length);
@@ -424,17 +406,14 @@ export function ProviderAuthenticationSection({
                         },
                       });
                     }
-
                     if (terminalSending.current) return;
                     terminalSending.current = true;
                     void (async () => {
                       while (terminalQueue.current.length > 0) {
                         const input = terminalQueue.current.shift()!;
                         const result = await respond({ environmentId, input });
-
-                        if (!Predicate.isTagged(result, "Success")) {
+                        if (result._tag !== "Success") {
                           terminalQueue.current = [];
-
                           if (!isAtomCommandInterrupted(result))
                             setError(gt`The provider sign-in terminal is no longer available.`);
                           break;
@@ -454,46 +433,18 @@ export function ProviderAuthenticationSection({
             </div>
           ) : null}
           {interaction?.type === "credentials" ? (
-            <form
-              className="grid gap-2 py-2 text-sm leading-normal"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send({ type: "credentials", values }).then((sent) => {
-                  if (sent) setDraft({ id: "", values: {} });
-                });
-              }}
-            >
-              {interaction.fields.map((field) => (
-                <label key={field.name} className="grid gap-1">
-                  {field.label}
-                  <Input
-                    size="sm"
-                    type={field.secret ? "password" : "text"}
-                    autoComplete="off"
-                    value={values[field.name] ?? ""}
-                    disabled={disabled}
-                    maxLength={16_384}
-                    onChange={(event) => updateDraft(field.name, event.target.value)}
-                  />
-                </label>
-              ))}
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={disabled}
-              >
-                <T>Connect</T>
-              </Button>
-            </form>
+            <ProviderAuthCredentialsForm
+              key={draftId}
+              fields={interaction.fields}
+              disabled={disabled}
+              onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+            />
           ) : null}
           {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
             <form
               className="grid gap-2 py-2 text-sm leading-normal"
               onSubmit={(event) => {
                 event.preventDefault();
-
                 if (!auth?.flowId || !values.callback?.trim()) return;
                 void run(() =>
                   complete({
@@ -506,11 +457,16 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
@@ -537,5 +493,56 @@ export function ProviderAuthenticationSection({
         </>
       ) : null}
     </SettingsRow>
+  );
+}
+
+type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credentials" }>;
+
+/**
+ * The fields a provider asks for to sign in, such as an API key. Mount it with a key per
+ * interaction so a new request starts empty. `onSubmit` resolves true once the provider took
+ * the values, which clears the form.
+ */
+export function ProviderAuthCredentialsForm({
+  fields,
+  disabled,
+  submitLabel,
+  onSubmit,
+}: {
+  readonly fields: CredentialsInteraction["fields"];
+  readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
+  readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <form
+      className="grid gap-2 py-2 text-sm leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(values).then((sent) => {
+          if (sent) setValues({});
+        });
+      }}
+    >
+      {fields.map((field) => (
+        <label key={field.name} className="grid gap-1">
+          {field.label}
+          <Input
+            size="sm"
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
+            value={values[field.name] ?? ""}
+            disabled={disabled}
+            maxLength={16_384}
+            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
+        {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
   );
 }

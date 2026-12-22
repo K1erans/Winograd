@@ -4,48 +4,30 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import { HttpClient, HttpClientRequest } from "effect/http";
-import { Predicate } from "effect";
 
 const DEFAULT_HTTP_READY_PROBE_TIMEOUT_MS = 1_000;
 
-interface ReadinessCauseSummary {
-  _tag?: string;
-  message?: string;
-  reason?: unknown;
-  cause?: unknown;
-}
-
-function describeReadinessCause(cause: unknown) {
+function describeReadinessCause(cause: unknown): unknown {
   if (cause instanceof Error) {
-    const tag = Predicate.hasProperty(cause, "_tag") ? cause._tag : undefined;
-    const nested = cause.cause;
-    const identity = Predicate.isString(tag) ? { _tag: tag } : { name: cause.name };
-
-    if (nested === undefined) return { ...identity, message: cause.message };
-    const described: unknown = describeReadinessCause(nested);
-
-    return { ...identity, message: cause.message, cause: described };
+    const tag = (cause as { readonly _tag?: unknown })._tag;
+    const nested = (cause as { readonly cause?: unknown }).cause;
+    return {
+      ...(typeof tag === "string" ? { _tag: tag } : { name: cause.name }),
+      message: cause.message,
+      ...(nested === undefined ? {} : { cause: describeReadinessCause(nested) }),
+    };
   }
-
-  if (!Predicate.isObjectOrArray(cause)) {
+  if (typeof cause !== "object" || cause === null) {
     return cause;
   }
 
-  const tag = Predicate.hasProperty(cause, "_tag") ? cause._tag : undefined;
-  const message = Predicate.hasProperty(cause, "message") ? cause.message : undefined;
-  const reason = Predicate.hasProperty(cause, "reason") ? cause.reason : undefined;
-  const nested = Predicate.hasProperty(cause, "cause") ? cause.cause : undefined;
-  const summary: ReadinessCauseSummary = {};
-
-  if (Predicate.isString(tag)) summary._tag = tag;
-
-  if (Predicate.isString(message)) summary.message = message;
-
-  if (reason !== undefined) summary.reason = describeReadinessCause(reason);
-
-  if (nested !== undefined) summary.cause = describeReadinessCause(nested);
-
-  return summary;
+  const record = cause as Readonly<Record<string, unknown>>;
+  return {
+    ...(typeof record._tag === "string" ? { _tag: record._tag } : {}),
+    ...(typeof record.message === "string" ? { message: record.message } : {}),
+    ...(record.reason === undefined ? {} : { reason: describeReadinessCause(record.reason) }),
+    ...(record.cause === undefined ? {} : { cause: describeReadinessCause(record.cause) }),
+  };
 }
 
 export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady")(function* <
@@ -56,6 +38,8 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   readonly timeoutMs?: number;
   readonly intervalMs?: number;
   readonly probeTimeoutMs?: number;
+  /** Runs before each probe, outside its timeout, so pollers of one listener can share a pace. */
+  readonly beforeProbe?: Effect.Effect<void>;
   /** Decides from the body of a successful response whether the listener counts as ready. */
   readonly accept?: (body: string) => Effect.Effect<boolean>;
   readonly makeError: (info: {
@@ -68,11 +52,9 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   const timeoutMs = input.timeoutMs ?? 30_000;
   const intervalMs = input.intervalMs ?? 100;
   const probeTimeoutMs = input.probeTimeoutMs ?? DEFAULT_HTTP_READY_PROBE_TIMEOUT_MS;
-
   const retryPolicy = Schedule.spaced(Duration.millis(intervalMs)).pipe(
     Schedule.upTo({ times: Math.max(0, Math.ceil(timeoutMs / intervalMs)) }),
   );
-
   const requestUrl = new URL(input.path ?? "/", input.baseUrl).toString();
   const client = yield* HttpClient.HttpClient;
   const lastProbeFailure = yield* Ref.make<unknown>(null);
@@ -80,19 +62,15 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
 
   const makeError = input.makeError;
   const madeErrors = new WeakSet<object>();
-
   const fail = (cause: unknown): E => {
     const error = makeError({ requestUrl, probeTimeoutMs, attempt, cause });
-
-    if (Predicate.isObjectOrArray(error)) {
+    if (typeof error === "object" && error !== null) {
       madeErrors.add(error);
     }
-
     return error;
   };
-
   const isMadeError = (value: unknown): value is E =>
-    Predicate.isObjectOrArray(value) && madeErrors.has(value);
+    typeof value === "object" && value !== null && madeErrors.has(value);
 
   yield* Effect.logDebug("httpReadiness.start", {
     baseUrl: input.baseUrl,
@@ -106,13 +84,12 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
     HttpClient.filterStatusOk,
     HttpClient.transform((effect) =>
       Effect.gen(function* () {
+        if (input.beforeProbe !== undefined) yield* input.beforeProbe;
         attempt += 1;
-
         const responseOption = yield* effect.pipe(
           Effect.timeoutOption(Duration.millis(probeTimeoutMs)),
           Effect.mapError((cause) => fail(cause)),
         );
-
         return yield* Effect.fromOption(responseOption, () =>
           fail({
             kind: "probe-timeout",
@@ -169,7 +146,6 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
         attempts: attempt,
         lastFailure,
       });
-
       return yield* Effect.fail(
         fail({
           kind: "overall-timeout",

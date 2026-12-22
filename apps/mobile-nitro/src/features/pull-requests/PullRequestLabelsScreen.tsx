@@ -3,16 +3,17 @@ import {
   changeBatches,
   emptySelection,
   isSelected,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -41,7 +42,6 @@ export function SelectionRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   const content = (
     <View
       layout={{
@@ -58,7 +58,13 @@ export function SelectionRow(props: {
     >
       {props.leading}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
@@ -71,12 +77,17 @@ export function SelectionRow(props: {
         <Icon
           name={props.selected ? "checkmark.circle.fill" : "circle"}
           size={20}
-          color={props.selected ? theme.primary : theme.iconMuted}
+          color={
+            !props.selected
+              ? theme.iconMuted
+              : Platform.OS === "android"
+                ? theme.variables["--color-focus"]
+                : theme.icon
+          }
         />
       )}
     </View>
   );
-
   return props.disabled ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
@@ -84,13 +95,11 @@ export function SelectionRow(props: {
 export function PullRequestLabelsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  // SAFETY: this screen is only registered as the PullRequestLabels detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestLabels"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const allowed = permissions.canEditLabels;
-
   const readOnlyReason =
     pr === null || allowed
       ? null
@@ -101,17 +110,13 @@ export function PullRequestLabelsScreen() {
           : pr.capabilities.labels !== true
             ? m(msg("This provider doesn't support changing labels."))
             : m(msg("Changing labels needs triage access on this repository."));
-
   const result = useAtomValue(pullRequests.labelCandidates(target));
   const data = AsyncResult.getOrElse(result, () => null);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
-  const needle = query.trim().toLowerCase();
-
+  const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (data?.candidates ?? []).filter((candidate) =>
-    `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingPullRequestLabels(data?.candidates ?? [], query);
 
   const latest = useRef({ draft, candidates: data?.candidates });
   useLayoutEffect(() => {
@@ -121,26 +126,21 @@ export function PullRequestLabelsScreen() {
   useEffect(
     () => () => {
       const { draft: picks, candidates: current } = latest.current;
-
       const { add, remove } = selectionChanges(
         picks,
         (name, label) =>
           current?.find((entry) => entry.name === name)?.isApplied ?? label.isApplied,
       );
-
       const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
         for (const batch of changeBatches(labels)) {
           const names = batch.map((label) => label.name);
-
           const response = await runAtomCommand(
             appAtomRegistry,
             pullRequests.setLabels,
             { ...target, input: { ...target.input, labels: names, applied } },
             { reportFailure: false },
           );
-
           const failure = commandError(response);
-
           if (failure !== null)
             showAlert(
               applied
@@ -150,7 +150,6 @@ export function PullRequestLabelsScreen() {
             );
         }
       };
-
       // Adding first keeps the Labels row from showing empty between the two writes.
       void send(add, true).then(() => send(remove, false));
     },
@@ -159,8 +158,7 @@ export function PullRequestLabelsScreen() {
   );
 
   const loadError =
-    Predicate.isTagged(result, "Failure") && data === null ? formatQueryError(result.cause) : null;
-
+    result._tag === "Failure" && data === null ? formatQueryError(result.cause) : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -180,7 +178,6 @@ export function PullRequestLabelsScreen() {
           <CardGroup key="labels">
             {candidates.map((label) => {
               const color = labelColor(label.color);
-
               return (
                 <SelectionRow
                   key={label.name}
@@ -212,13 +209,13 @@ export function PullRequestLabelsScreen() {
               title={
                 loadError
                   ? m(msg("Couldn't load labels"))
-                  : needle
+                  : searching
                     ? m(msg("No matching labels"))
                     : m(msg("This repository has no labels"))
               }
               detail={
                 loadError ??
-                (needle
+                (searching
                   ? m(msg("Try another name."))
                   : m(msg("Create labels on the provider to use them here.")))
               }

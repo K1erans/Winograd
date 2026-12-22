@@ -1,6 +1,7 @@
 import { useAtom } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import { foldSearchText } from "@t3tools/shared/path";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -13,7 +14,8 @@ import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
 import { issueListFiltersAtom } from "./issueListFilters";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  needle.length === 0 ||
+  fields.some((field) => field != null && foldSearchText(field).includes(needle));
 
 /** Searches every listed scope's labels or people for the issue list's filter. */
 export function IssueFilterSearchScreen({
@@ -28,60 +30,35 @@ export function IssueFilterSearchScreen({
   const known = useIssueFilterCandidates(scopes);
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
-
   const candidates = labels
     ? [
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
         ...known.labels,
-      ].flatMap((label) =>
-        matches(needle, label.name, label.description)
-          ? [
-              label.description
-                ? {
-                    key: label.name,
-                    title: label.name,
-                    subtitle: label.description,
-                    leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
-                    selected: filters.labels.includes(label.name),
-                  }
-                : {
-                    key: label.name,
-                    title: label.name,
-                    leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
-                    selected: filters.labels.includes(label.name),
-                  },
-            ]
-          : [],
-      )
+      ]
+        .filter((label) => matches(needle, label.name, label.description))
+        .map((label) => ({
+          key: label.name,
+          title: label.name,
+          ...(label.description ? { subtitle: label.description } : {}),
+          leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
+          selected: filters.labels.includes(label.name),
+        }))
     : [
         ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
         ...known.assignees,
-      ].flatMap((actor) =>
-        matches(needle, actor.login, actor.name)
-          ? [
-              actor.name
-                ? {
-                    key: actor.login,
-                    title: actor.login,
-                    subtitle: actor.name,
-                    leading: <PullRequestAvatar actor={actor} size={24} />,
-                    selected: filters.assignee?.login === actor.login,
-                  }
-                : {
-                    key: actor.login,
-                    title: actor.login,
-                    leading: <PullRequestAvatar actor={actor} size={24} />,
-                    selected: filters.assignee?.login === actor.login,
-                  },
-            ]
-          : [],
-      );
-
+      ]
+        .filter((actor) => matches(needle, actor.login, actor.name))
+        .map((actor) => ({
+          key: actor.login,
+          title: actor.login,
+          ...(actor.name ? { subtitle: actor.name } : {}),
+          leading: <PullRequestAvatar actor={actor} size={24} />,
+          selected: filters.assignee?.login === actor.login,
+        }));
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
-
   return (
     <IssueCandidatesSheet
       title={labels ? gt`Filter by label` : gt`Filter by assignee`}
@@ -103,10 +80,8 @@ export function IssueFilterSearchScreen({
               ? filters.labels.filter((name) => name !== key)
               : [...filters.labels, key].slice(0, 20),
           });
-
           return;
         }
-
         const actor = known.assignees.find((candidate) => candidate.login === key);
         setFilters({
           ...filters,

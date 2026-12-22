@@ -11,7 +11,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestAction,
-  PullRequestCheck,
   PullRequestComment,
   PullRequestCommit,
   PullRequestListState,
@@ -33,6 +32,8 @@ import {
   decodeCommitsJson,
   decodeConflictsJson,
   decodeDiffstatJson,
+  decodePipelineJson,
+  decodePipelineStepsJson,
   decodePullRequestJson,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
@@ -41,11 +42,18 @@ import {
   decodeViewerJson,
   decodeWorkspaceMembersJson,
   type BitbucketDiffStat,
+  type BitbucketPipeline,
   type BitbucketPullRequest,
   type BitbucketRawComment,
 } from "./bitbucketPullRequestJson.ts";
-import type { ProviderListCursor } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { Predicate } from "effect";
+import {
+  tailLogLines,
+  type ProviderCheck,
+  type ProviderCheckLog,
+  type ProviderCheckReference,
+  type ProviderCheckRerun,
+  type ProviderListCursor,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class BitbucketPullRequestReadError extends Schema.TaggedError<BitbucketPullRequestReadError>()(
   "BitbucketPullRequestReadError",
@@ -111,12 +119,10 @@ export type BitbucketPullRequestApiError =
   | BitbucketRepositoryUnsupportedError
   | BitbucketDiffCommitError;
 
-function isRepositoryPermissionUnavailableError(
-  error: BitbucketPullRequestApiError,
-): error is BitbucketApi.BitbucketResponseError {
+function isRepositoryPermissionUnavailableError(error: BitbucketPullRequestApiError): boolean {
   return (
-    Predicate.isTagged(error, "BitbucketResponseError") &&
-    (error.status === 403 || error.status === 404 || error.status === 410)
+    (error._tag === "BitbucketAuthenticationError" && error.status === 403) ||
+    (error._tag === "BitbucketResponseError" && (error.status === 404 || error.status === 410))
   );
 }
 
@@ -126,23 +132,33 @@ const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
 const DIFF_MAX_BYTES = 8 * 1024 * 1024;
-
 /** Must expire before the caller's version cache so refreshes reach Bitbucket. */
 const REVISION_PATCH_TTL = Duration.seconds(5);
 const REVISION_PATCH_CAPACITY = 16;
-
 /** The members endpoint has no search, so a reviewer query reuses one walk of every page. */
 const WORKSPACE_MEMBERS_TTL = Duration.minutes(1);
 const WORKSPACE_MEMBERS_CAPACITY = 4;
-
-const MembersKey = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]));
-const encodeMembersKey = Schema.encodeSync(MembersKey);
-const decodeMembersKey = Schema.decodeSync(MembersKey);
-
+const encodeMembersKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
+);
 const encodeRevisionKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Number])),
 );
-
+/** Bitbucket's documented page limit; the pull request endpoints above stop at 50. */
+const PIPELINE_STEPS_PAGE_SIZE = 100;
+/** A pipeline keeps one log per step; these many failed ones fit a reply. */
+const MAX_STEP_LOGS = 3;
+const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
+const PIPELINE_RESULT_ORIGIN = "https://bitbucket.org";
+/** Bitbucket links a run by its path, or in the fragment of `addon/pipelines/home`. */
+const PIPELINE_RESULT_LINK =
+  /^\/([^/]+)\/([^/]+)\/(?:pipelines|addon\/pipelines\/home#!)\/results\/([1-9]\d*)(?:[/#]|$)/u;
+const NOT_A_PIPELINE = "This check does not link to a Bitbucket Pipelines run in this repository.";
+const NO_STEP_LOG = "Bitbucket holds no log for this step.";
+const PIPELINES_READ_DENIED =
+  "Your Bitbucket token can't read Pipelines. Use an API token with the read:pipeline:bitbucket scope, or an access token with Pipelines read access.";
+const PIPELINES_WRITE_DENIED =
+  "Your Bitbucket token can't run Pipelines. Use an API token with the write:pipeline:bitbucket scope, or an access token with Pipelines write access.";
 export interface BitbucketPullRequestBatch {
   readonly items: ReadonlyArray<BitbucketPullRequest>;
   readonly truncated: boolean;
@@ -222,7 +238,20 @@ export class BitbucketPullRequestApi extends Context.Service<
     readonly listChecks: (input: {
       readonly repository: string;
       readonly number: number;
-    }) => Effect.Effect<ReadonlyArray<PullRequestCheck>, BitbucketPullRequestApiError>;
+    }) => Effect.Effect<ReadonlyArray<ProviderCheck>, BitbucketPullRequestApiError>;
+
+    /** The log tails of the steps that failed in each check's pipeline, or of its last step. */
+    readonly readCheckLogs: (input: {
+      readonly repository: string;
+      readonly checks: ReadonlyArray<ProviderCheckReference>;
+      readonly tailLines: number;
+    }) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, BitbucketPullRequestApiError>;
+
+    /** Starts each check's pipeline again whole: Bitbucket documents no re-run of failed steps. */
+    readonly rerunChecks: (input: {
+      readonly repository: string;
+      readonly checks: ReadonlyArray<ProviderCheckReference>;
+    }) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, BitbucketPullRequestApiError>;
 
     readonly listReviewerCandidates: (input: {
       readonly repository: string;
@@ -298,13 +327,10 @@ function repositorySegments(
     .split("/")
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
-
   const [workspace, slug] = segments;
-
   if (segments.length !== 2 || workspace === undefined || slug === undefined) {
     return Result.fail(new BitbucketRepositoryUnsupportedError({ repository }));
   }
-
   return Result.succeed({ workspace, slug });
 }
 
@@ -329,13 +355,11 @@ function stateParams(state: PullRequestListState): ReadonlyArray<string> {
 
 function searchFilter(query: string): string {
   const literal = filterLiteral(query);
-
   return `(title ~ "${literal}" OR description ~ "${literal}")`;
 }
 
 function authorFilter(login: string): string {
   const literal = filterLiteral(login);
-
   return `(author.nickname = "${literal}" OR author.display_name = "${literal}")`;
 }
 
@@ -380,6 +404,50 @@ function bitbucketReviewPosition(
   }
 }
 
+interface PipelineRun {
+  /** One per pipeline and status commit. */
+  readonly key: string;
+  readonly buildNumber: string;
+  /** The commit the check's status is on. */
+  readonly commit: string;
+}
+
+/** The pipeline a check links to, when the link stays in this repository. */
+function pipelineRunOf(
+  check: ProviderCheckReference,
+  workspace: string,
+  slug: string,
+): PipelineRun | null {
+  const commit = check.nativeId;
+  const link = check.url === null ? null : URL.parse(check.url);
+  if (link?.origin !== PIPELINE_RESULT_ORIGIN || commit === undefined) return null;
+  const [, linkWorkspace, linkSlug, buildNumber] =
+    PIPELINE_RESULT_LINK.exec(`${link.pathname}${link.hash}`) ?? [];
+  const here =
+    linkWorkspace?.toLowerCase() === workspace.toLowerCase() &&
+    linkSlug?.toLowerCase() === slug.toLowerCase();
+  return buildNumber === undefined || !here
+    ? null
+    : { key: `${buildNumber}:${commit}`, buildNumber, commit };
+}
+
+function noLog(detail: string): Omit<ProviderCheckLog, "name" | "url"> {
+  return { log: null, truncated: false, detail };
+}
+
+/** Bitbucket answers a log request that carries no credential with 404, as if the log were gone. */
+function logNeedsCredential(error: BitbucketApi.BitbucketApiError): BitbucketApi.BitbucketApiError {
+  return error._tag === "BitbucketResponseError" &&
+    error.status === 404 &&
+    error.credentialed === false
+    ? new BitbucketApi.BitbucketAuthenticationError({
+        operation: error.operation,
+        status: 401,
+        credentialed: false,
+      })
+    : error;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const bitbucket = yield* BitbucketApi.BitbucketApi;
@@ -393,7 +461,6 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, BitbucketPullRequestApiError>,
   ): Effect.Effect<A, BitbucketPullRequestApiError> => {
     const segments = repositorySegments(repository);
-
     return Result.isSuccess(segments)
       ? use(repositoryPathOf(segments.success), segments.success.workspace, segments.success.slug)
       : Effect.fail(segments.failure);
@@ -408,7 +475,6 @@ export const make = Effect.gen(function* () {
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
         const decoded = decodePullRequestPageJson(response.body);
-
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new BitbucketPullRequestReadError({
@@ -417,17 +483,14 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
-
         const collected = [...input.collected, ...decoded.success.items];
         const next = decoded.success.next;
-
         if (next === null || collected.length >= input.limit || input.page >= MAX_LIST_PAGES) {
           return Effect.succeed({
             items: collected.slice(0, input.limit),
             truncated: next !== null || collected.length > input.limit,
           });
         }
-
         return listPage({ ...input, url: next, page: input.page + 1, collected });
       }),
     );
@@ -440,7 +503,6 @@ export const make = Effect.gen(function* () {
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
         const decoded = input.decode(response.body);
-
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -470,11 +532,9 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((page) => {
         const comments = [...input.comments, ...page.comments];
         const entries = [...input.entries, ...page.entries];
-
         if (page.next !== null && input.page < CONVERSATION_PAGES) {
           return commentsPage({ url: page.next, page: input.page + 1, comments, entries });
         }
-
         return Effect.succeed({
           comments,
           threads: buildReviewThreads(entries),
@@ -498,7 +558,6 @@ export const make = Effect.gen(function* () {
         const items = input.prepend
           ? [...page.items, ...input.items]
           : [...input.items, ...page.items];
-
         return page.next === null
           ? Effect.succeed(items)
           : itemPages({ ...input, url: page.next, items });
@@ -516,7 +575,6 @@ export const make = Effect.gen(function* () {
           deletions: input.totals.deletions + page.deletions,
           changedFiles: input.totals.changedFiles + page.changedFiles,
         };
-
         return page.next === null
           ? Effect.succeed(totals)
           : diffStatPages({ url: page.next, totals });
@@ -548,21 +606,17 @@ export const make = Effect.gen(function* () {
             ),
         );
 
-  const revisionPatchKeySchema = Schema.fromJsonString(
-    Schema.Tuple([Schema.String, Schema.Number]),
-  );
-
   // Cache revisions, not large patch bodies that need reparsing.
   const revisionPatches = yield* Cache.makeWith(
-    (key: string) =>
-      Schema.decodeEffect(revisionPatchKeySchema)(key).pipe(
-        Effect.orDie,
-        Effect.flatMap(([repository, number]) => pullRequestDiff({ repository, number })),
+    (key: string) => {
+      const [repository, number] = JSON.parse(key) as [string, number];
+      return pullRequestDiff({ repository, number }).pipe(
         Effect.map((diff) => ({
           revisions: parseDiffFileRevisions(diff.patch),
           truncated: diff.truncated,
         })),
-      ),
+      );
+    },
     {
       capacity: REVISION_PATCH_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? REVISION_PATCH_TTL : Duration.zero),
@@ -576,19 +630,16 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
       Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
         const decoded = decode(response.body);
-
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
           );
         }
-
         return decoded.success === null
           ? Effect.fail(new BitbucketViewerUnavailableError())
           : Effect.succeed(decoded.success);
       }),
     );
-
   const viewer = readViewer(decodeViewerJson);
   const viewerAccount = readViewer(decodeViewerAccountJson);
 
@@ -603,12 +654,146 @@ export const make = Effect.gen(function* () {
 
   // Keyed by account too: credentials can change while the server runs.
   const workspaceMembers = yield* Cache.makeWith(
-    (key: string) => allMembers(decodeMembersKey(key)[1]),
+    (key: string) => allMembers((JSON.parse(key) as [string, string])[1]),
     {
       capacity: WORKSPACE_MEMBERS_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? WORKSPACE_MEMBERS_TTL : Duration.zero),
     },
   );
+
+  /** Sign-in and rate-limit failures fail the call; the rest are this check's. */
+  const orCheckDetail = <A>(
+    read: Effect.Effect<A, BitbucketPullRequestApiError>,
+    input: { readonly denied: string; readonly notFound: string },
+  ): Effect.Effect<Result.Result<A, string>, BitbucketPullRequestApiError> =>
+    read.pipe(
+      Effect.map((value) => Result.succeed(value)),
+      Effect.catchTags({
+        BitbucketAuthenticationError: (error) =>
+          error.credentialed && error.status === 403
+            ? Effect.succeed(Result.fail(input.denied))
+            : Effect.fail(error),
+        BitbucketResponseError: (error) =>
+          error.status === 429
+            ? Effect.fail(error)
+            : Effect.succeed(Result.fail(error.status === 404 ? input.notFound : error.detail)),
+        BitbucketResponseBodyReadError: (error) =>
+          error.status === 429 ? Effect.fail(error) : Effect.succeed(Result.fail(error.detail)),
+        BitbucketRequestError: (error) => Effect.succeed(Result.fail(error.detail)),
+        BitbucketUntrustedUrlError: (error) => Effect.succeed(Result.fail(error.detail)),
+        BitbucketPullRequestReadError: (error) => Effect.succeed(Result.fail(error.detail)),
+      }),
+    );
+
+  /** A status's link is its poster's word, so the pipeline must have built the status's commit. */
+  const pipelineOf = Effect.fn("BitbucketPullRequestApi.pipelineOf")(function* (
+    path: string,
+    run: PipelineRun,
+  ): Effect.fn.Return<Result.Result<BitbucketPipeline, string>, BitbucketPullRequestApiError> {
+    const pipeline = yield* orCheckDetail(
+      readPage({
+        operation: "getPipeline",
+        url: `${path}/pipelines/${run.buildNumber}`,
+        decode: decodePipelineJson,
+      }),
+      {
+        denied: PIPELINES_READ_DENIED,
+        notFound: `Bitbucket has no pipeline ${run.buildNumber} in this repository.`,
+      },
+    );
+    if (!Result.isSuccess(pipeline)) return pipeline;
+    return pipeline.success.commit?.toLowerCase() === run.commit.toLowerCase()
+      ? pipeline
+      : Result.fail("This check links to a pipeline that built another commit.");
+  });
+
+  const pipelineLog = Effect.fn("BitbucketPullRequestApi.pipelineLog")(function* (
+    path: string,
+    run: PipelineRun | null,
+    tailLines: number,
+  ) {
+    if (run === null) return noLog(NOT_A_PIPELINE);
+    const pipeline = yield* pipelineOf(path, run);
+    if (!Result.isSuccess(pipeline)) return noLog(pipeline.failure);
+    const steps = `${path}/pipelines/${encodeURIComponent(pipeline.success.uuid)}/steps`;
+    const listed = yield* orCheckDetail(
+      itemPages({
+        operation: "listPipelineSteps",
+        url: `${steps}?pagelen=${PIPELINE_STEPS_PAGE_SIZE}`,
+        decode: decodePipelineStepsJson,
+        items: [],
+        prepend: false,
+      }),
+      { denied: PIPELINES_READ_DENIED, notFound: "Bitbucket has no steps for this pipeline." },
+    );
+    if (!Result.isSuccess(listed)) return noLog(listed.failure);
+    const failed = listed.success.filter((step) => step.failed);
+    // A check that is not failing has no failed step, so its last step stands for it. A failed
+    // step is shown only while the tail has a line for it.
+    const shown =
+      failed.length > 0
+        ? failed.slice(0, Math.min(MAX_STEP_LOGS, tailLines))
+        : listed.success.filter((step) => step.ran).slice(-1);
+    if (shown.length === 0) return noLog("No step of this pipeline has run.");
+    const lines = Math.floor(tailLines / shown.length);
+    const logs: Array<string> = [];
+    const notes: Array<string> = [];
+    let truncated = false;
+    for (const step of shown) {
+      // A finished step's log is a redirect to storage; fetch drops the credential when it
+      // leaves Bitbucket.
+      const read = yield* orCheckDetail(
+        bitbucket
+          .request({
+            method: "GET",
+            url: `${steps}/${encodeURIComponent(step.uuid)}/log`,
+            maxBytes: CHECK_LOG_MAX_BYTES,
+          })
+          .pipe(Effect.mapError(logNeedsCredential)),
+        { denied: PIPELINES_READ_DENIED, notFound: NO_STEP_LOG },
+      );
+      if (!Result.isSuccess(read) || read.success.body === "") {
+        notes.push(`${step.name}: ${Result.isSuccess(read) ? NO_STEP_LOG : read.failure}`);
+        continue;
+      }
+      // Bitbucket ends a finished step's log with a blank line, which would take a line of the tail.
+      const tail = tailLogLines(read.success.body.trimEnd(), lines);
+      logs.push(`Step: ${step.name}\n${tail.log}`);
+      truncated ||= tail.truncated || read.success.truncated;
+      if (read.success.truncated) {
+        notes.push(`${step.name}: The log is too large; this is from its start.`);
+      }
+    }
+    const unshown = failed.slice(shown.length).map((step) => step.name);
+    if (unshown.length > 0) notes.push(`Failed steps not shown: ${unshown.join(", ")}.`);
+    return {
+      log: logs.length === 0 ? null : logs.join("\n\n"),
+      truncated,
+      detail: notes.length === 0 ? null : notes.join(" "),
+    };
+  });
+
+  /** Null once the pipeline has started again, else why it did not. */
+  const rerunPipeline = Effect.fn("BitbucketPullRequestApi.rerunPipeline")(function* (
+    path: string,
+    run: PipelineRun,
+  ) {
+    const pipeline = yield* pipelineOf(path, run);
+    if (!Result.isSuccess(pipeline)) return pipeline.failure;
+    const { completed, rerunBody } = pipeline.success;
+    if (!completed) return "This pipeline has not finished, so there is nothing to re-run.";
+    if (rerunBody === null) {
+      return "Bitbucket's API cannot repeat this pipeline as it ran. Re-run it in Bitbucket.";
+    }
+    const started = yield* orCheckDetail(
+      bitbucket.request({ method: "POST", url: `${path}/pipelines/`, body: rerunBody }),
+      {
+        denied: PIPELINES_WRITE_DENIED,
+        notFound: "Bitbucket has no Pipelines for this repository.",
+      },
+    );
+    return Result.isSuccess(started) ? null : started.failure;
+  });
 
   return BitbucketPullRequestApi.of({
     getViewer: Effect.fn("BitbucketPullRequestApi.getViewer")(function () {
@@ -618,7 +803,6 @@ export const make = Effect.gen(function* () {
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
       return withRepository(input.repository, (path) => {
         const search = input.query?.trim() ?? "";
-
         // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
         const predicates = [
           ...(search.length === 0 ? [] : [searchFilter(search)]),
@@ -627,7 +811,6 @@ export const make = Effect.gen(function* () {
           ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
           ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
         ];
-
         return listPage({
           // Listings omit reviewers needed by `viewerReviewRequested`.
           url: `${path}/pullrequests?${stateParams(input.state)
@@ -673,21 +856,18 @@ export const make = Effect.gen(function* () {
     getFileRevisions: Effect.fn("BitbucketPullRequestApi.getFileRevisions")(function* (input) {
       if (input.paths.length === 0)
         return { revisions: new Map<string, string>(), complete: false };
-
       return yield* Cache.get(
         revisionPatches,
         encodeRevisionKey([input.repository, input.number]),
       ).pipe(
         Effect.map((diff) => {
           const revisions = new Map(diff.revisions);
-
           // A truncated patch cannot identify absent paths as deleted.
           if (!diff.truncated) {
             for (const path of input.paths) {
               if (!revisions.has(path)) revisions.set(path, "");
             }
           }
-
           return { revisions, complete: !diff.truncated };
         }),
       );
@@ -747,10 +927,50 @@ export const make = Effect.gen(function* () {
       );
     }),
 
+    readCheckLogs: Effect.fn("BitbucketPullRequestApi.readCheckLogs")(function (input) {
+      return withRepository(input.repository, (path, workspace, slug) =>
+        Effect.forEach(
+          input.checks,
+          (check) =>
+            pipelineLog(path, pipelineRunOf(check, workspace, slug), input.tailLines).pipe(
+              Effect.map((log) => ({ name: check.name, url: check.url, ...log })),
+            ),
+          { concurrency: 4 },
+        ),
+      );
+    }),
+
+    rerunChecks: Effect.fn("BitbucketPullRequestApi.rerunChecks")(function (input) {
+      return withRepository(input.repository, (path, workspace, slug) =>
+        Effect.gen(function* () {
+          const located = input.checks.map((check) => ({
+            check,
+            run: pipelineRunOf(check, workspace, slug),
+          }));
+          // Checks that share a pipeline start it again once.
+          const runs = new Map(
+            located.flatMap(({ run }) => (run === null ? [] : [[run.key, run] as const])),
+          );
+          const outcomes = new Map<string, string | null>();
+          yield* Effect.forEach(
+            runs.values(),
+            (run) =>
+              rerunPipeline(path, run).pipe(
+                Effect.tap((detail) => Effect.sync(() => outcomes.set(run.key, detail))),
+              ),
+            { discard: true },
+          );
+          return located.map(({ check, run }) => {
+            const detail = run === null ? NOT_A_PIPELINE : (outcomes.get(run.key) ?? null);
+            return { name: check.name, rerun: detail === null, detail };
+          });
+        }),
+      );
+    }),
+
     listReviewerCandidates: Effect.fn("BitbucketPullRequestApi.listReviewerCandidates")(
       function (input) {
         const query = input.query?.trim().toLowerCase() ?? "";
-
         return withRepository(input.repository, (path, workspace) =>
           Effect.all(
             [
@@ -780,17 +1000,14 @@ export const make = Effect.gen(function* () {
             Effect.map(([pullRequest, members]) => {
               const requested = new Set(pullRequest.reviewerIds);
               const author = pullRequest.author?.login;
-
               return {
                 // Bitbucket forbids requesting a review from the PR author.
                 candidates: members.items.flatMap(({ accountId, ...candidate }) => {
                   if (candidate.login === author) return [];
                   const isRequested = requested.has(candidate.id);
-
                   // Shown as the login so callers that match logins accept it; writes keep the UUID.
                   if (accountId !== null && accountId.toLowerCase() === query)
                     return [{ ...candidate, login: accountId, isRequested }];
-
                   return query.length > 0 &&
                     !candidate.login.toLowerCase().includes(query) &&
                     !candidate.name?.toLowerCase().includes(query) &&
@@ -809,7 +1026,6 @@ export const make = Effect.gen(function* () {
     setReviewerRequest: Effect.fn("BitbucketPullRequestApi.setReviewerRequest")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
-
         return readPage({
           operation: "getPullRequest",
           url: pullRequest,
@@ -818,12 +1034,10 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((current) => {
             // Bitbucket replaces the entire reviewer list.
             const uuids = new Set(current.reviewerIds);
-
             for (const reviewer of input.reviewers) {
               if (input.requested) uuids.add(reviewer.id);
               else uuids.delete(reviewer.id);
             }
-
             return bitbucket.request({
               method: "PUT",
               url: pullRequest,
@@ -838,14 +1052,11 @@ export const make = Effect.gen(function* () {
     runAction: Effect.fn("BitbucketPullRequestApi.runAction")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
-
         // Both reply with the pull request; a merge that runs long replies with a task instead.
         const reply = Effect.map((response: { readonly body: string }) => {
           const decoded = decodePullRequestJson(response.body);
-
           return Result.isSuccess(decoded) ? decoded.success : undefined;
         });
-
         if (input.action === "merge") {
           return bitbucket
             .request({
@@ -855,37 +1066,24 @@ export const make = Effect.gen(function* () {
             })
             .pipe(reply);
         }
-
         return bitbucket.request({ method: "POST", url: `${pullRequest}/decline` }).pipe(reply);
       });
     }),
 
     updateChangeRequest: Effect.fn("BitbucketPullRequestApi.updateChangeRequest")(function (input) {
-      return withRepository(input.repository, (path) => {
-        interface UpdatePullRequestBody {
-          title?: string;
-          description?: string;
-        }
-
-        const payload: UpdatePullRequestBody = {};
-
-        if (input.title !== undefined) {
-          payload.title = input.title;
-        }
-
-        if (input.body !== undefined) {
-          payload.description = input.body;
-        }
-
+      return withRepository(input.repository, (path) =>
         // Partial PUTs preserve concurrent edits to unchanged fields.
-        return bitbucket
+        bitbucket
           .request({
             method: "PUT",
             url: `${path}/pullrequests/${input.number}`,
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.body === undefined ? {} : { description: input.body }),
+            }),
           })
-          .pipe(Effect.asVoid);
-      });
+          .pipe(Effect.asVoid),
+      );
     }),
 
     comment: Effect.fn("BitbucketPullRequestApi.comment")(function (input) {
@@ -935,20 +1133,17 @@ export const make = Effect.gen(function* () {
               }),
             { discard: true },
           );
-
           if (input.body.trim().length > 0) {
             yield* bitbucket.request({
               method: "POST",
               url: `${pullRequest}/comments`,
-              // @effect-diagnostics-next-line globalJsonInEffect:off
+              // oxlint-disable-next-line effecttsgo/global-json-in-effect -- serializes a fixed literal request body from an already typed string
               body: JSON.stringify({ content: { raw: input.body } }),
             });
           }
-
           if (input.verdict === "approve") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/approve` });
           }
-
           if (input.verdict === "request-changes") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/request-changes` });
           }

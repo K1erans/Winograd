@@ -14,11 +14,9 @@ const issuedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const expiresAt = DateTime.makeUnsafe("2027-06-20T00:00:00.000Z");
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const scopes: ReadonlyArray<AuthEnvironmentScope> = ["access:read"];
-
 const layerAuthPairingLink = AuthPairingLinks.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
-
 const layerProviderSessionRuntime = ProviderSessionRuntime.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -75,7 +73,6 @@ describe("persistence error correlation", () => {
       assert.notInclude(decodeError.message, DateTime.formatIso(issuedAt));
 
       yield* sql`DROP TABLE auth_pairing_links`;
-
       const createError = yield* Effect.flip(
         pairingLinks.create({
           id,
@@ -89,7 +86,6 @@ describe("persistence error correlation", () => {
           expiresAt,
         }),
       );
-
       assert.instanceOf(createError, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(createError.correlation, { pairingLinkId: id });
       assert.notInclude(createError.message, credential);
@@ -157,7 +153,6 @@ describe("persistence error correlation", () => {
       );
 
       yield* sql`DROP TABLE provider_session_runtime`;
-
       const sqlFailure = yield* Effect.flip(
         runtimes.upsert({
           threadId,
@@ -171,7 +166,6 @@ describe("persistence error correlation", () => {
           runtimePayload: { secret: runtimePayload },
         }),
       );
-
       assert.instanceOf(sqlFailure, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(sqlFailure.correlation, { threadId });
       assert.equal(

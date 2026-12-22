@@ -15,12 +15,11 @@ const threadRef = (threadId: string) =>
   scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId));
 
 // Node has no DOM; entry only listens on the root's document for focus changes.
-// SAFETY: restoreFocusOnThreadEnter reads only `root.ownerDocument` on thread entry.
 const enterThread = (ref: ReturnType<typeof threadRef>) =>
   restoreFocusOnThreadEnter(ref, {
     root: {
       ownerDocument: Object.assign(new EventTarget(), { activeElement: null }),
-    } as never,
+    } as unknown as HTMLElement,
     focusComposer: () => {},
   });
 
@@ -30,24 +29,19 @@ describe("focusTerminal", () => {
     focusTerminal(ref, "b");
 
     const other = vi.fn(() => true);
-
     const unregisterOther = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "a",
       focus: other,
     });
-
     const target = vi.fn(() => true);
-
     const unregisterTarget = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
       focus: target,
     });
-
     unregisterTarget();
     const remount = vi.fn(() => true);
-
     const unregisterRemount = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
@@ -67,15 +61,12 @@ describe("focusTerminal", () => {
     focusTerminal(ref, "b");
 
     const first = vi.fn(() => true);
-
     const unregisterFirst = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "a",
       focus: first,
     });
-
     const second = vi.fn(() => true);
-
     const unregisterSecond = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "b",
@@ -105,19 +96,15 @@ describe("focusTerminal", () => {
     const ref = threadRef("panel-after-close");
     const panel = useRightPanelStore.getState();
     panel.openTerminal(ref, "a");
-
     const terminalSurfaceId = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       ref,
     ).activeSurfaceId!;
-
     panel.open(ref, "diff");
-
     const diffSurfaceId = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       ref,
     ).activeSurfaceId!;
-
     const focus = vi.fn(() => true);
     const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
 
@@ -127,12 +114,10 @@ describe("focusTerminal", () => {
     expect(focus).not.toHaveBeenCalled();
 
     panel.open(ref, "diff");
-
     const reopenedDiffId = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       ref,
     ).activeSurfaceId!;
-
     panel.closeSurface(ref, reopenedDiffId);
     focusPanelTerminalAfterClose(ref, reopenedDiffId);
     expect(focus).toHaveBeenCalledTimes(1);

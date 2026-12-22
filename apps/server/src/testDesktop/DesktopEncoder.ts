@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- One duplex FFmpeg child per negotiated video stream.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- One duplex FFmpeg child per negotiated video stream.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

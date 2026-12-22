@@ -12,7 +12,6 @@ import { PullRequestMetaLine } from "./pullRequestPresentation";
 export function PullRequestPrivateMark({ className }: { className?: string }) {
   const gt = useGT();
   const label = gt`Private`;
-
   return (
     <SharedTooltipTrigger
       render={<LockIcon role="img" aria-label={label} className={cn("shrink-0", className)} />}
@@ -23,7 +22,6 @@ export function PullRequestPrivateMark({ className }: { className?: string }) {
 
 export function PullRequestPrivateBadge() {
   const gt = useGT();
-
   return (
     <Badge size="control" variant="outline">
       <span className="flex items-center gap-1 text-muted-foreground">
@@ -54,7 +52,6 @@ export function PullRequestDetailHeaderBody({
   diffStat: ReactNode;
 }) {
   const gt = useGT();
-
   return (
     <div className="col-span-2 mt-1 min-w-0 px-4 pb-4">
       {title}
@@ -115,7 +112,6 @@ export function PullRequestDetailTabBar<Tab extends string>({
   const pointerIntent = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A rest timer still pending when the bar unmounts must not read for a closed panel.
   useEffect(() => () => clearTimeout(pointerIntent.current), []);
-
   return (
     <nav
       className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2"
@@ -123,13 +119,12 @@ export function PullRequestDetailTabBar<Tab extends string>({
       inert={inert}
     >
       <ToggleGroup
-        className="shrink-0"
+        className="max-w-full shrink-0 flex-wrap"
         size="segmented"
         variant="segmented"
         value={[value]}
         onValueChange={(next) => {
           const nextTab = tabs.find((item) => item.value === next[0])?.value;
-
           if (nextTab) onValueChange?.(nextTab);
         }}
       >
@@ -166,7 +161,7 @@ export function PullRequestChecksStatusLine({
   return (
     <span
       className={cn(
-        "ml-auto flex h-4 min-w-0 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs",
+        "ml-auto flex h-4 min-w-4 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs",
         className,
       )}
       {...props}

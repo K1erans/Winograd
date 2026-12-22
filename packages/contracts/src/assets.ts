@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
@@ -9,9 +10,8 @@ import {
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
-import { Predicate } from "effect";
 
-const ASSET_PATH_MAX_LENGTH = 1024;
+const ASSET_PATH_MAX_LENGTH = 4096;
 
 /**
  * The wire tag of a source control host's credentialed media. It names GitHub because GitHub had
@@ -25,7 +25,6 @@ export const NativeAppIconReference = Schema.Union([
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
   }),
 ]);
-
 export type NativeAppIconReference = typeof NativeAppIconReference.Type;
 
 export const AssetResource = Schema.Union([
@@ -80,25 +79,23 @@ export const AssetResource = Schema.Union([
     repository: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   }),
 ]);
-
 export type AssetResource = typeof AssetResource.Type;
 
 export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
 });
-
 export type AssetCreateUrlInput = typeof AssetCreateUrlInput.Type;
 
 export const AssetImageDimensions = Schema.Struct({
   width: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
   height: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
 });
-
 export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
 export const AssetCreateUrlResult = Schema.Struct({
+  // The signed token carries the workspace root and path, base64-encoded.
   relativeUrl: TrimmedNonEmptyString.check(
-    Schema.isMaxLength(4096),
+    Schema.isMaxLength(16_384),
     Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
   ),
   expiresAt: Schema.Number,
@@ -110,7 +107,6 @@ export const AssetCreateUrlResult = Schema.Struct({
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),
 });
-
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;
 
 export const ATTACHMENT_UPLOAD_URL_TTL_MS = 10 * 60_000;
@@ -125,21 +121,27 @@ const ImageAttachmentCreateUploadUrlInput = Schema.Struct({
   ),
 });
 
-const FileAttachmentCreateUploadUrlInput = Schema.Struct({
-  type: Schema.Literal("file"),
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
-  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
-  sizeBytes: NonNegativeInt.check(
-    Schema.isGreaterThanOrEqualTo(1),
-    Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
-  ),
-});
+const fileAttachmentCreateUploadUrlInput = (maxBytes: number) =>
+  Schema.Struct({
+    type: Schema.Literal("file"),
+    name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+    mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+    sizeBytes: NonNegativeInt.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(maxBytes),
+    ),
+  });
 
+/** The server refuses a file past the usual cap unless the upload arrives on a direct route. */
 export const AttachmentCreateUploadUrlInput = Schema.Union([
   ImageAttachmentCreateUploadUrlInput,
-  FileAttachmentCreateUploadUrlInput,
+  fileAttachmentCreateUploadUrlInput(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
 ]);
-
+/** Uploads an agent tool prepares stay within the usual cap. */
+export const AgentAttachmentCreateUploadUrlInput = Schema.Union([
+  ImageAttachmentCreateUploadUrlInput,
+  fileAttachmentCreateUploadUrlInput(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+]);
 export type AttachmentCreateUploadUrlInput = typeof AttachmentCreateUploadUrlInput.Type;
 
 export const AttachmentCreateUploadUrlResult = Schema.Struct({
@@ -150,13 +152,11 @@ export const AttachmentCreateUploadUrlResult = Schema.Struct({
   ),
   expiresAt: Schema.Number,
 });
-
 export type AttachmentCreateUploadUrlResult = typeof AttachmentCreateUploadUrlResult.Type;
 
 export const AttachmentDeleteInput = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
-
 export type AttachmentDeleteInput = typeof AttachmentDeleteInput.Type;
 
 export class AttachmentUploadSigningKeyError extends Schema.TaggedError<AttachmentUploadSigningKeyError>()(
@@ -224,8 +224,7 @@ export class AssetPreviewTypeValidationError extends Schema.TaggedError<AssetPre
   },
 ) {
   override get message(): string {
-    return Predicate.isTagged(this.resource, "media-file") ||
-      Predicate.isTagged(this.resource, "draft-workspace-file")
+    return this.resource._tag === "media-file" || this.resource._tag === "draft-workspace-file"
       ? "Only images, videos, audio, HTML, and PDF files can be previewed."
       : "Only browser documents and images can be previewed.";
   }
@@ -239,7 +238,7 @@ export class AssetWorkspaceAssetInspectionError extends Schema.TaggedError<Asset
   },
 ) {
   override get message(): string {
-    return Predicate.isTagged(this.resource, "media-file")
+    return this.resource._tag === "media-file"
       ? "Failed to inspect the media file."
       : "Failed to inspect the workspace asset.";
   }
@@ -254,9 +253,9 @@ export class AssetWorkspaceAssetNotFoundError extends Schema.TaggedError<AssetWo
   },
 ) {
   override get message(): string {
-    return Predicate.isTagged(this.resource, "media-file")
+    return this.resource._tag === "media-file"
       ? "Media file was not found."
-      : Predicate.isTagged(this.resource, "tool-output-image")
+      : this.resource._tag === "tool-output-image"
         ? "Tool output image was not found."
         : "Workspace asset was not found.";
   }
@@ -358,5 +357,4 @@ export const AssetAccessError = Schema.Union([
   AssetSourceControlMediaUrlValidationError,
   AssetSigningKeyLoadError,
 ]);
-
 export type AssetAccessError = typeof AssetAccessError.Type;

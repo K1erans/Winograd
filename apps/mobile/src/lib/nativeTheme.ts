@@ -7,12 +7,10 @@ const nativeColorsByTheme = new WeakMap<MobileThemeVariables, MaterialColors>();
 
 export function createNativeThemeColors(colors: MobileThemeVariables): MaterialColors {
   let nativeColors = nativeColorsByTheme.get(colors);
-
   if (!nativeColors) {
     nativeColors = buildNativeThemeColors(colors);
     nativeColorsByTheme.set(colors, nativeColors);
   }
-
   return nativeColors;
 }
 
@@ -67,9 +65,7 @@ function buildNativeThemeColors(colors: MobileThemeVariables): MaterialColors {
     onTertiaryFixed: colors["--color-primary-foreground"],
     onTertiaryFixedVariant: colors["--color-primary-foreground"],
   } satisfies Record<keyof MaterialColors, string>;
-
   // Material scheme roles are opaque. Composite translucent RN fills onto the canvas.
-  // SAFETY: mapping every entry of `roles`, which satisfies all MaterialColors keys, keeps exactly those keys.
   return Object.fromEntries(
     Object.entries(roles).map(([role, color]) => [
       role,

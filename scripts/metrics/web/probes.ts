@@ -77,13 +77,14 @@ export const RENDER_PROBE = `(() => {
             const keys = Object.keys(props).filter((key) => !Object.is(previous.memoizedProps?.[key], props[key]));
             cause = keys.length ? "props:" + keys.slice(0, 4).join(",") : "parent-same-props<-" + parentName;
           } else cause = "context";
-          if (state.slotNames.includes(name)) {
+          if (state.slots.length < 200 && state.slotNames.includes(name)) {
             let a = previous.memoizedState, b = node.memoizedState;
             for (let slot = 0; a && b && slot < 4000; slot++, a = a.next, b = b.next) {
               if (Object.is(a.memoizedState, b.memoizedState) || isEffect(b.memoizedState)) continue;
               const out = [];
               diff(a.memoizedState, b.memoizedState, "#" + slot, out, 0);
-              if (state.slots.length < 200) state.slots.push(name + " " + out.join(" "));
+              state.slots.push(name + " " + out.join(" "));
+              if (state.slots.length === 200) break;
             }
           }
         }
@@ -117,7 +118,6 @@ export const RENDER_PROBE = `(() => {
 })()`;
 
 const Count = Schema.Struct({ name: Schema.String, count: Schema.Number });
-
 export const ProbeReading = Schema.Struct({
   commits: Schema.Number,
   renders: Schema.Number,
@@ -125,7 +125,6 @@ export const ProbeReading = Schema.Struct({
   causes: Schema.Array(Count),
   slots: Schema.Array(Schema.String),
 });
-
 export type ProbeReading = typeof ProbeReading.Type;
 
 /** What the result file keeps of a probe reading; the full one goes to the artifacts. */

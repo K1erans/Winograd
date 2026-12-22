@@ -8,7 +8,7 @@ import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron } from "../../env";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useProjectGroups } from "../../hooks/useSidebarProjectGroups";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -39,7 +39,7 @@ export function ProjectsPage() {
   const projects = useProjects();
 
   // Subagents, side chats and workflow steps live under their thread, not in project lists.
-  const threads = useThreadShells().filter(
+  const threads = useQuietThreadShells().filter(
     (thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage),
   );
 

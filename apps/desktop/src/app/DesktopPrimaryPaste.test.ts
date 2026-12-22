@@ -7,7 +7,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readGtkPrimaryPasteEnabled } from "./DesktopPrimaryPaste.ts";
-import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
@@ -24,9 +23,10 @@ const spawnerWithStdout = (
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: Predicate.isFunction(stdout)
-          ? stdout(Predicate.isTagged(command, "StandardCommand") ? command.command : "")
-          : stdout,
+        stdout:
+          typeof stdout === "function"
+            ? stdout(command._tag === "StandardCommand" ? command.command : "")
+            : stdout,
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -58,6 +58,11 @@ describe("readGtkPrimaryPasteEnabled", () => {
       assert.isTrue(yield* read(spawnerWithStdout(Stream.make(encoder.encode("true\n")))));
       // A missing schema prints nothing on stdout.
       assert.isTrue(yield* read(spawnerWithStdout(Stream.empty)));
+      const gsettingsOff = spawnerWithStdout((command) =>
+        command === "gsettings" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
+      );
+      assert.isFalse(yield* read(gsettingsOff, "ubuntu:Gnome"));
+      assert.isTrue(yield* read(gsettingsOff, "not-gnome"));
     }),
   );
 

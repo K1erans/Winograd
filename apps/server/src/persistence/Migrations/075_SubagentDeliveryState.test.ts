@@ -14,12 +14,10 @@ layer("075_SubagentDeliveryState", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 74 });
-
       const payloads = [
         ["delivered", deliveredPayload],
         ["unreadable", ""],
       ];
-
       for (const [id, payload] of payloads) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_subagents (
@@ -33,12 +31,10 @@ layer("075_SubagentDeliveryState", (it) => {
       }
 
       yield* runMigrations({ toMigrationInclusive: 75 });
-
       const rows = yield* sql`
         SELECT subagent_id, completion_delivery_state, payload_json
         FROM orchestration_v2_projection_subagents ORDER BY subagent_id
       `;
-
       assert.deepStrictEqual(rows, [
         {
           subagent_id: "delivered",

@@ -7,7 +7,6 @@ export function ComposerErrorNotice(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-
   return (
     <View className="px-4 pb-3">
       <Notice

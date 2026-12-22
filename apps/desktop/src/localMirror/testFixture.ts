@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalDate:off nodeBuiltinImport:off -- Shared in-memory mock remote server and test harness for Local Mirror unit tests.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- Shared in-memory mock remote server and test harness for Local Mirror unit tests.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

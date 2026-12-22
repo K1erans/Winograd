@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - proxies Metro's HTTP and inspector sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- proxies Metro's HTTP and inspector sockets.
 /**
  * mobile:metrics' `--build release`: the dev client runs Metro's production bundle as `hermesc -O`
  * bytecode, like a store build, so timings and heap growth leave out React's and Hermes's dev
@@ -24,7 +24,6 @@ function hermesc(checkout: string, host: string) {
   const fromApp = NodeModule.createRequire(NodePath.join(checkout, "apps/mobile/package.json"));
   const fromReactNative = NodeModule.createRequire(fromApp.resolve("react-native/package.json"));
   const platform = host === "darwin" ? "osx-bin" : "linux64-bin";
-
   return NodePath.join(
     NodePath.dirname(fromReactNative.resolve("hermes-compiler/package.json")),
     "hermesc",
@@ -52,11 +51,9 @@ const metroGet = (port: number, path: string) =>
         );
       });
     });
-
     request.on("error", (error) =>
       resume(Effect.fail(new DeviceError({ message: `Metro did not answer: ${error.message}` }))),
     );
-
     return Effect.sync(() => request.destroy());
   });
 
@@ -77,7 +74,6 @@ const compile = Effect.fn("releaseBytecode.compile")(function* (input: {
     `${js}.hbc`,
     js,
   ]);
-
   return yield* fs.readFile(`${js}.hbc`);
 });
 
@@ -86,7 +82,6 @@ function forward(metroPort: number, port: number) {
   return (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const headers = { ...request.headers };
     delete headers["accept-encoding"];
-
     const upstream = NodeHttp.request(
       { host: "127.0.0.1", port: metroPort, method: request.method, path: request.url, headers },
       (answer) => {
@@ -94,7 +89,6 @@ function forward(metroPort: number, port: number) {
         answer.on("data", (chunk: Buffer) => chunks.push(chunk));
         answer.on("end", () => {
           let body = Buffer.concat(chunks);
-
           if (/json|text|multipart/.test(String(answer.headers["content-type"] ?? "")))
             body = Buffer.from(body.toString("utf8").replaceAll(`:${metroPort}`, `:${port}`));
           const out = { ...answer.headers, "content-length": String(body.length) };
@@ -104,7 +98,6 @@ function forward(metroPort: number, port: number) {
         });
       },
     );
-
     upstream.on("error", (error) => {
       response.writeHead(502);
       response.end(String(error));
@@ -118,18 +111,15 @@ function forwardUpgrade(metroPort: number, port: number) {
   return (request: NodeHttp.IncomingMessage, socket: NodeNet.Socket, head: Buffer) => {
     const upstream = NodeNet.connect(metroPort, "127.0.0.1", () => {
       const lines = [`${request.method} ${request.url} HTTP/${request.httpVersion}`];
-
       for (let index = 0; index < request.rawHeaders.length; index += 2)
         lines.push(
           `${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]?.replaceAll(`:${port}`, `:${metroPort}`)}`,
         );
       upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
-
       if (head.length > 0) upstream.write(head);
       socket.pipe(upstream);
       upstream.pipe(socket);
     });
-
     upstream.on("error", () => socket.destroy());
     socket.on("error", () => upstream.destroy());
   };
@@ -144,7 +134,6 @@ export const serveReleaseBytecode = Effect.fn("releaseBytecode.serve")(function*
 }) {
   const bytecode = yield* compile(input);
   const toMetro = forward(input.metroPort, input.port);
-
   const server = NodeHttp.createServer((request, response) => {
     if (!/\.bundle(\?|$)/.test(request.url ?? "")) return toMetro(request, response);
     response.writeHead(200, {
@@ -153,7 +142,6 @@ export const serveReleaseBytecode = Effect.fn("releaseBytecode.serve")(function*
     });
     response.end(bytecode);
   });
-
   server.on("upgrade", forwardUpgrade(input.metroPort, input.port));
   yield* Effect.acquireRelease(
     Effect.callback<void, DeviceError>((resume) => {
@@ -168,6 +156,5 @@ export const serveReleaseBytecode = Effect.fn("releaseBytecode.serve")(function*
         server.close();
       }),
   );
-
   return bytecode.length;
 });

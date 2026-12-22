@@ -56,9 +56,7 @@ function valueFor(
   metric: UsageChartMetric,
 ): number {
   const entry = totals?.byProvider.get(provider);
-
   if (entry === undefined) return 0;
-
   return metric === "tokens" ? entry.totalTokens : entry.costUsd;
 }
 
@@ -69,23 +67,19 @@ function buildPeriodColumns(
 ): readonly DayColumn[] {
   return periods.map((period) => {
     const entry = byPeriod.get(period);
-
     const bands = PROVIDER_ORDER.map((provider) => ({
       provider,
       value: valueFor(entry, provider, metric),
     }));
-
     return { bands, total: bands.reduce((sum, band) => sum + band.value, 0) };
   });
 }
 
 function monotoneTangents(points: readonly Point[]): readonly number[] {
   const count = points.length;
-
   if (count < 2) return [0];
 
   const slopes: number[] = [];
-
   for (let index = 0; index < count - 1; index += 1) {
     const dx = (points[index + 1]?.x ?? 0) - (points[index]?.x ?? 0);
     const dy = (points[index + 1]?.y ?? 0) - (points[index]?.y ?? 0);
@@ -95,7 +89,6 @@ function monotoneTangents(points: readonly Point[]): readonly number[] {
   const tangents: number[] = Array.from({ length: count }, () => 0);
   tangents[0] = slopes[0] ?? 0;
   tangents[count - 1] = slopes[count - 2] ?? 0;
-
   for (let index = 1; index < count - 1; index += 1) {
     const previous = slopes[index - 1] ?? 0;
     const next = slopes[index] ?? 0;
@@ -104,17 +97,14 @@ function monotoneTangents(points: readonly Point[]): readonly number[] {
 
   for (let index = 0; index < count - 1; index += 1) {
     const slope = slopes[index] ?? 0;
-
     if (slope === 0) {
       tangents[index] = 0;
       tangents[index + 1] = 0;
       continue;
     }
-
     const a = (tangents[index] ?? 0) / slope;
     const b = (tangents[index + 1] ?? 0) / slope;
     const magnitude = a * a + b * b;
-
     if (magnitude > 9) {
       const scale = 3 / Math.sqrt(magnitude);
       tangents[index] = scale * a * slope;
@@ -140,7 +130,6 @@ function smoothCurve(points: readonly Point[]): readonly CurveSegment[] {
   for (let index = 0; index < points.length - 1; index += 1) {
     const from = points[index];
     const to = points[index + 1];
-
     if (from === undefined || to === undefined) continue;
     const dx = to.x - from.x;
     segments.push({
@@ -150,20 +139,16 @@ function smoothCurve(points: readonly Point[]): readonly CurveSegment[] {
       to,
     });
   }
-
   return segments;
 }
 
 function curvePath(segments: readonly CurveSegment[]): string {
   const first = segments[0];
-
   if (first === undefined) return "";
   let path = `M${first.from.x.toFixed(2)},${first.from.y.toFixed(2)}`;
-
   for (const segment of segments) {
     path += ` C${segment.c1.x.toFixed(2)},${segment.c1.y.toFixed(2)} ${segment.c2.x.toFixed(2)},${segment.c2.y.toFixed(2)} ${segment.to.x.toFixed(2)},${segment.to.y.toFixed(2)}`;
   }
-
   return path;
 }
 
@@ -171,18 +156,16 @@ function areaPath(line: string) {
   return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
 }
 
-interface ChartScale {
-  readonly max: number;
-  readonly ticks: readonly number[];
-}
-
-function niceScale(peak: number, count: number, minStep: number): ChartScale {
+function niceScale(
+  peak: number,
+  count: number,
+  minStep: number,
+): { max: number; ticks: readonly number[] } {
   if (peak <= 0) return { max: 0, ticks: [0] };
 
   const rawStep = peak / count;
   const magnitude = 10 ** Math.floor(Math.log10(rawStep));
   const normalized = rawStep / magnitude;
-
   const step = Math.max(
     (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude,
     minStep,
@@ -190,9 +173,7 @@ function niceScale(peak: number, count: number, minStep: number): ChartScale {
 
   const max = Math.ceil(peak / step) * step;
   const ticks: number[] = [];
-
   for (let value = 0; value <= max + step * 1e-6; value += step) ticks.push(value);
-
   return { max, ticks };
 }
 
@@ -208,7 +189,6 @@ function chartScale(
     (max, column) => column.bands.reduce((inner, band) => Math.max(inner, band.value), max),
     0,
   );
-
   return peak === 0 && loadingProviders.size > 0
     ? { max: TICK_COUNT, ticks: PLACEHOLDER_TICKS, labeled: false }
     : { ...niceScale(peak, TICK_COUNT, minStep), labeled: true };
@@ -229,10 +209,8 @@ function buildChart(
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
   const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
-
   const paths = providers.map((provider) => {
     const slot = PROVIDER_ORDER.indexOf(provider);
-
     const line = curvePath(
       smoothCurve(
         columns.map((column, periodIndex) => ({
@@ -241,7 +219,6 @@ function buildChart(
         })),
       ),
     );
-
     return {
       provider,
       loading: loadingProviders.has(provider),
@@ -270,7 +247,6 @@ function UsageChartTooltip({
   readonly format: (value: number) => string;
 }) {
   const partial = providers.some((provider) => loadingProviders.has(provider));
-
   return (
     <div
       ref={tooltipRef}
@@ -283,7 +259,6 @@ function UsageChartTooltip({
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
         const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
-
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -341,7 +316,6 @@ function UsageChartPlot({
   const plotRef = useRef<HTMLDivElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
-
   const hoverIndex =
     hoverFraction === null || periods.length === 0
       ? null
@@ -351,7 +325,6 @@ function UsageChartPlot({
     const plot = plotRef.current;
     const tooltip = tooltipRef.current;
     const hoverPosition = hoverPositionRef.current;
-
     if (plot === null || tooltip === null || hoverPosition === null) return;
 
     const gap = 12;
@@ -359,17 +332,14 @@ function UsageChartPlot({
     const tooltipHeight = tooltip.offsetHeight;
     const plotWidth = plot.clientWidth;
     const plotHeight = plot.clientHeight;
-
     const preferredLeft =
       hoverPosition.x + gap + tooltipWidth <= plotWidth
         ? hoverPosition.x + gap
         : hoverPosition.x - gap - tooltipWidth;
-
     const preferredTop =
       hoverPosition.y + gap + tooltipHeight <= plotHeight
         ? hoverPosition.y + gap
         : hoverPosition.y - gap - tooltipHeight;
-
     const left = Math.min(Math.max(0, preferredLeft), Math.max(0, plotWidth - tooltipWidth));
     const top = Math.min(Math.max(0, preferredTop), Math.max(0, plotHeight - tooltipHeight));
     plot.style.setProperty("--usage-tooltip-left", `${left}px`);
@@ -383,7 +353,6 @@ function UsageChartPlot({
 
     const plot = plotRef.current;
     const tooltip = tooltipRef.current;
-
     if (plot === null || tooltip === null) return;
 
     return observeResize([plot, tooltip], positionTooltip);
@@ -391,10 +360,8 @@ function UsageChartPlot({
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
-
     if (plot === null || periods.length === 0) return;
     const bounds = plot.getBoundingClientRect();
-
     if (bounds.width === 0) return;
     const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
     const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
@@ -468,11 +435,9 @@ export function UsageProviderChart({
   const m = useMessages();
   const periods = resolution === "hour" ? hours : days;
   const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
-
   const byPeriod = new Map(
     totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
-
   const { columns, scale, paths, stepX } = buildChart(
     periods,
     byPeriod,
@@ -482,17 +447,14 @@ export function UsageProviderChart({
   );
 
   const toY = (value: number) => valueToY(value, scale.max);
-
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
-
-  const format = metric === "tokens" ? formatTokens : (value: number) => formatUsd(value, locale);
-
+  const format = (value: number) =>
+    metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
       : formatDayShort(period, locale);
-
   const formatTooltipPeriod = (period: string) =>
     resolution === "hour" && referenceTime !== undefined
       ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)
@@ -526,7 +488,6 @@ export function UsageProviderChart({
         >
           {scale.ticks.map((tick) => {
             const y = toY(tick);
-
             return (
               <line
                 key={tick}
@@ -613,7 +574,6 @@ export function UsageProviderChart({
           <tbody>
             {periods.map((period, index) => {
               const column = columns[index];
-
               return (
                 <tr key={period}>
                   <th scope="row">{formatTooltipPeriod(period)}</th>

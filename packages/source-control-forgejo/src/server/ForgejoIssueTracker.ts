@@ -23,6 +23,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
+import { isForgejoWipTitle } from "./forgejoPullRequests.ts";
 import {
   ForgejoIssue,
   ForgejoIssueConfig,
@@ -47,12 +48,6 @@ import {
 
 const KIND = IssueTrackerKind.make("forgejo");
 
-interface ForgejoIssuePatchBody {
-  title?: string;
-  body?: string;
-  assignees?: ReadonlyArray<string>;
-}
-
 const CAPABILITIES: IssueCapabilities = {
   create: true,
   edit: true,
@@ -68,7 +63,6 @@ const CAPABILITIES: IssueCapabilities = {
 
 /** Forgejo's own ceiling on a page, which a self-hosted server may lower. */
 const PAGE_SIZE = 50;
-
 /** How many pages of a listing with no cursor of its own are read before giving up on the rest. */
 const MAX_PAGES = 10;
 
@@ -82,11 +76,9 @@ const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
 const repoPath = (scope: string) => `repos/${scope.split("/").map(encodeURIComponent).join("/")}`;
 const orgPath = (scope: string) => `orgs/${encodeURIComponent(scope.split("/").at(-2) ?? "")}`;
 const issuePath = (scope: string, number: number) => `${repoPath(scope)}/issues/${number}`;
-
 const isNoOrg = (error: IssueTrackerError) =>
   error.reason === "not-found" ||
   (isForgejoCliError(error.cause) && error.cause.reason === "forbidden");
-
 const dedupeLabels = <T extends { readonly name: string }>(rows: ReadonlyArray<T>) =>
   rows.filter((label, index) => rows.findIndex((other) => other.name === label.name) === index);
 
@@ -105,10 +97,8 @@ interface CommentKey {
 
 function parseCommentsCursor(cursor: string): CommentKey | null {
   const match = /^(0|-?[1-9]\d{0,15})\.([1-9]\d{0,15})$/.exec(cursor);
-
   if (match === null) return null;
   const key = { at: Number(match[1]), id: Number(match[2]) };
-
   return Number.isSafeInteger(key.at) && Number.isSafeInteger(key.id) ? key : null;
 }
 
@@ -122,15 +112,19 @@ const commentKey = (comment: typeof ForgejoComment.Type): CommentKey => ({
 
 const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at && a.id < b.id);
 
-/** An issue-list cursor is `page:rows-before-it`; a bare page is from before rows were counted. */
+/** `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy. */
 function parseIssuesCursor(cursor: string | undefined) {
-  if (cursor === undefined) return { page: 1, seen: 0 };
-  const match = /^([1-9]\d{0,6})(?::(\d{1,9}))?$/.exec(cursor);
-
+  if (cursor === undefined) return { page: 1, seen: 0, emittedKeys: new Set<string>() };
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?$/.exec(
+    cursor,
+  );
   if (match === null) return null;
+  const keys = match[3]?.split(",") ?? [];
+  const emittedKeys = new Set(keys);
+  if (keys.length >= PAGE_SIZE || emittedKeys.size !== keys.length) return null;
   const page = Number(match[1]);
-
-  return { page, seen: match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]) };
+  const seen = match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]);
+  return { page, seen, emittedKeys };
 }
 
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
@@ -162,7 +156,6 @@ function permissions(
   const active = !repository.archived;
   const canWrite = repository.permissions?.push ?? false;
   const canEdit = canWrite || issue.user?.login === viewer;
-
   return {
     setState: active && canEdit,
     comment: active && (!issue.is_locked || canWrite),
@@ -177,11 +170,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     const cli = yield* ForgejoCli.ForgejoCli;
 
     const refused = (operation: string, detail: string, cause?: unknown) =>
-      new IssueTrackerError(
-        cause === undefined
-          ? { tracker: KIND, operation, reason: "failed", detail }
-          : { tracker: KIND, operation, reason: "failed", detail, cause },
-      );
+      new IssueTrackerError({
+        tracker: KIND,
+        operation,
+        reason: "failed",
+        detail,
+        ...(cause === undefined ? {} : { cause }),
+      });
 
     const notFound = (operation: string) =>
       new IssueTrackerError({
@@ -222,9 +217,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           if (result.stdoutTruncated) {
             return Effect.fail(refused(operation, "Forgejo response exceeded the output limit."));
           }
-
           const decoded = decodeJsonResult(schema)(result.stdout);
-
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(
@@ -267,17 +260,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       }).pipe(
         Effect.flatMap((result) => {
           const decoded = decodeJsonResult(Schema.NullOr(Schema.Array(schema)))(result.stdout);
-
           if (Result.isFailure(decoded)) {
             return Effect.fail(
               refused(operation, "Forgejo returned an invalid response.", decoded.failure),
             );
           }
-
           const rows = decoded.success ?? [];
           const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
           const total = /^x-total-count:\s*(\d+)\s*$/im.exec(result.stderr)?.[1];
-
           const more =
             rows.length > 0 &&
             (links !== undefined
@@ -286,11 +276,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 (total !== undefined
                   ? seen + rows.length < Number(total)
                   : rows.length >= PAGE_SIZE));
-
           return Effect.succeed({ rows, nextCursor: more ? String(page + 1) : null });
         }),
       );
-
     // A personal owner answers 404 and a token without the organization scope 403: no org labels.
     const orgLabelsPage = (target: Target, operation: string, page: number, seen: number) =>
       readPage(target, operation, `${orgPath(target.scope)}/labels`, page, ForgejoLabel, {
@@ -315,7 +303,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       input: Target & { readonly key: string },
     ): Effect.Effect<{ readonly number: number; readonly path: string }, IssueTrackerError> => {
       const number = parseNumber(input.key);
-
       return number === null
         ? Effect.fail(notFound(operation))
         : Effect.succeed({ number, path: issuePath(input.scope, number) });
@@ -338,18 +325,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       schema: Schema.Codec<A, unknown, never, never>,
     ) {
       const rows: A[] = [];
-
       for (let page = 1; page <= MAX_PAGES; page++) {
         // Forgejo /timeline omits Link and sets X-Total-Count to the page length, not the full list.
         const next = yield* readPage(target, operation, path, page, schema, {
           assumeMoreWithoutLink: true,
         });
-
         rows.push(...next.rows);
-
         if (next.nextCursor === null) break;
       }
-
       return rows;
     });
 
@@ -363,7 +346,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     ) {
       const ids = new Map<string, number>();
       let seen = 0;
-
       for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
         const next = yield* readPage(
           target,
@@ -373,32 +355,23 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           ForgejoLabel,
           { seen },
         );
-
         seen += next.rows.length;
-
         for (const label of next.rows) {
           if (names.includes(label.name)) ids.set(label.name, label.id);
         }
-
         if (next.nextCursor === null) break;
       }
-
       seen = 0;
-
       for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
         const next = yield* orgLabelsPage(target, operation, page, seen);
         seen += next.rows.length;
-
         for (const label of next.rows)
           if (names.includes(label.name) && !ids.has(label.name)) ids.set(label.name, label.id);
-
         if (next.nextCursor === null) break;
       }
-
       if (names.some((name) => !ids.has(name))) {
         return yield* refused(operation, "Forgejo found no label by one of the names given.");
       }
-
       return [...ids.values()];
     });
 
@@ -414,7 +387,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         Effect.flatMap((rows) => {
           const boundary =
             before === undefined ? -1 : rows.findIndex((row) => row.id === before.id);
-
           // The server's order is stored seconds, then id. `created_at` carries a minute-precision
           // offset that can misorder historical rows, so it is compared only once the boundary
           // comment has been deleted.
@@ -424,15 +396,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               : boundary >= 0
                 ? rows.slice(0, boundary)
                 : rows.filter((row) => isBefore(commentKey(row), before));
-
           const selected = earlier.slice(-PAGE_SIZE);
           const oldest = selected[0];
-
           const nextCursor =
             oldest !== undefined && earlier.length > selected.length
               ? `${commentKey(oldest).at}.${oldest.id}`
               : null;
-
           return Effect.forEach(
             selected,
             (comment) =>
@@ -459,21 +428,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     ): Effect.Effect<ReadonlyArray<IssueLinkedPullRequest>, IssueTrackerError> => {
       // A reference may come from another repository, which is where that pull request is read.
       const cited = new Map<string, { readonly repository: string; readonly number: number }>();
-
       for (const entry of timeline) {
         if (entry.type !== "pull_ref" || !entry.ref_issue?.pull_request) continue;
         const named = entry.ref_issue.repository?.full_name;
-
         // The scope may carry the server's mount path in front of the same repository.
         const repository =
           named === undefined || target.scope.endsWith(`/${named}`) ? target.scope : named;
-
         cited.set(`${repository}#${entry.ref_issue.number}`, {
           repository,
           number: entry.ref_issue.number,
         });
       }
-
       return Effect.forEach(
         cited.values(),
         ({ repository, number }) =>
@@ -501,7 +466,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   : pull.state === "closed"
                     ? ("closed" as const)
                     : ("open" as const),
-                isDraft: pull.draft ?? false,
+                isDraft: pull.draft ?? isForgejoWipTitle(pull.title),
                 // Forgejo's timeline cites the pull request without saying whether it closes the issue.
                 closesIssue: false,
               },
@@ -523,36 +488,27 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
       listIssues: Effect.fn("ForgejoIssueTracker.listIssues")(function* (input) {
         const cursor = parseIssuesCursor(input.cursor);
-
         if (cursor === null) {
           return yield* refused("listIssues", "The cursor was not one Forgejo handed out.");
         }
-
         const params = new URLSearchParams({
           type: "issues",
           state: input.state,
           sort: input.sort === "created" ? "latest" : "recentupdate",
         });
-
         const labels = input.labels ?? [];
-
         if (labels.length > 0) params.set("labels", labels.join(","));
         const text = input.query?.trim() ?? "";
-
         if (text.length > 0) params.set("q", text);
-
         if (input.involvement !== "all") {
           params.set(INVOLVEMENT_PARAM[input.involvement], input.viewer);
         }
-
         if (input.assignee !== undefined) params.set("assigned_by", input.assignee);
-
         // `assigned_by` names one person, so "assigned to me" is kept here beside a named assignee.
         const alsoAssignedTo =
           input.involvement === "assigned" && input.assignee !== undefined
             ? input.viewer.toLowerCase()
             : null;
-
         const { rows, nextCursor } = yield* readPage(
           input,
           "listIssues",
@@ -575,17 +531,30 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               ),
           ),
         );
-
+        const matches = rows
+          .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
+          // Forgejo documents `labels` as matching any of them; every one is what was asked.
+          .filter(
+            (issue) =>
+              !cursor.emittedKeys.has(issue.key) &&
+              labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
+              (alsoAssignedTo === null ||
+                issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
+          );
+        const items = matches.slice(0, Math.min(Math.max(input.limit, 1), PAGE_SIZE));
+        if (items.length < matches.length) {
+          const emittedKeys = new Set(items.map((issue) => issue.key));
+          for (const row of rows) {
+            const key = String(row.number);
+            if (cursor.emittedKeys.has(key)) emittedKeys.add(key);
+          }
+          return {
+            items,
+            nextCursor: `${cursor.page}:${cursor.seen}:${[...emittedKeys].join(",")}`,
+          };
+        }
         return {
-          items: rows
-            .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
-            // Forgejo documents `labels` as matching any of them; every one is what was asked.
-            .filter(
-              (issue) =>
-                labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
-                (alsoAssignedTo === null ||
-                  issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
-            ),
+          items,
           nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
         };
       }),
@@ -598,23 +567,32 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 getIssue(input, "getIssue", path),
                 getRepository(input, "getIssue"),
                 getViewer(input, "getIssue"),
-                readEveryPage(input, "getIssue", `${path}/timeline`, ForgejoTimelineEntry),
+                // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+                readEveryPage(
+                  input,
+                  "getIssue",
+                  `${path}/timeline`,
+                  Schema.NullOr(ForgejoTimelineEntry),
+                ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 3 },
             ),
           ),
           Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
-            Effect.all([
-              commentsPage(
-                input,
-                "getIssue",
-                issuePath(input.scope, issue.number),
-                undefined,
-                viewer,
-              ),
-              linkedPullRequests(input, timeline),
-            ]).pipe(
+            Effect.all(
+              [
+                commentsPage(
+                  input,
+                  "getIssue",
+                  issuePath(input.scope, issue.number),
+                  undefined,
+                  viewer,
+                ),
+                linkedPullRequests(input, timeline),
+              ],
+              { concurrency: 2 },
+            ).pipe(
               Effect.map(([conversation, links]) => ({
                 ...forgejoIssue(issue),
                 body: issue.body ?? "",
@@ -633,7 +611,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
       getComments: (input) => {
         const before = parseCommentsCursor(input.cursor);
-
         return before === null
           ? Effect.fail(refused("getComments", "The cursor was not one Forgejo handed out."))
           : Effect.all([issueTarget("getComments", input), getViewer(input, "getComments")]).pipe(
@@ -686,22 +663,18 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           // Resolved before anything is written, so an unknown label changes nothing.
           input.labels === undefined ? Effect.void : labelIds(input, "update", input.labels),
         ]).pipe(
-          Effect.flatMap(([{ path }, labels]) => {
-            const patchBody: ForgejoIssuePatchBody = {};
-
-            if (input.title !== undefined) patchBody.title = input.title;
-
-            if (input.body !== undefined) patchBody.body = input.body;
-
-            if (input.assignees !== undefined) patchBody.assignees = input.assignees;
-
-            return Effect.all([
+          Effect.flatMap(([{ path }, labels]) =>
+            Effect.all([
               input.title === undefined && input.body === undefined && input.assignees === undefined
                 ? Effect.void
                 : write(input, "update", {
                     path,
                     method: "PATCH",
-                    body: patchBody,
+                    body: {
+                      ...(input.title === undefined ? {} : { title: input.title }),
+                      ...(input.body === undefined ? {} : { body: input.body }),
+                      ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
+                    },
                   }),
               labels === undefined
                 ? Effect.void
@@ -710,18 +683,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                     method: "PUT",
                     body: { labels },
                   }),
-            ]);
-          }),
+            ]),
+          ),
           Effect.asVoid,
         ),
 
       setState: (input) => {
         const wanted = ISSUE_STATES.find((state) => state.name === input.state);
-
         if (wanted === undefined) {
           return Effect.fail(refused("setState", `A Forgejo issue has no "${input.state}" state.`));
         }
-
         return issueTarget("setState", input).pipe(
           Effect.flatMap(({ path }) =>
             write(input, "setState", { path, method: "PATCH", body: { state: wanted.category } }),
@@ -737,7 +708,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 refused("setReaction", "The comment id names no Forgejo comment."),
               );
             }
-
             return write(input, "setReaction", {
               path:
                 input.subjectId === undefined
@@ -797,7 +767,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
             })),
             assignees: assignees.flatMap((user) => {
               const actor = forgejoActor(user);
-
               return actor === null ? [] : [{ ...actor, id: actor.login }];
             }),
             truncated: repo.nextCursor !== null || org.nextCursor !== null,

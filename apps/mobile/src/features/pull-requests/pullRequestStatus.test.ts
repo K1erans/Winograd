@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 
 const author = { login: "julius", name: null, avatarUrl: null };
-
 function review(state: string, at: string): PullRequestComment {
   return {
     id: `${state}:${at}`,
@@ -16,13 +15,11 @@ function review(state: string, at: string): PullRequestComment {
     reviewState: state,
   };
 }
-
 function activity(
   comments: readonly PullRequestComment[],
 ): Pick<PullRequestActivity, "comments" | "commits"> {
   return { comments, commits: [] };
 }
-
 function check(status: PullRequestCheck["status"]): PullRequestCheck {
   return { name: status, status, url: null, description: null };
 }
@@ -36,7 +33,6 @@ describe("mobile overview review status", () => {
         review("APPROVED", "2026-10-10T09:00:00Z"),
       ]),
     );
-
     expect(result.title).toBe("Changes requested");
     expect(result.reviews).toHaveLength(1);
   });
@@ -49,7 +45,6 @@ describe("mobile overview review status", () => {
         activity([approved, review("DISMISSED", "2026-10-10T10:00:00Z")]),
       ).reviews,
     ).toEqual([]);
-
     const result = pullRequestReviewSummary(
       { reviewers: [author] },
       {
@@ -59,7 +54,6 @@ describe("mobile overview review status", () => {
         ],
       },
     );
-
     expect(result.title).toBe("Awaiting review");
     expect(result.reviews.map((review) => review.outdated)).toEqual([true]);
   });
@@ -72,7 +66,6 @@ describe("mobile overview review status", () => {
         review("COMMENTED", "2026-10-10T10:00:00Z"),
       ]),
     );
-
     expect(result.title).toBe("Approved by julius");
     expect(result.reviews).toHaveLength(1);
     expect(

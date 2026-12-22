@@ -1,14 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  trimAsciiWhitespace,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-  type VcsRef,
-} from "@t3tools/contracts";
+import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -34,29 +29,18 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
-
-function localRefsInput(cwd: string, cursor: number | undefined) {
-  const input: Types.Mutable<VcsListRefsInput> = { cwd, refKind: "local", limit: PAGE_SIZE };
-
-  if (cursor !== undefined) input.cursor = cursor;
-
-  return input;
-}
+const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the GitBranches detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["GitBranches"];
-
   const [threadRef] = useState(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-
   const git = useThreadGit(threadRef);
   const { target } = git;
   const cwd = target?.cwd ?? null;
@@ -75,7 +59,6 @@ export function GitBranchesScreen() {
   }, [cwd, threadRef.environmentId]);
 
   const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
-
   const pagesAtom = useMemo(
     () =>
       cwd === null
@@ -85,42 +68,50 @@ export function GitBranchesScreen() {
               get(
                 vcsEnvironment.listRefs({
                   environmentId: threadRef.environmentId,
-                  input: localRefsInput(cwd, cursor),
+                  input: {
+                    cwd,
+                    refKind: "local",
+                    limit: PAGE_SIZE,
+                    ...(cursor === undefined ? {} : { cursor }),
+                  },
                 }),
               ),
             ),
           ),
     [cursors, cwd, threadRef.environmentId],
   );
-
   const pages = useAtomValue(pagesAtom).flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-
+    const page = AsyncResult.getOrElse(result, () => null) as {
+      readonly refs: ReadonlyArray<VcsRef>;
+      readonly nextCursor: number | null;
+    } | null;
     return page === null ? [] : [page];
   });
-
   const seen = new Map<string, VcsRef>();
-
   for (const page of pages) for (const ref of page.refs) if (!ref.isRemote) seen.set(ref.name, ref);
   const branches = [...seen.values()];
   const nextCursor = pages.at(-1)?.nextCursor ?? null;
   const loading = pages.length === 0;
 
-  const currentBranch = git.status?.refName ?? target?.branch ?? null;
+  const currentBranch = resolveCheckoutBranch(
+    git.status,
+    branches.find((branch) => branch.current)?.name ?? target?.branch ?? null,
+  );
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const worktreeBaseBranch = baseOverride ?? currentBranch ?? "main";
+  const defaultBaseBranch = currentBranch ?? target?.branch ?? "main";
+  const worktreeBaseBranch = baseOverride ?? defaultBaseBranch;
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
-  const finish = <Result,>(result: Result | null) => {
+  const finish = (result: unknown) => {
     if (result !== null) returnToThread(navigation, threadRef);
   };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Branches & worktrees")) }} />
-      <ScrollPage gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         <View key="branch" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New branch"))}>
             <FieldRow placeholder="feature/mobile-polish" defaultValue="" onChange={setNewBranch} />
@@ -133,7 +124,6 @@ export function GitBranchesScreen() {
             disabled={!allowed || newBranch.trim().length === 0}
             onPress={() => {
               const branch = sanitizeFeatureBranchName(newBranch.trim());
-
               if (branch.length === 0 || target === null) return;
               dismissKeyboard();
               void createThreadBranch(target, branch).then(finish);
@@ -143,7 +133,7 @@ export function GitBranchesScreen() {
         <View key="worktree" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New worktree"))}>
             <FieldRow
-              key={currentBranch ?? ""}
+              key={defaultBaseBranch}
               placeholder="main"
               defaultValue={worktreeBaseBranch}
               onChange={setBaseOverride}
@@ -162,7 +152,6 @@ export function GitBranchesScreen() {
             disabled={!allowed || baseBranch.length === 0 || worktreeBranch.trim().length === 0}
             onPress={() => {
               const newBranch = worktreeBranch.trim();
-
               if (target === null || baseBranch.length === 0 || newBranch.length === 0) return;
               dismissKeyboard();
               void createThreadWorktree(target, {
@@ -183,7 +172,6 @@ export function GitBranchesScreen() {
         >
           {branches.map((branch) => {
             const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
-
             return (
               <ChoiceRow
                 key={branch.name}

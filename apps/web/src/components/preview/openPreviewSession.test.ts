@@ -1,13 +1,9 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
   type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
-  ThreadId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -32,16 +28,20 @@ import {
 
 import { addBrowserSurface } from "./addBrowserSurface";
 import { openPreviewSession } from "./openPreviewSession";
-import { Predicate } from "effect";
 
-const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-1"));
-const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
-const Viewport = Data.taggedEnum<PreviewViewportSetting>();
+const threadRef = {
+  environmentId: "local" as ScopedThreadRef["environmentId"],
+  threadId: "thread-1" as ScopedThreadRef["threadId"],
+};
 
 const snapshot: PreviewSessionSnapshot = {
   threadId: threadRef.threadId,
   tabId: "tab-1",
-  navStatus: NavStatus.Loading({ url: "https://t3.chat/", title: "" }),
+  navStatus: {
+    _tag: "Loading",
+    url: "https://t3.chat/",
+    title: "",
+  },
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-06-11T23:00:00.000Z",
@@ -62,14 +62,12 @@ describe("openPreviewSession", () => {
     const source: PreviewSessionSnapshot = {
       ...snapshot,
       profileId: "work",
-      viewport: Viewport.freeform({ width: 800, height: 600 }),
+      viewport: { _tag: "freeform", width: 800, height: 600 },
       runtime: "server",
     };
-
     const panels = useRightPanelStore.getState();
     panels.openBrowser(threadRef, source.tabId);
     panels.openBrowser(threadRef, "other-tab");
-
     const openPreview = vi.fn(async () =>
       AsyncResult.success({ ...source, tabId: "duplicate-tab" }),
     );
@@ -103,7 +101,6 @@ describe("openPreviewSession", () => {
       duplicateFrom: source,
       openPreview: async () => AsyncResult.failure(Cause.fail(new Error("offline"))),
     });
-
     expect(failed._tag).toBe("Failure");
     expect(useRightPanelStore.getState().byThreadKey).toBe(state.byThreadKey);
 
@@ -121,7 +118,7 @@ describe("openPreviewSession", () => {
     async (entryPoint) => {
       const failure = new Error("Settings read failed");
       vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockRejectedValueOnce(failure);
-      const viewport = Viewport.freeform({ width: 1280, height: 720 });
+      const viewport = { _tag: "freeform", width: 1280, height: 720 } as const;
       __setClientSettingsForTests({
         ...DEFAULT_CLIENT_SETTINGS,
         browserDefaultViewport: viewport,
@@ -135,18 +132,15 @@ describe("openPreviewSession", () => {
       const result = await open(input);
 
       expect(result._tag).toBe("Failure");
-
-      if (Predicate.isTagged(result, "Failure")) {
+      if (result._tag === "Failure") {
         expect(Cause.squash(result.cause)).toBeInstanceOf(BrowserSettingsReadError);
         expect(Cause.squash(result.cause)).toMatchObject({ cause: failure });
       }
-
       expect(openPreview).not.toHaveBeenCalled();
       expect(readThreadPreviewState(threadRef).snapshot).toBeNull();
       expect(readThreadPreviewState(threadRef).recentlySeenUrls).toEqual([]);
 
-      const retried = await open(input);
-      expect(retried._tag).toBe("Success");
+      await expect(open(input)).resolves.toMatchObject({ _tag: "Success" });
       expect(openPreview).toHaveBeenCalledExactlyOnceWith({
         environmentId: threadRef.environmentId,
         input: {
@@ -164,13 +158,12 @@ describe("openUrlInPreview from a link", () => {
   it.each(["link"] as const)(
     "opens a side chat's %s in the parent's browser panel after the pane unmounts",
     async (entryPoint) => {
-      const sideChatRef = scopeThreadRef(threadRef.environmentId, ThreadId.make("side-chat"));
+      const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
       const unhost = hostRightPanel(sideChatRef, threadRef);
       const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
       vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
       vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
         unhost();
-
         return browserDefaults.getBrowserDefaults();
       });
 
@@ -184,7 +177,6 @@ describe("openUrlInPreview from a link", () => {
           httpBaseUrl: "http://localhost:3000",
           createAssetUrl: async () => {
             unhost();
-
             return AsyncResult.success({ relativeUrl: "/assets/index.html", expiresAt: 0 });
           },
           openPreview,

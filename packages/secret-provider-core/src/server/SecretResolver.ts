@@ -52,14 +52,12 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   readonly secretProviders: Effect.Effect<ServerSettings["secretProviders"]>;
 }) {
   const context = yield* Effect.context<SecretProviderDriverServices>();
-
   const driversByKind = new Map(
     options.drivers.map((driver) => [
       driver.kind,
       { driver, decodeConfig: decodeConfigWith(driver.definition.configSchema) },
     ]),
   );
-
   const cache = new Map<string, CachedSecret>();
   const semaphore = yield* Semaphore.make(1);
 
@@ -71,13 +69,10 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   ): ReadablePlan | undefined => {
     const provider = providers[reference.provider];
     const entry = provider === undefined ? undefined : driversByKind.get(provider.kind);
-
     if (provider === undefined || entry === undefined) return undefined;
     const { driver, decodeConfig } = entry;
-
     if (!driver.definition.isReference(reference.reference)) return undefined;
     const config = decodeConfig(provider.config);
-
     return Option.isNone(config)
       ? undefined
       : { driver, config: config.value, configKey: JSON.stringify(config.value) };
@@ -92,7 +87,6 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   ) =>
     references.map((reference, index) => {
       const plan = plans[index];
-
       return plan !== undefined && isCached(reference, plan)
         ? cache.get(cacheKey(reference))?.value
         : undefined;
@@ -104,19 +98,21 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     readOptions,
   ) {
     const fresh = readOptions?.fresh === true;
-    const providers = yield* options.secretProviders;
-    const plans = references.map((reference) => planFor(providers, reference));
-
-    const isMissing = (reference: SecretReference, index: number) => {
-      const plan = plans[index];
-
-      return plan !== undefined && (fresh || !isCached(reference, plan));
-    };
-
-    if (!references.some(isMissing)) return answer(references, plans);
+    const isMissingFor =
+      (plans: ReadonlyArray<ReadablePlan | undefined>) =>
+      (reference: SecretReference, index: number) => {
+        const plan = plans[index];
+        return plan !== undefined && (fresh || !isCached(reference, plan));
+      };
+    const initialProviders = yield* options.secretProviders;
+    const initialPlans = references.map((reference) => planFor(initialProviders, reference));
+    if (!references.some(isMissingFor(initialPlans))) return answer(references, initialPlans);
 
     return yield* semaphore.withPermits(1)(
       Effect.gen(function* () {
+        const providers = yield* options.secretProviders;
+        const plans = references.map((reference) => planFor(providers, reference));
+        const isMissing = isMissingFor(plans);
         const wanted = new Map<
           string,
           {
@@ -124,10 +120,8 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
             readonly byReference: Map<string, Array<SecretReference>>;
           }
         >();
-
         references.forEach((reference, index) => {
           const plan = plans[index];
-
           if (plan === undefined || !isMissing(reference, index)) return;
           const group = wanted.get(reference.provider) ?? { plan, byReference: new Map() };
           group.byReference.set(reference.reference, [
@@ -137,23 +131,19 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
           wanted.set(reference.provider, group);
         });
         const answered = new Map<string, string | undefined>();
-
         for (const { plan, byReference } of wanted.values()) {
           const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
           [...byReference.values()].forEach((sameReference, index) => {
             const value = values[index];
             const readable = value !== undefined && value.trim() !== "";
-
             for (const reference of sameReference) {
               answered.set(cacheKey(reference), value);
-
               if (!fresh || readable || !isCached(reference, plan)) {
                 cache.set(cacheKey(reference), { config: plan.configKey, value });
               }
             }
           });
         }
-
         return fresh
           ? references.map((reference) => answered.get(cacheKey(reference)))
           : answer(references, plans);

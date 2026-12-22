@@ -25,7 +25,6 @@ export const traceAuthenticatedRelayRequest = <A, E, R>(
       if (Option.isNone(tracer)) return effect;
       const parent = HttpTraceContext.fromHeaders(request.headers);
       const sampled = Option.isNone(parent) || parent.value.sampled;
-
       const startSpan = (
         name: string,
         kind: Tracer.SpanKind,
@@ -41,13 +40,11 @@ export const traceAuthenticatedRelayRequest = <A, E, R>(
           root: Option.isNone(parent),
           sampled,
         });
-
       const span = startSpan("environment.relay.request", "server", parent);
       startSpan("EnvironmentAuth.authenticateHttpRequest", "internal", Option.some(span)).end(
         authentication.endTime,
         Exit.void,
       );
-
       return effect.pipe(
         Effect.withParentSpan(span),
         Effect.onExit((exit) =>

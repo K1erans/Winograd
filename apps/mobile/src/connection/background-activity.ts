@@ -15,7 +15,6 @@ const activity = BackgroundActivity.makeBackgroundActivity({
     current: () => AppState.currentState,
     onChange: (listener) => {
       const subscription = AppState.addEventListener("change", listener);
-
       return () => subscription.remove();
     },
   },

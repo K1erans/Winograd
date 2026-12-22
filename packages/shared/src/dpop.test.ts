@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -27,26 +27,19 @@ function signDpopProof(input: {
       jwk: input.publicJwk,
     }),
   ).toString("base64url");
-
   const payload = Buffer.from(
-    JSON.stringify(
-      input.accessToken
-        ? {
-            htm: input.method,
-            htu: input.url,
-            jti: "proof-1",
-            iat: input.iat,
-            ath: computeDpopAccessTokenHash(input.accessToken),
-          }
-        : { htm: input.method, htu: input.url, jti: "proof-1", iat: input.iat },
-    ),
+    JSON.stringify({
+      htm: input.method,
+      htu: input.url,
+      jti: "proof-1",
+      iat: input.iat,
+      ...(input.accessToken ? { ath: computeDpopAccessTokenHash(input.accessToken) } : {}),
+    }),
   ).toString("base64url");
-
   const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
     key: input.privateKey,
     dsaEncoding: "ieee-p1363",
   }).toString("base64url");
-
   return `${header}.${payload}.${signature}`;
 }
 
@@ -54,10 +47,7 @@ describe("verifyDpopProof", () => {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
     namedCurve: "P-256",
   });
-
-  // SAFETY: P-256 EC public key JWK export includes kty, crv, x, and y.
   const publicJwk = publicKey.export({ format: "jwk" }) as DpopPublicJwk;
-
   const proof = signDpopProof({
     method: "POST",
     url: "https://example.com/oauth/token",
@@ -69,14 +59,12 @@ describe("verifyDpopProof", () => {
   it("computes the RFC 7638 thumbprint whatever the host locale", () => {
     // Latvian collation sorts "y" before "kty", which broke every remote client.
     const latvian = new Intl.Collator("lv");
-
     const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
       this: string,
       that: string,
     ) {
       return latvian.compare(this, that);
     });
-
     try {
       const rfc7638Input = JSON.stringify({
         crv: publicJwk.crv,
@@ -84,7 +72,6 @@ describe("verifyDpopProof", () => {
         x: publicJwk.x,
         y: publicJwk.y,
       });
-
       assert.equal(
         computeDpopJwkThumbprint(publicJwk),
         NodeCrypto.createHash("sha256").update(rfc7638Input).digest("base64url"),
@@ -96,7 +83,6 @@ describe("verifyDpopProof", () => {
 
   it("verifies an ES256 DPoP proof and returns the RFC 7638 thumbprint", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-
     const result = verifyDpopProof({
       proof,
       method: "POST",
@@ -108,7 +94,6 @@ describe("verifyDpopProof", () => {
     if (!result.ok) {
       assert.fail(result.reason);
     }
-
     assert.equal(result.thumbprint, thumbprint);
     assert.equal(result.jti, "proof-1");
   });
@@ -159,7 +144,6 @@ describe("verifyDpopProof", () => {
 
   it("reports a time-window failure only after the proof signature is valid", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-
     const outsideWindow = verifyDpopProof({
       proof,
       method: "POST",
@@ -167,17 +151,14 @@ describe("verifyDpopProof", () => {
       nowEpochSeconds: 1_000,
       expectedThumbprint: thumbprint,
     });
-
     if (outsideWindow.ok) {
       assert.fail("Expected an old DPoP proof to fail.");
     }
-
     assert.equal(outsideWindow.code, "time_window");
 
     const { privateKey: otherPrivateKey } = NodeCrypto.generateKeyPairSync("ec", {
       namedCurve: "P-256",
     });
-
     const invalidSignatureProof = signDpopProof({
       method: "POST",
       url: "https://example.com/oauth/token",
@@ -185,7 +166,6 @@ describe("verifyDpopProof", () => {
       privateKey: otherPrivateKey,
       publicJwk,
     });
-
     const invalidSignature = verifyDpopProof({
       proof: invalidSignatureProof,
       method: "POST",
@@ -193,11 +173,9 @@ describe("verifyDpopProof", () => {
       nowEpochSeconds: 1_000,
       expectedThumbprint: thumbprint,
     });
-
     if (invalidSignature.ok) {
       assert.fail("Expected a proof signed by a different key to fail.");
     }
-
     assert.equal(invalidSignature.code, "invalid_signature");
   });
 
@@ -216,7 +194,6 @@ describe("verifyDpopProof", () => {
       });
 
       assert.equal(result.ok, accepted, `Clock offset: ${offset}s`);
-
       if (!result.ok) {
         assert.equal(result.code, "time_window");
       }
@@ -225,7 +202,6 @@ describe("verifyDpopProof", () => {
 
   it("requires the RFC 9449 access token hash when an access token is expected", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-
     const accessTokenProof = signDpopProof({
       method: "POST",
       url: "https://example.com/v1/environments/env/connect",
@@ -255,11 +231,9 @@ describe("verifyDpopProof", () => {
       expectedThumbprint: thumbprint,
       expectedAccessToken: "clerk-access-token",
     });
-
     if (missingHash.ok) {
       assert.fail("Expected DPoP proof without an access token hash to fail.");
     }
-
     assert.equal(missingHash.reason, "DPoP access token hash mismatch.");
 
     const mismatchedHash = verifyDpopProof({
@@ -270,11 +244,9 @@ describe("verifyDpopProof", () => {
       expectedThumbprint: thumbprint,
       expectedAccessToken: "other-access-token",
     });
-
     if (mismatchedHash.ok) {
       assert.fail("Expected DPoP proof with a mismatched access token hash to fail.");
     }
-
     assert.equal(mismatchedHash.reason, "DPoP access token hash mismatch.");
   });
 
@@ -285,7 +257,6 @@ describe("verifyDpopProof", () => {
     );
 
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-
     const queryProof = signDpopProof({
       method: "POST",
       url: "https://example.com/v1/environments/env/connect",

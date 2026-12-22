@@ -1,6 +1,6 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, T, useGT, plural, part } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useMessages, msg, T, useGT, plural, part } from "gt-react";
+import { useEffectEvent, useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   FileSurfaceAction,
@@ -12,15 +12,15 @@ import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
-import { m } from "~/i18n/messages";
 
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
-
 export default function Presentation(props: {
   bytes: ArrayBuffer;
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
   const [opened, setOpened] = useState<Opened>();
@@ -30,20 +30,15 @@ export default function Presentation(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open and paint slides through a worker whose requests and lifetime belong to this presentation.
   useEffect(() => {
     const controller = new AbortController();
-
     const worker = new Worker(new URL("./presentation.worker.ts", import.meta.url), {
       type: "module",
     });
-
     const engine = createWorkerClient<SlideMethods>(worker);
-
     const fail = (cause: unknown) => {
       if (!controller.signal.aborted) onError(cause);
     };
-
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
-
     const paint = async (
       index: number,
       canvas: HTMLCanvasElement,
@@ -56,53 +51,43 @@ export default function Presentation(props: {
         { index, density: (window.devicePixelRatio || 1) * scale },
         { key: `slide:${index}`, signal },
       );
-
       if (signal.aborted || result.kind === "cancelled") {
         if (result.kind === "painted") result.bitmap.close();
-
         return;
       }
-
       setFailed((previous) => ({ ...previous, [index]: result.kind === "failed" }));
-
       if (result.kind === "failed") return;
       const context = canvas.getContext("bitmaprenderer");
-
       if (!context) {
         result.bitmap.close();
-        throw new Error(m(msg("This browser cannot draw slides.")));
+        throw new Error(readMessages()(msg("This browser cannot draw slides.")));
       }
-
       canvas.width = result.bitmap.width;
       canvas.height = result.bitmap.height;
       context.transferFromImageBitmap(result.bitmap);
-
       if (again || !result.vectors.length) return;
       const bitmaps = await Promise.all(result.vectors.map(rasterize));
-
       if (signal.aborted) {
         bitmaps.forEach((value) => value.bitmap?.close());
-
         return;
       }
-
       await engine.call("vectors", bitmaps, {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-
       if (!signal.aborted) await paint(index, canvas, scale, signal, true);
     };
-
     const bytes = source.slice(0);
     void engine
       .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
       .then((slides) => {
         if (slides.length === 0 || slides.length > 500)
-          throw new Error(m(msg("Preview limited to presentations with 1 to 500 slides.")));
+          throw new Error(
+            readMessages()(msg("Preview limited to presentations with 1 to 500 slides.")),
+          );
         setOpened({ slides, paint });
         onDetails(
-          m(
+          readMessages()(
             msg`${plural(
               { count: slides.length },
               {
@@ -114,20 +99,16 @@ export default function Presentation(props: {
         );
       })
       .catch(fail);
-
     return () => {
       controller.abort();
       engine.close();
     };
   }, [source, onDetails, onError]);
-
   if (!opened) return <FileSurfaceLoading />;
-
   const select = (index: number) => {
     setPage(index);
     scroll.current?.(index);
   };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
@@ -178,7 +159,6 @@ export default function Presentation(props: {
           )}
           footer={(index) => {
             const slide = opened.slides[index];
-
             return slide?.notes || slide?.hidden ? (
               <div className="space-y-1 text-xs text-muted-foreground">
                 {slide.hidden ? (

@@ -1,5 +1,4 @@
 import type { IssueDetail, IssueState } from "@t3tools/contracts";
-import type { DeepPartial } from "@t3tools/shared/Struct";
 import { describe, expect, it } from "vite-plus/test";
 
 import { issueWriteAccess } from "./issuePresentation.ts";
@@ -13,17 +12,14 @@ const workflow: ReadonlyArray<IssueState> = [
   { category: "closed", name: "Duplicate", closeReason: "duplicate" },
 ];
 
-// SAFETY: fixtures fill only the issue fields write access reads.
-const fixture = <T>(value: DeepPartial<T>) => value as T;
-
 function issue(overrides: { writable?: boolean; setState?: boolean; states?: typeof workflow }) {
-  return fixture<IssueDetail>({
+  return {
     writable: overrides.writable ?? true,
     state: { category: "open", name: "Todo" },
     states: overrides.states ?? workflow,
     capabilities: {},
     viewerPermissions: { setState: overrides.setState ?? true },
-  });
+  } as unknown as IssueDetail;
 }
 
 describe("issueWriteAccess", () => {

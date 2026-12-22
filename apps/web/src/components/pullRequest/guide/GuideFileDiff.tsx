@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import {
   cloneFileDiffMetadata,
   type DiffLineAnnotation,
@@ -14,6 +15,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   toViewerSide,
@@ -42,6 +44,7 @@ export function GuideFileDiff({
   commenting: ExcerptCommenting | null;
   loadDiffFiles: FileDiffContentsLoader;
 }) {
+  const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -51,23 +54,19 @@ export function GuideFileDiff({
 
   const annotations = (() => {
     const groups = new Map<string, DiffLineAnnotation<FileAnnotation>>();
-
     const update = (
       side: "additions" | "deletions",
       line: number,
       change: (metadata: FileAnnotation) => FileAnnotation,
     ) => {
       const key = `${side}:${line}`;
-
       const group = groups.get(key) ?? {
         side,
         lineNumber: line,
         metadata: { pending: [], draft: false },
       };
-
       groups.set(key, { ...group, metadata: change(group.metadata) });
     };
-
     for (const comment of commenting?.pending ?? []) {
       if (comment.path !== path) continue;
       const anchor = getReviewPositionAnchor(comment.position);
@@ -76,21 +75,18 @@ export function GuideFileDiff({
         pending: [...metadata.pending, comment],
       }));
     }
-
     if (draft !== null) {
       const anchor = getReviewPositionAnchor(draft.position);
       update(toViewerSide(anchor.side), anchor.line, (metadata) => ({ ...metadata, draft: true }));
     }
-
     return [...groups.values()];
   })();
 
-  const beginComment = (range: SelectedLineRange | null) => {
+  const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
-
     if (next !== null) setDraft(next);
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
-
   const interactive = commenting !== null && draft === null;
 
   const options = {
@@ -104,11 +100,10 @@ export function GuideFileDiff({
     unsafeCSS: DIFF_VIEW_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
+    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     loadDiffFiles,
   };
-
   return (
     <div className="border-t border-border/60">
       <FileDiff<FileAnnotation>

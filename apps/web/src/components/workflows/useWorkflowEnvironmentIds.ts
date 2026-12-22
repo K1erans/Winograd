@@ -17,14 +17,12 @@ import { environmentStarting } from "./workflowsStartup.logic";
 const workflowEnvironmentIdsAtom = Atom.make((get) => {
   const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
   const configs = get(environmentPresentations.serverConfigsAtom);
-
   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
 });
 
 const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
-
     return environmentStarting({
       phase: presentation?.connection.phase ?? null,
       unreachable: get(environmentUnreachableAtom(environmentId)),
@@ -38,14 +36,10 @@ const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
 const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
   Atom.make((get) => {
     if (asked !== null) return get(environmentStartingAtom(asked));
-
     if (get(workflowEnvironmentIdsAtom).length > 0) return false;
     const catalog = get(environmentCatalog.catalogValueAtom);
-
     if (!catalog.isReady) return true;
-
     if (expectsPrimaryEnvironment() && get(primaryEnvironmentIdAtom) === null) return true;
-
     return Array.from(enabledEnvironmentIds(catalog)).some((id) =>
       get(environmentStartingAtom(id)),
     );

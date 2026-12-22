@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import { T3_HOME } from "../e2e.config.ts";
 import { stubIssueDetail } from "./issue-link-picker-fixture.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { environmentId, createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const olderTitle = "Older deployment notes";
 
@@ -35,7 +35,7 @@ test(
 
     try {
       const { host, token } = await server.ready;
-      const remoteProject = await createState(SECOND_HOME).state.project("remote-demo");
+      const remoteProject = await makeState(SECOND_HOME).state.project("remote-demo");
       await runPromise(
         Effect.gen(function* () {
           const client = yield* rpcClient(SECOND_HOME, host);

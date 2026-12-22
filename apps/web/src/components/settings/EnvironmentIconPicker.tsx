@@ -6,9 +6,9 @@ import {
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentScope } from "../../state/session";
 import { ENVIRONMENT_MACHINE_KIND_LABELS, EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -27,16 +27,14 @@ function resolveEnvironmentIconPickerLock(
     readonly serverConfig: Pick<ServerConfig, "environment"> | null;
     readonly operateAccess: "granted" | "denied" | "pending";
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.serverConfig === null) {
     return resolve(msg("Connect to this environment to change its icon."));
   }
-
   if (input.operateAccess !== "granted") {
     return resolve(msg("Your session on this environment cannot change its settings."));
   }
-
   return null;
 }
 
@@ -50,11 +48,9 @@ export function EnvironmentIconMenu({
   const gt = useGT();
   const resolve = useMessages();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-
   const operateAccess = useEnvironmentScope(environmentId, AuthSettingsWriteScope)
     ? "granted"
     : "denied";
-
   const lock = resolveEnvironmentIconPickerLock({ serverConfig, operateAccess }, resolve);
   const detected = serverConfig?.environment.platform.machine ?? "server";
   const resolved = resolveEnvironmentMachineKind(serverConfig);

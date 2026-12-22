@@ -46,17 +46,14 @@ export function HardwareKeyboardCommandProvider() {
   const paletteOpen = useAtomValue(commandPaletteOpenAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const activeThreadRef = activeRoute.threadRef;
-
   const activeThread = useAtomValue(
     activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD,
   );
-
   const registrationVersion = useSyncExternalStore(
     subscribeToHardwareKeyboardCommandRegistrations,
     getHardwareKeyboardCommandRegistrationVersion,
     getHardwareKeyboardCommandRegistrationVersion,
   );
-
   const splitControlsKey = useSyncExternalStore(
     subscribeTabSplitLayout,
     () => `${canToggleActiveSidebar() ? 1 : 0}:${canToggleActiveInspector() ? 1 : 0}`,
@@ -85,27 +82,21 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
-
     if (activeRoute.name !== "Chats" && activeRoute.name !== "Thread") {
       for (const cmd of commands) {
         if (cmd.startsWith("thread.jump.")) commands.delete(cmd);
       }
     }
-
     if (canGoBackInActiveStack()) commands.add("back");
-
     if (canToggleActiveSidebar()) commands.add("toggleSidebar");
-
     if (canToggleActiveInspector()) commands.add("toggleInspector");
-
     if (activeThreadRef !== null) {
+      commands.add("agents");
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-
       if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
     }
-
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
   }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
@@ -113,13 +104,10 @@ export function HardwareKeyboardCommandProvider() {
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
       if (handleCommandPaletteKey(command)) return;
-
       if (command === "commandPalette") {
         openCommandPalette();
-
         return;
       }
-
       if (dispatchHardwareKeyboardCommand(command)) return;
 
       if (command === "copyThreadReference") {
@@ -132,38 +120,34 @@ export function HardwareKeyboardCommandProvider() {
           onDismiss: () => {},
         });
         setTimeout(() => hideToast(), 2_500);
-
         return;
       }
 
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
-
         return;
       }
 
       if (command === "back") {
         goBackInActiveStack();
-
         return;
       }
 
       if (command === "toggleSidebar") {
         toggleActiveSidebar();
-
         return;
       }
 
       if (command === "toggleInspector") {
         toggleActiveInspector();
-
         return;
       }
 
       if (activeThreadRef === null) return;
-
-      if (command === "files" && activeRoute.name !== "ThreadFiles") {
+      if (command === "agents" && activeRoute.name !== "ThreadAgents") {
+        openTabDetail("Chats", "ThreadAgents", activeThreadRef);
+      } else if (command === "files" && activeRoute.name !== "ThreadFiles") {
         openTabDetail("Chats", "ThreadFiles", activeThreadRef);
       } else if (command === "terminal" && activeRoute.name !== "ThreadTerminal") {
         openTabDetail("Chats", "ThreadTerminal", activeThreadRef);
@@ -176,13 +160,11 @@ export function HardwareKeyboardCommandProvider() {
 
   useEffect(() => {
     registerCommandPaletteCommandRunner(onCommand);
-
     return () => registerCommandPaletteCommandRunner(null);
   }, [onCommand]);
 
   useEffect(() => {
     setHardwareKeyboardCommands(enabledCommands, (raw) => {
-      // SAFETY: the native layer only reports ids from the shortcut list it was configured with, and enabledCommands is a ReadonlyArray<HardwareKeyboardCommand>.
       onCommand(raw as HardwareKeyboardCommand);
     });
   }, [enabledCommands, onCommand]);

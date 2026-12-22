@@ -83,7 +83,6 @@ function azureDevOpsOrganizationBaseFromRestApiUrl(
   value: string | null | undefined,
 ): string | null {
   const rawUrl = trimOptionalString(value);
-
   if (!rawUrl) {
     return null;
   }
@@ -93,14 +92,12 @@ function azureDevOpsOrganizationBaseFromRestApiUrl(
     const hostname = url.hostname.toLowerCase();
     const pathSegments = url.pathname.split("/").filter((segment) => segment.length > 0);
     const isAzureRestUrl = pathSegments.some((segment) => segment.toLowerCase() === "_apis");
-
     if (!isAzureRestUrl) {
       return null;
     }
 
     if (hostname === "dev.azure.com") {
       const organization = pathSegments[0];
-
       return organization ? `${url.origin}/${organization}` : null;
     }
 
@@ -123,13 +120,11 @@ export function azureDevOpsPullRequestWebUrl(input: {
   readonly repositoryName?: string | null | undefined;
 }): string {
   const webLink = trimOptionalString(input.webLink);
-
   if (webLink) {
     return webLink;
   }
 
   const repositoryWebUrl = trimOptionalString(input.repositoryWebUrl);
-
   if (repositoryWebUrl) {
     return `${repositoryWebUrl.replace(/\/+$/, "")}/pullrequest/${input.pullRequestId}`;
   }
@@ -137,20 +132,16 @@ export function azureDevOpsPullRequestWebUrl(input: {
   const organizationBase = azureDevOpsOrganizationBaseFromRestApiUrl(input.restApiUrl);
   const projectName = trimOptionalString(input.projectName);
   const repositoryName = trimOptionalString(input.repositoryName);
-
   if (organizationBase && projectName && repositoryName) {
     const encodedProjectName = encodeAzureDevOpsPathSegment(projectName);
     const encodedRepositoryName = encodeAzureDevOpsPathSegment(repositoryName);
-
     return `${organizationBase}/${encodedProjectName}/_git/${encodedRepositoryName}/pullrequest/${input.pullRequestId}`;
   }
 
   return trimOptionalString(input.restApiUrl) ?? "";
 }
 
-function normalizeAzureDevOpsPullRequestUrl(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
-): string {
+function normalizeAzureDevOpsPullRequestUrl(raw: typeof AzureDevOpsPullRequestSchema.Type): string {
   return azureDevOpsPullRequestWebUrl({
     pullRequestId: raw.pullRequestId,
     webLink: raw._links?.web?.href,
@@ -162,23 +153,23 @@ function normalizeAzureDevOpsPullRequestUrl(
 }
 
 function normalizeAzureDevOpsPullRequestRecord(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
+  raw: typeof AzureDevOpsPullRequestSchema.Type,
 ): NormalizedAzureDevOpsPullRequestRecord {
   const state = normalizeAzureDevOpsPullRequestState(raw.status);
   const headSha = trimOptionalString(raw.lastMergeSourceCommit?.commitId);
-
   const terminalAt = Option.match(raw.closedDate ?? Option.none(), {
     onNone: () => null,
     onSome: DateTime.formatIso,
   });
-
-  let record: NormalizedAzureDevOpsPullRequestRecord = {
+  return {
     number: raw.pullRequestId,
     title: raw.title,
     url: normalizeAzureDevOpsPullRequestUrl(raw),
     baseRefName: normalizeRefName(raw.targetRefName),
     headRefName: normalizeRefName(raw.sourceRefName),
+    ...(headSha ? { headSha } : {}),
     state,
+    ...(raw.isDraft === true ? { isDraft: true } : {}),
     isCrossRepository: raw.forkSource != null,
     closedAt: state === "closed" ? terminalAt : null,
     mergedAt: state === "merged" ? terminalAt : null,
@@ -186,16 +177,6 @@ function normalizeAzureDevOpsPullRequestRecord(
       Option.orElse(() => raw.creationDate ?? Option.none()),
     ),
   };
-
-  if (headSha) {
-    record = { ...record, headSha };
-  }
-
-  if (raw.isDraft === true) {
-    record = { ...record, isDraft: true };
-  }
-
-  return record;
 }
 
 const decodeAzureDevOpsPullRequestList = decodeJsonResult(Schema.Array(Schema.Unknown));
@@ -209,23 +190,17 @@ export function decodeAzureDevOpsPullRequestListJson(
   Cause.Cause<Schema.SchemaError>
 > {
   const result = decodeAzureDevOpsPullRequestList(raw);
-
   if (Result.isSuccess(result)) {
     const pullRequests: NormalizedAzureDevOpsPullRequestRecord[] = [];
-
     for (const entry of result.success) {
       const decodedEntry = decodeAzureDevOpsPullRequestEntry(entry);
-
       if (Exit.isFailure(decodedEntry)) {
         continue;
       }
-
       pullRequests.push(normalizeAzureDevOpsPullRequestRecord(decodedEntry.value));
     }
-
     return Result.succeed(pullRequests);
   }
-
   return Result.fail(result.failure);
 }
 
@@ -233,10 +208,8 @@ export function decodeAzureDevOpsPullRequestJson(
   raw: string,
 ): Result.Result<NormalizedAzureDevOpsPullRequestRecord, Cause.Cause<Schema.SchemaError>> {
   const result = decodeAzureDevOpsPullRequest(raw);
-
   if (Result.isSuccess(result)) {
     return Result.succeed(normalizeAzureDevOpsPullRequestRecord(result.success));
   }
-
   return Result.fail(result.failure);
 }

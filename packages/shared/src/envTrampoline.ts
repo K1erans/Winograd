@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- probes `env -C` support once with execFile, memoized in a plain Promise
 import * as NodeChildProcess from "node:child_process";
 
 const ENV = "/usr/bin/env";
@@ -25,7 +25,6 @@ export function envTrampoline<Arg>(
   cwd: string | undefined,
 ): { readonly command: string; readonly args: Array<Arg | string> } | undefined {
   if (command === "" || command === "-" || command.includes("=")) return undefined;
-
   return {
     command: ENV,
     args: [...(cwd === undefined ? [] : ["-C", cwd]), "--", command, ...args],

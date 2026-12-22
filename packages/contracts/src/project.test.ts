@@ -18,13 +18,29 @@ effectIt.effect("project favicon paths accept only supported image files", () =>
   }),
 );
 
+effectIt.effect("project favicon paths keep edge whitespace in file names", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* decodeFaviconPath(" logo.png"), " logo.png");
+    assert.strictEqual((yield* Effect.exit(decodeFaviconPath("   ")))._tag, "Failure");
+    const shell = yield* decodeProjectShell({
+      id: "project-1",
+      title: "Project",
+      workspaceRoot: "/tmp/project",
+      defaultModelSelection: null,
+      scripts: [],
+      faviconPath: " logo.png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    assert.strictEqual(shell.faviconPath, " logo.png");
+  }),
+);
 const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
 const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
 
 effectIt.effect("an icon kind from a newer server shows the default icon", () =>
   Effect.gen(function* () {
     assert.isNull(yield* decodeReceivedIcon({ kind: "image", url: "https://example.com/a.png" }));
-
     const shell = yield* decodeProjectShell({
       id: "project-1",
       title: "Project",
@@ -35,7 +51,6 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
-
     assert.isNull(shell.projectIcon);
     const broken = yield* Effect.exit(decodeReceivedIcon({ kind: "emoji" }));
     assert.strictEqual(broken._tag, "Failure");

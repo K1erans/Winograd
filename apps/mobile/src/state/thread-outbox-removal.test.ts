@@ -1,23 +1,17 @@
 import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => {
-  // SAFETY: these fields are assigned in setup before any test reads them.
-  const assignedInSetup = <Value>(): Value => null as never;
-
-  return {
-    cleanup: vi.fn(),
-    clearDraft: vi.fn<typeof import("./use-composer-drafts").clearComposerDraft>(),
-    flushDrafts: vi.fn<typeof import("./use-composer-drafts").flushComposerDrafts>(async () => {}),
-    waitForDrafts: vi.fn<typeof import("./use-composer-drafts").waitForComposerDraftsLoaded>(
-      async () => {},
-    ),
-    manager:
-      assignedInSetup<
-        ReturnType<typeof import("./thread-outbox-manager").createThreadOutboxManager>
-      >(),
-  };
-});
+const harness = vi.hoisted(() => ({
+  cleanup: vi.fn(),
+  clearDraft: vi.fn<typeof import("./use-composer-drafts").clearComposerDraft>(),
+  flushDrafts: vi.fn<typeof import("./use-composer-drafts").flushComposerDrafts>(async () => {}),
+  waitForDrafts: vi.fn<typeof import("./use-composer-drafts").waitForComposerDraftsLoaded>(
+    async () => {},
+  ),
+  manager: null as unknown as ReturnType<
+    typeof import("./thread-outbox-manager").createThreadOutboxManager
+  >,
+}));
 
 vi.mock("./thread-outbox", async () => {
   const { createThreadOutboxManager } = await import("./thread-outbox-manager");
@@ -30,13 +24,11 @@ vi.mock("./thread-outbox", async () => {
       remove: async () => undefined,
     },
   });
-
   return { threadOutboxManager: harness.manager };
 });
 
 vi.mock("./use-composer-drafts", async (importOriginal) => {
   const original = await importOriginal<typeof import("./use-composer-drafts")>();
-
   return {
     ...original,
     clearComposerDraft: harness.clearDraft,
@@ -57,49 +49,34 @@ function queuedMessage(input: {
   readonly fileUri: string;
   readonly creation?: true;
 }): QueuedThreadMessage {
-  return input.creation
-    ? {
-        environmentId: EnvironmentId.make(input.environmentId),
-        threadId: ThreadId.make(`thread-${input.messageId}`),
-        messageId: MessageId.make(input.messageId),
-        commandId: CommandId.make(`command-${input.messageId}`),
-        text: "Review the report",
-        attachments: [
-          {
-            id: `file-${input.messageId}`,
-            type: "file",
-            name: "report.pdf",
-            mimeType: "application/pdf",
-            sizeBytes: 42,
-            fileUri: input.fileUri,
+  return {
+    environmentId: EnvironmentId.make(input.environmentId),
+    threadId: ThreadId.make(`thread-${input.messageId}`),
+    messageId: MessageId.make(input.messageId),
+    commandId: CommandId.make(`command-${input.messageId}`),
+    text: "Review the report",
+    attachments: [
+      {
+        id: `file-${input.messageId}`,
+        type: "file",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 42,
+        fileUri: input.fileUri,
+      },
+    ],
+    ...(input.creation
+      ? {
+          creation: {
+            projectId: ProjectId.make(`project-${input.messageId}`),
+            workspaceMode: "local" as const,
+            branch: null,
+            worktreePath: null,
           },
-        ],
-        creation: {
-          projectId: ProjectId.make(`project-${input.messageId}`),
-          workspaceMode: "local" as const,
-          branch: null,
-          worktreePath: null,
-        },
-        createdAt: "2026-08-24T12:00:00.000Z",
-      }
-    : {
-        environmentId: EnvironmentId.make(input.environmentId),
-        threadId: ThreadId.make(`thread-${input.messageId}`),
-        messageId: MessageId.make(input.messageId),
-        commandId: CommandId.make(`command-${input.messageId}`),
-        text: "Review the report",
-        attachments: [
-          {
-            id: `file-${input.messageId}`,
-            type: "file",
-            name: "report.pdf",
-            mimeType: "application/pdf",
-            sizeBytes: 42,
-            fileUri: input.fileUri,
-          },
-        ],
-        createdAt: "2026-08-24T12:00:00.000Z",
-      };
+        }
+      : {}),
+    createdAt: "2026-08-24T12:00:00.000Z",
+  };
 }
 
 afterEach(() => {
@@ -120,24 +97,20 @@ describe("thread outbox removal", () => {
       messageId: "message-cleared",
       fileUri: "file:///documents/t3-composer-attachments/cleared.pdf",
     });
-
     const kept = queuedMessage({
       environmentId: "environment-2",
       messageId: "message-kept",
       fileUri: "file:///documents/t3-composer-attachments/kept.pdf",
     });
-
     await harness.manager.enqueue(cleared);
     await harness.manager.enqueue(kept);
 
     await clearThreadOutboxEnvironment(cleared.environmentId);
 
     expect(harness.cleanup).toHaveBeenCalledExactlyOnceWith(cleared.attachments);
-
     const remaining = Object.values(
       appAtomRegistry.get(harness.manager.queuedMessagesByThreadKeyAtom),
     ).flat();
-
     expect(remaining.map((message) => message.messageId)).toEqual([kept.messageId]);
   });
 });

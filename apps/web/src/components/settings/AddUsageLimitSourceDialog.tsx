@@ -1,4 +1,5 @@
 import type { EnvironmentId, SecretReference, UnifiedSettings } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
@@ -17,7 +18,6 @@ import { Input } from "../ui/input";
 import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";
-import { Predicate } from "effect";
 
 /** Send the management key once to server secret storage; settings retain only a redaction marker. */
 export function AddUsageLimitSourceDialog({
@@ -43,11 +43,10 @@ export function AddUsageLimitSourceDialog({
   const secretSources = useSecretSources(environmentId);
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>("");
   const [keyValid, setKeyValid] = useState(true);
-  const managementKey = Predicate.isString(keyDraft) ? keyDraft.trim() : keyDraft;
+  const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
   const trimmedUrl = url.trim();
   const http = kind === "http";
-  const endpoint = URL.parse(trimmedUrl);
-
+  const endpoint = parseUrl(trimmedUrl);
   const canSave =
     keyValid &&
     (http
@@ -69,9 +68,13 @@ export function AddUsageLimitSourceDialog({
     const id = sourceIdFromUrl(trimmedUrl, sources, kind);
     updateSettings({
       usageLimitSources: {
-        [id]: label.trim()
-          ? { kind, label: label.trim(), url: trimmedUrl, managementKey, enabled: true }
-          : { kind, url: trimmedUrl, managementKey, enabled: true },
+        [id]: {
+          kind,
+          ...(label.trim() ? { label: label.trim() } : {}),
+          url: trimmedUrl,
+          managementKey,
+          enabled: true,
+        },
       },
     });
     reset();
@@ -146,6 +149,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-label"
+                dir="auto"
                 placeholder={gt`Defaults to the hub's host name`}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}

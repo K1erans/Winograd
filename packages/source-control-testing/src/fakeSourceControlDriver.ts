@@ -123,22 +123,11 @@ export function fakeSourceControlDriverInstance(
   kind: string,
   options: FakeSourceControlDriverOptions = {},
 ): SourceControlDriverInstance {
-  return options.fetchMedia === undefined
-    ? {
-        sourceControl: fakeSourceControlProvider(kind, options.sourceControl),
-        discovery: options.discovery ?? fakeDiscovery(kind),
-        pullRequests:
-          options.pullRequests === null
-            ? null
-            : fakePullRequestProvider(kind, options.pullRequests),
-      }
-    : {
-        sourceControl: fakeSourceControlProvider(kind, options.sourceControl),
-        discovery: options.discovery ?? fakeDiscovery(kind),
-        pullRequests:
-          options.pullRequests === null
-            ? null
-            : fakePullRequestProvider(kind, options.pullRequests),
-        fetchMedia: options.fetchMedia,
-      };
+  return {
+    sourceControl: fakeSourceControlProvider(kind, options.sourceControl),
+    discovery: options.discovery ?? fakeDiscovery(kind),
+    pullRequests:
+      options.pullRequests === null ? null : fakePullRequestProvider(kind, options.pullRequests),
+    ...(options.fetchMedia === undefined ? {} : { fetchMedia: options.fetchMedia }),
+  };
 }

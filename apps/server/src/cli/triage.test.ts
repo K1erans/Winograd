@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the CLI with isolated executable fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the CLI with isolated executable fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -23,7 +23,6 @@ async function fixture(commands: ReadonlyArray<string>) {
     script,
     `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd() }));`,
   );
-
   for (const command of commands) {
     const windows = HostProcess.Platform.defaultValue() === "win32";
     const executable = NodePath.join(bin, windows ? `${command}.cmd` : command);
@@ -36,7 +35,6 @@ async function fixture(commands: ReadonlyArray<string>) {
       { mode: 0o755 },
     );
   }
-
   return {
     root,
     record,
@@ -54,7 +52,6 @@ async function fixture(commands: ReadonlyArray<string>) {
             stdio: ["ignore", "pipe", "pipe"],
           },
         );
-
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (data) => (stdout += String(data)));
@@ -76,21 +73,16 @@ it.live.each([
   ({ commands, agent, command, model }) =>
     Effect.promise(async () => {
       await using setup = await fixture(commands);
-
       const result = await setup.run([
         ...(agent === undefined ? [] : ["--agent", agent]),
         ...(model === undefined ? [] : ["--model", model]),
       ]);
-
       expect(result.code, result.stdout + result.stderr).toBe(0);
-
-      // SAFETY: the fake launcher records its invocation as this JSON object.
       const launch = JSON.parse(await NodeFSP.readFile(setup.record, "utf8")) as {
         command: string;
         args: string[];
         cwd: string;
       };
-
       expect(launch.command).toBe(command);
       expect(launch.args.slice(0, -1)).toEqual([
         ...(model === undefined ? [] : ["--model", model]),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures drive git and cp directly and read raw stat data.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures drive git and cp directly and read raw stat data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -13,24 +13,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
-import { createWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
-const layerTest = ServerInternalPaths.layer.pipe(
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-worktree-checkout-cache-test-" }),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerTest = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3-worktree-checkout-cache-test-",
+}).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 // macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
 const testCloner = Effect.gen(function* () {
   const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
-
   return (
     native ??
     ((source: string, destination: string) =>
@@ -45,6 +40,7 @@ const sh = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   }).replace(/\r?\n$/u, "");
 
@@ -72,15 +68,11 @@ const setup = Effect.gen(function* () {
 
   const spawned: Array<ReadonlyArray<string>> = [];
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const spawner = ChildProcessSpawner.make((command) => {
     if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-
     return delegate.spawn(command);
   });
-
   const clone = yield* testCloner;
-
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
@@ -91,14 +83,11 @@ const setup = Effect.gen(function* () {
         GIT_CONFIG_NOSYSTEM: "1",
       }),
     );
-
   const driver = yield* provide(makeGitVcsDriverCore());
   const { worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
-
   const cache = (yield* provide(
-    createWorktreeCheckoutCache({ cacheDir: worktreeCheckoutCacheDir, execute: driver.execute }),
+    makeWorktreeCheckoutCache({ cacheDir: worktreeCheckoutCacheDir, execute: driver.execute }),
   ))!;
-
   const create = (name: string, refName = "main", fastCheckout = true) =>
     provide(
       driver.createWorktree(
@@ -106,7 +95,6 @@ const setup = Effect.gen(function* () {
         { fastCheckout },
       ),
     ).pipe(Effect.map(({ worktree }) => worktree.path));
-
   // Whether the last creation of `name` checked out with Git rather than cloning.
   const checkedOutWithGit = (name: string) =>
     spawned.some(
@@ -115,14 +103,13 @@ const setup = Effect.gen(function* () {
         args.includes(NodePath.join(root, name)) &&
         !args.includes("--no-checkout"),
     );
-
   return {
     root,
     repo,
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
+    build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
   };
 });
 
@@ -134,7 +121,6 @@ const snapshot = (worktreePath: string) =>
     .map((name) => {
       const file = NodePath.join(worktreePath, name);
       const stat = NodeFS.lstatSync(file);
-
       return [
         name,
         stat.mode,
@@ -145,16 +131,13 @@ const snapshot = (worktreePath: string) =>
 // Git's recorded stat data matches each file, so status will not re-read them.
 const indexMatchesFiles = (worktreePath: string) => {
   const debug = sh(worktreePath, ["ls-files", "--debug"]);
-
   for (const block of debug.split(/\n(?=\S)/)) {
     const name = block.split("\n")[0]!;
     const ino = Number(block.match(/ino: (\d+)/)![1]);
     const size = Number(block.match(/size: (\d+)/)![1]);
     const stat = NodeFS.lstatSync(NodePath.join(worktreePath, name), { bigint: true });
-
     if (ino !== Number(stat.ino & 0xffff_ffffn) || size !== Number(stat.size)) return false;
   }
-
   return true;
 };
 
@@ -203,11 +186,9 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const fixture = yield* setup;
       yield* fixture.build(yield* fixture.create("base", "main", false));
       NodeFS.mkdirSync(NodePath.join(fixture.repo, "many"));
-
       for (let index = 0; index < 600; index++) {
         NodeFS.writeFileSync(NodePath.join(fixture.repo, "many", `${index}.txt`), `${index}\n`);
       }
-
       NodeFS.writeFileSync(NodePath.join(fixture.repo, "README.md"), "# newer\n");
       sh(fixture.repo, ["add", "-A"]);
       sh(fixture.repo, ["commit", "-qm", "many files"]);
@@ -219,6 +200,27 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(snapshot(fast), snapshot(stock));
       assert.equal(sh(fast, ["status", "--porcelain"]), "");
       assert.isTrue(indexMatchesFiles(fast));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("moves the cached checkout when the list of changes is larger than 1 MB", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+      const folder = NodePath.join(fixture.repo, "f".repeat(200));
+      NodeFS.mkdirSync(folder);
+      for (let index = 0; index < 6_000; index++) {
+        NodeFS.writeFileSync(NodePath.join(folder, `${index}.txt`), "x\n");
+      }
+      sh(fixture.repo, ["add", "-A"]);
+      sh(fixture.repo, ["commit", "-qm", "many long paths"]);
+
+      // Uninterruptible, as TaskFolders creates each repository's worktree.
+      const fast = yield* Effect.uninterruptible(fixture.create("fast"));
+      assert.isFalse(fixture.checkedOutWithGit("fast"));
+      const stock = yield* fixture.create("stock", "main", false);
+      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
+      assert.equal(sh(fast, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -253,7 +255,6 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
   const cacheEntry = (fixture: { cacheDir: string }) => {
     const [bucket] = NodeFS.readdirSync(fixture.cacheDir);
     const [entry] = NodeFS.readdirSync(NodePath.join(fixture.cacheDir, bucket!));
-
     return NodePath.join(fixture.cacheDir, bucket!, entry!, "files");
   };
 

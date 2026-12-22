@@ -20,23 +20,13 @@ import { appAtomRegistry } from "../../state/registry.ts";
 export type IssueParams = Omit<DetailRoutes["Issue"], "title">;
 
 export function issueTarget(params: IssueParams) {
-  const tracker = IssueTrackerKind.make(params.tracker);
-
-  const input: IssueRef = params.host
-    ? {
-        projectId: params.projectId,
-        tracker,
-        host: params.host,
-        scope: params.scope,
-        key: params.issueKey,
-      }
-    : {
-        projectId: params.projectId,
-        tracker,
-        scope: params.scope,
-        key: params.issueKey,
-      };
-
+  const input: IssueRef = {
+    projectId: params.projectId,
+    tracker: IssueTrackerKind.make(params.tracker),
+    ...(params.host ? { host: params.host } : {}),
+    scope: params.scope,
+    key: params.issueKey,
+  };
   return { environmentId: params.environmentId, input };
 }
 
@@ -69,10 +59,8 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
   const m = useMessages();
   const connected = useIssueConnected(params.environmentId);
   const canWrite = useAtomValue(issues.update.permissionAtom(params.environmentId));
-
   if (!detail) return null;
   const access = issueWriteAccess(detail, connected && canWrite, m);
-
   return {
     ...access,
     blocked: connected

@@ -1,6 +1,5 @@
 import { EnvironmentId, ThreadId, type ThreadJumpKeybindingCommand } from "@t3tools/contracts";
 import { use, useEffect } from "react";
-import { Predicate } from "effect";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
@@ -14,6 +13,7 @@ export type HardwareKeyboardCommand =
   | "focusSearch"
   | "back"
   | "files"
+  | "agents"
   | "terminal"
   | "review"
   | "copyThreadReference"
@@ -36,25 +36,20 @@ export function useHardwareKeyboardCommand(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the handler in the module-level hardware keyboard command registry
   useEffect(() => {
     if (!tabActive) return;
-    const commands = Predicate.isString(command) ? [command] : command;
-
+    const commands = typeof command === "string" ? [command] : command;
     for (const command of commands) {
       const commandHandlers = handlers.get(command) ?? new Set<CommandHandler>();
       commandHandlers.add(handler);
       handlers.set(command, commandHandlers);
     }
-
     registrationVersion += 1;
     registrationListeners.forEach((listener) => listener());
-
     return () => {
       for (const command of commands) {
         const commandHandlers = handlers.get(command);
         commandHandlers?.delete(handler);
-
         if (commandHandlers?.size === 0) handlers.delete(command);
       }
-
       registrationVersion += 1;
       registrationListeners.forEach((listener) => listener());
     };
@@ -71,24 +66,18 @@ export function getHardwareKeyboardCommandRegistrationVersion(): number {
 
 export function subscribeToHardwareKeyboardCommandRegistrations(listener: () => void): () => void {
   registrationListeners.add(listener);
-
   return () => registrationListeners.delete(listener);
 }
 
 export function dispatchHardwareKeyboardCommand(command: HardwareKeyboardCommand): boolean {
   const commandHandlers = handlers.get(command);
-
   if (!commandHandlers) return false;
   const handlersInRegistrationOrder = Array.from(commandHandlers);
-
   for (let index = handlersInRegistrationOrder.length - 1; index >= 0; index -= 1) {
     const handler = handlersInRegistrationOrder[index];
-
     if (!handler) continue;
-
     if (handler(command) !== false) return true;
   }
-
   return false;
 }
 
@@ -97,9 +86,7 @@ export function parseActiveThreadPath(pathname: string): {
   readonly threadId: ThreadId;
 } | null {
   const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
-
   if (!match?.[1] || !match[2]) return null;
-
   try {
     return {
       environmentId: EnvironmentId.make(decodeURIComponent(match[1])),
@@ -116,6 +103,5 @@ export function nextEnvironmentId<T extends { readonly environmentId: string }>(
 ): T["environmentId"] | null {
   if (environments.length < 2) return null;
   const index = environments.findIndex((environment) => environment.environmentId === currentId);
-
   return environments[(index + 1) % environments.length]?.environmentId ?? null;
 }

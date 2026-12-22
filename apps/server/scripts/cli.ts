@@ -12,9 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
-import { injectLinuxArm64Sea } from "../../../scripts/lib/linux-arm64-sea.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   ServerCliBootstrapTooLargeError,
@@ -58,7 +56,6 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
     if (!(yield* fs.exists(sourcePath))) {
       return yield* new ServerCliDevelopmentIconSourceMissingError({ sourcePath });
     }
-
     if (!(yield* fs.exists(targetPath))) {
       return yield* new ServerCliDevelopmentIconTargetMissingError({ targetPath });
     }
@@ -124,17 +121,9 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
-
-      // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-      const linuxArm64 =
-        !target &&
-        (yield* HostProcess.Platform) === "linux" &&
-        (yield* HostProcess.Architecture) === "arm64";
-
       const spawnCommand = yield* resolveSpawnCommand("vp", ["pack"]);
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
-
-      const pack = (packMode: "bundle" | "bootstrap" | "1") =>
+      const pack = (packMode: "bundle" | "1") =>
         runCommand(
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: serverDir,
@@ -151,41 +140,25 @@ const buildExeCmd = Command.make(
         );
 
       yield* pack("bundle");
-      yield* pack(linuxArm64 ? "bootstrap" : "1");
+      yield* pack("1");
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
       const cliModulePaths = Object.values(cliAssets(cliAssetDir));
-
       for (const bundlePath of [bootstrapPath, ...cliModulePaths]) {
         const specifiers = findEsmImportsOfExternalPackages(yield* fs.readFileString(bundlePath));
-
         if (specifiers.length > 0) {
           return yield* new ServerCliExecutableImportError({ bundlePath, specifiers });
         }
       }
-
       // The service launcher's memory win depends on the CLI staying out of the bootstrap.
       const bootstrapBytes = (yield* fs.stat(bootstrapPath)).size;
-
       if (bootstrapBytes > 1024 * 1024) {
         return yield* new ServerCliBootstrapTooLargeError({
           bootstrapPath,
           bytes: Number(bootstrapBytes),
         });
       }
-
-      // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-      if (linuxArm64) {
-        yield* injectLinuxArm64Sea({
-          bundlePath: bootstrapPath,
-          cliAssetDir,
-          outputPath: path.join(serverDir, "dist-exe/wino"),
-          nodeVersion: rootPackageJson.engines.node,
-          verbose: config.verbose,
-        });
-      }
-
       yield* Effect.log(
         "[cli] Built dist-exe/wino (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
       );
@@ -215,15 +188,12 @@ const publishCmd = Command.make(
       const fs = yield* FileSystem.FileSystem;
       const packagesDir = path.resolve(config.packagesDir);
       const launcherTarball = path.join(packagesDir, "wino.tgz");
-
       if (!(yield* fs.exists(launcherTarball))) {
         return yield* new ServerCliBuildAssetMissingError({ assetPath: launcherTarball });
       }
 
       const args = ["publish", "--access", config.access, "--tag", config.tag];
-
       if (config.provenance) args.push("--provenance");
-
       if (config.dryRun) args.push("--dry-run");
       const spawnCommand = yield* resolveSpawnCommand("npm", [...args, launcherTarball]);
       yield* Effect.log(`[cli] npm ${args.join(" ")} wino.tgz`);

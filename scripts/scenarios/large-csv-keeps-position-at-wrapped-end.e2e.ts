@@ -11,7 +11,6 @@ const csv = [
       : `Event ${index + 1},${"long entry wraps in the preview ".repeat(35)}`,
   ),
 ].join("\n");
-
 const lastRow = '[data-preview-row="6500"]';
 
 test(
@@ -28,7 +27,6 @@ test(
       await screen.getByPlaceholder("Search files…").fill(name);
       await screen.getByRole("option", name, { exact: false }).tap();
     };
-
     await openFile("events.csv");
     await screen.getByText(/6,500 rows · 2 columns ·/).waitFor({ timeout: 120_000 });
     await browser.locator('[data-preview-row="1"]').filter({ hasText: "Event 1" }).waitFor({
@@ -36,7 +34,6 @@ test(
     });
     await browser.evaluate(() => {
       document.querySelector("[data-preview-row]")!.closest<HTMLElement>(".overflow-auto")!.focus();
-
       return null;
     });
     await browser.keyboard.press("End");
@@ -44,19 +41,15 @@ test(
     const lastRowInView = () =>
       browser.evaluate((selector) => {
         const row = document.querySelector(selector);
-
         if (!row?.textContent?.includes("Event 6500")) return false;
         const viewport = row.closest<HTMLElement>(".overflow-auto")!.getBoundingClientRect();
         const bounds = row.getBoundingClientRect();
-
         return bounds.bottom <= viewport.bottom + 2 && bounds.bottom > viewport.top;
       }, lastRow);
-
     await expect.poll(lastRowInView).toBe(true);
 
     await openFile("notes.txt");
     await screen.getByRole("button", "events.csv", { exact: true }).tap();
-
     try {
       await expect.poll(lastRowInView).toBe(true);
     } finally {

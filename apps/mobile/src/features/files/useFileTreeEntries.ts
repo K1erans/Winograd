@@ -6,36 +6,18 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
-import { Predicate } from "effect";
 
 const isProjectListEntriesError = Schema.is(ProjectListEntriesError);
 
-interface DirectoryTree {
-  /** Identity of this tree generation; request bookkeeping is keyed by it. */
-  target: object;
-  entries: Map<string, ReadonlyArray<ProjectEntry>>;
-  errors: Map<string, string>;
-  completeDirectories: Set<string>;
-  listingCompletedAt: Map<string, number>;
-  discoveries: Map<string, ProjectEntry>;
-  rootListing: { readonly timestamp: number } | null;
-  validatedDirectories: Set<string>;
-  loading: Set<string>;
-  expandedPaths: Set<string>;
-  selectedPath: string | null;
-  revealedSelection: { path: string | null; ancestors: Set<string> };
-  isRefreshing: boolean;
-}
-
-function createDirectories(): DirectoryTree {
+function createDirectories() {
   return {
     target: {},
     entries: new Map<string, ReadonlyArray<ProjectEntry>>(),
@@ -43,12 +25,12 @@ function createDirectories(): DirectoryTree {
     completeDirectories: new Set<string>(),
     listingCompletedAt: new Map<string, number>(),
     discoveries: new Map<string, ProjectEntry>(),
-    rootListing: null,
+    rootListing: null as { readonly timestamp: number } | null,
     validatedDirectories: new Set<string>(),
     loading: new Set<string>(),
     expandedPaths: new Set<string>(),
-    selectedPath: null,
-    revealedSelection: { path: null, ancestors: new Set<string>() },
+    selectedPath: null as string | null,
+    revealedSelection: { path: null as string | null, ancestors: new Set<string>() },
     isRefreshing: false,
   };
 }
@@ -56,32 +38,26 @@ function createDirectories(): DirectoryTree {
 function boundDirectories(current: ReturnType<typeof createDirectories>, preserveVisible = true) {
   const visible = (path: string) => {
     const parts = path.split("/");
-
     return parts.every((_, index) =>
       current.expandedPaths.has(parts.slice(0, index + 1).join("/")),
     );
   };
-
   const inactive = [...new Set([...current.entries.keys(), ...current.errors.keys()])].filter(
     (path) => !preserveVisible || !visible(path),
   );
-
   const ownedPaths = [
     ...current.entries.keys(),
     ...current.expandedPaths,
     current.selectedPath,
   ].filter((path) => path !== null);
-
   const discoveries = new Map(
     [...current.discoveries].filter(([path]) =>
       ownedPaths.some((owned) => owned === path || owned.startsWith(`${path}/`)),
     ),
   );
-
   if (inactive.length <= 64)
     return discoveries.size === current.discoveries.size ? current : { ...current, discoveries };
   const evicted = new Set(inactive.slice(0, -64));
-
   // Evict listing data, not the user's expansion and selection. A missing parent reloads on return.
   return {
     ...current,
@@ -105,7 +81,6 @@ function contradictsListing(path: string, parent: string, entries: ReadonlyArray
   const child = path.slice(parent === "" ? 0 : parent.length + 1).split("/")[0];
   const childPath = parent === "" ? child : `${parent}/${child}`;
   const entry = entries.find((item) => item.path === childPath);
-
   return !entry || (path !== childPath && entry.kind !== "directory");
 }
 
@@ -118,19 +93,16 @@ function createRequests() {
 }
 
 function getRequests(
-  requestsByTarget: WeakMap<WeakKey, ReturnType<typeof createRequests>>,
-  target: WeakKey,
+  requestsByTarget: WeakMap<object, ReturnType<typeof createRequests>>,
+  target: object,
 ) {
   let requests = requestsByTarget.get(target);
-
   if (!requests) {
     requests = createRequests();
     requestsByTarget.set(target, requests);
   }
-
   return requests;
 }
-
 const noSessionGeneration = Atom.make(0);
 
 export function useFileTreeEntries(input: {
@@ -138,19 +110,17 @@ export function useFileTreeEntries(input: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
 }) {
+  const m = useMessages();
   const { cwd, environmentId } = input;
   const searching = input.searchQuery.trim().length > 0;
   const query = input.searchQuery.trim().slice(0, 256);
   const debouncedQuery = useDebouncedValue(query, 200);
-
   const root = useEnvironmentQuery(
     cwd !== null && environmentId !== null
       ? projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath: "" } })
       : null,
   );
-
   const { refresh: refreshRoot } = root;
-
   const search = useEnvironmentQuery(
     searching && debouncedQuery.length > 0 && cwd !== null && environmentId !== null
       ? projectEnvironment.searchEntries({
@@ -159,16 +129,12 @@ export function useFileTreeEntries(input: {
         })
       : null,
   );
-
   const workspaceKey = JSON.stringify([environmentId, cwd]);
-
   const [cache, setCache] = useState(() => ({
     key: workspaceKey,
     workspaces: new Map([[workspaceKey, createDirectories()]]),
   }));
-
   const savedDirectories = cache.workspaces.get(workspaceKey) ?? createDirectories();
-
   // Requests belong to a visit, so returning cannot revive an old completion.
   const directories =
     cache.key === workspaceKey
@@ -181,11 +147,9 @@ export function useFileTreeEntries(input: {
           loading: new Set<string>(),
           isRefreshing: false,
         };
-
   if (cache.key !== workspaceKey) {
     const workspaces = new Map(cache.workspaces);
     const previous = workspaces.get(cache.key);
-
     if (previous) {
       workspaces.set(
         cache.key,
@@ -200,41 +164,32 @@ export function useFileTreeEntries(input: {
         ),
       );
     }
-
     workspaces.delete(workspaceKey);
     workspaces.set(workspaceKey, directories);
-
     if (workspaces.size > 8) workspaces.delete(workspaces.keys().next().value!);
     setCache({ key: workspaceKey, workspaces });
   }
-
   const setDirectories = (
     update: (current: ReturnType<typeof createDirectories>) => ReturnType<typeof createDirectories>,
   ) =>
     setCache((current) => {
       const previous = current.workspaces.get(workspaceKey);
-
       if (!previous) return current;
       const next = boundDirectories(update(previous));
-
       if (next === previous) return current;
-
       return { ...current, workspaces: new Map(current.workspaces).set(workspaceKey, next) };
     });
-
   const { target } = directories;
-  const requestsByTarget = useRef(new WeakMap<WeakKey, ReturnType<typeof createRequests>>());
+  const requestsByTarget = useRef(new WeakMap<object, ReturnType<typeof createRequests>>());
   // Cancel the old target before consumers' passive effects start new directory loads.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the root and aborts the old target's directory requests before consumers start new loads
   useLayoutEffect(() => {
     const requests = getRequests(requestsByTarget.current, target);
     requests.active = true;
     refreshRoot();
-
     return () => {
       requests.active = false;
       requests.refreshVersion++;
-
       for (const controller of requests.pending.values()) controller.abort();
       requests.pending.clear();
       setDirectories((current) =>
@@ -244,14 +199,11 @@ export function useFileTreeEntries(input: {
       );
     };
   }, [target, setDirectories, requestsByTarget, refreshRoot]);
-
   const updateDirectories = (
     update: (current: ReturnType<typeof createDirectories>) => ReturnType<typeof createDirectories>,
   ) => setDirectories((current) => (current.target === target ? update(current) : current));
-
   const loadDirectory = (directoryPath: string, refresh = false) => {
     const requests = getRequests(requestsByTarget.current, target);
-
     if (
       !requests.active ||
       missingRoot ||
@@ -262,18 +214,15 @@ export function useFileTreeEntries(input: {
     ) {
       return;
     }
-
     const controller = new AbortController();
     requests.pending.set(directoryPath, controller);
     updateDirectories((current) => {
       const errors = new Map(current.errors);
       errors.delete(directoryPath);
-
       return { ...current, errors, loading: new Set(current.loading).add(directoryPath) };
     });
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     appAtomRegistry.refresh(atom);
-
     return executeAtomQuery(appAtomRegistry, atom, {
       signal: controller.signal,
       reportFailure: false,
@@ -285,8 +234,7 @@ export function useFileTreeEntries(input: {
         const validatedDirectories = new Set(current.validatedDirectories).add(directoryPath);
         const loading = new Set(current.loading);
         loading.delete(directoryPath);
-
-        if (Predicate.isTagged(result, "Success")) {
+        if (result._tag === "Success") {
           const entries = new Map(current.entries);
           entries.delete(directoryPath);
           entries.set(
@@ -297,10 +245,8 @@ export function useFileTreeEntries(input: {
             ),
           );
           const completeDirectories = new Set(current.completeDirectories);
-
           if (result.value.truncated) completeDirectories.delete(directoryPath);
           else completeDirectories.add(directoryPath);
-
           return {
             ...current,
             entries,
@@ -320,9 +266,7 @@ export function useFileTreeEntries(input: {
             ),
           };
         }
-
         const error = Cause.squash(result.cause);
-
         return {
           ...current,
           loading,
@@ -337,13 +281,10 @@ export function useFileTreeEntries(input: {
       });
     });
   };
-
   const missingRoot =
     isProjectListEntriesError(root.failure) && root.failure.failure === "workspace_root_not_found";
-
   const rootData = missingRoot ? null : root.data;
   const rootListing = root.successResult ?? directories.rootListing;
-
   if (
     missingRoot &&
     (directories.entries.size > 0 ||
@@ -355,61 +296,46 @@ export function useFileTreeEntries(input: {
   ) {
     setDirectories(() => createDirectories());
   }
-
   const { refresh: refreshSearch, data: searchData, successResult: searchResult } = search;
-
   // A folder read fails at once while its environment is unreachable; read it again once a new
   // session is up rather than leaving the error until someone refreshes.
   const sessionGeneration =
     environmentId === null
       ? noSessionGeneration
       : environmentCatalog.sessionGenerationAtom(environmentId);
-
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, () => {
     for (const path of directories.errors.keys()) void loadDirectory(path, true);
   });
-
   const snapshot = (() => {
     const merged = new Map(missingRoot ? [] : directories.discoveries);
-
     if (searching && !missingRoot) {
       for (const entry of searchData?.entries ?? []) merged.set(entry.path, entry);
     }
-
     const reachableDirectories = new Set<string>();
-
     const visit = (items: ReadonlyArray<ProjectEntry>) => {
       for (const entry of items) {
         merged.set(entry.path, entry);
-
         if (entry.kind === "directory") {
           reachableDirectories.add(entry.path);
           visit(directories.entries.get(entry.path) ?? []);
         }
       }
     };
-
     if (!missingRoot) {
       const discoveries = new Map(directories.discoveries);
-
       // Search can return only leaves; their inferred parents still own loaded children.
       for (const entry of directories.discoveries.values()) {
         const parts = entry.path.split("/");
-
         for (let index = 1; index < parts.length; index++) {
           const path = parts.slice(0, index).join("/");
-
           if (!discoveries.has(path)) discoveries.set(path, { kind: "directory", path });
         }
       }
-
       visit([...discoveries.values()]);
     }
-
     visit((rootData?.entries ?? []).filter((entry) => !entry.path.includes("/")));
-
     return {
       entries: [...merged.values()],
       reachableDirectories,
@@ -423,23 +349,18 @@ export function useFileTreeEntries(input: {
   if (rootData) {
     const deleted = (path: string, directory = false) => {
       const parts = path.split("/");
-
       for (let index = 0; index < parts.length; index++) {
         const parent = parts.slice(0, index).join("/");
         const listing = index === 0 ? rootData.entries : directories.entries.get(parent);
         const child = parts.slice(0, index + 1).join("/");
-
         const complete =
           index === 0 ? !rootData.truncated : directories.completeDirectories.has(parent);
-
         const entry = listing?.find((item) => item.path === child);
-
         if (complete && listing && !entry) {
           const listingCompletedAt =
             index === 0 && directories.rootListing !== rootListing
               ? rootListing?.timestamp
               : directories.listingCompletedAt.get(parent);
-
           // Cached queries keep their completion time across query switches.
           // Equal-millisecond responses cannot prove a path postdates the listing.
           const retained =
@@ -447,7 +368,6 @@ export function useFileTreeEntries(input: {
             [...directories.discoveries.keys()].some(
               (path) => path === child || path.startsWith(`${child}/`),
             );
-
           const discovered =
             retained ||
             (searching &&
@@ -457,34 +377,27 @@ export function useFileTreeEntries(input: {
               searchData?.entries.some(
                 (item) => item.path === child || item.path.startsWith(`${child}/`),
               ));
-
           if (!discovered) return true;
         }
-
         if (entry && (directory || index < parts.length - 1) && entry.kind !== "directory")
           return true;
       }
-
       return false;
     };
-
     const reconciled = (() => {
       const current = directories;
       const discoveries = new Map(current.discoveries);
-
       if (current.rootListing !== rootListing && !rootData.truncated) {
         for (const path of discoveries.keys()) {
           if (contradictsListing(path, "", rootData.entries)) discoveries.delete(path);
         }
       }
-
       if (searching && query === debouncedQuery && searchResult !== null) {
         const ownedPaths = [
           ...current.entries.keys(),
           ...current.expandedPaths,
           current.selectedPath,
         ];
-
         for (const entry of searchData?.entries ?? []) {
           if (
             ownedPaths.some((path) => path === entry.path || path?.startsWith(`${entry.path}/`)) &&
@@ -493,19 +406,15 @@ export function useFileTreeEntries(input: {
             discoveries.set(entry.path, entry);
         }
       }
-
       const entries = new Map([...current.entries].filter(([path]) => !deleted(path, true)));
       const errors = new Map([...current.errors].filter(([path]) => !deleted(path, true)));
-
       const expandedPaths = new Set(
         [...current.expandedPaths].filter((path) => !deleted(path, true)),
       );
-
       const selectedPath =
         current.selectedPath !== null && deleted(current.selectedPath)
           ? null
           : current.selectedPath;
-
       if (
         entries.size === current.entries.size &&
         errors.size === current.errors.size &&
@@ -516,11 +425,9 @@ export function useFileTreeEntries(input: {
         [...discoveries].every(([path, entry]) => current.discoveries.get(path) === entry)
       )
         return current;
-
       const completeDirectories = new Set(
         [...current.completeDirectories].filter((path) => entries.has(path)),
       );
-
       return {
         ...current,
         rootListing,
@@ -543,24 +450,19 @@ export function useFileTreeEntries(input: {
         ),
       };
     })();
-
     if (reconciled !== directories) setDirectories(() => reconciled);
   }
 
   const refresh = () => {
     const requests = getRequests(requestsByTarget.current, target);
-
     if (!requests.active) return Promise.resolve();
     refreshRoot();
-
     if (searching && !missingRoot) refreshSearch();
-
     const paths = new Set(
       [...directories.entries.keys(), ...directories.errors.keys(), ...directories.loading].filter(
         (path) => snapshot.reachableDirectories.has(path),
       ),
     );
-
     for (const controller of requests.pending.values()) controller.abort();
     requests.pending.clear();
     const version = ++requests.refreshVersion;
@@ -571,16 +473,13 @@ export function useFileTreeEntries(input: {
       isRefreshing: true,
     }));
     const remaining = paths.values();
-
     const worker = async () => {
       while (requests.active && version === requests.refreshVersion) {
         const next = remaining.next();
-
         if (next.done) return;
         await loadDirectory(next.value, true);
       }
     };
-
     const queries =
       cwd !== null && environmentId !== null
         ? [
@@ -595,14 +494,12 @@ export function useFileTreeEntries(input: {
               : []),
           ]
         : [];
-
     const work = [
       ...queries.map((atom) =>
         executeAtomQuery(appAtomRegistry, atom, { reportFailure: false, reportDefect: false }),
       ),
       ...Array.from({ length: Math.min(4, paths.size) }, () => worker()),
     ];
-
     return Promise.all(work).finally(() => {
       if (version === requests.refreshVersion) {
         updateDirectories((current) => ({ ...current, isRefreshing: false }));
@@ -616,7 +513,6 @@ export function useFileTreeEntries(input: {
       const previous = current.revealedSelection;
       const handled = previous.path === path ? previous.ancestors : new Set<string>();
       const parts = path?.split("/").filter(Boolean) ?? [];
-
       const ancestors = parts
         .slice(1)
         .map((_, index) => parts.slice(0, index + 1).join("/"))
@@ -629,9 +525,7 @@ export function useFileTreeEntries(input: {
                 (entry.path === path && entry.path.startsWith(`${ancestor}/`)),
             ),
         );
-
       if (previous.path === path && ancestors.length === 0) return current;
-
       return {
         ...current,
         discoveries: new Map([
@@ -650,7 +544,6 @@ export function useFileTreeEntries(input: {
   const setExpandedPaths = (update: (current: ReadonlySet<string>) => ReadonlySet<string>) =>
     setDirectories((current) => {
       const expandedPaths = update(current.expandedPaths);
-
       return expandedPaths === current.expandedPaths
         ? current
         : { ...current, expandedPaths: new Set(expandedPaths) };

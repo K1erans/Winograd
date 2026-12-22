@@ -34,19 +34,20 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "Winograd (Dev)" }
       : { current: "t3code-v2", legacy: "Winograd (Alpha)" };
-
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
-
     const inspect = (resourcePath: string) =>
       fs
         .exists(resourcePath)
@@ -55,24 +56,18 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
             DesktopUserDataInitializationError.fromFileSystem(cause, "inspect", resourcePath),
           ),
         );
-
     if (input.isDevelopment) {
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
     }
-
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");
-
     if (yield* inspect(destinationState)) return destinationPath;
     const legacyState = path.join(legacyPath, "Local State");
-
     const sourceState = (yield* inspect(legacyState))
       ? legacyState
       : path.join(input.appDataDirectory, "t3code", "Local State");
-
     if (!(yield* inspect(sourceState))) return destinationPath;
-
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs
       .readFileString(sourceState)
@@ -81,7 +76,6 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
           DesktopUserDataInitializationError.fromFileSystem(cause, "read", sourceState),
         ),
       );
-
     yield* fs
       .makeDirectory(destinationPath, { recursive: true })
       .pipe(
@@ -94,12 +88,14 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
         ),
       );
     yield* fs.writeFileString(destinationState, state, { flag: "wx" }).pipe(
-      Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void),
+      Effect.catchIf(
+        (error) => error.reason._tag === "AlreadyExists",
+        () => Effect.void,
+      ),
       Effect.mapError((cause) =>
         DesktopUserDataInitializationError.fromFileSystem(cause, "write", destinationState),
       ),
     );
-
     return destinationPath;
   },
 );
@@ -119,17 +115,16 @@ export const clearStaleGpuCaches = Effect.fn("desktop.userData.clearStaleGpuCach
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const markerPath = path.join(input.userDataPath, "gpu-cache-electron-version");
-
-    const cachedVersion = yield* fs
-      .readFileString(markerPath)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-
+    const cachedVersion = yield* fs.readFileString(markerPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
     if (cachedVersion?.trim() === input.electronVersion) return;
-
     for (const name of GPU_CACHE_DIRECTORIES) {
       yield* fs.remove(path.join(input.userDataPath, name), { recursive: true, force: true });
     }
-
     yield* fs.makeDirectory(input.userDataPath, { recursive: true });
     yield* fs.writeFileString(markerPath, input.electronVersion);
   },

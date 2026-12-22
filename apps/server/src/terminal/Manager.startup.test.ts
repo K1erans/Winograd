@@ -12,18 +12,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { expect, vi } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
 import { makeWithOptions } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
 
-vi.mock("node:child_process", { spy: true });
-
 function fakePtyProcess(): PtyProcess {
   const exitListeners = new Set<(event: PtyExitEvent) => void>();
-
   return {
     pid: 42,
     write: () => {},
@@ -34,7 +31,6 @@ function fakePtyProcess(): PtyProcess {
     onData: () => () => {},
     onExit: (listener) => {
       exitListeners.add(listener);
-
       return () => exitListeners.delete(listener);
     },
   };
@@ -59,46 +55,27 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
       const waiting = yield* Deferred.make<void>();
       const spawned: Array<{ shell: string; path: string | undefined }> = [];
       let lookupRecovered = false;
-
-      const manager = yield* makeWithOptions(
-        stalled === "scan"
-          ? {
-              logsDir: path.join(cwd, "logs"),
-              env: { PATH: "/usr/bin" },
-              shellResolver: () => "local-shell",
-              managedBinaryCacheDir: cacheDir,
-              managedBinaryToolsDir: path.join(cwd, "tools"),
-              ptyAdapter: {
-                spawn: (input) =>
-                  Effect.sync(() => {
-                    spawned.push({ shell: input.shell, path: input.env.PATH });
-
-                    return fakePtyProcess();
-                  }),
-              },
-            }
-          : {
-              logsDir: path.join(cwd, "logs"),
-              env: { PATH: "/usr/bin" },
-              shellResolver: () => "local-shell",
-              ptyAdapter: {
-                spawn: (input) =>
-                  Effect.sync(() => {
-                    spawned.push({ shell: input.shell, path: input.env.PATH });
-
-                    return fakePtyProcess();
-                  }),
-              },
-            },
-      ).pipe(
+      const manager = yield* makeWithOptions({
+        logsDir: path.join(cwd, "logs"),
+        env: { PATH: "/usr/bin" },
+        shellResolver: () => "local-shell",
+        ...(stalled === "scan"
+          ? { managedBinaryCacheDir: cacheDir, managedBinaryToolsDir: path.join(cwd, "tools") }
+          : {}),
+        ptyAdapter: {
+          spawn: (input) =>
+            Effect.sync(() => {
+              spawned.push({ shell: input.shell, path: input.env.PATH });
+              return fakePtyProcess();
+            }),
+        },
+      }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(SpawnExecutableResolution, (command) => {
           if (stalled === "lookup" && command === "stalled-shell" && !lookupRecovered) {
             Deferred.doneUnsafe(waiting, Effect.void);
-
             return new Promise(() => {});
           }
-
           return command === "local-shell" && (fallback || lookupRecovered) ? command : undefined;
         }),
         Effect.provideService(FileSystem.FileSystem, {
@@ -110,34 +87,26 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
         }),
       );
 
-      const input =
-        stalled === "lookup"
-          ? {
-              cwd,
-              threadId: "thread",
-              terminalId: DEFAULT_TERMINAL_ID,
-              env: { T3CODE_TERMINAL_SHELL: "stalled-shell" },
-            }
-          : { cwd, threadId: "thread", terminalId: DEFAULT_TERMINAL_ID };
-
+      const input = {
+        cwd,
+        threadId: "thread",
+        terminalId: DEFAULT_TERMINAL_ID,
+        ...(stalled === "lookup" ? { env: { T3CODE_TERMINAL_SHELL: "stalled-shell" } } : {}),
+      };
       const opening = yield* manager.open(input).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(waiting);
-
       const disconnect = yield* Fiber.interrupt(opening).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
-
       yield* TestClock.adjust("16 seconds");
       yield* Fiber.join(disconnect);
 
       const snapshots: TerminalSessionSnapshot[] = [];
-
       const stop = yield* manager.attachStream(input, (event) =>
         Effect.sync(() => {
           if (event.type === "snapshot") snapshots.push(event.snapshot);
         }),
       );
-
       stop();
 
       if (fallback) {

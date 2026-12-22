@@ -5,7 +5,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function DiffFileStatus({ error, retry }: { error: boolean; retry: () => void }) {
   const gt = useGT();
-
   return (
     <SharedTooltipTrigger
       render={
@@ -15,7 +14,6 @@ export function DiffFileStatus({ error, retry }: { error: boolean; retry: () => 
           aria-label={error ? gt`Retry loading diff` : gt`Partial diff preview`}
           onClick={(event) => {
             event.stopPropagation();
-
             if (error) retry();
           }}
         />

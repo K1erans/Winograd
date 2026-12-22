@@ -7,24 +7,20 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg, plural, part, type Msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
-
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
-
 type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSectionKind };
 
 const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
-
 const GIT_PLACEHOLDER_TITLES = {
   "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
   "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
-} as const satisfies Record<ReviewGitSectionKind, string | Msg>;
-
+} as const satisfies Record<ReviewGitSectionKind, unknown>;
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
 
 /** A folder of a turn's patch: the thread's own (`relativePath` empty) or a tracked repository. */
@@ -92,6 +88,7 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
   // Only populated after validating the entire raw file block against its original hunk count.
@@ -143,13 +140,10 @@ function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: Messag
   if (checkpoint.status !== "ready" && !turnHasChanges(checkpoint)) {
     return resolve(msg`Diff ${{ status: checkpoint.status }}`);
   }
-
   const { repositories, totals } = turnChanges(checkpoint);
-
   const files = resolve(
     msg`${plural({ count: totals.count }, { one: part`${{ count: totals.count }} file changed`, other: part`${{ count: totals.count }} files changed` })}`,
   );
-
   return repositories.length === 0
     ? files
     : `${files} · ${repositories.map((repository) => repository.name).join(", ")}`;
@@ -160,7 +154,6 @@ function checkpointRepositoryGroups(
   rootName: string,
 ): ReadonlyArray<ReviewRepositoryGroup> {
   const { repositories, rootFiles } = turnChanges(checkpoint);
-
   const groups = [
     ...(rootFiles.length === 0 ? [] : [{ key: ".", name: rootName, relativePath: "" }]),
     ...repositories.flatMap((repository) =>
@@ -175,7 +168,6 @@ function checkpointRepositoryGroups(
           ],
     ),
   ];
-
   return groups.length > 1 ? groups : [];
 }
 
@@ -198,11 +190,9 @@ function gitSubtitle(section: ReviewDiffPreviewSource, resolve: MessageResolver)
   if (section.kind === "working-tree") {
     return resolve(UNCOMMITTED_SUBTITLE);
   }
-
   if (section.baseRef) {
     return `${section.baseRef} ... ${section.headRef ?? "HEAD"}`;
   }
-
   return resolve(msg("Base branch unavailable"));
 }
 
@@ -210,9 +200,11 @@ function stripTrailingNewline(value: string): string {
   return value.endsWith("\n") ? value.slice(0, -1) : value;
 }
 
-function splitTruncationMarker(diff: string) {
+function splitTruncationMarker(diff: string): {
+  readonly text: string;
+  readonly truncated: boolean;
+} {
   const marker = /(?:(?:\r?\n){1,2}|^)\[truncated\]\s*$/.exec(diff);
-
   if (!marker) {
     return { text: diff, truncated: false };
   }
@@ -226,7 +218,6 @@ function splitTruncationMarker(diff: string) {
 function runDiffParserSilently<T>(callback: () => T): T {
   const originalConsoleError = console.error;
   console.error = () => undefined;
-
   try {
     return callback();
   } finally {
@@ -240,7 +231,6 @@ const SECONDARY_HASH_SEED = 0x9e3779b9;
 const SECONDARY_HASH_MULTIPLIER = 0x85ebca6b;
 const LARGE_DIFF_LINE_THRESHOLD = 400;
 const LARGE_DIFF_CHARACTER_THRESHOLD = 24_000;
-
 const NON_TEXT_FILE_EXTENSIONS = new Set([
   "png",
   "jpg",
@@ -286,19 +276,16 @@ const NON_TEXT_FILE_EXTENSIONS = new Set([
 
 function fnv1a32(input: string, seed: number, multiplier: number): number {
   let hash = seed >>> 0;
-
   for (let index = 0; index < input.length; index += 1) {
     hash ^= input.charCodeAt(index);
     hash = Math.imul(hash, multiplier) >>> 0;
   }
-
   return hash >>> 0;
 }
 
 function buildPatchCacheKey(patch: string, scope: string): string {
   const primary = fnv1a32(patch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(36);
   const secondary = fnv1a32(patch, SECONDARY_HASH_SEED, SECONDARY_HASH_MULTIPLIER).toString(36);
-
   return `${scope}:${patch.length}:${primary}:${secondary}`;
 }
 
@@ -308,18 +295,15 @@ const reviewPatchIds = new Map<string, string>();
 
 function getReviewPatchId(cacheKey: string): string {
   let id = reviewPatchIds.get(cacheKey);
-
   if (id === undefined) {
     id = `p${reviewPatchIds.size.toString(36)}`;
     reviewPatchIds.set(cacheKey, id);
   }
-
   return id;
 }
 
 function getFileExtension(path: string): string | null {
   const match = /\.([a-z0-9]+)$/i.exec(path);
-
   return match?.[1]?.toLowerCase() ?? null;
 }
 
@@ -339,7 +323,6 @@ export function getReviewFilePreviewState(
   resolve: MessageResolver = m,
 ): ReviewFilePreviewState {
   const extension = getFileExtension(file.path);
-
   if (extension && NON_TEXT_FILE_EXTENSIONS.has(extension)) {
     return {
       kind: "suppressed",
@@ -352,7 +335,6 @@ export function getReviewFilePreviewState(
 
   const lineCount = countReviewRenderableLineRows(file);
   const characterCount = countReviewRenderableCharacters(file);
-
   if (lineCount > LARGE_DIFF_LINE_THRESHOLD || characterCount > LARGE_DIFF_CHARACTER_THRESHOLD) {
     return {
       kind: "suppressed",
@@ -416,7 +398,6 @@ function buildRenderableRows(
           deletionTokenIndex += 1;
           additionTokenIndex += 1;
         }
-
         return;
       }
 
@@ -481,48 +462,44 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
   if (!rawPatch || (file.type !== "new" && file.type !== "deleted") || file.hunks.length !== 1) {
     return undefined;
   }
-
   const added = file.type === "new";
   const a = quoteGitPatchPath(`a/${file.name}`);
   const b = quoteGitPatchPath(`b/${file.name}`);
   const lines = rawPatch.split("\n");
-
   if (lines.pop() !== "" || rawPatch.includes("\0")) return undefined;
   let index = 0;
-
   if (lines[index++] !== `diff --git ${a} ${b}`) return undefined;
-
   if (
     !new RegExp(`^${added ? "new" : "deleted"} file mode 100(644|755)$`).test(lines[index++] ?? "")
   ) {
     return undefined;
   }
-
   if (lines[index]?.startsWith("index ")) {
     if (!/^index [0-9a-f]+\.\.[0-9a-f]+(?: 100(?:644|755))?$/.test(lines[index++] ?? "")) {
       return undefined;
     }
   }
-
-  if (lines[index++] !== `--- ${added ? "/dev/null" : a}`) return undefined;
-
-  if (lines[index++] !== `+++ ${added ? b : "/dev/null"}`) return undefined;
+  // Git ends the path header with a tab when the path contains a space.
+  const pathHeader = (line: string | undefined, expected: string) =>
+    line === expected || line === `${expected}\t`;
+  if (added ? lines[index++] !== "--- /dev/null" : !pathHeader(lines[index++], `--- ${a}`)) {
+    return undefined;
+  }
+  if (added ? !pathHeader(lines[index++], `+++ ${b}`) : lines[index++] !== "+++ /dev/null") {
+    return undefined;
+  }
   // Pierre repairs both underfull and overfull hunks. Its resulting counts cannot
   // prove that patch lines cover the whole file; read the original header instead.
   const header = lines[index++] ?? "";
-
   // GitCafe's structured hunks can start the empty side at 1 instead of git's 0.
   // Its explicit zero count still proves that side contributes no source lines.
   const match = (added ? /^@@ -[01],0 \+1(?:,(\d+))? @@$/ : /^@@ -1(?:,(\d+))? \+[01],0 @@$/).exec(
     header,
   );
-
   if (!match) return undefined;
   const count = Number(match[1] ?? 1);
-
   if (!Number.isSafeInteger(count) || count <= 0) return undefined;
   const hunk = file.hunks[0]!;
-
   if (
     hunk.hunkSpecs !== `${header}\n` ||
     (added ? hunk.additionCount : hunk.deletionCount) !== count ||
@@ -532,25 +509,19 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
     return undefined;
   const bodyStart = lines.slice(0, index).reduce((length, line) => length + line.length + 1, 0);
   const prefix = added ? "+" : "-";
-
   for (let line = 0; line < count; line++) {
     if (!lines[index++]?.startsWith(prefix)) return undefined;
   }
-
   let bodyEnd = rawPatch.length;
-
   if (lines[index] === "\\ No newline at end of file") {
     // Only the patch's LF is synthetic, including when the source ends in a bare CR.
     bodyEnd -= "\\ No newline at end of file\n".length + 1;
     index++;
   }
-
   if (index !== lines.length) return undefined;
-
   // Keep reconstruction lazy so only requested source enters the bounded source cache.
   return () => {
     const contents = rawPatch.slice(bodyStart + 1, bodyEnd).replace(/\n[+-]/g, "\n");
-
     return added
       ? { oldContents: "", newContents: contents }
       : { oldContents: contents, newContents: "" };
@@ -577,6 +548,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,
     completePatchSource: completePatchSource(file, rawPatch),
@@ -625,30 +597,23 @@ export function buildReviewSectionItems(input: {
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<ReviewSectionItem> {
   const resolve = input.resolve ?? m;
-
   const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
     (checkpoint) => {
       const id = getReviewSectionIdForCheckpoint(checkpoint);
       const repositoryGroups = checkpointRepositoryGroups(checkpoint, input.rootName ?? "Project");
-
       const unlistedRepositories = (checkpoint.repositories ?? []).flatMap((repository) =>
         repository.baselineMissing ? [repository.name] : [],
       );
-
-      const item: ReviewSectionItem = {
+      return {
         id,
         kind: "turn",
         title: checkpointTitle(checkpoint, resolve),
         subtitle: checkpointSubtitle(checkpoint, resolve),
         diff: input.turnDiffById[id] ?? null,
         isLoading: false,
+        ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
+        ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
       };
-
-      const withGroups = repositoryGroups.length === 0 ? item : { ...item, repositoryGroups };
-
-      return unlistedRepositories.length === 0
-        ? withGroups
-        : { ...withGroups, unlistedRepositories };
     },
   );
 
@@ -656,24 +621,22 @@ export function buildReviewSectionItems(input: {
     const section = input.gitSections.find(
       (candidate): candidate is ReviewGitSource => candidate.kind === kind,
     );
-
     if (section) {
-      const item = {
-        id: `git:${kind}`,
-        kind,
-        title: section.title,
-        subtitle: gitSubtitle(section, resolve),
-        diff: section.diff,
-        source: section,
-      };
-
-      const withFiles = section.files ? { ...item, files: section.files } : item;
-
-      return [{ ...withFiles, truncated: section.truncated, isLoading: false }];
+      return [
+        {
+          id: `git:${kind}`,
+          kind,
+          title: section.title,
+          subtitle: gitSubtitle(section, resolve),
+          diff: section.diff,
+          source: section,
+          ...(section.files ? { files: section.files } : {}),
+          truncated: section.truncated,
+          isLoading: false,
+        },
+      ];
     }
-
     const state = input.gitSectionStates[kind];
-
     return state === null
       ? []
       : [
@@ -691,10 +654,33 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
+/** The section kind picked last; a thread without its own pick opens on it. */
+export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
+
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
+  preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
-  return (sections.find((section) => section.id === CHANGES_SECTION_ID) ?? sections[0])?.id ?? null;
+  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  return (
+    (
+      sections.find((section) => section.kind === kind) ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections[0]
+    )?.id ?? null
+  );
+}
+
+/** Sections are newest turn first, so the first turn is the latest one. */
+export function reviewDefaultSectionFor(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  sectionId: string,
+): ReviewDefaultSection | null {
+  const section = sections.find((item) => item.id === sectionId);
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
 }
 
 /**
@@ -705,10 +691,11 @@ export function getDefaultReviewSectionId(
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
 ): string | null {
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(sections);
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(
@@ -721,7 +708,6 @@ export function buildReviewParsedDiff(
   }
 
   const { text, truncated } = splitTruncationMarker(diff);
-
   if (text.length === 0) {
     return { kind: "empty" };
   }
@@ -733,20 +719,16 @@ export function buildReviewParsedDiff(
   try {
     const cacheKey = buildPatchCacheKey(text, cacheScope);
     const patchId = getReviewPatchId(cacheKey);
-
     const parsedPatches = runDiffParserSilently(() =>
       parsePatchFiles(text, { cacheKeyPrefix: cacheKey }),
     );
-
     const rawFiles = new Map<string, string | null>();
-
     if (!truncated) {
       for (const rawFile of text.split(/(?=^diff --git )/m)) {
         const header = rawFile.slice(0, rawFile.indexOf("\n"));
         rawFiles.set(header, rawFiles.has(header) ? null : rawFile);
       }
     }
-
     const files = pipe(
       parsedPatches,
       Arr.flatMap((patch) => patch.files),
@@ -806,7 +788,6 @@ export function applyReviewDiffMetadata(
   resolve: MessageResolver = m,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
-
   const notice = selectedSection?.truncated
     ? selectedSection.files
       ? resolve(
@@ -816,9 +797,7 @@ export function applyReviewDiffMetadata(
         )
       : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
     : previewDiff.notice;
-
   if (previewDiff.kind !== "files" || !selectedSection?.files) return { ...previewDiff, notice };
-
   const totals = selectedSection.files.reduce(
     (total, file) => ({
       additions: total.additions + file.additions,
@@ -826,21 +805,16 @@ export function applyReviewDiffMetadata(
     }),
     { additions: 0, deletions: 0 },
   );
-
   const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
   const seenPaths = new Set<string>();
-
   for (const file of previewDiff.files) {
     if (seenPaths.has(file.path)) stats.delete(file.path);
     seenPaths.add(file.path);
   }
-
   const files = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
-
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;
   });
-
   return { ...previewDiff, ...totals, files, fileCount: selectedSection.files.length, notice };
 }
 
@@ -854,19 +828,15 @@ export function filterReviewParsedDiffToFolder(
   folders: ReadonlyArray<string>,
 ): ReviewParsedDiff {
   if (parsedDiff.kind !== "files") return parsedDiff;
-
   const files = parsedDiff.files.filter((file) => {
     let owner = "";
-
     for (const candidate of folders) {
       if (candidate.length > owner.length && file.path.startsWith(`${candidate}/`)) {
         owner = candidate;
       }
     }
-
     return owner === folder;
   });
-
   return {
     ...parsedDiff,
     files,

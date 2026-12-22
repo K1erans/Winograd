@@ -33,15 +33,12 @@ describe("paged mobile pull request diffs", () => {
     const first = { ...diff("first.ts"), nextCursor: "second" };
     const withheld = withheldDiff();
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
-
     const pages = retainPullRequestDiffPage(
       retainPullRequestDiffPage([], null, first),
       "second",
       withheld,
     );
-
     const before = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
-
     if (before.kind !== "files") throw new Error("Expected structured diff");
     expect(before.files.map((file) => [file.path, file.additions, file.deletions])).toEqual([
       ["first.ts", 1, 1],
@@ -54,9 +51,7 @@ describe("paged mobile pull request diffs", () => {
       ...withheld,
       omittedFileStats: [{ path: "large.ts", additions: 4000, deletions: 2000 }],
     });
-
     const after = combinePullRequestDiffPages(refreshed, cache, "pr", GITHUB);
-
     if (after.kind !== "files") throw new Error("Expected structured diff");
     expect(after.files[0]).toBe(before.files[0]);
     expect(after.files[1]?.id).toBe(before.files[1]?.id);
@@ -69,13 +64,11 @@ describe("paged mobile pull request diffs", () => {
 
   it("discards later pages when a refreshed page changes", () => {
     const first = diff("first.ts");
-
     const pages = retainPullRequestDiffPage(
       retainPullRequestDiffPage([], null, first),
       "second",
       diff("second.ts"),
     );
-
     expect(retainPullRequestDiffPage(pages, null, first)).toBe(pages);
     expect(retainPullRequestDiffPage(pages, null, { ...first })).toBe(pages);
     const refreshed = retainPullRequestDiffPage(pages, null, diff("changed.ts"));
@@ -86,11 +79,9 @@ describe("paged mobile pull request diffs", () => {
   it("swaps a loaded withheld file in under its id and says what a tap does for the rest", () => {
     const pages = [{ cursor: null, result: withheldDiff() }];
     const parsed = combinePullRequestDiffPages(pages, new WeakMap(), "pr", GITHUB);
-
     if (parsed.kind !== "files") throw new Error("Expected structured diff");
     const placeholder = parsed.files[0];
     let merged: ReviewParsedDiff = parsed;
-
     const fileWith = (load: WithheldFileLoad | undefined, canLoad = true) => {
       merged = withWithheldFiles(
         parsed,
@@ -98,10 +89,8 @@ describe("paged mobile pull request diffs", () => {
         canLoad,
         "pr",
       );
-
       return merged.kind === "files" ? merged.files[0] : undefined;
     };
-
     expect(fileWith(undefined)).toMatchObject({
       notice: "Diff too large to display. Tap to load it.",
       noticeTone: "warning",

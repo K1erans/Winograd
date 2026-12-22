@@ -5,13 +5,24 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
+import {
+  AuthOrchestrationOperateScope,
+  type ChatAttachment,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -35,13 +46,21 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  isQueuedRunEditSaving,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -49,19 +68,15 @@ import {
   buildCancelQueuedRunCommand,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
-import { Predicate, Match } from "effect";
-import { attachmentResource } from "./assetResources";
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;
-
 const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-queue-count:empty"),
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-
-type QueueAction = "steer" | "edit" | "remove";
+type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -87,32 +102,30 @@ function QueuedRunSender(props: {
   const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
   const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
-
   const senderShell = useQuietThreadShell(
     linkedSender ?? (senderThreadId ? scopeThreadRef(props.environmentId, senderThreadId) : null),
   );
-
   const tasks = useEnvironmentQuery(
     scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
   );
-
-  const sender = Match.value(attribution).pipe(
-    Match.when("automation", () => ({
-      icon: "calendar.badge.clock" as const,
-      label: tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? gt`Automation`,
-    })),
-    Match.when("agent", () => ({
-      icon: "bubble.left.and.bubble.right" as const,
-      label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
-    })),
-    Match.when("t3code", () => ({ icon: null, label: gt`Sent by Winograd` })),
-    Match.orElse(() => null),
-  );
-
+  const sender =
+    attribution === "automation"
+      ? {
+          icon: "calendar.badge.clock" as const,
+          label:
+            tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? gt`Automation`,
+        }
+      : attribution === "agent"
+        ? {
+            icon: "bubble.left.and.bubble.right" as const,
+            label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
+          }
+        : attribution === "t3code"
+          ? { icon: null, label: gt`Sent by Winograd` }
+          : null;
   if (sender === null) return null;
-
   return (
     <View className="flex-row items-center gap-1">
       {sender.icon ? (
@@ -142,81 +155,70 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
-  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
+  const threadShell = useQuietThreadShell(target);
+  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
+  const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
-
   const editBlockedReason = queuedRunEditBlockedReason(
     {
       openQuestionCount: pendingRequests?.userInputs.length ?? 0,
     },
     m,
   );
-
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
   });
-
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useModelMentions(
+    target.environmentId,
+    queuedRuns.map(({ text }) => text).join("\n"),
+  );
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
   useEffect(() => {
     if (queuedRuns.length > 0) {
       hadQueuedRuns.current = true;
-
       return;
     }
-
     if (hadQueuedRuns.current) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-
     if (index < 0) return;
-
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
-        entry.context
-          ? {
-              runId,
-              messageId: entry.messageId,
-              originalText: entry.text,
-              modelSelection: entry.message?.followsThreadSelection
-                ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                    .thread.modelSelection ?? entry.run.modelSelection)
-                : entry.run.modelSelection,
-              followsThreadSelection: entry.message?.followsThreadSelection === true,
-              existingAttachments: entry.attachments,
-              context: entry.context,
-            }
-          : {
-              runId,
-              messageId: entry.messageId,
-              originalText: entry.text,
-              modelSelection: entry.message?.followsThreadSelection
-                ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                    .thread.modelSelection ?? entry.run.modelSelection)
-                : entry.run.modelSelection,
-              followsThreadSelection: entry.message?.followsThreadSelection === true,
-              existingAttachments: entry.attachments,
-            },
+        {
+          runId,
+          messageId: entry.messageId,
+          originalText: entry.text,
+          modelSelection: entry.message?.followsThreadSelection
+            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
+                .thread.modelSelection ?? entry.run.modelSelection)
+            : entry.run.modelSelection,
+          followsThreadSelection: entry.message?.followsThreadSelection === true,
+          existingAttachments: entry.attachments,
+          ...(entry.context ? { context: entry.context } : {}),
+        },
         makeQueuedRunsAtom({
           threadId: target.threadId,
           snapshot: threadEnvironment.snapshotAtom(target.environmentId),
@@ -227,40 +229,42 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         }),
       );
       navigation.goBack();
-
       return;
     }
-
-    if (action !== "steer" && action !== "remove") return;
-
+    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
+    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     if (action === "steer" && workspaceMissing) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
-
     const result =
-      action === "remove"
-        ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-        : workflow?.canSendNow
-          ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-          : workflow?.activeRun && workflow.canPromoteToSteer
-            ? await promote({
-                ...target,
-                input: {
-                  threadId: target.threadId,
-                  queuedRunId: runId,
-                  targetRunId: workflow.activeRun.id,
-                },
-              })
-            : null;
-
+      beforeRunId !== undefined
+        ? await reorder({
+            ...target,
+            input: { threadId: target.threadId, runId, beforeRunId },
+          })
+        : action === "remove"
+          ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
+          : workflow?.canSendNow
+            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
+            : workflow?.activeRun && workflow.canPromoteToSteer
+              ? await promote({
+                  ...target,
+                  input: {
+                    threadId: target.threadId,
+                    queuedRunId: runId,
+                    targetRunId: workflow.activeRun.id,
+                  },
+                })
+              : null;
     busyRef.current = false;
     setBusyRunId(null);
-
-    if (action === "steer" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        m(msg("Could not send queued message")),
+        beforeRunId !== undefined
+          ? m(msg("Could not save the queued message"))
+          : m(msg("Could not send queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
     }
@@ -272,11 +276,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       className="flex-1"
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="px-5 pb-6"
+      contentContainerClassName="pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View className="gap-2 py-3">
+        <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
             <T>Queue paused</T>
           </Text>
@@ -287,62 +291,70 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
-
               const result = await resumeHeldQueue({
                 ...target,
                 input: { threadId: target.threadId },
               });
-
               busyRef.current = false;
               setResuming(false);
-
               // A usage limit holds the queue until the composer's Resume thread continues the run.
-              if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Could not resume queue`,
-                  errorDisplayMessage(error, m) ?? gt`Try again.`,
-                );
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  Dialog.alert(
+                    gt`Could not resume queue`,
+                    errorDisplayMessage(error, m) ?? gt`Try again.`,
+                  );
+                }
+                return;
               }
+              armAgentAwarenessLiveActivityForLocalWork({
+                environmentId: target.environmentId,
+                threadTitle: threadShell?.title ?? "",
+                projectTitle:
+                  appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
+                    ?.environment.label ?? "Winograd",
+              });
             }}
           />
         </View>
       ) : null}
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
-        <Text className="py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
+        <Text className="px-5 py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}
       {queuedRuns.length === 0 ? (
-        <Text className="pt-6 text-center text-sm text-foreground-muted">
+        <Text className="px-5 pt-6 text-center text-sm text-foreground-muted">
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
-            (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
+            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
+          isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
-          text,
+          text: withoutVoiceReferences(text, context, attachments),
         });
-
         const title =
-          controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
-
+          composerModelMentionsToPlainText(
+            controls.displayText,
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
-          <View key={run.id} className="flex-row items-center border-b border-border bg-sheet">
+          <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="flex-row items-center">
+              <View className="mx-5 flex-row items-center border-b border-border">
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
@@ -358,6 +370,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                           },
                         ]
                       : []),
+                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                      id,
+                      title,
+                      image: id === "moveUp" ? "chevron.up" : "chevron.down",
+                      attributes: {
+                        disabled: resuming || busyRunId !== null || beforeRunId === undefined,
+                      },
+                    })),
                     {
                       id: "edit",
                       title: gt({ context: "verb, menu action" })`Edit`,
@@ -371,7 +391,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     },
                   ]}
                   onPressAction={({ nativeEvent }) =>
-                    // SAFETY: this menu's action ids are exactly the QueueAction values listed above.
                     void act(run.id, nativeEvent.event as QueueAction)
                   }
                 >
@@ -473,7 +492,6 @@ function QueueRowSwipeable(props: {
   const swipeableRef = useRef<SwipeableMethods | null>(null);
   const gt = useGT();
   const m = useMessages();
-
   return (
     <ReanimatedSwipeable
       ref={swipeableRef}
@@ -486,6 +504,7 @@ function QueueRowSwipeable(props: {
       containerStyle={{ backgroundColor: props.background, flex: 1 }}
       childrenContainerStyle={{ backgroundColor: props.background }}
       onSwipeableOpen={(direction) => {
+        // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- SwipeDirection.RIGHT is the string "right" at runtime, and comparing the literal avoids a runtime import of the enum from the library's internal props module
         if (direction !== "right") return;
         swipeableRef.current?.close();
         props.onRemove();
@@ -523,9 +542,7 @@ function QueueAttachmentThumbnails(props: {
   const gallery = images.map((attachment) => queueImagePreview(props.environmentId, attachment));
   const shown = images.slice(0, THUMBNAIL_LIMIT);
   const overflow = props.attachments.length - shown.length;
-
   if (props.attachments.length === 0) return null;
-
   return (
     <View className="shrink-0 flex-row items-center gap-1">
       {shown.map((attachment) => (
@@ -553,17 +570,17 @@ function QueueAttachmentThumbnails(props: {
 }
 
 function queueAttachmentResource(attachment: ChatAttachment) {
-  return attachmentResource({
+  return {
+    _tag: "attachment",
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType: attachment.mimeType,
     disposition: "inline",
-  });
+  } as const;
 }
 
 function queueImagePreview(environmentId: EnvironmentId, attachment: ChatAttachment) {
   const resource = queueAttachmentResource(attachment);
-
   return {
     kind: "image",
     environmentId,
@@ -587,7 +604,6 @@ function QueueAttachmentThumbnail(props: {
   const resource = queueAttachmentResource(props.attachment);
   const url = useAssetUrl(props.environmentId, resource);
   const gt = useGT();
-
   return (
     // Its own press target, so tapping an image previews it instead of editing the message.
     <Pressable

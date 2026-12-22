@@ -1,13 +1,12 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
-const THREAD_REF = scopeThreadRef(EnvironmentId.make("environment-a"), THREAD_ID);
-
+const THREAD_REF = scopeThreadRef("environment-a" as never, THREAD_ID);
 const layout = () =>
   selectThreadTerminalUiState(
     useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -50,7 +49,6 @@ describe("terminalUiStateStore actions", () => {
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       THREAD_REF,
     );
-
     expect(terminalUiState.activeTerminalId).toBe("terminal-2");
     expect(terminalUiState.terminalIds).toEqual(["terminal-2"]);
     expect(terminalUiState.terminalGroups).toEqual([
@@ -86,7 +84,6 @@ describe("terminalUiStateStore actions", () => {
     store.setTerminalOpen(THREAD_REF, true);
     store.newTerminal(THREAD_REF, "term-2");
     store.newTerminal(THREAD_REF, "term-3");
-
     const terminalIds = () =>
       selectThreadTerminalUiState(
         useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -127,11 +124,9 @@ describe("terminalUiStateStore actions", () => {
       store.setTerminalOpen(THREAD_REF, true);
       store.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "manager-1");
       store.closeTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID);
-
       if (staleReconcile) {
         store.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "manager-1");
       }
-
       // The drawer is gone now, so nothing reconciles the server dropping the terminal.
       store.ensureTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID, { open: true });
       store.reconcileTerminalIds(THREAD_REF, [], "manager-1");

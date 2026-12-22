@@ -3,110 +3,75 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-type FakeEventValue = number | string | boolean | FakeEvent | ReadonlyArray<FakeEventValue>;
-
-interface FakeEvent {
-  readonly [key: string]: FakeEventValue;
-}
-
-interface FakeGestureManager {
-  readonly fail: () => void;
-}
-
-type HandlerProps = Record<string, ((event: FakeEvent) => void) | undefined>;
-
-type GestureHandlers = Record<string, (event: FakeEvent, manager?: FakeGestureManager) => void>;
-
-interface FakeGesture {
-  readonly [method: string]: (callback: GestureHandlers[string]) => FakeGesture;
-}
-
-interface ContentStyle {
-  readonly transform?: Transform;
-}
-
-interface FrameStyle {
-  readonly width?: number;
-  readonly height?: number;
-}
-
+type HandlerProps = Record<string, ((event: unknown) => void) | undefined>;
+type GestureHandlers = Record<string, (event: unknown, manager?: unknown) => void>;
 type Transform = [{ translateX: number }, { translateY: number }, { scale: number }];
 
 const harness = vi.hoisted(() => ({
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
-  // SAFETY: an empty seed widened to the values tests assign later.
   pressable: {} as HandlerProps,
-  // SAFETY: an empty seed widened to the values tests assign later.
+  pressablesByLabel: {} as Record<string, HandlerProps>,
   gestures: {} as Record<string, GestureHandlers>,
-  contentStyle: (): ContentStyle => ({}),
+  contentStyle: () => ({}) as { transform?: Transform },
+  presentationSources: [] as string[],
 }));
 
 vi.mock("react-native", () => {
   const View = ({ children, style }: { children?: ReactNode; style?: unknown }) => (
     <div data-style={JSON.stringify(style)}>{children}</div>
   );
-
   return {
     Platform: { OS: "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
-
+      const label = (props as { accessibilityLabel?: string }).accessibilityLabel;
+      if (label) harness.pressablesByLabel[label] = props;
       return <View style={props.style}>{props.children}</View>;
     },
     StyleSheet: { absoluteFill: {} },
     View,
   };
 });
-
 vi.mock("react-native-gesture-handler", () => {
   // Records each gesture's callbacks so a test can drive the worklets with native-shaped events.
   const builder = (kind: string) => () => {
     const handlers: GestureHandlers = {};
     harness.gestures[kind] = handlers;
-
-    const gesture: FakeGesture = new Proxy<FakeGesture>(
+    const gesture: object = new Proxy(
       {},
       {
         get: (_target, name) => (callback: GestureHandlers[string]) => {
-          if (Predicate.isString(name) && name.startsWith("on")) handlers[name] = callback;
-
+          if (typeof name === "string" && name.startsWith("on")) handlers[name] = callback;
           return gesture;
         },
       },
     );
-
     return gesture;
   };
-
   return {
     Gesture: { Pinch: builder("pinch"), Pan: builder("pan"), Simultaneous: () => ({}) },
     GestureDetector: ({ children }: { children?: ReactNode }) => children,
   };
 });
-
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
-
   return {
     default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
     runOnJS: (callback: () => void) => callback,
     // Reads the UI-thread style on demand, as Reanimated would after a gesture frame.
-    useAnimatedStyle: (updater: () => ContentStyle) => {
+    useAnimatedStyle: (updater: () => { transform?: Transform }) => {
       harness.contentStyle = updater;
-
       return {};
     },
     useSharedValue: <T,>(initial: T) =>
       useState(() => {
         let value = initial;
-
         return { get: () => value, set: (next: T) => void (value = next) };
       })[0],
   };
 });
-
 vi.mock("expo-image", () => ({
   Image: (props: {
     onError: () => void;
@@ -114,45 +79,43 @@ vi.mock("expo-image", () => ({
   }) => {
     harness.failImage = props.onError;
     harness.loadImage = props.onLoad;
-
     return <img alt="" />;
   },
 }));
-
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
-
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-
 vi.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
-
 vi.mock("../../components/ui/NativePresentation", () => ({
-  PresentationSource: harness.Passthrough,
+  PresentationSource: ({ identifier, children }: { identifier: string; children?: unknown }) => {
+    harness.presentationSources.push(identifier);
+    return children;
+  },
 }));
-
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
-
-import { MarkdownImageAvailableWidthContext, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
-import { Predicate } from "effect";
+import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import { useImageAssetUrlState } from "../../state/assets";
+import {
+  MarkdownImageAvailableWidthContext,
+  ThreadMarkdownImage,
+  ThreadMarkdownImageView,
+} from "./ThreadMarkdownImage";
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-
   const frameSize = () =>
     [...container.querySelectorAll<HTMLElement>("div[data-style]")]
-      .map((element): FrameStyle | null => JSON.parse(element.dataset.style ?? "null"))
-      .find((style) => Predicate.isNumber(style?.width));
-
+      .map((element) => JSON.parse(element.dataset.style ?? "null") as Record<string, unknown>)
+      .find((style) => typeof style?.width === "number");
   try {
     await act(async () =>
       root.render(
@@ -182,11 +145,9 @@ it("keeps the frame size when the same image reports a different decoded width",
 });
 
 it("retries a failed image once its URI comes back through null", async () => {
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-
   const view = (uri: string | null) => (
     <ThreadMarkdownImageView
       uri={uri}
@@ -196,7 +157,6 @@ it("retries a failed image once its URI comes back through null", async () => {
       onPressPreview={() => {}}
     />
   );
-
   try {
     await act(async () => root.render(view("https://example.test/a.png")));
     await act(async () => harness.failImage());
@@ -213,19 +173,14 @@ it("retries a failed image once its URI comes back through null", async () => {
 
 const zoom = () => {
   const [{ translateX }, { translateY }, { scale }] = harness.contentStyle().transform!;
-
   // Clamping at fit can yield -0, which is the same position.
   return { scale, x: translateX + 0, y: translateY + 0 };
 };
-
 const pinch = (phase: "onStart" | "onUpdate", focalX: number, focalY: number, scale: number) =>
   act(async () => harness.gestures.pinch![phase]!({ focalX, focalY, scale, numberOfPointers: 2 }));
-
 const endPinch = () => act(async () => harness.gestures.pinch!.onFinalize!({}));
-
 const layout = (width: number, height: number) =>
   act(async () => harness.pressable.onLayout?.({ nativeEvent: { layout: { width, height } } }));
-
 const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {}) => (
   <MarkdownImageAvailableWidthContext value={345}>
     <ThreadMarkdownImageView
@@ -240,21 +195,17 @@ const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {})
 );
 
 it("does not open the preview when a touch on the inline image pinches or pans it", async () => {
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const onPressPreview = vi.fn();
-
   const touch = (fingers: number) =>
     act(async () =>
       harness.pressable.onTouchStart?.({
         nativeEvent: { touches: Array.from({ length: fingers }, () => ({})) },
       }),
     );
-
   const release = () =>
     act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 1 } }));
-
   try {
     await act(async () => root.render(markdownImage("hero", onPressPreview)));
     await touch(1);
@@ -281,17 +232,13 @@ it("does not open the preview when a touch on the inline image pinches or pans i
 });
 
 it("zooms the inline image around the pinch and keeps it until the source or frame changes", async () => {
-  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
-
   const touchPan = () => {
     const manager = { fail: vi.fn() };
     harness.gestures.pan!.onTouchesDown!({}, manager);
-
     return manager;
   };
-
   try {
     await act(async () => root.render(markdownImage("a")));
     // The frame center is (172.5, 101); the pinch is off center.
@@ -353,18 +300,111 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
       await endPinch();
       await act(async () => harness.gestures.pan!.onStart!({ translationX: 0, translationY: 0 }));
       await pinch("onStart", 150, 100, 1);
-
       const panUpdate = () =>
         act(async () => harness.gestures.pan!.onUpdate!({ translationX: 10, translationY: 0 }));
-
       if (panFirst) await panUpdate();
       await pinch("onUpdate", 150, 100, 1.5);
-
       if (!panFirst) await panUpdate();
       await endPinch();
       await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));
       expect(zoom()).toEqual({ scale: 3, x: 10, y: 0 });
     }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("gives each occurrence of a repeated image its own presentation source", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/photo.png",
+  } as ReturnType<typeof useImageAssetUrlState>);
+  harness.presentationSources = [];
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const occurrence = (alt: string) => (
+    <ThreadMarkdownImage
+      environmentId={"env" as EnvironmentId}
+      resource={{ _tag: "media-file", threadId: "thread" as ThreadId, path: "photo.png" }}
+      alt={alt}
+      onPressPreview={onPressPreview}
+    />
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          {occurrence("First copy")}
+          {occurrence("Second copy")}
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    // Each copy also sits in a shared `preview:` source, which only swiped-to gallery pages resolve.
+    const [first, second] = new Set(
+      harness.presentationSources.filter((identifier) => !identifier.startsWith("preview:")),
+    );
+    // The native viewer animates from whichever registered view has the identifier it is given.
+    expect(second).not.toBe(first);
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceIdentifier: second }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("opens a repeated message image from the tapped copy, inside the message gallery", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/photo.png",
+  } as ReturnType<typeof useImageAssetUrlState>);
+  harness.presentationSources = [];
+  harness.pressablesByLabel = {};
+  const root = createRoot(document.createElement("div"));
+  const onPressPreview = vi.fn();
+  const resource = {
+    _tag: "media-file",
+    threadId: "thread" as ThreadId,
+    path: "photo.png",
+  } as const;
+  // The thread feed wraps each message in a gallery of its images, deduplicated by resource.
+  const page = { kind: "image", environmentId: "env" as EnvironmentId, resource } as const;
+  const occurrence = (alt: string) => (
+    <ThreadMarkdownImage
+      environmentId={page.environmentId}
+      resource={resource}
+      alt={alt}
+      onPressPreview={onPressPreview}
+    />
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <FilePreviewGallery value={[page]}>
+            {occurrence("First copy")}
+            {occurrence("Second copy")}
+          </FilePreviewGallery>
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    const galleryIdentifier = filePreviewSourceIdentifier(page);
+    const [first, second] = new Set(
+      harness.presentationSources.filter((identifier) => identifier !== galleryIdentifier),
+    );
+    expect(first).toBeDefined();
+    expect(second).not.toBe(first);
+    // A page swiped to without a tapped copy still closes into a thumbnail.
+    expect(harness.presentationSources).toContain(galleryIdentifier);
+
+    await act(async () => harness.pressablesByLabel["First copy"]!.onPress?.({ nativeEvent: {} }));
+    expect(onPressPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sourceIdentifier: first }),
+    );
   } finally {
     await act(async () => root.unmount());
   }

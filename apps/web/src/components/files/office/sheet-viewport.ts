@@ -15,7 +15,6 @@ export function bufferedViewport(viewport: SheetViewport): SheetViewport {
   const marginY = Math.min(256, viewport.height / 3);
   const x = Math.max(0, viewport.x - marginX);
   const y = Math.max(0, viewport.y - marginY);
-
   return {
     x,
     y,
@@ -34,6 +33,5 @@ export function retainCachedViewport(
     frame.y <= current.y &&
     frame.x + frame.width >= current.x + current.width &&
     frame.y + frame.height >= current.y + current.height;
-
   return covers(cached) && !covers(incoming);
 }

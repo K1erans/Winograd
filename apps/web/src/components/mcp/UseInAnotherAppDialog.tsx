@@ -18,10 +18,8 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m } from "~/i18n/messages";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
@@ -39,7 +37,6 @@ import {
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { readLocalApi } from "~/localApi";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   type EnvironmentPresentation,
   useEnvironmentIdentities,
@@ -64,34 +61,14 @@ import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
 import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
-import { Match, Predicate } from "effect";
+import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
-const requestAtom = Atom.make<{ readonly environmentId: EnvironmentId | null } | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mcp:use-in-another-app"),
-);
-
-/** Opens the wizard for `environmentId`, or for the one Sharing & access picks when null. */
-export function openUseInAnotherApp(environmentId: EnvironmentId | null): void {
-  appAtomRegistry.set(requestAtom, { environmentId });
-}
-
-const close = () => appAtomRegistry.set(requestAtom, null);
-
-/** Hosted once at the root, so Cmd-K and Settings can open it from anywhere. */
-export function UseInAnotherAppDialogHost() {
-  const request = useAtomValue(requestAtom);
-
-  return request === null ? null : <UseInAnotherAppDialog requested={request.environmentId} />;
-}
-
-function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
+export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
   const title = `${gt`Use Winograd in another app (MCP)`} · ${label ?? "Winograd"}`;
-
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
         {environment !== null && hasCloudPublicConfig() ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
@@ -119,11 +96,8 @@ const STEPS = [
   msg({ context: "wizard step: choose the access level" })`Access`,
   msg({ context: "wizard step: connect the app" })`Connect`,
 ] as const;
-
 const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
-
 type Step = 0 | 1 | 2;
-
 type Choice = McpApp | "other";
 
 function Wizard({
@@ -142,20 +116,16 @@ function Wizard({
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
   const open = gate.gate.kind === "open";
-
   // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
   const hostedApproval =
     environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
-
   const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
   const shownStep = hostedApproval && step === 2 ? 1 : step;
   const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
-
   const levelsHeading =
     choice === null || choice === "other"
       ? gt`What can the app do?`
       : gt`What can ${{ app: choice.name }} do?`;
-
   return (
     <>
       <WizardHeader title={title}>
@@ -164,10 +134,7 @@ function Wizard({
             steps={steps.map((label) => m(label))}
             currentStep={shownStep}
             isStepDisabled={(index) => index > shownStep}
-            onStepChange={(index) =>
-              // SAFETY: WizardSteps reports indices into `steps`, which has one entry per Step.
-              setStep(hostedApproval && index === 1 ? 2 : (index as Step))
-            }
+            onStepChange={(index) => setStep(hostedApproval && index === 1 ? 2 : (index as Step))}
           />
         ) : null}
       </WizardHeader>
@@ -182,10 +149,7 @@ function Wizard({
             <RadioGroup
               aria-label={levelsHeading}
               value={access}
-              onValueChange={(value) =>
-                // SAFETY: every radio item value comes from AuthMcpClientAccess.literals.
-                setPicked(value as AuthMcpClientAccess)
-              }
+              onValueChange={(value) => setPicked(value as AuthMcpClientAccess)}
             >
               {AuthMcpClientAccess.literals.map((level) => (
                 <AccessOption
@@ -221,7 +185,7 @@ function Wizard({
             </Button>
           ) : null}
           {step === 2 ? (
-            <Button onClick={close}>
+            <Button onClick={closeUseInAnotherApp}>
               <T>Done</T>
             </Button>
           ) : (
@@ -253,7 +217,6 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
   const messages = useMessages();
   // The server refuses codes for any level when its policy keeps remote clients out.
   const remoteDenial = managedCapabilityDenial(policy, "remoteClients", messages);
-
   return new Map(
     AuthMcpClientAccess.literals.flatMap((level) => {
       const reason =
@@ -266,7 +229,6 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
             : level === "read-only"
               ? undefined
               : managedRuntimeModeDenial(policy, level, messages));
-
       return reason === undefined ? [] : [[level, reason] as const];
     }),
   );
@@ -277,21 +239,16 @@ function useGate(environment: EnvironmentPresentation) {
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const controller = useCloudLinkController(environmentId);
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
-
   const thisMachine =
     environmentId === usePrimaryEnvironmentId() ||
     isDesktopLocalConnectionTarget(environment.entry.target);
-
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
-
   const runCheck = useAtomCommand(checkReachability, { reportFailure: false });
   const readState = useAtomCommand(readLinkState, { reportFailure: false });
   const m = useMessages();
-
   // The gate opens on a check it ran, or on a newer one the link state reports. A failed run
   // counts only server checks newer than `since` (see afterFailedCheck); null waits for a retry.
   const [check, setCheck] = useState<
@@ -299,14 +256,12 @@ function useGate(environment: EnvironmentPresentation) {
     | "running"
     | { readonly result: EnvironmentConnectReachability | null; readonly since: string | null }
   >("idle");
-
   const [connecting, setConnecting] = useState(false);
   const linkState = controller.linkState.data;
   const reported = linkState?.reachability;
   const serverConfig = environment.serverConfig;
   const connected = environment.connection.phase === "connected";
   const relayEntry = discovery.environments.get(environmentId);
-
   const gate = resolveMcpGate(
     {
       signedIn: isSignedIn,
@@ -329,87 +284,78 @@ function useGate(environment: EnvironmentPresentation) {
                 availability: relayEntry?.availability,
               }
             : { status: "loading" },
-      reachability: Predicate.isString(check)
-        ? "checking"
-        : reported !== undefined && check.since !== null && reported.checkedAt > check.since
-          ? reported
-          : check.result,
+      reachability:
+        typeof check === "string"
+          ? "checking"
+          : reported !== undefined && check.since !== null && reported.checkedAt > check.since
+            ? reported
+            : check.result,
     },
     m,
   );
-
   const runReachabilityCheck = async () => {
     setCheck("running");
-
     // A saved machine's address comes from T3 Connect's list, which can be stale.
     if (!thisMachine) void refreshDiscovery();
     const prior = readCachedCloudLinkState({ environmentId });
     const result = await runCheck({ target: { environmentId } });
     controller.linkState.refresh();
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       setCheck({ result: result.value, since: result.value.checkedAt });
-
       return;
     }
-
     const latest = await readState({ target: { environmentId } });
-    setCheck(afterFailedCheck(prior, Predicate.isTagged(latest, "Success") ? latest.value : null));
+    setCheck(afterFailedCheck(prior, latest._tag === "Success" ? latest.value : null));
   };
-
   const turnOn = async () => {
     setConnecting(true);
-
     const ok = await controller.reconcileCloudState({
       managedTunnel: true,
       publish: controller.publishAgentActivity,
     });
-
     if (!ok) setConnecting(false);
   };
-
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
   // spend the one automatic check.
   const canCheck = connected && linkState !== null && isManagedTunnelActive(linkState, undefined);
-
   const checkOnce = useEffectEvent(() => {
     if (check === "idle") void runReachabilityCheck();
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
   useEffect(() => {
     if (canCheck) queueMicrotask(checkOnce);
+    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+    else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
-
   // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
     if (!thisMachine && !discovery.listed && !discovery.refreshing) void refreshDiscovery();
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks T3 Connect for its machine list once the wizard opens signed in
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
-  const waiting = gate.kind === "offline" || (connecting && gate.kind === "turn-on");
+  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+  if (connecting && gate.kind === "open") setConnecting(false);
+  // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
+  const polling =
+    gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
   const refreshLinkState = useEffectEvent(() => controller.linkState.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts; the server has no push for it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts or is in use; the server has no push for it
   useEffect(() => {
-    if (!waiting) return;
+    if (!polling) return;
     const interval = window.setInterval(() => refreshLinkState(), 5_000);
-
     return () => window.clearInterval(interval);
-  }, [waiting]);
+  }, [polling]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops showing Connecting once a started tunnel has had time to come up
   useEffect(() => {
     if (!connecting) return;
     const timeout = window.setTimeout(() => setConnecting(false), 90_000);
-
     return () => window.clearTimeout(timeout);
   }, [connecting]);
-
   return {
     gate,
-    connecting: connecting && gate.kind !== "open",
+    connecting,
     check: runReachabilityCheck,
     // A disconnected machine cannot be checked; its list entry says when it is back.
     refreshList: () => void refreshDiscovery(),
@@ -432,17 +378,14 @@ function GateScreen({
   const gt = useGT();
   const turnOnHere = useT3ConnectTurnOn(environment.environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
-
   const retry = (onClick: () => void) => (
     <Button variant="outline" onClick={onClick}>
       <T>Check again</T>
     </Button>
   );
-
   const offlineTitle = gt`${{ environment: name }}'s T3 Connect is offline`;
   const cannotCheckTitle = gt`Can't check T3 Connect on ${{ environment: name }}`;
   const checkAgain = retry(() => void check());
-
   switch (gate.kind) {
     case "checking":
       return (
@@ -463,7 +406,7 @@ function GateScreen({
           {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
           <Button
             onClick={() => {
-              close();
+              closeUseInAnotherApp();
               openAuthPrompt();
             }}
           >
@@ -498,7 +441,6 @@ function GateScreen({
     case "offline": {
       if (gate.kind === "offline" && !connecting) {
         const reachability = gate.reachability;
-
         return (
           <GateMessage
             title={reachability ? offlineTitle : cannotCheckTitle}
@@ -508,7 +450,6 @@ function GateScreen({
           </GateMessage>
         );
       }
-
       return (
         <GateMessage
           title={gt`Turn on T3 Connect for ${{ environment: name }}`}
@@ -517,44 +458,39 @@ function GateScreen({
             gt`Only apps you approve can use it. You can turn it off in Settings.`,
           ]}
         >
-          {Match.value(turnOnHere).pipe(
-            Match.when({ kind: "here" }, () => (
-              <div className="space-y-2">
-                <Button disabled={connecting} onClick={() => void turnOn()}>
-                  {connecting ? gt`Connecting…` : gt`Turn on`}
-                </Button>
-                {operationError ? (
-                  <p className="text-xs text-destructive-foreground">{operationError}</p>
-                ) : null}
-                {tunnelLimit !== null ? (
-                  <>
-                    <p className="text-sm text-destructive-foreground">
-                      <T>Your T3 Connect account is out of tunnels.</T>
-                    </p>
-                    <ManageAccessButton environment={environment} label={gt`Manage tunnels`} />
-                  </>
-                ) : null}
-              </div>
-            )),
-            Match.when({ kind: "policy" }, (policy) => (
-              <p className="text-sm text-muted-foreground">{policy.reason}</p>
-            )),
-            Match.orElse(() => (
-              <div className="space-y-2 text-sm">
-                <CommandBlock command="wino connect link" />
-                <p>
-                  <T>
-                    Restart Winograd on <Var>{name}</Var>.
-                  </T>
-                </p>
-                {checkAgain}
-              </div>
-            )),
+          {turnOnHere.kind === "here" ? (
+            <div className="space-y-2">
+              <Button disabled={connecting} onClick={() => void turnOn()}>
+                {connecting ? gt`Connecting…` : gt`Turn on`}
+              </Button>
+              {operationError ? (
+                <p className="text-xs text-destructive-foreground">{operationError}</p>
+              ) : null}
+              {tunnelLimit !== null ? (
+                <>
+                  <p className="text-sm text-destructive-foreground">
+                    <T>Your T3 Connect account is out of tunnels.</T>
+                  </p>
+                  <ManageAccessButton environment={environment} label={gt`Manage tunnels`} />
+                </>
+              ) : null}
+            </div>
+          ) : turnOnHere.kind === "policy" ? (
+            <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <CommandBlock command="wino connect link" />
+              <p>
+                <T>
+                  Restart Winograd on <Var>{name}</Var>.
+                </T>
+              </p>
+              {checkAgain}
+            </div>
           )}
         </GateMessage>
       );
     }
-
     case "open":
       return null;
   }
@@ -644,7 +580,6 @@ function ConnectStep({
   const gt = useGT();
   const m = useMessages();
   const app = choice === "other" ? null : choice;
-
   const code =
     access === null ? (
       <p className="text-sm text-muted-foreground">
@@ -660,10 +595,8 @@ function ConnectStep({
         access={access}
       />
     );
-
   if (anotherWay || app === null) {
     const message = app?.handoff.kind === "copy-message" ? app.handoff.message(mcpUrl) : null;
-
     return (
       <section className="space-y-4">
         <CopyRow label={gt`URL`} value={mcpUrl} />
@@ -680,7 +613,7 @@ function ConnectStep({
             <T>Apps that require their own client ID cannot connect.</T>
           </p>
         ) : app.docs ? (
-          <TextButton onClick={() => openLink(app.docs ?? "")}>
+          <TextButton onClick={() => openLink(app.docs ?? "", m)}>
             {gt`${{ app: app.name }} help`}
           </TextButton>
         ) : null}
@@ -694,7 +627,6 @@ function ConnectStep({
       </section>
     );
   }
-
   return (
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
@@ -726,14 +658,14 @@ function TextButton({
   );
 }
 
-function openLink(url: string) {
+function openLink(url: string, m: M) {
   void readLocalApi()
     ?.shell.openExternal(url)
-    .catch((cause: unknown) =>
+    .catch((error: unknown) =>
       toastManager.add({
         type: "error",
         title: m(msg("Could not open the link")),
-        description: thrownErrorMessage(cause, m) ?? url,
+        description: thrownErrorMessage(error, m) ?? url,
       }),
     );
 }
@@ -743,7 +675,6 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
   const m = useMessages();
   const action = mcpHandoffAction(app, mcpUrl, m);
   const note = app.note ? <p className="text-xs text-muted-foreground">{m(app.note)}</p> : null;
-
   if (action === null) {
     return (
       <div className="space-y-2">
@@ -759,57 +690,48 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
       </div>
     );
   }
-
   const { copy, link, appLink } = action;
-
   // The desktop app reports a link nothing opens and falls back; a browser cannot tell, and
   // opens an app link in place (a new tab for it would stay blank), so its toast keeps the web.
   const openApp = () => {
-    if (appLink === null) return openLink(link);
-
+    if (appLink === null) return openLink(link, m);
     if (!isElectron) return window.location.assign(appLink);
     void readLocalApi()
       ?.shell.openExternal(appLink)
-      .catch(() => openLink(link));
+      .catch(() => openLink(link, m));
   };
-
   const handOff = async () => {
     if (copy !== null) {
       // The app opens only once the copy lands, so it never gets an older clipboard.
       const copied = await writeTextToClipboard(copy.text, namedClipboardTarget(copy.title)).catch(
         () => false,
       );
-
       if (!copied) {
         toastManager.add({
           type: "error",
           title: gt`Could not copy`,
           description: gt`Use Set up another way.`,
         });
-
         return;
       }
-
-      const copiedToast = { type: "success" as const, title: copy.title };
-      // A browser can block an open that follows the copy, and no platform reliably reports an
-      // app link nothing handles (Linux says it opened), so these keep a way through.
-      toastManager.add(
-        isElectron && appLink === null
-          ? copiedToast
+      toastManager.add({
+        type: "success",
+        title: copy.title,
+        // A browser can block an open that follows the copy, and no platform reliably reports an
+        // app link nothing handles (Linux says it opened), so these keep a way through.
+        ...(isElectron && appLink === null
+          ? {}
           : {
-              ...copiedToast,
               actionProps: {
                 children:
                   appLink === null ? gt`Open ${{ app: app.name }}` : gt`Get ${{ app: app.name }}`,
-                onClick: () => openLink(link),
+                onClick: () => openLink(link, m),
               },
-            },
-      );
+            }),
+      });
     }
-
     openApp();
   };
-
   return (
     <div className="space-y-2">
       <Button className="w-full" onClick={() => void handOff()}>
@@ -834,20 +756,17 @@ function ApprovalCode({
     readonly credential: string;
     readonly expiresAt: number;
   } | null>(null);
-
   const gt = useGT();
   const m = useMessages();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const now = useNowSecond();
   const live = code !== null && now < code.expiresAt;
-
   const mint = async () => {
     setPending(true);
     setError(null);
     const result = await mintMcpApprovalCodeOn(environmentId, access);
     setPending(false);
-
     if (Result.isSuccess(result)) {
       setCode({
         credential: result.success.credential,
@@ -857,9 +776,7 @@ function ApprovalCode({
       setError(gt`Could not get a code from ${{ environment: name }}. Try again.`);
     }
   };
-
   const left = code === null ? 0 : Math.max(0, Math.floor((code.expiresAt - now) / 1000));
-
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -901,9 +818,7 @@ function CopyRow({ label, value }: { readonly label: string; readonly value: str
     timeout: 1500,
     target: namedClipboardTarget(label),
   });
-
   const gt = useGT();
-
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
       <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
@@ -932,31 +847,24 @@ function LinkedLine({
   readonly access: AuthMcpClientAccess | null;
 }) {
   const offered = offersLinkedEnvironments(environment.serverConfig);
-
   const links = useEnvironmentQuery(
     offered
       ? peerLinkEnvironment.list({ environmentId: environment.environmentId, input: {} })
       : null,
   ).data?.links;
-
   const identities = useEnvironmentIdentities();
   const gt = useGT();
   const m = useMessages();
-
   if (!offered || links === undefined || links.length === 0) return null;
-
   const named = links.map((link) => {
     const name =
       identities.find((identity) => identity.environmentId === link.environmentId)?.label ??
       link.label;
-
     // A forwarded call keeps the lower of the app's level and the link's own.
     const level =
       access === null || levelRank(link.access) < levelRank(access) ? link.access : access;
-
     return `${name} · ${link.status === "expired" ? gt`Expired` : m(accessConfig[level].label)}`;
   });
-
   return (
     <p className="text-xs text-muted-foreground">
       {gt`Linked: ${{ environments: named.join(", ") }}`}
@@ -974,12 +882,11 @@ function ManageAccessButton({
 }) {
   const navigate = useNavigate();
   const gt = useGT();
-
   return (
     <Button
       variant="ghost"
       onClick={() => {
-        close();
+        closeUseInAnotherApp();
         void navigate({ to: "/settings/access", search: { machine: environment.environmentId } });
       }}
     >

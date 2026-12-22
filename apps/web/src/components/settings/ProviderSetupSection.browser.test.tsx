@@ -6,13 +6,11 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 
-// SAFETY: hoisted placeholders widen their initial null; each test assigns the snapshots it needs.
 const setup = vi.hoisted(() => ({
   auth: null as ProviderAuthState | null,
   installation: null as ProviderInstallState | null,
@@ -31,8 +29,6 @@ const setup = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-
-  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...actual,
     serverEnvironment: {
@@ -50,25 +46,17 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-
-// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (<Command,>(command: Command) => command) as never,
+  useAtomCommand: ((command: unknown) => command) as never,
 }));
-
 const queryListeners = vi.hoisted(() => new Set<() => void>());
-
 vi.mock(import("../../state/query"), async (original) => {
   const { useSyncExternalStore } = await import("react");
-
   const subscribe = (listener: () => void) => {
     queryListeners.add(listener);
-
     return () => queryListeners.delete(listener);
   };
-
-  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...(await original()),
     useEnvironmentQuery: ((atom: string) => ({
@@ -81,13 +69,10 @@ vi.mock(import("../../state/query"), async (original) => {
     })) as never,
   };
 });
-
 const publish = () =>
   act(async () => {
     for (const listener of queryListeners) listener();
   });
-
-// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
   ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
@@ -97,7 +82,6 @@ import { ProviderSetupSection } from "./ProviderSetupSection";
 
 const environmentId = EnvironmentId.make("remote-google");
 const instanceId = ProviderInstanceId.make("antigravity_work");
-
 const provider: ServerProvider = {
   instanceId,
   driver: ProviderDriverKind.make("antigravity"),
@@ -143,6 +127,8 @@ function section(options: SectionOptions = {}) {
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
       onEnable={vi.fn()}
+      displayName="Antigravity"
+      managedRuntime
     />
   );
 }
@@ -150,12 +136,10 @@ function section(options: SectionOptions = {}) {
 async function renderSetup(options: SectionOptions = {}) {
   const screen = await render(section(options));
   const { container } = screen;
-
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find(
       (element) => element.textContent === label || element.getAttribute("aria-label") === label,
     ) ?? null;
-
   return Object.assign(screen, {
     button,
     async click(label: string) {
@@ -184,7 +168,6 @@ function resetSetup() {
     canRemove: false,
     message: null,
   };
-
   for (const command of [
     setup.startAuth,
     setup.completeAuth,
@@ -194,9 +177,8 @@ function resetSetup() {
     setup.cancelInstall,
     setup.removeInstall,
   ]) {
-    command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+    command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
-
   setup.confirm.mockReset().mockResolvedValue(false);
 }
 

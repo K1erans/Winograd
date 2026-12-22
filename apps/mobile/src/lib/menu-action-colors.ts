@@ -8,19 +8,17 @@ export function withMenuActionIconColors(
     readonly destructiveIcon: MenuAction["imageColor"];
   },
 ): MenuAction[] {
-  return actions.map((action) => {
-    const colored = { ...action };
-
-    if (action.image) {
-      colored.imageColor =
-        action.imageColor ??
-        (action.attributes?.destructive ? colors.destructiveIcon : colors.icon);
-    }
-
-    if (action.subactions) {
-      colored.subactions = withMenuActionIconColors(action.subactions, colors);
-    }
-
-    return colored;
-  });
+  return actions.map((action) => ({
+    ...action,
+    ...(action.image
+      ? {
+          imageColor:
+            action.imageColor ??
+            (action.attributes?.destructive ? colors.destructiveIcon : colors.icon),
+        }
+      : {}),
+    ...(action.subactions
+      ? { subactions: withMenuActionIconColors(action.subactions, colors) }
+      : {}),
+  }));
 }

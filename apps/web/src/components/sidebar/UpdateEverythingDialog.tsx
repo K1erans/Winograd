@@ -75,7 +75,6 @@ export function UpdateEverythingDialog({
   ...content
 }: UpdateEverythingDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
@@ -113,7 +112,6 @@ function UpdateEverythingDialogContent({
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
-
   const stopped = useAtomValue(
     runningThreadCountAtom(
       restarts
@@ -122,7 +120,6 @@ function UpdateEverythingDialogContent({
         .join("\n"),
     ),
   );
-
   const continuing = useAtomValue(
     runningThreadCountAtom(
       restarts
@@ -131,7 +128,6 @@ function UpdateEverythingDialogContent({
         .join("\n"),
     ),
   );
-
   const running = stopped + continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
@@ -340,7 +336,6 @@ function UpdateEverythingDialogContent({
 function RunningThreads({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const count = useAtomValue(runningThreadCountAtom(environmentId));
   const gt = useGT();
-
   return count > 0 ? (
     <span className="whitespace-nowrap text-warning">
       {gt`${plural(

@@ -1,23 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the shipped Pi extension at its native JavaScript boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
-import { Match } from "effect";
-import * as Schema from "effect/Schema";
-import type { PiRpcRecord, PiRpcValue } from "./rpc.ts";
 
-const decodeBridgeRequest = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      jsonrpc: Schema.optional(Schema.String),
-      id: Schema.Number,
-      method: Schema.String,
-      params: Schema.optional(Schema.Json),
-    }),
-  ),
-);
+// Only stub modules supplied by Pi and Node. A leftover T3 import must fail here.
+const source = NodeModule.stripTypeScriptTypes(PI_T3_MCP_EXTENSION_SOURCE)
+  .replace(/^import [^;]+ from "(?:node:[^"]+|@earendil-works\/pi-coding-agent|typebox)";/gm, "")
+  .replace("export default async function", "async function");
+export const mcpExtensionScript = new NodeVM.Script(`${source}\nt3McpExtension(pi)`);
 
 interface RegisteredTool {
   readonly name: string;
@@ -35,7 +27,7 @@ interface RegisteredTool {
   }) => { readonly hiddenDeclarations?: ReadonlyArray<string> } | undefined;
   readonly execute: (
     id: string,
-    args: PiRpcRecord,
+    args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<{
     readonly content: ReadonlyArray<{
@@ -44,7 +36,7 @@ interface RegisteredTool {
       readonly data?: string;
       readonly mimeType?: string;
     }>;
-    readonly structuredContent?: PiRpcValue;
+    readonly structuredContent?: unknown;
     readonly isError?: boolean;
   }>;
 }
@@ -60,29 +52,6 @@ type AgentStartHook = (
   },
 ) => Promise<{ systemPrompt: string } | undefined>;
 
-interface AssistantToolCallMessage {
-  role: string;
-  content: Array<{ type: string; name: string }>;
-}
-
-type MessageEndHook = (event: {
-  message: AssistantToolCallMessage;
-}) => { message?: AssistantToolCallMessage } | undefined;
-
-export type BridgeToolCallHook = (
-  event: { toolName: string; input: PiRpcValue },
-  ctx: { ui: { confirm: (title: string, detail: string) => Promise<boolean> } },
-) => Promise<{ block: true; reason: string } | undefined>;
-
-interface BridgeHookSlots {
-  before_agent_start?: AgentStartHook;
-  session_start?: AgentStartHook;
-  model_select?: AgentStartHook;
-  session_tree?: AgentStartHook;
-  message_end?: MessageEndHook;
-  tool_call?: BridgeToolCallHook;
-}
-
 function activatesOnRegistration(tool: RegisteredTool) {
   return (
     tool.exposure === undefined || tool.exposure === "direct" || tool.exposure === "model-only"
@@ -92,6 +61,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 export async function loadMcpBridge(
   options: {
     readonly modern?: boolean;
+    readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
@@ -99,38 +69,20 @@ export async function loadMcpBridge(
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
-    readonly inputSchema?: PiRpcRecord;
+    readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
-  const hooks: BridgeHookSlots = {};
   const tools: RegisteredTool[] = [];
-  const requests: Array<{ readonly method: string; readonly params?: PiRpcValue }> = [];
+  const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
   let bridgeSourcePath = "/fixture/pi-t3-extension.ts";
-
   const transports: Array<{
     readonly url: string;
     readonly authorization: string;
     readonly signal: AbortSignal | undefined;
   }> = [];
-
-  const servers: Array<{ readonly name: string; readonly config: PiRpcRecord }> = [];
-
-  const registerHook = <K extends keyof BridgeHookSlots>(name: K, handler: BridgeHookSlots[K]) => {
-    hooks[name] = handler;
-
-    if (name === "before_agent_start" && hooks.before_agent_start !== undefined) {
-      handlers.set(name, hooks.before_agent_start);
-    } else if (name === "session_start" && hooks.session_start !== undefined) {
-      handlers.set(name, hooks.session_start);
-    } else if (name === "model_select" && hooks.model_select !== undefined) {
-      handlers.set(name, hooks.model_select);
-    } else if (name === "session_tree" && hooks.session_tree !== undefined) {
-      handlers.set(name, hooks.session_tree);
-    }
-  };
-
+  const servers: Array<{ readonly name: string; readonly config: Record<string, unknown> }> = [];
   const catalog = [
     {
       name: "orchestrator_capabilities",
@@ -149,17 +101,10 @@ export async function loadMcpBridge(
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
-
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
-
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: {
       env: {
+        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         T3_MCP_URL: "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: "fixture-token",
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
@@ -169,7 +114,7 @@ export async function loadMcpBridge(
     AbortSignal,
     NodeCrypto,
     NodePath,
-    Type: { Unsafe: <T>(schema: T) => schema },
+    Type: { Unsafe: (schema: unknown) => schema },
     fetch: async (
       url: string,
       transport: { body: string; headers: Record<string, string>; signal?: AbortSignal },
@@ -180,102 +125,66 @@ export async function loadMcpBridge(
         authorization: transport.headers.authorization!,
         signal: transport.signal,
       });
-
-      const request = decodeBridgeRequest(transport.body);
-
+      const request = JSON.parse(transport.body) as {
+        id: number;
+        method: string;
+        params?: unknown;
+      };
       requests.push(request);
-
-      const result = Match.value(request.method).pipe(
-        Match.when("tools/list", () => ({ tools: catalog })),
-        Match.when(
-          "tools/call",
-          () => options.result ?? { content: [{ type: "text", text: "browser snapshot" }] },
-        ),
-        Match.orElse(() => ({})),
-      );
-
+      const result =
+        request.method === "tools/list"
+          ? { tools: catalog }
+          : request.method === "tools/call"
+            ? (options.result ?? { content: [{ type: "text", text: "browser snapshot" }] })
+            : {};
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), {
         headers: { "content-type": "application/json" },
       });
     },
-    pi: options.modern
-      ? {
-          on: registerHook,
-          registerCommand: () => {},
-          registerTool: (tool: RegisteredTool) => {
-            if (options.allowsTool && !options.allowsTool(tool.name)) return;
-            const index = tools.findIndex((current) => current.name === tool.name);
-            const previous = index === -1 ? undefined : tools[index];
-
-            if (index === -1) tools.push(tool);
-            else tools[index] = tool;
-
-            if (
-              options.activatesOnRegistration &&
-              activatesOnRegistration(tool) &&
-              (previous === undefined || !activatesOnRegistration(previous)) &&
-              !activeTools.includes(tool.name)
-            ) {
-              activeTools = [...activeTools, tool.name];
-            }
-          },
-          getActiveTools: () => activeTools,
-          setActiveTools: (names: string[]) => {
-            activeTools = names.filter((name) => options.allowsTool?.(name) ?? true);
-          },
-          getAllTools: () => [
-            ...tools.map((tool) => ({ name: tool.name, sourceInfo: { path: bridgeSourcePath } })),
-            ...(options.toolSearchAvailable &&
-            !options.toolSearchDisabled &&
-            (options.allowsTool?.("tool_search") ?? true)
-              ? [{ name: "tool_search", sourceInfo: { path: "builtin:tool-search" } }]
-              : []),
-          ],
-          registerMcpServer: (name: string, config: PiRpcRecord) => servers.push({ name, config }),
-          unregisterMcpServer: () => servers.splice(0),
+    pi: {
+      on: (name: string, handler: AgentStartHook) => handlers.set(name, handler),
+      registerCommand: () => {},
+      registerTool: (tool: RegisteredTool) => {
+        if (options.allowsTool && !options.allowsTool(tool.name)) return;
+        const index = tools.findIndex((current) => current.name === tool.name);
+        const previous = index === -1 ? undefined : tools[index];
+        if (index === -1) tools.push(tool);
+        else tools[index] = tool;
+        if (
+          options.activatesOnRegistration &&
+          activatesOnRegistration(tool) &&
+          (previous === undefined || !activatesOnRegistration(previous)) &&
+          !activeTools.includes(tool.name)
+        ) {
+          activeTools = [...activeTools, tool.name];
         }
-      : {
-          on: registerHook,
-          registerCommand: () => {},
-          registerTool: (tool: RegisteredTool) => {
-            if (options.allowsTool && !options.allowsTool(tool.name)) return;
-            const index = tools.findIndex((current) => current.name === tool.name);
-            const previous = index === -1 ? undefined : tools[index];
-
-            if (index === -1) tools.push(tool);
-            else tools[index] = tool;
-
-            if (
-              options.activatesOnRegistration &&
-              activatesOnRegistration(tool) &&
-              (previous === undefined || !activatesOnRegistration(previous)) &&
-              !activeTools.includes(tool.name)
-            ) {
-              activeTools = [...activeTools, tool.name];
-            }
-          },
-          getActiveTools: () => activeTools,
-          setActiveTools: (names: string[]) => {
-            activeTools = names.filter((name) => options.allowsTool?.(name) ?? true);
-          },
-          getAllTools: () => [
-            ...tools.map((tool) => ({ name: tool.name, sourceInfo: { path: bridgeSourcePath } })),
-            ...(options.toolSearchAvailable &&
-            !options.toolSearchDisabled &&
-            (options.allowsTool?.("tool_search") ?? true)
-              ? [{ name: "tool_search", sourceInfo: { path: "builtin:tool-search" } }]
-              : []),
-          ],
-        },
+      },
+      getActiveTools: () => activeTools,
+      setActiveTools: (names: string[]) => {
+        activeTools = names.filter((name) => options.allowsTool?.(name) ?? true);
+      },
+      getAllTools: () => [
+        ...tools.map((tool) => ({ name: tool.name, sourceInfo: { path: bridgeSourcePath } })),
+        ...(options.toolSearchAvailable &&
+        !options.toolSearchDisabled &&
+        (options.allowsTool?.("tool_search") ?? true)
+          ? [{ name: "tool_search", sourceInfo: { path: "builtin:tool-search" } }]
+          : []),
+      ],
+      ...(options.modern
+        ? {
+            registerMcpServer: (name: string, config: Record<string, unknown>) =>
+              servers.push({ name, config }),
+            unregisterMcpServer: () => servers.splice(0),
+          }
+        : {}),
+    },
   });
-
   const exposureOf = (name: string) =>
     tools.find((tool) => tool.name === name)?.exposure ?? "direct";
-
   // Pi resolves model tool calls against the active, non-hidden tools only.
   const modelTools = () =>
     tools.filter((tool) => activeTools.includes(tool.name) && exposureOf(tool.name) !== "hidden");
-
   // Pi's ctx.executeTool() catalog, which codemode scripts search and list.
   const callableTools = () =>
     tools.filter(
@@ -283,46 +192,36 @@ export async function loadMcpBridge(
         ["codemode", "deferred"].includes(exposureOf(tool.name)) ||
         (exposureOf(tool.name) === "direct" && activeTools.includes(tool.name)),
     );
-
-  const declaredTools = () => {
+  const projectDeclarations = (names: readonly string[]) => {
     const active = modelTools();
-
     const loadout = {
       declared: active,
       callable: callableTools(),
       registered: tools,
       getExposure: exposureOf,
     };
-
     const hidden = new Set(
       active.flatMap((tool) => tool.prepareLoadout?.(loadout)?.hiddenDeclarations ?? []),
     );
-
-    return active.map((tool) => tool.name).filter((name) => !hidden.has(name));
+    return names.filter((name) => !hidden.has(name));
   };
-
   return {
     handlers,
-    toolCall: hooks.tool_call,
     tools,
-    declaredTools,
+    declaredTools: () => projectDeclarations(modelTools().map((tool) => tool.name)),
+    projectDeclarations,
     callableTools: () => callableTools().map((tool) => tool.name),
-    callModelTool: async (requestedName: string, args: PiRpcRecord) => {
+    callModelTool: async (requestedName: string, args: Record<string, unknown>) => {
       // Pi executes the tool calls of the message its message_end handlers return.
-      const message: AssistantToolCallMessage = {
-        role: "assistant",
-        content: [{ type: "toolCall", name: requestedName }],
-      };
-
-      const name =
-        hooks.message_end?.({ message })?.message?.content[0]?.name ?? message.content[0]!.name;
-
+      const message = { role: "assistant", content: [{ type: "toolCall", name: requestedName }] };
+      const messageEnd = handlers.get("message_end") as unknown as
+        | ((event: { message: typeof message }) => { message?: typeof message } | undefined)
+        | undefined;
+      const name = messageEnd?.({ message })?.message?.content[0]?.name ?? message.content[0]!.name;
       const tool = modelTools().find((candidate) => candidate.name === name);
-
       if (tool === undefined) {
         return { content: [{ type: "text", text: `Tool ${name} not found` }], isError: true };
       }
-
       return tool.execute("model-call", args);
     },
     setBridgeSourcePath: (path: string) => {

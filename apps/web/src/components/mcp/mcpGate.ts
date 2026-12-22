@@ -5,10 +5,10 @@ import type {
 import type { Discovery } from "@t3tools/client-runtime/relay";
 import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
 
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import { isManagedTunnelActive, t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
 
@@ -54,68 +54,48 @@ export function resolveMcpGate(
     /** A check run for this gate: its answer, "checking" until it has one, or null if it failed. */
     readonly reachability: EnvironmentConnectReachability | "checking" | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): McpGate {
   if (input.signedIn === undefined) return { kind: "checking" };
-
   if (!input.signedIn) return { kind: "sign-in" };
   const { relay } = input;
-
   if (!input.connected) {
     if (input.thisMachine) return { kind: "disconnected", relay: null };
-
     // T3 Connect checks only its own tunnels; a publish-only link's check always fails.
     const availability =
       relay.status === "listed" && relay.endpoint?.providerKind === "cloudflare_tunnel"
         ? relay.availability
         : undefined;
-
     // A refresh empties the list first, so wait for it instead of flashing "Connect first".
     if (relay.status === "loading" || availability === "checking") return { kind: "checking" };
-
     if (relay.status === "failed" || availability === "error") {
       return { kind: "disconnected", relay: "failed" };
     }
-
     return { kind: "disconnected", relay: availability === "offline" ? "offline" : null };
   }
-
   if (input.approvalCodes === undefined) return { kind: "checking" };
-
   if (!input.approvalCodes) return { kind: "update" };
-
   if (!input.canReadRelay) return { kind: "no-relay-read" };
-
   if (input.linkStateError !== null) return { kind: "error", message: input.linkStateError };
   const { linkState } = input;
-
   if (linkState === null) return { kind: "checking" };
   // This machine reports its own tunnel and the probe proves it; the list speaks for saved ones.
   const endpoint = !input.thisMachine && relay.status === "listed" ? relay.endpoint : undefined;
-
   if (!isManagedTunnelActive(linkState, endpoint?.providerKind)) return { kind: "turn-on" };
-
   if (!input.thisMachine) {
     if (relay.status === "loading") return { kind: "checking" };
-
     if (relay.status === "failed")
       return { kind: "error", message: resolve(msg("Could not reach T3 Connect.")) };
-
     if (endpoint === undefined) return { kind: "turn-on" };
   }
-
   const { reachability } = input;
-
   if (reachability === "checking") return { kind: "checking" };
-
   const mcpUrl = t3ConnectMcpUrl({
     thisMachine: input.thisMachine,
     tunnelHostname: linkState.tunnelHostname,
     relayEndpoint: endpoint,
   });
-
   if (reachability?.status === "reachable" && mcpUrl !== null) return { kind: "open", mcpUrl };
-
   return {
     kind: "offline",
     reachability: reachability?.status === "unreachable" ? reachability : null,
@@ -127,18 +107,12 @@ export function resolveMcpGate(
  * after it (null when unread). The server may still have checked, so a result newer than `prior`
  * counts. Otherwise only a later server check does; with nothing read at all, only a retry does.
  */
-export interface McpReachabilityCheck {
-  readonly result: EnvironmentConnectReachability | null;
-  readonly since: string | null;
-}
-
 export function afterFailedCheck(
   prior: EnvironmentCloudLinkStateResult | null,
   latest: EnvironmentCloudLinkStateResult | null,
-): McpReachabilityCheck {
+): { readonly result: EnvironmentConnectReachability | null; readonly since: string | null } {
   const fresh = latest?.reachability;
   const known = prior?.reachability;
-
   if (
     fresh !== undefined &&
     prior !== null &&
@@ -146,9 +120,7 @@ export function afterFailedCheck(
   ) {
     return { result: fresh, since: fresh.checkedAt };
   }
-
   const baseline = latest ?? prior;
-
   return {
     result: null,
     since: baseline === null ? null : (baseline.reachability?.checkedAt ?? ""),

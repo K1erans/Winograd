@@ -1,5 +1,4 @@
 import { Atom, AsyncResult } from "effect/reactivity";
-import type { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -9,32 +8,26 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
-  connectSshEnvironment: vi.fn<
-    (input: ConnectionOnboarding.SshConnectionInput) => Promise<AtomCommandResult<void, Error>>
-  >(async () => AsyncResult.success(undefined)),
-  connectPairing: vi.fn<
-    (input: ConnectionOnboarding.PairingConnectionInput) => Promise<AtomCommandResult<void, Error>>
-  >(async () => AsyncResult.success(undefined)),
+  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
+    async () => AsyncResult.success(undefined),
+  ),
+  connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
+    AsyncResult.success(undefined),
+  ),
   refresh: () => {},
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  // SAFETY: test double; the code under test only calls what this stub implements.
-  useAtomCommand: (<Command,>(command: Command) => command) as never,
+  useAtomCommand: ((command: unknown) => command) as never,
 }));
-
 vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
-  // SAFETY: test double; the code under test only calls what this stub implements.
   connectSshEnvironment: mocks.connectSshEnvironment as never,
-  // SAFETY: test double; the code under test only calls what this stub implements.
   connectPairing: mocks.connectPairing as never,
 }));
-
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  // SAFETY: test double; the code under test only calls what this stub implements.
   useEnvironmentQuery: (() => ({
     data: [],
     isPending: false,
@@ -42,16 +35,12 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: mocks.refresh,
   })) as never,
 }));
-
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  // SAFETY: test double; the code under test only calls what this stub implements.
   useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
-
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
-  // SAFETY: test double; the code under test only calls what this stub implements.
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
@@ -62,7 +51,6 @@ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {
   const [open, setOpen] = useState(prefill !== null);
   const [error, setError] = useState<string | null>(null);
-
   return (
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
@@ -81,7 +69,6 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
 function setup() {
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
-
   return stubGlobal("desktopBridge", {});
 }
 
@@ -106,7 +93,6 @@ describe("AddEnvironmentDialog", () => {
   it("pairs with a machine chosen elsewhere only if it answers as that machine", async () => {
     using _bridge = setup();
     const vm = EnvironmentId.make("vm");
-
     await using _screen = await render(
       <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
     );
@@ -123,7 +109,6 @@ describe("AddEnvironmentDialog", () => {
   it("connects over SSH to a machine chosen elsewhere only if it answers as that machine", async () => {
     using _bridge = setup();
     const vm = EnvironmentId.make("vm");
-
     await using _screen = await render(
       <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
     );

@@ -40,7 +40,6 @@ export function layerForCurrentOrigin() {
   return Layer.unwrap(
     Effect.sync(() => {
       const layerBase = layerRemoteHttpClient(globalThis.fetch);
-
       if (isSameOriginBrowserPrimary()) {
         return Layer.merge(
           layerBase,

@@ -48,7 +48,6 @@ describe("resolveFirstRunDecision", () => {
       welcomeReceived: true,
       bootstrapStatus: "pending",
     });
-
     expect(
       resolveFirstRunDecision({
         ...freshWorkspace,
@@ -60,7 +59,6 @@ describe("resolveFirstRunDecision", () => {
       welcomeReceived: true,
       bootstrapStatus: "complete",
     });
-
     expect(
       resolveFirstRunDecision({
         ...freshWorkspace,
@@ -107,13 +105,11 @@ describe("transitionFirstRunGateState", () => {
 });
 
 const primaryEnvironmentId = "primary-environment";
-
 const bootstrapProject = {
   id: "bootstrap-project",
   environmentId: primaryEnvironmentId,
   workspaceRoot: "/projects/current",
 };
-
 const bootstrapThread = {
   id: "bootstrap-thread",
   projectId: bootstrapProject.id,

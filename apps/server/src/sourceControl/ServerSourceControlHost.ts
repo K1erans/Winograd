@@ -18,7 +18,6 @@ export const layer = Layer.effect(
     const git = yield* GitVcsDriver.GitVcsDriver;
     const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
     const secrets = yield* SecretResolver.SecretResolver;
-
     return SourceControlHost.SourceControlHost.of({
       settings: {
         get: serverSettings.getSettings,

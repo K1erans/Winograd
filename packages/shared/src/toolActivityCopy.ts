@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { describeDynamicToolTitle, searchToolLabelParts } from "./toolActivity.ts";
@@ -8,10 +8,9 @@ export function dynamicToolTitle(
   toolName: string | null | undefined,
   input: unknown,
   retainedTitle?: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const title = describeDynamicToolTitle(toolName, input, retainedTitle);
-
   switch (title?.kind) {
     case undefined:
       return undefined;
@@ -29,33 +28,25 @@ export function dynamicToolTitle(
 /** @public */
 export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-
   if (query && target) return resolve(msg`Searched ${{ query }} in ${{ target }}`);
-
   if (glob && target) return resolve(msg`Searched files ${{ glob }} in ${{ target }}`);
-
   if (glob) return resolve(msg`Searched files ${{ glob }}`);
-
   if (query) return resolve(msg`Searched ${{ query }}`);
-
   if (target) return resolve(msg`Searched in ${{ target }}`);
-
   return undefined;
 }
 
 /** @public */
-export function formatReadToolLabel(path: string, extraCount = 0, resolve: M = mFallback): string {
+export function formatReadToolLabel(path: string, extraCount = 0, resolve: M = mSource): string {
   const trimmed = path.trim();
-
   if (!trimmed) {
     return extraCount > 0
       ? resolve(msg`Read file +${{ count: extraCount }} more`)
       : resolve(msg("Read file"));
   }
-
   return extraCount > 0
     ? resolve(msg`Read ${{ path: trimmed }} +${{ count: extraCount }} more`)
     : resolve(msg`Read ${{ path: trimmed }}`);

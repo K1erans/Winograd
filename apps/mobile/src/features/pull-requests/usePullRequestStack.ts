@@ -16,11 +16,9 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
   const target = pullRequestTarget(params);
   const config = useEnvironmentServerConfig(target.environmentId);
   const threads = useNavigationThreadShells();
-
   const supported =
     threadPullRequestLinkMode(config?.environment.capabilities) === "multiple" &&
     pr?.capabilities.stacks === true;
-
   const reference = useMemo(
     () => ({
       ...pullRequestTarget(params).input,
@@ -30,7 +28,6 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
     }),
     [params, pr],
   );
-
   const saved = useMemo(
     () =>
       savedPullRequestStack(
@@ -41,17 +38,13 @@ export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDe
       ),
     [threads, target.environmentId, reference],
   );
-
   const query = useEnvironmentQuery(
     supported ? pullRequestStackAtom({ ...target, input: reference }) : null,
   );
-
   const answered = useAtomValue(
     supported ? pullRequestStackAtom.answered({ ...target, input: reference }) : NOT_ANSWERED,
   );
-
   const stack = query.isSuccess ? query.data : (query.data ?? saved);
-
   return {
     ...query,
     stack,

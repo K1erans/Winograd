@@ -44,10 +44,8 @@ function withNetworkSecurityConfigResource(config) {
         "res",
         "xml",
       );
-
       fs.mkdirSync(xmlDir, { recursive: true });
       fs.writeFileSync(path.join(xmlDir, "network_security_config.xml"), NETWORK_SECURITY_CONFIG);
-
       return config;
     },
   ]);

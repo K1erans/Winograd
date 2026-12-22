@@ -7,8 +7,6 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
-import { Predicate, type Types } from "effect";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -39,10 +37,18 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-const bounded = (value: string) =>
-  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
-
+export function boundIssueFilterText(value: string): string {
+  if (value.length <= TEXT_MAX) return value;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let end = 0;
+  for (const { index, segment } of filterTextGraphemes.segment(value)) {
+    if (index + segment.length > TEXT_MAX) break;
+    end = index + segment.length;
+  }
+  return value.slice(0, end);
+}
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -57,7 +63,6 @@ export const IssueListPreferencesSchema = Schema.Struct({
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
 });
-
 const decodePreferences = Schema.decodeUnknownOption(IssueListPreferencesSchema);
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
@@ -77,36 +82,33 @@ export function issueListPreferences(search: {
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
-  const preferences: Types.Mutable<IssueListPreferences> = {
+  const host = search.host ? boundIssueFilterText(search.host) : "";
+  const q = search.q ? boundIssueFilterText(search.q) : "";
+  const label = search.label
+    ?.slice(0, LABELS_MAX)
+    .map(boundIssueFilterText)
+    .filter((entry) => entry.length > 0);
+  const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
+  return {
     who: search.who,
     status: search.status,
+    ...(search.hideProjects?.length
+      ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
+      : {}),
+    ...(host ? { host } : {}),
+    ...(q ? { q } : {}),
+    ...(label?.length ? { label } : {}),
+    ...(assignee ? { assignee } : {}),
+    ...(search.order ? { order: search.order } : {}),
   };
-
-  if (search.hideProjects?.length) {
-    preferences.hideProjects = search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
-  }
-
-  if (search.host) preferences.host = bounded(search.host);
-
-  if (search.q) preferences.q = bounded(search.q);
-
-  if (search.label?.length) preferences.label = search.label.slice(0, LABELS_MAX).map(bounded);
-
-  if (search.assignee) preferences.assignee = bounded(search.assignee);
-
-  if (search.order) preferences.order = search.order;
-
-  return preferences;
 }
 
 export function readIssueListPreferences(): IssueListPreferences {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
-
     if (!raw) return DEFAULT_ISSUE_LIST_PREFERENCES;
     const decoded = decodePreferences(JSON.parse(raw));
-
-    return Predicate.isTagged(decoded, "Some")
+    return decoded._tag === "Some"
       ? issueListPreferences(decoded.value)
       : DEFAULT_ISSUE_LIST_PREFERENCES;
   } catch {

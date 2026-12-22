@@ -15,21 +15,17 @@ const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
   const registry = AtomRegistry.make();
   const runs = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(initialRuns);
-
   const store = makeQueuedRunEditStore<{ readonly runId: RunId; readonly text: string }>({
     registry,
     label: "test-queued-run-edits",
   });
-
   const exits: Array<{ threadKey: string; text: string }> = [];
-
   const begin = () =>
     store.begin(
       "env:thread",
       { runId: RUN, text: "draft" },
       { runs, onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }) },
     );
-
   return { registry, runs, store, exits, begin };
 }
 
@@ -110,34 +106,27 @@ describe("makeQueuedRunsAtom", () => {
 
   function setupWatched() {
     const registry = AtomRegistry.make();
-
     const snapshot = Atom.make<{ threads: ReadonlyArray<ReturnType<typeof thread>> } | null>({
       threads: [thread()],
     });
-
     let detailReads = 0;
     const detailStatus = Atom.make("live");
     const detail = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(queued());
-
     const runs = makeQueuedRunsAtom({
       threadId: "thread-1",
       snapshot,
       detailStatus,
       runs: Atom.make((get) => {
         detailReads += 1;
-
         return get(detail);
       }),
     });
-
     const store = makeQueuedRunEditStore<{ readonly runId: RunId }>({
       registry,
       label: "test-queued-run-edits",
     });
-
     const exits: Array<string> = [];
     store.begin("env:thread", { runId: RUN }, { runs, onRunLeftQueue: (key) => exits.push(key) });
-
     return {
       registry,
       snapshot,

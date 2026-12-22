@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalFetch:off globalDate:off nodeBuiltinImport:off -- Runs inside the Electron UtilityProcess sync engine outside Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- Runs inside the Electron UtilityProcess sync engine outside Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

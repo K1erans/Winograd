@@ -13,7 +13,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m } from "../../i18n/messages";
+
 import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
@@ -40,11 +40,9 @@ export function BrowserPreviewRouteScreen({ route }: BrowserPreviewRouteScreenPr
   const navigation = useNavigation();
   const onClose = () => navigation.goBack();
   const { environmentId, threadId } = route.params;
-
   if (!environmentId?.trim() || !threadId?.trim()) {
     return <BrowserUnavailableScreen onClose={onClose} />;
   }
-
   return (
     <BrowserPreviewScreen
       environmentId={EnvironmentId.make(environmentId)}
@@ -59,7 +57,6 @@ function BrowserUnavailableScreen({ onClose }: { readonly onClose: () => void })
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
-
   return (
     <View
       className="flex-1 bg-sheet"
@@ -99,38 +96,29 @@ function BrowserPreviewScreen({
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
-
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
-
   const tabId = tab?.tabId ?? null;
-
   if (tabId !== null && tabId !== selectedTabId) {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(tabId);
   }
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused route through the navigator once the thread has no browser tabs left
   useEffect(() => {
     if (focused && loaded && tabs.length === 0) onClose();
   }, [focused, loaded, tabs.length, onClose]);
-
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
-
-    if (detail) Dialog.alert(m(msg("Picture in picture is unavailable")), detail);
+    if (detail) Dialog.alert(resolveMessage(msg("Picture in picture is unavailable")), detail);
   };
-
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
   };
-
   const live = (focused && foreground) || pictureInPicture.active;
 
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
-
   const showPictureInPicture =
     // Android WebView cannot play video in picture in picture.
     Platform.OS === "ios" &&
@@ -155,11 +143,10 @@ function BrowserPreviewScreen({
           onReload: () => command({ type: "reload" }),
           onSubmit: (value) => {
             const url = normalizedOrNull(value);
-
             if (url === null)
               Dialog.alert(
-                m(msg("Could not open this address")),
-                m(msg("Enter an http or https URL.")),
+                resolveMessage(msg("Could not open this address")),
+                resolveMessage(msg("Enter an http or https URL.")),
               );
             else command({ type: "navigate", url });
           },

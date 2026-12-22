@@ -60,7 +60,6 @@ function FontMenuRow<Id extends string>(props: {
 }) {
   const m = useMessages();
   const selected = props.choices.find((choice) => choice.id === props.selected);
-
   return (
     <Menu
       title={props.label}
@@ -72,7 +71,6 @@ function FontMenuRow<Id extends string>(props: {
       }))}
       onPressAction={({ nativeEvent }) => {
         const choice = props.choices.find((item) => item.id === nativeEvent.event);
-
         if (choice) props.onSelect(choice.id);
       }}
     >
@@ -89,7 +87,6 @@ function FontMenuRow<Id extends string>(props: {
 
 export function TextAppearanceSection() {
   const gt = useGT();
-
   const {
     isReady,
     appearance,

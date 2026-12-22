@@ -5,6 +5,7 @@ import type * as Schema from "effect/Schema";
 import {
   SAVED_VIEW_NAME_MAX_LENGTH,
   savedViewNameError,
+  savedViewSelection,
 } from "@t3tools/client-runtime/saved-views";
 
 import { getLocalStorageItem, useLocalStorage } from "../hooks/useLocalStorage";
@@ -24,6 +25,7 @@ import { Label } from "./ui/label";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "../textDirection";
 
 export interface SavedView<Preferences> {
   readonly id: string;
@@ -66,15 +68,11 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   const [editor, setEditor] = useState<{ id?: string; name: string } | null>(null);
   const inputId = useId();
   const errorId = useId();
-
-  const selectedView =
-    views.find((view) => view.id === selectedId) ??
-    views.find((view) => kind.matches(view, preferences));
-
-  if (selectedView && selectedId !== selectedView.id) setSelectedId(selectedView.id);
-  const modified = selectedView !== undefined && !kind.matches(selectedView, preferences);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    kind.matches(view, preferences),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
   const nameError = editor ? savedViewNameError(editor.name, views, editor.id, messages) : null;
-
   const savedViewsLabel = gt`${select(
     { list: kind.list },
     {
@@ -89,10 +87,8 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     let written: ReadonlyArray<SavedView<Stored>> | undefined;
     setViews((current) => {
       written = update(current);
-
       return written;
     });
-
     // The shared hook logs storage failures. Keep the editor open and explain when saving failed.
     try {
       if (
@@ -105,7 +101,6 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     } catch {
       // A browser policy can deny reads as well as writes.
     }
-
     toastManager.add({
       type: "error",
       title: gt`${select(
@@ -117,7 +112,6 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
       )}`,
       description: gt`Local storage is unavailable or full. Try again after freeing space or allowing storage.`,
     });
-
     return false;
   }
 
@@ -127,19 +121,15 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     const name = editor.name.trim();
     const editingId = editor.id;
     let missing = false;
-
     const saved = persist((current) => {
       if (editingId && !current.some((view) => view.id === editingId)) {
         missing = true;
-
         return current;
       }
-
       return editingId
         ? current.map((view) => (view.id === editingId ? { ...view, name } : view))
         : [...current, { id, name, preferences: kind.normalize(preferences) }];
     });
-
     if (missing) {
       setEditor((current) => (current ? { name: current.name } : null));
       toastManager.add({
@@ -147,10 +137,8 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
         title: gt`This saved view was removed`,
         description: gt`Your name has been kept. Save it as a new view or cancel.`,
       });
-
       return;
     }
-
     if (!saved) return;
     setSelectedId(id);
     setEditor(null);
@@ -163,10 +151,19 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
           render={
             <MenuTrigger render={<Button variant="outline" />} aria-label={savedViewsLabel} />
           }
-          label={selectedView?.name ?? savedViewsLabel}
+          label={
+            selectedView ? (
+              <span dir={textDirection(selectedView.name)}>{selectedView.name}</span>
+            ) : (
+              savedViewsLabel
+            )
+          }
         >
           <BookmarkIcon aria-hidden className="size-4" />
-          <span className="max-w-40 truncate">
+          <span
+            className="max-w-40 truncate"
+            dir={selectedView ? textDirection(selectedView.name) : undefined}
+          >
             {selectedView?.name ?? gt({ context: "saved filter views menu" })`Views`}
           </span>
           {modified ? <span aria-label={gt`Modified view`}>*</span> : null}
@@ -184,7 +181,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                   }}
                 />
               }
-              label={view.name}
+              label={<span dir={textDirection(view.name)}>{view.name}</span>}
               side="right"
             >
               {selectedView?.id === view.id && !modified ? (
@@ -192,7 +189,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
               ) : (
                 <BookmarkIcon aria-hidden />
               )}
-              <MenuItemLabel>{view.name}</MenuItemLabel>
+              <MenuItemLabel dir={textDirection(view.name)}>{view.name}</MenuItemLabel>
             </SharedTooltipTrigger>
           ))}
           {views.length > 0 ? <MenuSeparator /> : null}
@@ -276,6 +273,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                 </Label>
                 <Input
                   id={inputId}
+                  dir="auto"
                   autoFocus
                   value={editor?.name ?? ""}
                   maxLength={SAVED_VIEW_NAME_MAX_LENGTH}

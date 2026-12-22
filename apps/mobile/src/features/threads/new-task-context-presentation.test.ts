@@ -34,7 +34,6 @@ describe("fillNewTaskWorkspaceBranch", () => {
     { name: "origin/main", current: false, isDefault: true, isRemote: true },
     { name: "feature", current: true, isDefault: false, worktreePath: "/repo-feature" },
   ];
-
   const base = {
     branches,
     projectCwd: "/repo",

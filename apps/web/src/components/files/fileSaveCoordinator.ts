@@ -1,5 +1,4 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { Predicate } from "effect";
 
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;
@@ -30,6 +29,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   change(contents: string): void {
     if (this.disposed) return;
+    this.flushing = false;
+    this.retryFailedWrite = false;
     this.latestContents = contents;
     this.latestRevision += 1;
     this.lastChangeAt = Date.now();
@@ -54,7 +55,6 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.disposed = true;
     this.clearTimer();
     this.retryFailedWrite = this.saving;
-
     if (this.latestRevision > 0) void this.persistLatest();
   }
 
@@ -74,10 +74,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private async persistLatest(): Promise<void> {
     if (this.saving) return;
-
     if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
       this.settle();
-
       return;
     }
 
@@ -85,9 +83,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const contents = this.latestContents;
     const revision = this.latestRevision;
     const result = await this.options.persist(contents);
-    const succeeded = Predicate.isTagged(result, "Success");
+    const succeeded = result._tag === "Success";
     let confirmed = false;
-
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
@@ -98,14 +95,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.saving = false;
     const wroteLatest = revision === this.latestRevision;
     const retry = this.retryFailedWrite && !succeeded && wroteLatest;
-
     // Keep the retry for the newest draft when an older write finished first.
     if (wroteLatest) this.retryFailedWrite = false;
-
     if (wroteLatest && !retry) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
-
       return;
     }
 
@@ -113,7 +107,6 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       0,
       this.options.debounceMs - (Date.now() - this.lastChangeAt),
     );
-
     if (this.disposed || this.flushing) {
       void this.persistLatest();
     } else {

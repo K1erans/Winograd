@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
+  linkedEnvironmentName,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
@@ -17,7 +18,7 @@ import { useContext, useEffect, useEffectEvent } from "react";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
-import { useEnvironmentIdentities, useEnvironments } from "./environments";
+import { useEnvironmentIdentities, useEnvironmentLabel, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
@@ -52,15 +53,12 @@ export function useLinkedEnvironments(
   const offered = useAtomValue(
     environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
   );
-
   const identities = useEnvironmentIdentities();
-
   const links = useEnvironmentQuery(
     offered && environmentId !== null
       ? peerLinkEnvironment.names({ environmentId, input: {} })
       : null,
   );
-
   const registry = useContext(RegistryContext);
   const queried = offered ? environmentId : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
@@ -68,24 +66,51 @@ export function useLinkedEnvironments(
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
-
   return linkedEnvironmentNames({
     links: offered ? (links.data?.links ?? []) : [],
     environments: identities,
   });
 }
 
+/**
+ * The display name for `targetEnvironmentId` when `environmentId` links to it, or `undefined`.
+ * Subscribes only to `targetEnvironmentId`'s catalog label so unrelated environment changes do not re-render.
+ */
+export function useLinkedEnvironmentLabel(
+  environmentId: EnvironmentId | null,
+  targetEnvironmentId: EnvironmentId,
+): string | undefined {
+  const offered = useAtomValue(
+    environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const active = offered && environmentId !== null;
+  const links = useEnvironmentQuery(
+    active ? peerLinkEnvironment.names({ environmentId, input: {} }) : null,
+  );
+  const localLabel = useEnvironmentLabel(active ? targetEnvironmentId : null);
+  const registry = useContext(RegistryContext);
+  const queried = active ? environmentId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
+  useEffect(() => {
+    if (queried === null) return;
+    peerLinkEnvironment.refreshNamesLacking(registry, queried, [targetEnvironmentId]);
+  }, [registry, queried, targetEnvironmentId]);
+  if (!active) return undefined;
+  return linkedEnvironmentName({
+    links: links.data?.links ?? [],
+    environmentId: targetEnvironmentId,
+    localLabel,
+  });
+}
+
 export function usePeerLinkHosts() {
   const { environments } = useEnvironments();
-
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
       offersLinkedEnvironments(environment.serverConfig),
   );
-
   const readable = useEnvironmentsWithScope(supported, AuthAccessReadScope);
-
   return supported.filter((environment) => readable.has(environment.environmentId));
 }
 
@@ -98,25 +123,20 @@ export function usePeerLinkHosts() {
 export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
-
   // Connect hosts are listed only once something asked for them, so ask on open.
   const discoverIfUnasked = useEffectEvent(() => {
     if (discovery.environments.size === 0 && !discovery.refreshing) void refreshDiscovery();
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discovery follows the picker's visibility, which a card's mount or a dialog's open sets
   useEffect(() => {
     if (enabled) discoverIfUnasked();
   }, [enabled]);
-
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
-
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
@@ -134,7 +154,6 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
   const nowMinute = useNowMinute();
-
   const hosts = environments
     .filter(
       (environment) =>
@@ -145,14 +164,11 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
         writable.has(environment.environmentId),
     )
     .map((environment) => environment.environmentId);
-
   const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(hosts)));
-
   return linkThroughRoutes({
     sourceEnvironmentId: sourceId,
     hosts: hosts.map((environmentId, index) => {
       const list = lists[index];
-
       return { environmentId, links: list?._tag === "Success" ? list.value.links : [] };
     }),
     now: DateTime.makeUnsafe(nowMinute),
@@ -174,17 +190,14 @@ export function useLinkBackOffers(
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
-
   const source = linkableMachines({
     environments,
     threadEnvironmentId: null,
     links: [],
     connect: discovery.environments,
   }).find((machine) => machine.environmentId === sourceId);
-
   const wanted = new Set(targetIds);
   const targets = environments.filter((environment) => wanted.has(environment.environmentId));
-
   const listed = targets
     .filter(
       (target) =>
@@ -194,10 +207,8 @@ export function useLinkBackOffers(
         writable.has(target.environmentId),
     )
     .map((target) => target.environmentId);
-
   const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(listed)));
   const offers = new Map<EnvironmentId, LinkBackOffer>();
-
   for (const target of targets) {
     if (source === undefined) break;
     const list = lists[listed.indexOf(target.environmentId)];
@@ -219,7 +230,6 @@ export function useLinkBackOffers(
       }),
     );
   }
-
   return {
     source: source ?? null,
     offerFor: (targetId: EnvironmentId | null): LinkBackOffer =>

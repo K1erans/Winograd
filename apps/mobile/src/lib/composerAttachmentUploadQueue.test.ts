@@ -1,7 +1,6 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
 import {
@@ -13,7 +12,6 @@ import {
 } from "./composerAttachmentUploadQueue";
 
 const environmentId = EnvironmentId.make("environment-1");
-
 function request(id: string, environment = environmentId): ComposerAttachmentUploadRequest {
   return {
     environmentId: environment,
@@ -61,11 +59,10 @@ describe("draft upload scope and offline submission", () => {
     const stamped = {
       project: {
         environmentId,
-        projectId: ProjectId.make("project"),
+        projectId: "project" as never,
         createdAt: "2026-09-05T00:00:00.000Z",
       },
     };
-
     expect(composerDraftEnvironmentId("new-task:abc123-def456", [], [], stamped)).toBe(
       environmentId,
     );
@@ -77,7 +74,6 @@ describe("draft upload scope and offline submission", () => {
 
   it("only a failed upload blocks sending; an in-flight one queues instead", () => {
     const key = composerAttachmentUploadKey(environmentId, "file");
-
     const input = {
       environmentId,
       attachments: [request("file").attachment],
@@ -89,7 +85,6 @@ describe("draft upload scope and offline submission", () => {
       },
       states: {},
     };
-
     expect(composerAttachmentUploadBlockReason(input)).toBeNull();
     expect(composerAttachmentsStillUploading(input)).toBe(true);
     expect(

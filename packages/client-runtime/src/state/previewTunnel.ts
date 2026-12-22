@@ -29,13 +29,10 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
     input.runtime
       .atom((get) => {
         const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
-
         // Mid-reconnect, wait for the connection rather than refuse the page; the read times out.
         if (prepared === null) return Effect.never;
-
         // The proxy cannot send cookies, so only ticketed connections tunnel.
         if (prepared.httpAuthorization === null) return Effect.succeed(null);
-
         return mintMediaTicket(prepared).pipe(
           Effect.map((ticket) => {
             const url = new URL(
@@ -44,9 +41,7 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
                 "ws",
               ),
             );
-
             url.searchParams.set("wsTicket", Redacted.value(ticket.ticket));
-
             return {
               url: url.toString(),
               expiresAtMillis: DateTime.toEpochMillis(ticket.expiresAt),
@@ -63,18 +58,14 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
         const atom = accessAtom(environmentId);
         const current = input.registry.get(atom);
         const now = yield* Clock.currentTimeMillis;
-
         const reusable =
           AsyncResult.isSuccess(current) &&
           current.value !== null &&
           current.value.expiresAtMillis - now > TICKET_REFRESH_MARGIN_MS;
-
         if (!reusable && !current.waiting) input.registry.refresh(atom);
-
         const access = yield* AtomRegistry.getResult(input.registry, atom, {
           suspendOnWaiting: true,
         });
-
         return access?.url ?? null;
       }).pipe(
         Effect.timeout("10 seconds"),

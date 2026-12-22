@@ -11,12 +11,10 @@ export function useStableCallback<Args extends ReadonlyArray<unknown>, Result>(
   useInsertionEffect(() => {
     latest.current = fn;
   });
-
   const [stable] = useState(
     () =>
       (...args: Args) =>
         latest.current(...args),
   );
-
   return stable;
 }

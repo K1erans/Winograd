@@ -32,23 +32,17 @@ export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentI
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
 }
 
-export interface ArchivedThreadSnapshots {
+export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;
   readonly refresh: () => void;
-}
-
-export function useArchivedThreadSnapshots(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): ArchivedThreadSnapshots {
+} {
   const environmentKey = useMemo(
     () => makeArchivedThreadsEnvironmentKey(environmentIds),
     [environmentIds],
   );
-
   const result = useAtomValue(archivedSnapshotsAtom(environmentKey));
-
   const refresh = () => {
     for (const environmentId of environmentIds) {
       appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));

@@ -7,7 +7,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Returning to Diff keeps the selected commit in its repository",
@@ -49,7 +49,7 @@ test(
     await screen.getByRole("textbox").waitFor();
     await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* createState(T3_HOME).cli([
+        const { stdout } = yield* makeState(T3_HOME).cli([
           "auth",
           "session",
           "issue",

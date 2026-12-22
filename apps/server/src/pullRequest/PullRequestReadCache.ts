@@ -26,32 +26,30 @@ import { detachStackFrame } from "../git/detachStackFrame.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const CONCURRENT_READS = 512;
-
-/** Invalidation excludes only reads whose scopes share its stripe, not every PR read. */
-const SCOPE_STRIPES = 64;
-
+const ENTRY_TTL_MILLIS = 60_000;
 // Entry filenames are the URI-encoded `<storeId>:<key>`; the scope revisions file has
 // no store id. Effect before 4.1 wrote `<storeId><key>`, still pruned here.
 const STORE_ID = "pr-v2";
 const ENTRY_FILE_NAME = new RegExp(`^${STORE_ID}(?:%3A)?[0-9a-f]{64}$`);
-
 /**
  * A file untouched for a day is long expired; the day only leaves slack for
  * clock changes.
  */
 const ENTRY_FILE_MAX_AGE = Duration.days(1);
-
 type ReadError = PullRequestOperationError | PullRequestUnavailableError;
-
 const revisionCodec = Schema.fromJsonString(
   Schema.Record(
     Schema.String,
     Schema.Struct({ revision: Schema.String, expiresAt: Schema.Finite }),
   ),
 );
-
 class Read extends Persistable.Class<{
-  payload: { key: string; revision: string; lookup: Effect.Effect<string, ReadError> };
+  payload: {
+    key: string;
+    revision: string;
+    observedAt: number;
+    lookup: Effect.Effect<string, ReadError>;
+  };
 }>()("PullRequestRead", {
   primaryKey: ({ key }) => key,
   success: Schema.Struct({
@@ -63,13 +61,12 @@ class Read extends Persistable.Class<{
 }) {
   matchesRevision(revision: string | undefined): boolean {
     const stored = revision?.split(":") ?? [];
-
     return this.revision
       .split(":")
       .every((value, index) => value === "" || value === stored[index]);
   }
 
-  [Equal.symbol](that: Equal.Equal): boolean {
+  [Equal.symbol](that: unknown): boolean {
     return that instanceof Read && that.key === this.key && that.revision === this.revision;
   }
   [Hash.symbol](): number {
@@ -96,17 +93,9 @@ export const make = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   let enabled = true;
   const lock = yield* Semaphore.make(CONCURRENT_READS);
-
-  const stripes = yield* Effect.forEach(Array.from({ length: SCOPE_STRIPES }), () =>
-    Semaphore.make(CONCURRENT_READS),
-  );
-
-  const stripeOf = (scope: string) => (Hash.string(scope) >>> 0) % SCOPE_STRIPES;
   const revisionWrites = yield* Semaphore.make(1);
-
   const digest = (key: string) =>
     digester.digest(Digest.sha256, new TextEncoder().encode(key)).pipe(Effect.map(Hex.encode));
-
   const revisions = yield* Cache.makeWith(
     () =>
       backing.get("revisions").pipe(
@@ -116,7 +105,6 @@ export const make = Effect.gen(function* () {
             // Without scope revisions, persisted PR entries cannot be trusted.
             yield* backing.clear;
             yield* Effect.logWarning("PR cache reset after invalid scope revisions");
-
             return yield* Schema.decodeEffect(revisionCodec)("{}");
           }),
         }),
@@ -126,18 +114,19 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
     },
   );
-
   const timeToLive: Persistable.TimeToLiveFn<Read> = (exit) =>
     Exit.isSuccess(exit)
       ? Duration.millis(Math.max(0, exit.value.expiresAt - clock.currentTimeMillisUnsafe()))
       : Duration.zero;
-
   const cache = yield* PersistedCache.make(
     (request: Read) =>
       request.lookup.pipe(
         Effect.map((payload) => ({
           payload,
-          expiresAt: clock.currentTimeMillisUnsafe() + 60_000,
+          // Invalidation does not wait for in-flight reads. Counting from when the read saw the
+          // revisions makes its entry expire before any scope revision it predates, so once that
+          // revision expires (and stops rejecting the entry) the entry is gone too.
+          expiresAt: request.observedAt + ENTRY_TTL_MILLIS,
           revision: request.revision,
         })),
       ),
@@ -148,56 +137,58 @@ export const make = Effect.gen(function* () {
       inMemoryCapacity: CONCURRENT_READS,
     },
   ).pipe(Effect.provide(Persistence.layerKvs));
-
   const refreshes = yield* Cache.makeWith(
     Effect.fn("PullRequestReadCache.refresh")(function* (request: Read) {
       const stored = yield* cache.get(request);
-
       if (request.matchesRevision(stored.revision)) return stored;
       yield* cache.invalidate(request);
-
-      return yield* cache.get(request);
+      const reloaded = yield* cache.get(request);
+      if (request.matchesRevision(reloaded.revision)) return reloaded;
+      // An older read of the same key persisted its answer between the removal and the reload.
+      return { ...reloaded, payload: yield* request.lookup };
     }),
     { capacity: CONCURRENT_READS, timeToLive: () => Duration.zero },
   );
-
   // A cache entry keeps the fiber that filled it, whose lazy stack frames would keep the caller's
   // data (e.g. a whole sync sweep) alive until eviction.
   return PullRequestReadCache.of({
     get: Effect.fn("PullRequestReadCache.get")(function* (key, lookup, scopes = []) {
       if (!enabled) return yield* lookup;
       const read = yield* Effect.cached(lookup);
-
       return yield* Effect.gen(function* () {
-        const current = yield* Cache.get(revisions, undefined);
-        const now = clock.currentTimeMillisUnsafe();
-
+        // Snapshot between invalidations, so an entry never outlives a revision published after
+        // its read began.
+        const { now, current } = yield* revisionWrites.withPermits(1)(
+          Effect.map(Cache.get(revisions, undefined), (current) => ({
+            now: clock.currentTimeMillisUnsafe(),
+            current,
+          })),
+        );
         const revision = scopes
           .map((scope) => {
             const value = current[scope];
-
             return value !== undefined && value.expiresAt > now ? value.revision : "";
           })
           .join(":");
-
-        const request = new Read({ key: yield* digest(key), revision, lookup: read });
+        const request = new Read({
+          key: yield* digest(key),
+          revision,
+          observedAt: now,
+          lookup: read,
+        });
         const stored = yield* cache.get(request);
-
-        return (
-          request.matchesRevision(stored.revision) ? stored : yield* Cache.get(refreshes, request)
-        ).payload;
+        const result = request.matchesRevision(stored.revision)
+          ? stored
+          : yield* Cache.get(refreshes, request);
+        // A lookup that began a full TTL before this snapshot may predate an invalidation whose
+        // revision has since expired, so a read that joined it uses its own lookup instead.
+        return result.expiresAt > now ? result.payload : yield* read;
       }).pipe(
         Effect.catchTags({
           KeyValueStoreError: () => read,
           PersistenceError: () => read,
           SchemaError: () => read,
         }),
-        // A read stores its result under the revisions it started with, so an invalidation of
-        // one of its scopes must wait for it; reads of other scopes run on.
-        (effect) =>
-          [...new Set(scopes.map(stripeOf))]
-            .toSorted((left, right) => left - right)
-            .reduceRight((inner, stripe) => stripes[stripe]!.withPermits(1)(inner), effect),
         lock.withPermits(1),
       );
     }, detachStackFrame),
@@ -205,24 +196,20 @@ export const make = Effect.gen(function* () {
       function* (scope) {
         const now = clock.currentTimeMillisUnsafe();
         const current = yield* Cache.get(revisions, undefined);
-
         const next = Object.fromEntries(
           Object.entries(current).filter(([, value]) => value.expiresAt > now),
         );
-
-        next[scope] = { revision: yield* random.uuidV4(), expiresAt: now + 60_000 };
+        next[scope] = { revision: yield* random.uuidV4(), expiresAt: now + ENTRY_TTL_MILLIS };
         const encoded = yield* Schema.encodeEffect(revisionCodec)(next);
         yield* backing.set("revisions", encoded);
         yield* Cache.set(revisions, undefined, next);
       },
       Effect.catch(() => {
         enabled = false;
-
         return Effect.logWarning("PR cache disabled after clearing failed");
       }),
       Effect.uninterruptible,
       revisionWrites.withPermits(1),
-      (effect, scope) => stripes[stripeOf(scope)]!.withPermits(CONCURRENT_READS)(effect),
       detachStackFrame,
     ),
   });
@@ -238,14 +225,11 @@ const pruneExpiredEntryFiles = Effect.fn("PullRequestReadCache.pruneExpiredEntry
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(ENTRY_FILE_MAX_AGE);
-
   const entries = (yield* fileSystem.readDirectory(directory)).filter((name) =>
     ENTRY_FILE_NAME.test(name),
   );
-
   const [, failures] = yield* Effect.partition(entries, (name) => {
     const entryPath = path.join(directory, name);
-
     return fileSystem.stat(entryPath).pipe(
       Effect.flatMap((info) =>
         Option.exists(info.mtime, (mtime) => mtime.getTime() < cutoff)
@@ -255,7 +239,6 @@ const pruneExpiredEntryFiles = Effect.fn("PullRequestReadCache.pruneExpiredEntry
       Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
     );
   });
-
   if (failures.length > 0) {
     yield* Effect.logWarning("Failed to prune some PR cache files", {
       failed: failures.length,
@@ -269,7 +252,6 @@ export const layer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     const directory = path.join(config.providerStatusCacheDir, "pull-requests");
-
     return Layer.effect(PullRequestReadCache, make).pipe(
       Layer.provide(
         // Memoize cleanup acquisition with the store; Layer.tap runs per consumer.

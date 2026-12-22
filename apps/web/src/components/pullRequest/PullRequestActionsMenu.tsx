@@ -30,7 +30,6 @@ import { Select, msg, T, useGT, useMessages, select } from "gt-react";
 import { useId, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { m } from "~/i18n/messages";
 
 import { shortcutLabelForCommand } from "~/keybindings";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -63,7 +62,6 @@ import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
 
 /** Everything else the reader can do with the pull request, behind the header's overflow button. */
 export function PullRequestActionsMenu({
@@ -122,6 +120,7 @@ export function PullRequestActionsMenu({
     | "headBranch"
     | "capabilities"
     | "viewerPermissions"
+    | "mergeQueue"
     | "maintainerCanModify"
   >;
   /** When the detail was last read; the detail itself keeps its older stamp across refreshes. */
@@ -172,60 +171,46 @@ export function PullRequestActionsMenu({
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
   const maintainerEditsHintId = useId();
-
   const updatePullRequest = useAtomCommand(pullRequestEnvironment.update, {
     reportFailure: false,
   });
-
   const [maintainerEditsChoice, setMaintainerEditsChoice] = useState<MaintainerEditsChoice | null>(
     null,
   );
-
   const [maintainerEditsSaving, setMaintainerEditsSaving] = useState(false);
-
   const maintainerEditsChoiceKept = maintainerEditsChoiceInForce(
     maintainerEditsChoice,
     pullRequestKey,
     observedAt,
     maintainerEditsSaving,
   );
-
   if (maintainerEditsChoiceKept !== maintainerEditsChoice) {
     setMaintainerEditsChoice(maintainerEditsChoiceKept);
   }
-
   const maintainerCanModify = maintainerEditsChoiceKept?.value ?? detail.maintainerCanModify;
-
   const canSaveMaintainerEdits =
     canWriteSourceControl && environmentConnected && !maintainerEditsSaving;
-
   const saveMaintainerEdits = async (value: boolean) => {
     if (!canSaveMaintainerEdits) return;
     const previousChoice = maintainerEditsChoice;
     setMaintainerEditsChoice({ key: pullRequestKey, observedAt, value });
     setMaintainerEditsSaving(true);
-
     const result = await updatePullRequest({
       environmentId,
       input: { ...reference, maintainerCanModify: value },
     });
-
     setMaintainerEditsSaving(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       setMaintainerEditsChoice(previousChoice);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not save maintainer access")),
-        description: readableFailure(squashAtomCommandFailure(result), m(msg("Try again."))),
+        title: resolve(msg("Could not save maintainer access")),
+        description: readableFailure(squashAtomCommandFailure(result), resolve(msg("Try again."))),
       });
-
       return;
     }
-
     onMaintainerEditsSaved();
   };
-
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -425,7 +410,7 @@ export function PullRequestActionsMenu({
             {autoMergeArmed && can("disable-auto-merge") ? (
               <MenuItem disabled={actionPending} onClick={() => void perform("disable-auto-merge")}>
                 <PullRequestGlyph.merged className="size-3.5" />
-                <T>Disable auto-merge</T>
+                {detail.mergeQueue ? <T>Remove from queue</T> : <T>Disable auto-merge</T>}
               </MenuItem>
             ) : showsAutoMerge ? (
               <MenuItem
@@ -452,7 +437,6 @@ export function PullRequestActionsMenu({
                 {showsDraftToggle || showsMergeNow || showsAutoMerge ? <MenuSeparator /> : null}
                 <MenuRadioGroup
                   value={selectedMergeMethod}
-                  // SAFETY: every radio item in this group is keyed by a merge method.
                   onValueChange={(method) => onSelectMergeMethod(method as PullRequestMergeMethod)}
                 >
                   {allowedMergeMethods.map((method) => (
@@ -536,7 +520,7 @@ export function PullRequestActionsMenu({
             {shortcutLabelForCommand(keybindings, "pullRequest.copyNumber")}
           </MenuShortcut>
         </MenuItem>
-        {detail.state === "open" && can("close") ? (
+        {can("close") ? (
           <>
             <MenuSeparator />
             <MenuItem
@@ -570,7 +554,7 @@ export function PullRequestActionsMenu({
                   )}`}
             </MenuItem>
           </>
-        ) : detail.state === "closed" && can("reopen") ? (
+        ) : can("reopen") ? (
           <>
             <MenuSeparator />
             <MenuItem disabled={actionPending} onClick={() => void perform("reopen")}>
@@ -587,7 +571,7 @@ export function PullRequestActionsMenu({
               </T>
             </MenuItem>
           </>
-        ) : detail.state === "merged" && can("revert") ? (
+        ) : can("revert") ? (
           <>
             <MenuSeparator />
             <MenuItem

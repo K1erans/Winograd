@@ -9,7 +9,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {
@@ -18,7 +18,6 @@ const ROW_PRESSABLE_LAYOUT = {
   paddingLeft: 16,
   paddingRight: 16,
 };
-
 const ICON_WRAP_LAYOUT = { paddingTop: 10, alignSelf: "flex-start" as const };
 const CONTENT_COL_LAYOUT = { flex: 1, paddingTop: 10, paddingBottom: 10 };
 const HEADER_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
@@ -26,28 +25,24 @@ const SCOPE_ROW_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 4, margi
 const AGE_TEXT_LAYOUT = { marginLeft: 6 } as const;
 const TITLE_LAYOUT = { marginTop: 4 } as const;
 const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
-
 const FOOTER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
+  minHeight: 20,
   marginTop: 4,
 };
-
 const COLLAPSED_FOOTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   height: 0,
 };
-
 const LABELS_ROW_LAYOUT = {
   flex: 1,
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-
 const COLLAPSED_LAYOUT = { width: 0, height: 0 } as const;
 const MARGIN_LEFT_4_LAYOUT = { marginLeft: 4 } as const;
-
 const SEPARATOR_LAYOUT = {
   position: "absolute" as const,
   left: 0,
@@ -55,7 +50,6 @@ const SEPARATOR_LAYOUT = {
   bottom: 0,
   height: 1,
 };
-
 const LABEL_PILL_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -66,7 +60,6 @@ const LABEL_PILL_LAYOUT = {
   paddingTop: 2,
   paddingBottom: 2,
 };
-
 const LABEL_PILL_GAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -78,7 +71,6 @@ const LABEL_PILL_GAP_LAYOUT = {
   paddingTop: 2,
   paddingBottom: 2,
 };
-
 const LABEL_TEXT_GAP_LAYOUT = { flexShrink: 1, marginLeft: 4 } as const;
 const LABEL_DOT_LAYOUT = { width: 5, height: 5 } as const;
 
@@ -94,17 +86,16 @@ const themeRowStylesCache = new WeakMap<
 
 function themeRowStyles(theme: Theme) {
   let styles = themeRowStylesCache.get(theme);
-
   if (styles === undefined) {
     styles = {
-      screenBg: { background: theme.screen },
+      // Clear, so the row sits on its list's surface: the screen, or a split view's drawer.
+      screenBg: { background: theme.screenClear },
       selectedBg: { background: theme.splitSelection },
       separatorBg: { background: theme.separator },
       fallbackLabelBg: { background: theme.subtle, cornerRadius: 6 },
     };
     themeRowStylesCache.set(theme, styles);
   }
-
   return styles;
 }
 
@@ -112,7 +103,6 @@ const labelPillStyleCache = new Map<
   string,
   { readonly background: string; readonly cornerRadius: 6 }
 >();
-
 const labelDotStyleCache = new Map<
   string,
   { readonly background: string; readonly cornerRadius: 3 }
@@ -120,21 +110,17 @@ const labelDotStyleCache = new Map<
 
 function labelStyles(color: string) {
   let pill = labelPillStyleCache.get(color);
-
   if (pill === undefined) {
     if (labelPillStyleCache.size > 256) labelPillStyleCache.clear();
     pill = { background: `${color}20`, cornerRadius: 6 };
     labelPillStyleCache.set(color, pill);
   }
-
   let dot = labelDotStyleCache.get(color);
-
   if (dot === undefined) {
     if (labelDotStyleCache.size > 256) labelDotStyleCache.clear();
     dot = { background: color, cornerRadius: 3 };
     labelDotStyleCache.set(color, dot);
   }
-
   return { pill, dot };
 }
 
@@ -150,12 +136,10 @@ const avatarLayoutBySize = new Map<
 
 function avatarFallbackLayout(size: number) {
   let layout = avatarLayoutBySize.get(size);
-
   if (layout === undefined) {
     layout = { width: size, height: size, alignItems: "center", justifyContent: "center" };
     avatarLayoutBySize.set(size, layout);
   }
-
   return layout;
 }
 
@@ -165,9 +149,7 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
   readonly size: number;
 }) {
   const theme = useTheme();
-
   if (props.actor?.avatarUrl) return <RemoteImage url={props.actor.avatarUrl} size={props.size} />;
-
   return (
     <View
       layout={avatarFallbackLayout(props.size)}
@@ -190,7 +172,6 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
   const color = label ? pullRequestLabelColor(label.color) : null;
   const styles = color ? labelStyles(color) : null;
   const visible = label !== undefined;
-
   return (
     <View
       layout={
@@ -207,6 +188,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         fontWeight="medium"
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
         {label ? label.name : ""}
@@ -237,14 +219,19 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly trailing?: ReactNode;
   /** Allows callers with an always-mounted trailing slot to signal when it has visible content. */
   readonly hasTrailing?: boolean;
+  /** Keeps the footer row height reserved while diff/check metadata hydrates. */
+  readonly reserveFooter?: boolean;
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
-  const hasFooter = labels.length > 0 || (props.hasTrailing ?? Boolean(props.trailing));
-
+  const hasFooter =
+    props.reserveFooter === true ||
+    labels.length > 0 ||
+    (props.hasTrailing ?? Boolean(props.trailing));
   return (
     <Pressable
       onPress={props.onPress}
@@ -263,6 +250,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
               fontSize={12}
               color={theme.secondary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
             >
               {props.scope}
@@ -275,7 +263,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {relativeTime(props.updatedAt, props.nowMs)}
+            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text
@@ -309,7 +297,6 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
 
 function Bar(props: { readonly width: number; readonly height: number }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{ width: props.width, height: props.height }}
@@ -322,7 +309,6 @@ function Bar(props: { readonly width: number; readonly height: number }) {
 export function ForgeListRowSkeleton(props: { readonly index: number }) {
   const theme = useTheme();
   const titleWidth = [240, 190, 260, 210, 170, 230][props.index % 6]!;
-
   return (
     <View layout={{ flexDirection: "row", gap: 12, paddingLeft: 16, paddingRight: 16 }}>
       <View layout={{ paddingTop: 10 }}>
@@ -359,7 +345,6 @@ export const FORGE_LIST_SKELETON_ROWS = Array.from({ length: 8 }, (_, index) => 
 /** A failure above the rows: an environment or tracker whose items are missing from the list. */
 export function ForgeListNotice(props: { readonly message: string }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -371,8 +356,8 @@ export function ForgeListNotice(props: { readonly message: string }) {
         paddingBottom: 8,
       }}
     >
-      <Icon name="exclamationmark.triangle" size={14} color={theme.warning} />
-      <Text fontSize={13} color={theme.secondary} numberOfLines={3} layout={{ flex: 1 }}>
+      <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
+      <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
         {props.message}
       </Text>
     </View>
@@ -397,7 +382,6 @@ export function ForgeListMoreRow(props: {
     if (idle) props.onLoadMore();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer, not per render
   }, []);
-
   if (props.error !== null && !props.loading)
     return (
       <View
@@ -409,6 +393,5 @@ export function ForgeListMoreRow(props: {
         <TextButton label={m(msg("Try again"))} onPress={props.onRetry} />
       </View>
     );
-
   return <TextButton label={m(msg("Load more"))} busy={props.loading} onPress={props.onLoadMore} />;
 }

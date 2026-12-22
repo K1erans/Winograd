@@ -37,7 +37,6 @@ const ENVIRONMENT_TOKEN_SOURCE = /^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/u;
 
 function nonEmptyString(value: string): string | null {
   const trimmed = value.trim();
-
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -51,7 +50,6 @@ export function parseGitHubAuthStatus(text: string): GitHubAuthStatus {
           accounts.flatMap((account) => {
             const host = nonEmptyString(account.host);
             const login = nonEmptyString(account.login);
-
             if (host === null || login === null) return [];
 
             return [
@@ -87,10 +85,8 @@ export function effectiveGitHubAccount(
   settings: GitHubSettings,
 ): GitHubAuthStatusAccount | undefined {
   const choice = settings.hosts[host];
-
   if (choice?.enabled === false) return undefined;
   const usable = accounts.filter((account) => account.host === host && account.authenticated);
-
   return (
     usable.find((account) => account.environmentVariable !== null) ??
     (choice?.account === undefined

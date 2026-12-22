@@ -58,7 +58,6 @@ describe("connection presentation", () => {
   it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {
     const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
       const target = new BearerConnectionTarget({ ...TARGET, connectionId });
-
       return {
         target,
         profile: Option.some(
@@ -72,11 +71,9 @@ describe("connection presentation", () => {
         ),
       };
     };
-
     const lan = route("lan", "http://192.168.4.53:3773/");
     const tailnet = route("tailnet", "http://100.115.1.44:3773/");
     const serve = route("serve", "https://machine.tailnet.ts.net/");
-
     const entry: ConnectionCatalogEntry = {
       ...ENTRY,
       target: lan.target,
@@ -138,7 +135,6 @@ describe("connection presentation", () => {
       error: "Disconnected.",
       traceId: "trace-1",
     });
-
     const awaitingApproval = presentConnectionState(
       supervisorState({
         phase: "backoff",
@@ -151,7 +147,6 @@ describe("connection presentation", () => {
         }),
       }),
     );
-
     expect(awaitingApproval).toEqual({
       phase: "reconnecting",
       error: "Approve this device on Mac mini. It shows code K7QM-2XFD.",

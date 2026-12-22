@@ -1,5 +1,8 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   scopeProject,
@@ -12,18 +15,25 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
+import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { Atom } from "effect/reactivity";
+import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog, environmentShell } from "../../state/environments.ts";
+import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
@@ -31,10 +41,11 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 
 const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
@@ -65,7 +76,6 @@ interface ArchivedGroup {
 
 function archiveTimestamp(thread: EnvironmentThreadShell): number {
   const timestamp = Date.parse(thread.archivedAt ?? thread.updatedAt);
-
   return Number.isNaN(timestamp) ? 0 : timestamp;
 }
 
@@ -77,39 +87,37 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = input.query.trim().toLocaleLowerCase();
-
+  const query = foldSearchText(input.query.trim());
+  const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
-    value?.toLocaleLowerCase().includes(query) ?? false;
-
+    value != null && foldSearchText(value).includes(query);
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
   const groups: ArchivedGroup[] = [];
-
   for (const entry of input.snapshots) {
     if (input.environmentId !== null && input.environmentId !== entry.environmentId) continue;
     const byProject = new Map<string, EnvironmentThreadShell[]>();
-
     for (const thread of entry.snapshot.threads) {
       if (thread.archivedAt === null) continue;
       const threads = byProject.get(thread.projectId) ?? [];
       threads.push(scopeThreadShell(entry.environmentId, thread));
       byProject.set(thread.projectId, threads);
     }
-
     for (const rawProject of entry.snapshot.projects) {
       const project = scopeProject(entry.environmentId, rawProject);
       const threads = byProject.get(project.id) ?? [];
-
       const groupMatches =
         query === "" ||
         matches(project.title) ||
         matches(projectSearchPathTerm(project.workspaceRoot)) ||
         matches(input.labels.get(entry.environmentId));
-
       const kept = groupMatches
         ? threads
-        : threads.filter((thread) => matches(thread.title) || matches(thread.branch));
-
+        : rankSearchItems(threads, (thread, options) =>
+            scoreThreadSearch(foldedQuery, threadSearchSubject(thread, null), 0, {
+              ...options,
+              picks: false,
+            }),
+          ).map(({ item }) => item);
       if (kept.length === 0) continue;
       groups.push({
         key: `${project.environmentId}:${project.id}`,
@@ -128,7 +136,6 @@ function archivedGroups(input: {
       });
     }
   }
-
   return Arr.sort(
     groups,
     Order.mapInput(
@@ -148,34 +155,27 @@ async function runThreadAction(
 ): Promise<boolean> {
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
   const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
-
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: thread.environmentId,
     input: { threadId: thread.id },
   });
-
-  if (AsyncResult.isSuccess(result)) {
+  if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
-
     return true;
   }
-
   const failure = squashAtomCommandFailure(result);
-
   const message =
     failure instanceof Error && failure.message.trim() !== ""
-      ? failure.message
+      ? (errorDisplayMessage(failure, mNow) ?? failure.message)
       : action === "unarchive"
         ? mNow(msg("The thread could not be unarchived."))
         : mNow(msg("The thread could not be deleted."));
-
   void showAlert(
     action === "unarchive"
       ? mNow(msg("Could not unarchive thread"))
       : mNow(msg("Could not delete thread")),
     message,
   );
-
   return false;
 }
 
@@ -188,7 +188,6 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
     confirmTitle: mNow(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
-
   return confirmed && (await runThreadAction("delete", thread));
 }
 
@@ -197,7 +196,6 @@ async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> 
     { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
     { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
   ]);
-
   if (index === 0) await runThreadAction("unarchive", thread);
   else if (index === 1) await confirmDelete(thread);
 }
@@ -224,44 +222,108 @@ function swipeActions(
   ];
 }
 
+/** A row of an archived project's card, cut at the card's rounded ends. */
+function ArchivedThreadRow(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentLabel: string | undefined;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly nowMs: number;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { thread } = props;
+  const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
+    Boolean(part),
+  );
+  const key = `${thread.environmentId}:${thread.id}`;
+  const row = (
+    <GroupedRow
+      icon="archivebox.fill"
+      iconColor={theme.iconMuted}
+      title={thread.title}
+      {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
+      detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
+      onPress={() => void openThreadActions(thread)}
+    />
+  );
+  const radius = Platform.OS === "android" ? 28 : 24;
+  return (
+    <View layout={{ paddingBottom: props.last ? SETTINGS_SECTION_GAP : 0 }}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: props.first || props.last ? radius : 0,
+          maskedCorners: [
+            ...(props.first ? (["topLeft", "topRight"] as const) : []),
+            ...(props.last ? (["bottomLeft", "bottomRight"] as const) : []),
+          ],
+        }}
+      >
+        {readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ? (
+          <SwipeActions
+            actions={swipeActions(thread, m)}
+            resetKey={key}
+            background={theme.groupedCard}
+            onAction={async (id) => {
+              if (id === "unarchive") return runThreadAction("unarchive", thread);
+              return confirmDelete(thread);
+            }}
+          >
+            {row}
+          </SwipeActions>
+        ) : (
+          row
+        )}
+      </View>
+    </View>
+  );
+}
+
 /** apps/mobile's Archive page: archived threads on every saved environment, with unarchive. */
 export function ArchiveScreen() {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [query, setQuery] = useState("");
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
-
-  const environments = Arr.sort(
-    [...catalog.entries.values()].map((entry) => ({
-      environmentId: entry.target.environmentId,
-      label: entry.target.label,
-    })),
-    Order.mapInput(Order.String, (entry: { readonly label: string }) =>
-      entry.label.toLocaleLowerCase(),
+  const environments = orderPinnedEnvironmentsFirst(
+    Arr.sort(
+      [...presentations.values()]
+        .filter((item) => item.entry.enabled && item.connection.phase === "connected")
+        .map((item) => ({
+          environmentId: item.entry.target.environmentId,
+          label: item.entry.target.label,
+          pinned: item.entry.pinned === true,
+        })),
+      Order.mapInput(Order.String, (entry: { readonly label: string }) =>
+        entry.label.toLocaleLowerCase(),
+      ),
     ),
+    (entry) => entry.pinned,
   );
-
+  const activeEnvironmentId = environments.some((entry) => entry.environmentId === environmentId)
+    ? environmentId
+    : null;
   const environmentIds = environments.map((entry) => entry.environmentId);
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
-
   const groups = archivedGroups({
     snapshots: archive.snapshots,
     labels,
-    environmentId,
+    environmentId: activeEnvironmentId,
     query,
     sortOrder,
   });
-
-  const filtered = query.trim() !== "" || environmentId !== null;
+  const filtered = query.trim() !== "" || activeEnvironmentId !== null;
 
   const refresh = () => {
     for (const id of environmentIds) appAtomRegistry.refresh(archivedSnapshotAtom(id));
   };
-
   const [openedWith] = useState(environmentIds);
   // Refetches each archive when the page opens, as apps/mobile does on focus.
   useEffect(() => {
@@ -275,8 +337,7 @@ export function ArchiveScreen() {
         { value: "all", label: m(msg("All environments")) },
         ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),
       ],
-      environmentId ?? "all",
-      // SAFETY: the menu offers only "all" (handled here) and the entry.environmentId values built above, so any other value is one of those EnvironmentIds.
+      activeEnvironmentId ?? "all",
       (value) => setEnvironmentId(value === "all" ? null : (value as EnvironmentId)),
     ),
     filterGroup(
@@ -289,7 +350,6 @@ export function ArchiveScreen() {
       setSortOrder,
     ),
   ]);
-
   const nowMs = useNowMinuteMs();
 
   return (
@@ -300,18 +360,17 @@ export function ArchiveScreen() {
         filters={menu}
       />
       <SettingsPage
+        lazy
+        gap={0}
         refreshControl={{ refreshing: archive.isLoading && groups.length > 0, onRefresh: refresh }}
       >
         {archive.error === null ? null : (
-          <GroupedSection key="error" title={m(msg("Could not load every archive"))}>
-            <GroupedRow title={archive.error} tint={theme.danger} />
-            <GroupedRow
-              icon="arrow.clockwise"
-              title={m(msg("Try again"))}
-              tint={theme.primary}
-              onPress={refresh}
-            />
-          </GroupedSection>
+          <View key="error" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
+            <GroupedSection title={m(msg("Could not load every archive"))}>
+              <GroupedRow title={archive.error} tint={theme.danger} />
+              <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
+            </GroupedSection>
+          </View>
         )}
         {groups.length === 0 ? (
           archive.isLoading ? (
@@ -331,59 +390,34 @@ export function ArchiveScreen() {
         ) : (
           groups.map((group) => {
             const environmentLabel = labels.get(group.project.environmentId);
-
+            // One List cell per row, so a large archive only mounts the rows on screen.
             return (
-              <GroupedSection
-                key={group.key}
-                title={
-                  environmentLabel === undefined
+              <Fragment key={group.key}>
+                <Text
+                  key="title"
+                  fontSize={size("footnote")}
+                  fontWeight="medium"
+                  color={theme.muted}
+                  layout={{
+                    paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+                    paddingBottom: rem(0.5),
+                  }}
+                >
+                  {environmentLabel === undefined
                     ? group.project.title
-                    : `${group.project.title} · ${environmentLabel}`
-                }
-              >
-                {group.threads.map((thread) => {
-                  const subtitle = [environmentLabel, thread.branch].filter(
-                    (part): part is string => Boolean(part),
-                  );
-
-                  const key = `${thread.environmentId}:${thread.id}`;
-
-                  const canOperate = readEnvironmentScope(
-                    thread.environmentId,
-                    AuthOrchestrationOperateScope,
-                  );
-
-                  const row = (
-                    <GroupedRow
-                      key={key}
-                      icon="archivebox.fill"
-                      iconColor={theme.iconMuted}
-                      title={thread.title}
-                      {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
-                      detail={relativeTime(thread.archivedAt ?? thread.updatedAt, nowMs)}
-                      onPress={() => void openThreadActions(thread)}
-                    />
-                  );
-
-                  if (!canOperate) return row;
-
-                  return (
-                    <SwipeActions
-                      key={key}
-                      actions={swipeActions(thread, m)}
-                      resetKey={key}
-                      background={theme.groupedCard}
-                      onAction={async (id) => {
-                        if (id === "unarchive") return runThreadAction("unarchive", thread);
-
-                        return confirmDelete(thread);
-                      }}
-                    >
-                      {row}
-                    </SwipeActions>
-                  );
-                })}
-              </GroupedSection>
+                    : `${group.project.title} · ${environmentLabel}`}
+                </Text>
+                {group.threads.map((thread, index) => (
+                  <ArchivedThreadRow
+                    key={`${thread.environmentId}:${thread.id}`}
+                    thread={thread}
+                    environmentLabel={environmentLabel}
+                    first={index === 0}
+                    last={index === group.threads.length - 1}
+                    nowMs={nowMs}
+                  />
+                ))}
+              </Fragment>
             );
           })
         )}

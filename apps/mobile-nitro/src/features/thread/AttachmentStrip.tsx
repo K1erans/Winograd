@@ -1,5 +1,6 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import { AssetResource, type ChatAttachment, type EnvironmentId } from "@t3tools/contracts";
+import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -17,6 +18,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
 
 // apps/mobile's ComposerAttachmentStrip: 72 pt tiles, 16 pt corners, a 22 pt remove button.
 const TILE = 72;
@@ -26,30 +28,44 @@ const OVERLAY = "rgba(0, 0, 0, 0.55)";
 const BADGE = "rgba(0, 0, 0, 0.7)";
 const ON_OVERLAY = "#ffffff";
 
-const AttachmentAssetResource = AssetResource.members[3];
+const MEDIA_MENU = [
+  { id: "camera", title: msg("Take Photo"), group: "", on: false, systemImage: "camera" },
+  { id: "media", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
+] as const;
+const FILES_MENU_ITEM = {
+  id: "files",
+  title: msg("Choose Files"),
+  group: "",
+  on: false,
+  systemImage: "folder",
+} as const;
+const SECRET_MENU_ITEM = {
+  id: "secret",
+  title: msg("Add Secret"),
+  group: "",
+  on: false,
+  systemImage: "lock",
+} as const;
 
-const ATTACH_MENU = [
-  { id: "photos", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
-  { id: "files", title: msg("Choose Files"), group: "", on: false, systemImage: "folder" },
-];
-
-/** apps/mobile's ComposerAttachmentButton: a plus that opens Photo Library / Choose Files. */
+/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files / Add Secret. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
-  /** Without server config only photos can be offered, so the plus opens them directly. */
+  /** Without server config only photos can be offered. */
   readonly supportsFiles: boolean;
-  readonly onPick: (source: "media" | "files") => void;
+  readonly onPick: (source: "media" | "camera" | "files") => void;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const menu = props.enabled && props.supportsFiles;
-
+  const items = [
+    ...MEDIA_MENU,
+    ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
+    ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
+  ];
   return (
-    <Pressable
-      onPress={() => {
-        if (props.enabled && !props.supportsFiles) props.onPick("media");
-      }}
+    <View
       layout={{
         width: props.size,
         height: props.size,
@@ -58,33 +74,36 @@ export function AttachButton(props: {
       }}
     >
       <Icon name="plus" size={20} color={props.enabled ? theme.foreground : theme.tertiary} />
-      {menu ? (
+      {props.enabled ? (
         <MenuOverlay
           accessibilityTitle={m(msg("Add attachment"))}
-          items={ATTACH_MENU.map((item) => ({ ...item, title: m(item.title) }))}
-          onSelect={(id) => props.onPick(id === "files" ? "files" : "media")}
+          items={items.map((item) => ({
+            ...item,
+            title: m(
+              item.id === "camera" && props.supportsFiles ? msg("Take Photo or Video") : item.title,
+            ),
+          }))}
+          onSelect={(id) => {
+            const item = items.find((candidate) => candidate.id === id);
+            if (item?.id === "secret") props.onAddSecret?.();
+            else if (item !== undefined) props.onPick(item.id);
+          }}
         />
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
 // One loader per cached file, so a tile that re-renders keeps its decoded image.
 const localLoaders = new Map<string, ImageLoader>();
-
 function localImageLoader(path: string): ImageLoader {
   const cached = localLoaders.get(path);
-
   if (cached !== undefined) return cached;
-
   if (localLoaders.size >= 200) localLoaders.delete(localLoaders.keys().next().value!);
-
   const loader = new ImageLoader(() => t3Platform().readCacheFileBytes(path), {
     allowCaching: true,
   });
-
   localLoaders.set(path, loader);
-
   return loader;
 }
 
@@ -112,9 +131,43 @@ function RemoveButton(props: { readonly onPress: () => void }) {
   );
 }
 
+const VOICE_BLUE = "#087AFF";
+const VOICE_HEIGHT = 48;
+
+export function VoiceMessage(props: { readonly duration: number }) {
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignSelf: "flex-start",
+        alignItems: "center",
+        gap: 8,
+        height: VOICE_HEIGHT,
+        paddingLeft: 8,
+        paddingRight: 16,
+      }}
+      style={{ background: VOICE_BLUE, cornerRadius: VOICE_HEIGHT / 2 }}
+    >
+      <View
+        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+        style={{ background: ON_OVERLAY, cornerRadius: 16 }}
+      >
+        <Icon name="play.fill" size={16} color={VOICE_BLUE} />
+      </View>
+      <View layout={{ flexDirection: "row" }}>
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+        <Icon name="waveform" size={22} color={ON_OVERLAY} />
+      </View>
+      <Text fontSize={14} fontWeight="medium" color={ON_OVERLAY} iosRenderer="label">
+        {formatVoiceElapsed(props.duration)}
+      </Text>
+    </View>
+  );
+}
+
 function FileTile(props: { readonly name: string }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -133,6 +186,7 @@ function FileTile(props: { readonly name: string }) {
         fontSize={11}
         color={theme.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         layout={{ alignSelf: "stretch" }}
       >
         {props.name}
@@ -149,10 +203,9 @@ function UploadBadge(props: {
   const theme = useTheme();
   const m = useMessages();
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
-
   if (status === undefined || status.status === "ready") return null;
   const failed = status.status === "failed";
-
+  const voice = voiceMessageDuration(props.attachment) !== null;
   return (
     <>
       {failed ? (
@@ -168,8 +221,8 @@ function UploadBadge(props: {
         }}
         layout={{
           position: "absolute",
-          left: 2,
-          bottom: 2,
+          left: voice ? 54 : 2,
+          bottom: voice ? 14 : 2,
           flexDirection: "row",
           alignItems: "center",
           gap: 2,
@@ -196,9 +249,9 @@ function DraftTile(props: {
   const theme = useTheme();
   const { attachment } = props;
   const preview = attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
-
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) return <VoiceMessage duration={duration} />;
   if (preview === "") return <FileTile name={attachment.name} />;
-
   return (
     <View
       layout={{ width: TILE, height: TILE }}
@@ -243,22 +296,16 @@ function QueuedTile(props: {
   const theme = useTheme();
   const { attachment } = props;
   const isImage = attachment.type === "image" || attachment.mimeType.startsWith("image/");
-
-  const url = useAssetUrl(
-    props.environmentId,
-    AttachmentAssetResource.make(
-      {
-        attachmentId: attachment.id,
-        fileName: attachment.name,
-        mimeType: attachment.mimeType,
-        disposition: "inline",
-      },
-      { disableChecks: true },
-    ),
-  );
-
+  const url = useAssetUrl(props.environmentId, {
+    _tag: "attachment",
+    attachmentId: attachment.id,
+    fileName: attachment.name,
+    mimeType: attachment.mimeType,
+    disposition: "inline",
+  });
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) return <VoiceMessage duration={duration} />;
   if (!isImage) return <FileTile name={attachment.name} />;
-
   return url === null ? (
     <View
       layout={{ width: TILE, height: TILE }}
@@ -274,6 +321,12 @@ function QueuedTile(props: {
   );
 }
 
+function tileLayout(attachment: ChatAttachment | DraftAttachment) {
+  return voiceMessageDuration(attachment) === null
+    ? { width: TILE, height: TILE }
+    : { paddingRight: REMOVE + 8, height: VOICE_HEIGHT };
+}
+
 /** apps/mobile's ComposerAttachmentStrip: a horizontal row of removable tiles above the draft. */
 export function AttachmentStrip(props: {
   readonly environmentId: EnvironmentId;
@@ -287,12 +340,16 @@ export function AttachmentStrip(props: {
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
 }) {
   if (props.attachments.length === 0 && props.queued.length === 0) return null;
-
+  const height = [...props.queued, ...props.attachments].every(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  )
+    ? VOICE_HEIGHT
+    : TILE;
   return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height: TILE }}>
+    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
         {props.queued.map((attachment) => (
-          <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
+          <View key={attachment.id} layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreviewQueued(attachment)}>
               <QueuedTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
@@ -302,7 +359,7 @@ export function AttachmentStrip(props: {
           </View>
         ))}
         {props.attachments.map((attachment) => (
-          <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
+          <View key={attachment.id} layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreview(attachment.id)}>
               <DraftTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
@@ -324,9 +381,7 @@ function CompactUploadBadge(props: {
 }) {
   const theme = useTheme();
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
-
   if (status?.status !== "failed") return null;
-
   return (
     <Pressable
       onPress={() => retryAttachmentUpload(props.environmentId, props.attachment.id)}
@@ -360,7 +415,6 @@ export function CompactAttachments(props: {
 }) {
   const theme = useTheme();
   const rest = props.attachments.length - props.limit;
-
   return (
     <View
       layout={{ height: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 4 }}
@@ -368,7 +422,6 @@ export function CompactAttachments(props: {
       {props.attachments.slice(0, props.limit).map((attachment) => {
         const preview =
           attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
-
         return (
           <View key={attachment.id} layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}>
             <Pressable

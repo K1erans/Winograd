@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the repository playbook synchronously to compare it with the bundled copy
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -12,6 +12,5 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     import.meta.dirname,
     "../../../../.github/triage/PLAYBOOK.md",
   );
-
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
 });

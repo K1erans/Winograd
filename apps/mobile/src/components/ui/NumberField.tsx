@@ -1,6 +1,7 @@
 import { Button, HStack, Picker, Popover, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
+  buttonBorderShape,
   buttonStyle,
   disabled,
   font,
@@ -13,7 +14,6 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import * as SwiftUIModifiers from "@expo/ui/swift-ui/modifiers";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -27,10 +27,8 @@ export function NumberField(props: NumberFieldProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(props.value);
   const values = Array.from({ length: props.max - props.min + 1 }, (_, index) => props.min + index);
-
   if (!values.includes(draft)) values.push(draft);
   values.sort((a, b) => a - b);
-
   return (
     <NativeThemeHost matchContents>
       <Popover isPresented={open} onIsPresentedChange={setOpen}>
@@ -86,7 +84,7 @@ export function NumberField(props: NumberFieldProps) {
                 modifiers={[
                   labelStyle("iconOnly"),
                   buttonStyle("bordered"),
-                  SwiftUIModifiers.buttonBorderShape("circle"),
+                  buttonBorderShape("circle"),
                   tint(colors["--color-foreground"]),
                 ]}
               />
@@ -96,13 +94,12 @@ export function NumberField(props: NumberFieldProps) {
                 systemImage="checkmark"
                 onPress={() => {
                   setOpen(false);
-
                   if (!props.disabled && draft !== props.value) props.onValueChange(draft);
                 }}
                 modifiers={[
                   labelStyle("iconOnly"),
                   buttonStyle("borderedProminent"),
-                  SwiftUIModifiers.buttonBorderShape("circle"),
+                  buttonBorderShape("circle"),
                   tint(colors["--color-prominent-action"]),
                   foregroundStyle(colors["--color-prominent-action-foreground"]),
                 ]}

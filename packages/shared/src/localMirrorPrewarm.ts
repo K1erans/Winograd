@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- Pure injectable-clock pre-warm scheduler & bandwidth pacer shared across web and desktop.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Pure injectable-clock pre-warm scheduler & bandwidth pacer shared across web and desktop.
 import * as C from "@t3tools/contracts";
 
 export const LOCAL_MIRROR_PREWARM_DWELL_MS = 3_000;

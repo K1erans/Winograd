@@ -28,24 +28,20 @@ import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import {
+  reuseProviderUpdateCandidates,
+  type ProviderUpdateCandidate,
+} from "../components/ProviderUpdateLaunchNotification.logic";
 
-// Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  environmentThemes: true,
-  usageLimitSources: true,
-  hostPressure: true,
-  usageLimitsCommand: true,
-  modelCapabilityProfiles: true,
+  omitRefreshedProviders: true,
 });
-
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,
 );
-
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
-
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
@@ -58,7 +54,6 @@ interface PrimaryServerState {
 }
 
 export const EMPTY_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
-
 const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
   config: null,
   latestEvent: null,
@@ -67,18 +62,15 @@ const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
 
 const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
   const environmentId = get(primaryEnvironmentIdAtom);
-
   if (environmentId === null) {
     return EMPTY_PRIMARY_SERVER_STATE;
   }
 
   const target = { environmentId, input: {} };
-
   const configProjection = AsyncResult.getOrElse(
     get(serverEnvironment.configProjection(target)),
     () => null,
   );
-
   const welcome = AsyncResult.getOrElse(get(serverEnvironment.welcome(target)), () => null);
 
   return {
@@ -96,10 +88,8 @@ export const primaryServerConfigAtom = Atom.make(
 // The config cache can outlive the session and predate an opt-out.
 export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
   const environmentId = get(primaryEnvironmentIdAtom);
-
   const config =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-
   return config === null ? null : config.observability.relayTracingAllowed !== false;
 }).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
@@ -114,11 +104,9 @@ export const primaryServerWelcomeAtom = Atom.make(
 export const primaryServerLegacyThreadMigrationAtom = Atom.make(
   (get): ServerLifecycleLegacyThreadMigrationPayload | null => {
     const environmentId = get(primaryEnvironmentIdAtom);
-
     if (environmentId === null) {
       return null;
     }
-
     return AsyncResult.getOrElse(
       get(serverEnvironment.legacyThreadMigration({ environmentId, input: {} })),
       () => null,
@@ -138,6 +126,7 @@ export const primaryServerProvidersAtom = Atom.make(
 /** Without a primary, global shortcuts follow unscoped Settings. */
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly localEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
@@ -149,12 +138,15 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
-
-    const environments = [...get(input.environmentsAtom).values()];
-
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    const environments = get(input.environmentsAtom);
+    const localEnvironmentId = get(input.localEnvironmentIdAtom);
+    const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
+    const source =
+      local !== undefined && isConnectedWithConfig(local)
+        ? local
+        : [...environments.values()].find(isConnectedWithConfig);
+    return source?.serverConfig?.keybindings ?? null;
   });
-
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
   );
@@ -167,13 +159,11 @@ const environmentConnectionsAtom = Atom.make((get) => {
     EnvironmentId,
     Pick<EnvironmentPresentation, "connection" | "serverConfig">
   >();
-
   for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
     const state = AsyncResult.getOrElse(
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
     );
-
     environments.set(environmentId, {
       connection:
         entry.unsupportedReason === undefined
@@ -182,12 +172,12 @@ const environmentConnectionsAtom = Atom.make((get) => {
       serverConfig: get(serverEnvironment.configValueAtom(environmentId)),
     });
   }
-
   return environments;
 });
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
+  localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
@@ -196,7 +186,6 @@ const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
   const environmentId = get(localEnvironmentIdAtom);
-
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 
@@ -208,11 +197,8 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
-
     if (config === null) return null;
-
     if (config.environmentThemes !== undefined) return config.environmentThemes;
-
     return config.environment.capabilities.environmentThemes === true
       ? null
       : EMPTY_ENVIRONMENT_THEMES;
@@ -223,11 +209,121 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
+function sameProviderMaps(
+  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [environmentId, providers] of left) {
+    if (right.get(environmentId) !== providers) return false;
+  }
+  return true;
+}
+
+export const environmentProvidersIgnoringCheckedAtAtom = Atom.family(
+  (environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ServerProvider> | null => {
+      const providers = get(serverEnvironment.providersValueAtom(environmentId));
+      if (providers === null) return null;
+      return reuseProvidersIgnoringCheckedAt(
+        Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
+        providers,
+      );
+    }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
+);
+
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> =>
-    reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider>>()),
+  Atom.make(
+    (get): ReadonlyArray<ServerProvider> =>
+      get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+  ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
+);
+
+export const primaryServerProvidersIgnoringCheckedAtAtom = Atom.make(
+  (get): ReadonlyArray<ServerProvider> => {
+    const environmentId = get(primaryEnvironmentIdAtom);
+    return environmentId === null
+      ? EMPTY_SERVER_PROVIDERS
+      : get(providersIgnoringCheckedAtAtom(environmentId));
+  },
+).pipe(Atom.withLabel("web-primary-server-providers-ignoring-checked-at"));
+
+const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
+    reuseProviderUpdateCandidates(
+      Option.getOrNull(get.self<ReadonlyArray<ProviderUpdateCandidate>>()),
       get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     ),
-  ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
+  ).pipe(Atom.withLabel(`web-provider-update-candidates:${environmentId}`)),
+);
+
+export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    next.set(environmentId, get(environmentProviderUpdateCandidatesAtom(environmentId)));
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
+
+export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const providers = get(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+    if (providers !== null) {
+      next.set(environmentId, providers);
+    }
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
+
+export function latestProviderCheckedAt(
+  providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
+): string | null {
+  if (providers.length === 0) return null;
+  return providers.reduce(
+    (latest, provider) => (provider.checkedAt > latest ? provider.checkedAt : latest),
+    providers[0]!.checkedAt,
+  );
+}
+
+export const providerManualRefreshStampAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`web-provider-manual-refresh-stamp:${environmentId}`),
+  ),
+);
+
+export function createProviderLastCheckedAtAtom(
+  providersAtom: Atom.Atom<ReadonlyArray<Pick<ServerProvider, "checkedAt">> | null>,
+  manualRefreshStampAtom: Atom.Atom<{
+    readonly refreshedAt: string;
+    readonly serverCheckedAt: string | null;
+  } | null>,
+) {
+  return Atom.make((get): string | null => {
+    const serverCheckedAt = latestProviderCheckedAt(get(providersAtom) ?? EMPTY_SERVER_PROVIDERS);
+    if (serverCheckedAt === null) return null;
+    const manualRefresh = get(manualRefreshStampAtom);
+    return manualRefresh !== null &&
+      manualRefresh.serverCheckedAt === serverCheckedAt &&
+      manualRefresh.refreshedAt > serverCheckedAt
+      ? manualRefresh.refreshedAt
+      : serverCheckedAt;
+  });
+}
+
+export const providerLastCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+  createProviderLastCheckedAtAtom(
+    serverEnvironment.providersValueAtom(environmentId),
+    providerManualRefreshStampAtom(environmentId),
+  ).pipe(Atom.withLabel(`web-provider-last-checked-at:${environmentId}`)),
 );

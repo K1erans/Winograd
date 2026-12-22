@@ -20,20 +20,15 @@ export function ChatGptUsageSummary({
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
-
   const m = useMessages();
-
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-
   const usage = collectExternalUsageLinks(selected, m).find(
     (link) => link.url === CHATGPT_USAGE_URL,
   );
-
   if (!usage) return null;
-
   return (
     <View className="gap-1">
       <View className="flex-row items-center justify-between gap-3">

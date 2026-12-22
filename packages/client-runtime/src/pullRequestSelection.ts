@@ -1,4 +1,8 @@
-import { PULL_REQUEST_CHANGE_BATCH_LIMIT } from "@t3tools/contracts";
+import {
+  PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  type PullRequestLabelCandidate,
+} from "@t3tools/contracts";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<
@@ -22,16 +26,9 @@ export function toggleSelection<T>(
 ): SelectionDraft<T> {
   const next = new Map(draft);
   const selected = !isSelected(draft, key, hostSelected);
-
   if (selected === hostSelected) next.delete(key);
   else next.set(key, { item, selected });
-
   return next;
-}
-
-interface SelectionChanges<T> {
-  readonly add: ReadonlyArray<T>;
-  readonly remove: ReadonlyArray<T>;
 }
 
 /**
@@ -41,25 +38,32 @@ interface SelectionChanges<T> {
 export function selectionChanges<T>(
   draft: SelectionDraft<T>,
   hostSelected: (key: string, item: T) => boolean,
-): SelectionChanges<T> {
+): { readonly add: ReadonlyArray<T>; readonly remove: ReadonlyArray<T> } {
   const add: T[] = [];
   const remove: T[] = [];
-
   for (const [key, { item, selected }] of draft) {
     if (selected === hostSelected(key, item)) continue;
     (selected ? add : remove).push(item);
   }
-
   return { add, remove };
 }
 
 /** Splits a change into writes the contract accepts. */
 export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<T>> {
   const batches: Array<ReadonlyArray<T>> = [];
-
   for (let start = 0; start < items.length; start += PULL_REQUEST_CHANGE_BATCH_LIMIT) {
     batches.push(items.slice(start, start + PULL_REQUEST_CHANGE_BATCH_LIMIT));
   }
-
   return batches;
+}
+
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingPullRequestLabels<
+  T extends Pick<PullRequestLabelCandidate, "name" | "description">,
+>(labels: ReadonlyArray<T>, query: string): ReadonlyArray<T> {
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
 }

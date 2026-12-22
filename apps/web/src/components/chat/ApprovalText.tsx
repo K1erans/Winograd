@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
@@ -22,11 +23,11 @@ export function ApprovalText({
   className?: string;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [clipped, setClipped] = useState(false);
   const [endClipped, setEndClipped] = useState(false);
   const { parts, tail, hiddenLength } = approvalTextParts(text);
   const cut = hiddenLength > 0;
-
   return (
     <>
       <ApprovalTextBox
@@ -42,8 +43,8 @@ export function ApprovalText({
             {gt`${plural(
               { count: hiddenLength },
               {
-                one: gtPart`… ${{ hidden: hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                other: gtPart`… ${{ hidden: hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+                one: gtPart`… ${{ hidden: hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
+                other: gtPart`… ${{ hidden: hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.`,
               },
             )} The text ends with:`}
           </span>
@@ -87,14 +88,11 @@ function ApprovalTextBox({
 }) {
   const watch = (box: HTMLElement | null) => {
     if (!box) return;
-
     if (fromEnd) box.scrollTop = box.scrollHeight;
     const measure = () => onClipped(box.scrollHeight > box.clientHeight + 1);
     measure();
-
     return observeResize(box, measure);
   };
-
   return (
     <code
       ref={watch}

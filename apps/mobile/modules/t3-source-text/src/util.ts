@@ -2,13 +2,20 @@ import { I18nManager, type StyleProp, StyleSheet, type TextStyle } from "react-n
 import type { NativeFontWeight } from "./T3SourceTextRunNativeComponent";
 
 export function flattenStyles(rootStyle: TextStyle, style: StyleProp<TextStyle>) {
-  // SAFETY: flattening a TextStyle root with optional text overrides always yields a TextStyle.
   const flattenedStyle = StyleSheet.flatten([rootStyle, style]) as TextStyle;
   const textDecorationLine = flattenedStyle.textDecorationLine;
-
   return {
     ...flattenedStyle,
-    textAlign: physicalTextAlign(flattenedStyle.textAlign),
+    textAlign:
+      flattenedStyle.textAlign === "start"
+        ? I18nManager.isRTL
+          ? ("right" as const)
+          : ("left" as const)
+        : flattenedStyle.textAlign === "end"
+          ? I18nManager.isRTL
+            ? ("left" as const)
+            : ("right" as const)
+          : flattenedStyle.textAlign,
     textDecorationStyle:
       flattenedStyle.textDecorationStyle === "wavy" ? "solid" : flattenedStyle.textDecorationStyle,
     textDecorationLine:
@@ -23,14 +30,6 @@ export function flattenStyles(rootStyle: TextStyle, style: StyleProp<TextStyle>)
       ? flattenedStyle.shadowOffset
       : { width: 0, height: 0 },
   };
-}
-
-function physicalTextAlign(textAlign: TextStyle["textAlign"]) {
-  if (textAlign === "start") return I18nManager.isRTL ? "right" : "left";
-
-  if (textAlign === "end") return I18nManager.isRTL ? "left" : "right";
-
-  return textAlign;
 }
 
 // Codegen cannot use integer enums; convert font weights to native props.

@@ -1,6 +1,5 @@
 import type { SourceControlIcon } from "@t3tools/client-runtime/source-control-clients";
 import { useId, type SVGProps } from "react";
-import { Predicate } from "effect";
 
 /** Draws a host's mark from its definition's artwork. */
 export function SourceControlIconArtwork({
@@ -9,14 +8,12 @@ export function SourceControlIconArtwork({
 }: { readonly icon: SourceControlIcon } & SVGProps<SVGSVGElement>) {
   // Gradient ids are document-wide, and one page can show the same mark many times.
   const idPrefix = useId().replace(/[^\w-]/gu, "");
-
   const paint = (value: SourceControlIcon["paths"][number]["fill"]) =>
     value === undefined
       ? "none"
-      : Predicate.isString(value)
+      : typeof value === "string"
         ? value
         : `url(#${idPrefix}-${value.gradient})`;
-
   return (
     <svg aria-hidden {...props} viewBox={icon.viewBox} fill="none">
       {icon.gradients ? (

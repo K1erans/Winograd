@@ -9,6 +9,7 @@ import {
   type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
@@ -26,9 +27,7 @@ import {
 } from "./use-composer-drafts";
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
-
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
-
 vi.mock("./threads", () => ({
   environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
   threadEnvironment: { setModelSelection: {} },
@@ -74,7 +73,6 @@ function record(attachment: ChatAttachment, index: number): ComposerContextRecor
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
   } as const;
-
   return attachment.type === "image" ? { ...binding, kind: "image" } : { ...binding, kind: "file" };
 }
 
@@ -118,17 +116,30 @@ describe("resolveQueuedEditPayload", () => {
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
   });
+
+  it("sends an empty context when the user removed the message's only record", () => {
+    const notes: ChatAttachment = { ...image("notes"), type: "file", mimeType: "text/plain" };
+    const chip = record(notes, 0);
+    const originalText = `Summarize ${formatComposerContextReference(chip)}`;
+    const payload = resolveQueuedEditPayload({
+      edit: { ...edit([notes]), originalText, context: { version: 1, records: [chip] } },
+      draftContext: undefined,
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload.attachments).toEqual([]);
+    expect(payload.context).toEqual({ version: 1, records: [] });
+  });
 });
 
 describe("beginQueuedRunEdit", () => {
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
-
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-
     beginQueuedRunEdit(threadKey, edit([]), runs);
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
@@ -143,11 +154,9 @@ describe("beginQueuedRunEdit", () => {
     await waitForComposerDraftsLoaded();
     const threadKey = "env-exit:thread-changed-recover";
     const runId = RunId.make("run-1");
-
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
@@ -165,11 +174,9 @@ describe("beginQueuedRunEdit", () => {
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
     const threadKey = "env-exit:thread-exit";
     const runId = RunId.make("run-1");
-
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-
     setComposerDraftText(threadKey, "other work");
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");

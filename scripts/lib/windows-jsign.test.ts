@@ -16,13 +16,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { signWithJsign } from "./windows-jsign.ts";
 
 const UNSIGNED = "MZ unsigned payload";
-
 const TRANSIENT_CHAIN =
   "jsign: Unable to retrieve the certificate chain 'acct/profile'\nCaused by: java.io.IOException: InternalError - An internal error has occurred.\n";
-
 const TRANSIENT_SIGN =
-  "jsign: Couldn't sign t3.exe\nCaused by: java.security.GeneralSecurityException: java.io.IOException: InternalError - An internal error has occurred.\n";
-
+  "jsign: Couldn't sign wino.exe\nCaused by: java.security.GeneralSecurityException: java.io.IOException: InternalError - An internal error has occurred.\n";
 const BAD_SECRET =
   "jsign: Unable to retrieve the certificate chain 'acct/profile'\nCaused by: java.io.IOException: AADSTS7000215: Invalid client secret provided.\n";
 
@@ -32,7 +29,6 @@ type Reply = { readonly exitCode: number; readonly stderr?: string; readonly wri
 /** Stands in for jsign. Records the bytes it received and applies each reply in turn. */
 function stubJsign(replies: ReadonlyArray<Reply>) {
   const inputs: Array<{ readonly path: string; readonly content: string }> = [];
-
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -40,9 +36,7 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
       const target = args.at(-1)!;
       inputs.push({ path: target, content: yield* fs.readFileString(target) });
       const reply = replies[inputs.length - 1] ?? replies.at(-1)!;
-
       if (reply.write !== undefined) yield* fs.writeFileString(target, reply.write);
-
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
@@ -62,7 +56,6 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
       });
     }).pipe(Effect.provide(NodeServices.layer), Effect.orDie),
   );
-
   return { inputs, spawner };
 }
 
@@ -72,12 +65,11 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-jsign-" });
-  const file = path.join(dir, "t3.exe");
+  const file = path.join(dir, "wino.exe");
   yield* fs.writeFileString(file, UNSIGNED);
   const stub = stubJsign(replies);
   const sleeps: Array<number> = [];
   const clock = yield* Clock.Clock;
-
   const exit = yield* signWithJsign(file).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, stub.spawner),
     // Records the backoff instead of waiting it out.
@@ -98,7 +90,6 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
     ),
     Effect.exit,
   );
-
   return {
     ok: Exit.isSuccess(exit),
     error: Exit.isFailure(exit)
@@ -123,7 +114,6 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
         { exitCode: 1, stderr: TRANSIENT_SIGN, write: "MZ half-written" },
         signed(UNSIGNED),
       ]);
-
       assert.isTrue(result.ok);
       assert.strictEqual(result.content, `${UNSIGNED}+signature`);
       assert.deepStrictEqual(
@@ -132,7 +122,7 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
       );
       assert.isFalse(result.signedInPlace);
       assert.deepStrictEqual(result.sleeps, [5, 10]);
-      assert.deepStrictEqual(result.entries, ["t3.exe"]);
+      assert.deepStrictEqual(result.entries, ["wino.exe"]);
     }),
   );
 
@@ -140,7 +130,7 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
     Effect.gen(function* () {
       for (const reply of [
         { exitCode: 1, stderr: BAD_SECRET },
-        { exitCode: 1, stderr: "jsign: Unsupported file: t3.exe\n", write: "MZ half-written" },
+        { exitCode: 1, stderr: "jsign: Unsupported file: wino.exe\n", write: "MZ half-written" },
       ]) {
         const result = yield* runSign([reply, signed(UNSIGNED)]);
         assert.strictEqual(result.error?._tag, "JsignFailedError");
@@ -148,7 +138,7 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
         assert.strictEqual(result.inputs.length, 1);
         assert.deepStrictEqual(result.sleeps, []);
         assert.strictEqual(result.content, UNSIGNED);
-        assert.deepStrictEqual(result.entries, ["t3.exe"]);
+        assert.deepStrictEqual(result.entries, ["wino.exe"]);
       }
     }),
   );

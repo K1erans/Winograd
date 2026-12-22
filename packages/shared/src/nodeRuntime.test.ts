@@ -12,13 +12,11 @@ describe("Self invocation", () => {
   it.effect("runs the entrypoint script with the current runtime", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-
       const invocation = yield* resolveSelfInvocation().pipe(
         Effect.provideService(HostProcess.ExecutablePath, "/runtime/node"),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provideService(HostProcess.Arguments, ["/runtime/node", "dist/bin.mjs", "serve"]),
       );
-
       expect(invocation.command).toBe("/runtime/node");
       expect(invocation.entrypoint).toBe(path.resolve("dist/bin.mjs"));
       expect(selfInvocationArgs(invocation, ["acp-mcp-bridge"])).toEqual([
@@ -36,7 +34,6 @@ describe("Self invocation", () => {
         Effect.provideService(HostProcess.IsExecutable, true),
         Effect.provideService(HostProcess.Arguments, ["/packaged/t3", "/packaged/t3", "serve"]),
       );
-
       expect(invocation).toEqual({ command: "/packaged/t3", entrypoint: undefined });
       expect(selfInvocationArgs(invocation, ["acp-mcp-bridge"])).toEqual(["acp-mcp-bridge"]);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -99,11 +96,9 @@ describe("Node runtime selection", () => {
         const platform = yield* HostProcess.Platform;
         const node = path.join(directory, platform === "win32" ? "node.exe" : "node");
         yield* fs.symlink(process.execPath, node);
-
         const error = yield* resolveNodeExecutable("Local device support", {
           PATH: directory,
         }).pipe(Effect.flip);
-
         expect(error.message).toContain("Install Node.js");
       }).pipe(
         Effect.scoped,

@@ -12,6 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -19,24 +20,22 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type { Mutable } from "effect/Types";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
-  createAntigravityUsageCache,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
-
-// Any parsed JSON is let through, so a value the reader rejects costs one entry, not the file.
-const CacheFileJson = Schema.fromJsonString(Schema.Unknown);
-const decodeCacheFile = Schema.decodeUnknownEffect(CacheFileJson);
+const decodeCacheFile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
+);
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -46,6 +45,7 @@ export class AntigravityUsage extends Context.Service<
       /** Configured instances that are off or not allowed; their T3-managed profiles stay unread. */
       readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly windowStartMs: number;
+      readonly retentionCutoffMs: number;
       readonly fromMemory?: boolean;
       readonly maxStaleMs?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
@@ -58,7 +58,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
-  const cache = createAntigravityUsageCache();
+  const cache = makeAntigravityUsageCache();
   const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
@@ -98,14 +98,12 @@ const make = Effect.gen(function* () {
       Effect.map((fiber) => {
         pendingPersists.add(fiber);
         fiber.addObserver(() => pendingPersists.delete(fiber));
-
         return fiber;
       }),
     );
 
   const schedulePersist = Effect.suspend(() => {
     if (!cache.dirty || debounceFiber !== undefined) return Effect.void;
-
     return Effect.forkDetach(
       Effect.sleep(Duration.millis(PERSIST_DEBOUNCE_MS)).pipe(
         Effect.ensuring(
@@ -126,7 +124,6 @@ const make = Effect.gen(function* () {
   const awaitPersisted = Effect.suspend(() => {
     const waiting = debounceFiber;
     debounceFiber = undefined;
-
     return (waiting !== undefined ? Fiber.interrupt(waiting) : Effect.void).pipe(
       Effect.andThen(Fiber.awaitAll([...pendingPersists])),
       Effect.andThen(
@@ -137,35 +134,29 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-
   yield* Effect.addFinalizer(() => awaitPersisted);
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
   ) {
     const home = yield* HostProcess.HomeDirectory;
-
     const configured = environment["ANTIGRAVITY_DATA_DIR"]
       ?.split(",")
       .map((value) => value.trim())
       .filter(Boolean);
-
     const defaults = [
       ...["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"].map((name) =>
         path.join(home, ".gemini", name),
       ),
       path.join(home, ".config", "antigravity"),
     ];
-
     const canonical = new Set<string>();
-
     for (const root of configured?.length ? configured : defaults) {
       const resolved = path.resolve(expandHomePath(root, home));
       canonical.add(
         yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)),
       );
     }
-
     return [...canonical];
   });
 
@@ -198,33 +189,23 @@ const make = Effect.gen(function* () {
     markRefreshing: boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
-
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
-
       const failed = result.errors.some(
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
-
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
-
       const hasRecords =
         filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
-
-      const entry: Mutable<ProviderUsageScan> = {
+      scanned.push({
         dir,
         files: filesForDir,
         status: failed ? "partial" : "ok",
-      };
-
-      if (failed) entry.message = "Some Antigravity history could not be read.";
-
-      if (markRefreshing && hasRecords) entry.refreshing = true;
-
-      scanned.push(entry);
+        ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
+        ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+      });
     }
-
     return scanned;
   };
 
@@ -232,6 +213,7 @@ const make = Effect.gen(function* () {
     instances,
     unreadInstanceIds,
     windowStartMs,
+    retentionCutoffMs,
     fromMemory = false,
     maxStaleMs,
   }) {
@@ -239,45 +221,34 @@ const make = Effect.gen(function* () {
     if (instances.length === 0) return [];
     yield* ensureLoaded;
     const roots: Array<string> = [];
-
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-
     for (const { instanceId } of instances) {
       roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
     }
-
     const unreadProfiles = new Set<string>();
-
     for (const instanceId of unreadInstanceIds)
       unreadProfiles.add(yield* profileDirectory(instanceId));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
-
-    const profiles = yield* fileSystem
-      .readDirectory(profilesDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-
+    const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-
       if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
     }
-
     const conversationDirs = new Set<string>();
-
     for (const root of roots) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
       const nested = path.join(resolvedRoot, "conversations");
-
       const dir = (yield* fileSystem
         .exists(nested)
         .pipe(Effect.catchCause(() => Effect.succeed(false))))
         ? nested
         : resolvedRoot;
-
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
-
     const dirs = [...conversationDirs];
     const rootsKey = dirs.join("\0");
 
@@ -285,14 +256,12 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-
       if (cachedResult.files.some((file) => file.records.length > 0)) {
         return buildScanned(dirs, cachedResult, true);
       }
     }
 
     const nowMs = yield* Clock.currentTimeMillis;
-
     if (
       maxStaleMs !== undefined &&
       maxStaleMs > 0 &&
@@ -303,14 +272,12 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-
       return buildScanned(dirs, cachedResult, false);
     }
 
     return yield* scanLock.withPermit(
       Effect.gen(function* () {
         const insideNowMs = yield* Clock.currentTimeMillis;
-
         if (
           maxStaleMs !== undefined &&
           maxStaleMs > 0 &&
@@ -323,20 +290,20 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-
           return buildScanned(dirs, cachedResult, false);
         }
-
-        const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
+        const result = yield* readAntigravityUsage(
+          dirs,
+          windowStartMs,
+          cache,
+          retentionCutoffMs,
+        ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
-
         if (cache.dirty) yield* schedulePersist;
-
         return buildScanned(dirs, result, false);
       }),
     );
@@ -352,30 +319,25 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
   provider: "antigravity",
   rateModel: antigravityRateModel,
   awaitPersisted: () => AntigravityUsage.pipe(Effect.flatMap((usage) => usage.awaitPersisted)),
-  scan: ({ instances, settings, windowStartMs, fromMemory, maxStaleMs }) => {
+  scan: ({ instances, settings, windowStartMs, retentionCutoffMs, fromMemory, maxStaleMs }) => {
     const read = new Set(instances.map(({ instanceId }) => instanceId));
-
     const unreadInstanceIds = Object.entries(settings.providerInstances)
       .filter(
         ([id, instance]) =>
           instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
       )
       .map(([id]) => ProviderInstanceId.make(id));
-
     return AntigravityUsage.pipe(
-      Effect.flatMap((usage) => {
-        const input: Mutable<Parameters<AntigravityUsage["Service"]["scan"]>[0]> = {
+      Effect.flatMap((usage) =>
+        usage.scan({
           instances,
           unreadInstanceIds,
           windowStartMs,
-        };
-
-        if (fromMemory !== undefined) input.fromMemory = fromMemory;
-
-        if (maxStaleMs !== undefined) input.maxStaleMs = maxStaleMs;
-
-        return usage.scan(input);
-      }),
+          retentionCutoffMs,
+          ...(fromMemory === undefined ? {} : { fromMemory }),
+          ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
+        }),
+      ),
     );
   },
 };

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   IsoDateTime,
@@ -15,14 +16,14 @@ export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 100;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES = 80 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 50 * 1024 * 1024;
-
+/** Direct uploads on this machine, the LAN or Tailscale may exceed the usual cap. */
+export const PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES = [
   "image/gif",
   "image/jpeg",
   "image/png",
   "image/webp",
 ] as const;
-
 const PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPE_SET = new Set<string>(
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 );
@@ -30,7 +31,6 @@ const PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPE_SET = new Set<string>(
 export function isProviderSendTurnSupportedImageMimeType(mimeType: string): boolean {
   return PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPE_SET.has(mimeType.toLowerCase());
 }
-
 const PROVIDER_SEND_TURN_MAX_IMAGE_DATA_URL_CHARS = 14_000_000;
 const CHAT_ATTACHMENT_ID_MAX_CHARS = 128;
 
@@ -38,7 +38,6 @@ export const ChatAttachmentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CHAT_ATTACHMENT_ID_MAX_CHARS),
   Schema.isPattern(/^[a-z0-9_-]+$/i),
 );
-
 export type ChatAttachmentId = typeof ChatAttachmentId.Type;
 
 export const SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS = 32_000;
@@ -114,25 +113,20 @@ export const SnapShotAccessibility = SnapShotAccessibilityWire.check(
     if (accessibility.format === "flat-text") return undefined;
     let nodes = 0;
     const stack = [accessibility.root];
-
     while (stack.length > 0) {
       const node = stack.pop()!;
       nodes += 1;
-
       if (nodes > SNAP_SHOT_ACCESSIBILITY_MAX_NODES) {
         return `Accessibility trees must not exceed ${SNAP_SHOT_ACCESSIBILITY_MAX_NODES} nodes.`;
       }
-
       stack.push(...node.children);
     }
-
     return (
       JSON.stringify(accessibility).length <= SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS ||
       `Accessibility trees must not exceed ${SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS} serialized characters.`
     );
   }),
 );
-
 export type SnapShotAccessibility = typeof SnapShotAccessibility.Type;
 
 export const SnapShotSource = Schema.Struct({
@@ -152,7 +146,6 @@ export const SnapShotSource = Schema.Struct({
     ),
   ),
 });
-
 export type SnapShotSource = typeof SnapShotSource.Type;
 
 export const ChatImageAttachment = Schema.Struct({
@@ -163,26 +156,56 @@ export const ChatImageAttachment = Schema.Struct({
   sizeBytes: NonNegativeInt.check(Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)),
   source: Schema.optional(SnapShotSource),
 });
-
 export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 
 export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
-
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
-export const ChatFileAttachment = Schema.Struct({
+const chatFileAttachmentFields = (maxBytes: number) => ({
   type: Schema.Literal("file"),
   id: ChatAttachmentId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   sizeBytes: NonNegativeInt.check(
     Schema.isGreaterThanOrEqualTo(1),
-    Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+    Schema.isLessThanOrEqualTo(maxBytes),
   ),
   /** Keep path-only so agents inspect selectively without consuming the context folding preserves. */
   source: Schema.optional(PastedTextAttachmentSource),
 });
 
+/** Files an agent tool may name stay within the usual cap. */
+export const AgentChatFileAttachment = Schema.Struct(
+  chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+);
+
+const directFileAttachmentFields = chatFileAttachmentFields(
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+);
+// Older clients and servers refuse a `sizeBytes` past the usual cap and fail the whole thread, so
+// a larger file is written with `sizeBytes` held at that cap and its real size in `fullSizeBytes`.
+export const ChatFileAttachment = Schema.Struct({
+  ...directFileAttachmentFields,
+  fullSizeBytes: Schema.optionalKey(directFileAttachmentFields.sizeBytes),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct(directFileAttachmentFields),
+    SchemaTransformation.transform({
+      decode: ({ fullSizeBytes, ...file }) => ({
+        ...file,
+        sizeBytes: fullSizeBytes ?? file.sizeBytes,
+      }),
+      encode: (file) =>
+        file.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+          ? {
+              ...file,
+              sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+              fullSizeBytes: file.sizeBytes,
+            }
+          : file,
+    }),
+  ),
+);
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
 
 /** Accepts unknown attachment types for older readers; malformed known types must fail their own schema. */
@@ -196,7 +219,6 @@ export const ChatUnknownAttachment = Schema.Struct({
   mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   sizeBytes: NonNegativeInt,
 });
-
 export type ChatUnknownAttachment = typeof ChatUnknownAttachment.Type;
 
 export const UploadChatImageAttachment = Schema.Struct({
@@ -210,7 +232,6 @@ export const UploadChatImageAttachment = Schema.Struct({
   ),
   source: Schema.optional(SnapShotSource),
 });
-
 export type UploadChatImageAttachment = typeof UploadChatImageAttachment.Type;
 
 export const ChatAttachment = Schema.Union([
@@ -218,7 +239,6 @@ export const ChatAttachment = Schema.Union([
   ChatFileAttachment,
   ChatUnknownAttachment,
 ]);
-
 export type ChatAttachment = typeof ChatAttachment.Type;
 
 export function getProviderAttachmentLimitError(
@@ -227,7 +247,6 @@ export function getProviderAttachmentLimitError(
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message or question response.`;
   }
-
   const imageBytes = attachments.reduce(
     (total, attachment) =>
       total +
@@ -236,14 +255,12 @@ export function getProviderAttachmentLimitError(
         : 0),
     0,
   );
-
   if (imageBytes > PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES) {
     return "Images can total up to 80 MiB per message or question response. Use smaller images or send fewer at once.";
   }
 }
 
 export const UploadChatAttachment = Schema.Union([UploadChatImageAttachment]);
-
 export type UploadChatAttachment = typeof UploadChatAttachment.Type;
 
 export const PersistChatAttachmentsInput = Schema.Struct({
@@ -251,13 +268,11 @@ export const PersistChatAttachmentsInput = Schema.Struct({
   messageId: MessageId,
   attachments: Schema.Array(UploadChatAttachment),
 });
-
 export type PersistChatAttachmentsInput = typeof PersistChatAttachmentsInput.Type;
 
 export const PersistChatAttachmentsResult = Schema.Struct({
   attachments: Schema.Array(ChatAttachment),
 });
-
 export type PersistChatAttachmentsResult = typeof PersistChatAttachmentsResult.Type;
 
 export class PersistChatAttachmentsError extends Schema.TaggedError<PersistChatAttachmentsError>()(

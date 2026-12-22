@@ -1,14 +1,15 @@
 import {
+  isCommitSha,
   trimOptionalString as trimmed,
   toIsoUtc,
 } from "@t3tools/source-control-core/server/pullRequestUtils";
+import type { ProviderCheck } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
-  PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestComment,
   PullRequestCommit,
@@ -21,7 +22,6 @@ import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-import { Predicate } from "effect";
 
 /** Unknown enum values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
@@ -126,12 +126,64 @@ const RawCommitSchema = Schema.Struct({
   ),
 });
 
+const RawCommitHashSchema = Schema.Struct({
+  hash: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const RawStatusSchema = Schema.Struct({
   key: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+});
+
+const RawPipelineSchema = Schema.Struct({
+  uuid: TrimmedNonEmptyString,
+  state: Schema.optional(
+    Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  has_variables: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  target: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        type: Schema.optional(Schema.NullOr(Schema.String)),
+        ref_type: Schema.optional(Schema.NullOr(Schema.String)),
+        ref_name: Schema.optional(Schema.NullOr(Schema.String)),
+        source: Schema.optional(Schema.NullOr(Schema.String)),
+        destination: Schema.optional(Schema.NullOr(Schema.String)),
+        commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+        destination_commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+        pullrequest: Schema.optional(
+          Schema.NullOr(Schema.Struct({ id: Schema.optional(Schema.NullOr(Schema.Int)) })),
+        ),
+        selector: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              type: Schema.optional(Schema.NullOr(Schema.String)),
+              pattern: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+
+const RawPipelineStepSchema = Schema.Struct({
+  uuid: TrimmedNonEmptyString,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  started_on: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        result: Schema.optional(
+          Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+        ),
+      }),
+    ),
+  ),
 });
 
 const RawDiffstatSchema = Schema.Struct({
@@ -167,6 +219,7 @@ export interface BitbucketPullRequest {
   readonly headSha: string | null;
   readonly headRepositoryNameWithOwner: string | null;
   readonly baseBranch: string;
+  readonly baseSha: string | null;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
   /** Listings omit conflict state; detail reads use the conflicts endpoint. */
@@ -182,9 +235,8 @@ export interface BitbucketPullRequest {
   readonly reviews: ReadonlyArray<PullRequestComment>;
 }
 
-function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefined) {
+function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
   const login = trimmed(raw?.nickname) ?? trimmed(raw?.display_name);
-
   return login === null
     ? null
     : {
@@ -194,7 +246,7 @@ function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefine
       };
 }
 
-function toState(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): PullRequestState {
+function toState(raw: typeof RawPullRequestSchema.Type): PullRequestState {
   switch (raw.state?.trim().toUpperCase()) {
     case "MERGED":
       return "merged";
@@ -221,18 +273,13 @@ function toBuildStatus(value: string | null | undefined): PullRequestCheckStatus
   }
 }
 
-function toReviews(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
-): ReadonlyArray<PullRequestComment> {
+function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullRequestComment> {
   return (raw.participants ?? []).flatMap((participant): ReadonlyArray<PullRequestComment> => {
     const author = toActor(participant.user);
     const votedAt = trimmed(participant.participated_on);
-
     const reviewState =
       trimmed(participant.state) ?? (participant.approved === true ? "approved" : null);
-
     if (author === null || votedAt === null || reviewState === null) return [];
-
     return [
       {
         id: `${raw.id}:${author.login}`,
@@ -248,13 +295,11 @@ function toReviews(
   });
 }
 
-function toPullRequest(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): BitbucketPullRequest {
+function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequest {
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
-
     return actor === null ? [] : [actor];
   });
-
   return {
     number: raw.id,
     title: raw.title,
@@ -264,6 +309,7 @@ function toPullRequest(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): Bi
     headSha: trimmed(raw.source.commit?.hash),
     headRepositoryNameWithOwner: raw.source.repository?.full_name ?? null,
     baseBranch: raw.destination.branch.name,
+    baseSha: trimmed(raw.destination.commit?.hash),
     state: toState(raw),
     isDraft: raw.draft ?? false,
     mergeability: "unknown",
@@ -284,6 +330,8 @@ const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
 const decodeCommentEntry = Schema.decodeUnknownExit(RawCommentSchema);
 const decodeCommitEntry = Schema.decodeUnknownExit(RawCommitSchema);
 const decodeStatusEntry = Schema.decodeUnknownExit(RawStatusSchema);
+const decodePipeline = decodeJsonResult(RawPipelineSchema);
+const decodePipelineStepEntry = Schema.decodeUnknownExit(RawPipelineStepSchema);
 const decodeDiffstatEntry = Schema.decodeUnknownExit(RawDiffstatSchema);
 const decodeMemberEntry = Schema.decodeUnknownExit(RawMemberSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
@@ -301,21 +349,16 @@ export function decodePullRequestPageJson(
   raw: string,
 ): Result.Result<BitbucketPage<BitbucketPullRequest>, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const items: BitbucketPullRequest[] = [];
-
   for (const entry of decoded.success.values) {
     const item = decodePullRequestEntry(entry);
-
     if (Exit.isSuccess(item)) {
       items.push(toPullRequest(item.value));
     }
   }
-
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
 
@@ -323,7 +366,6 @@ export function decodePullRequestJson(
   raw: string,
 ): Result.Result<BitbucketPullRequest, DecodeFailure> {
   const decoded = decodePullRequest(raw);
-
   return Result.isSuccess(decoded)
     ? Result.succeed(toPullRequest(decoded.success))
     : Result.fail(decoded.failure);
@@ -331,7 +373,6 @@ export function decodePullRequestJson(
 
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
-
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name))
     : Result.fail(decoded.failure);
@@ -340,7 +381,6 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
 /** Nicknames are not unique, so anything keyed by account uses this. */
 export function decodeViewerAccountJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
-
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.account_id) ?? trimmed(decoded.success.uuid))
     : Result.fail(decoded.failure);
@@ -348,13 +388,10 @@ export function decodeViewerAccountJson(raw: string): Result.Result<string | nul
 
 export function decodeRepositoryPermissionJson(raw: string): Result.Result<boolean, DecodeFailure> {
   const decoded = decodeRepositoryPermissions(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const permission = trimmed(decoded.success.values?.[0]?.permission)?.toLowerCase() ?? null;
-
   return Result.succeed(permission === null || permission === "admin" || permission === "write");
 }
 
@@ -368,20 +405,15 @@ export function decodeWorkspaceMembersJson(
   raw: string,
 ): Result.Result<BitbucketPage<BitbucketWorkspaceMember>, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const items: BitbucketWorkspaceMember[] = [];
-
   for (const entry of decoded.success.values) {
     const member = decodeMemberEntry(entry);
-
     if (Exit.isFailure(member)) continue;
     const uuid = trimmed(member.value.user?.uuid);
     const actor = toActor(member.value.user);
-
     if (uuid === null || actor === null) continue;
     items.push({
       ...actor,
@@ -391,11 +423,10 @@ export function decodeWorkspaceMembersJson(
       accountId: trimmed(member.value.user?.account_id),
     });
   }
-
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
 
-export type BitbucketRawComment = Schema.Schema.Type<typeof RawCommentSchema>;
+export type BitbucketRawComment = typeof RawCommentSchema.Type;
 
 export interface BitbucketComments {
   readonly comments: ReadonlyArray<PullRequestComment>;
@@ -408,46 +439,37 @@ export function buildReviewThreads(
   comments: ReadonlyArray<BitbucketRawComment>,
 ): ReadonlyArray<PullRequestReviewThread> {
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
-
-  const rootOf = (comment: Schema.Schema.Type<typeof RawCommentSchema>) => {
+  const rootOf = (comment: typeof RawCommentSchema.Type) => {
     let current = comment;
-
     for (let step = 0; step < byId.size; step += 1) {
       const parent = current.parent === null ? undefined : byId.get(current.parent?.id ?? -1);
-
       if (parent === undefined) return current;
       current = parent;
     }
-
     return current;
   };
 
   const threads = new Map<number, PullRequestReviewThread>();
-  const replies = new Map<number, Array<Schema.Schema.Type<typeof RawCommentSchema>>>();
-
+  const replies = new Map<number, Array<typeof RawCommentSchema.Type>>();
   for (const comment of comments) {
     const root = rootOf(comment);
     const inline = root.inline;
     const path = inline?.path || null;
-
     if (path === null) continue;
-
     if (root.id === comment.id) {
       const side = inline?.to === null || inline?.to === undefined ? "left" : "right";
       const line = side === "left" ? inline?.from : inline?.to;
       threads.set(root.id, {
         id: String(root.id),
         path,
-        line: Predicate.isNumber(line) && line > 0 ? line : null,
+        line: typeof line === "number" && line > 0 ? line : null,
         side,
         isResolved: root.resolution !== null && root.resolution !== undefined,
         isOutdated: inline?.outdated === true,
         comments: [],
       });
     }
-
     const bucket = replies.get(root.id);
-
     if (bucket === undefined) replies.set(root.id, [comment]);
     else bucket.push(comment);
   }
@@ -462,30 +484,23 @@ export function buildReviewThreads(
         createdAt: toIsoUtc(comment.created_on),
         url: trimmed(comment.links?.html?.href),
       }));
-
     return entries.length === 0 ? [] : [{ ...thread, comments: entries }];
   });
 }
 
 export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const comments: PullRequestComment[] = [];
   const kept: Array<BitbucketRawComment> = [];
-
   for (const entry of decoded.success.values) {
     const decodedComment = decodeCommentEntry(entry);
-
     if (Exit.isFailure(decodedComment)) continue;
     const comment = decodedComment.value;
-
     if (comment.deleted === true || comment.pending === true) continue;
     const body = comment.content?.raw ?? "";
-
     if (body.trim().length === 0) continue;
     kept.push(comment);
     const path = comment.inline?.path || null;
@@ -500,7 +515,6 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
       reviewState: null,
     });
   }
-
   return Result.succeed({ comments, entries: kept, next: trimmed(decoded.success.next) });
 }
 
@@ -508,20 +522,15 @@ export function decodeCommitsJson(
   raw: string,
 ): Result.Result<BitbucketPage<PullRequestCommit>, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const commits: PullRequestCommit[] = [];
-
   for (const entry of decoded.success.values) {
     const decodedCommit = decodeCommitEntry(entry);
-
     if (Exit.isFailure(decodedCommit)) continue;
     const commit = decodedCommit.value;
     const committedDate = trimmed(commit.date);
-
     if (committedDate === null) continue;
     const linkedAuthor = toActor(commit.author?.user);
     const rawAuthor = trimmed(commit.author?.raw);
@@ -537,34 +546,29 @@ export function decodeCommitsJson(
             : [{ login: rawAuthor, name: rawAuthor, avatarUrl: null }],
     });
   }
-
   // Bitbucket lists a pull request's commits newest first; the timeline reads oldest first.
   return Result.succeed({ items: commits.toReversed(), next: trimmed(decoded.success.next) });
 }
 
 export function decodeStatusesJson(
   raw: string,
-): Result.Result<BitbucketPage<PullRequestCheck>, DecodeFailure> {
+): Result.Result<BitbucketPage<ProviderCheck>, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   const checks: Array<{
-    readonly check: PullRequestCheck;
+    readonly check: ProviderCheck;
     readonly workflowName: string | null;
     readonly at: string | null;
   }> = [];
-
   for (const entry of decoded.success.values) {
     const decodedStatus = decodeStatusEntry(entry);
-
     if (Exit.isFailure(decodedStatus)) continue;
     const status = decodedStatus.value;
     const name = trimmed(status.name) ?? trimmed(status.key);
-
     if (name === null) continue;
+    const commit = trimmed(status.commit?.hash);
     // Reruns reuse keys; later entries win. Keys distinguish same-named pipelines.
     checks.push({
       check: {
@@ -572,13 +576,131 @@ export function decodeStatusesJson(
         status: toBuildStatus(status.state),
         description: trimmed(status.description),
         url: trimmed(status.url),
+        // Anyone who can post a status chooses its url, but Bitbucket states the commit it is on.
+        ...(commit === null || !isCommitSha(commit) ? {} : { nativeId: commit }),
       },
       workflowName: trimmed(status.key),
       at: null,
     });
   }
-
   return Result.succeed({ items: dedupeChecks(checks), next: trimmed(decoded.success.next) });
+}
+
+export interface BitbucketPipeline {
+  readonly uuid: string;
+  /** The commit it built. */
+  readonly commit: string | null;
+  readonly completed: boolean;
+  /** The "Run a pipeline" body that starts it again; null when that would not repeat this run. */
+  readonly rerunBody: string | null;
+}
+
+/**
+ * The target "Run a pipeline" documents for each kind of pipeline, filled in from one that ran.
+ * Bitbucket picks a branch's or tag's pipeline from the ref, so only a custom one is named.
+ */
+function rerunTarget(
+  raw: (typeof RawPipelineSchema.Type)["target"],
+): Record<string, unknown> | null {
+  const commit = trimmed(raw?.commit?.hash);
+  if (raw == null || commit === null) return null;
+  const selectorType = trimmed(raw.selector?.type);
+  const pattern = trimmed(raw.selector?.pattern);
+  const custom = selectorType === "custom" && pattern !== null ? { type: "custom", pattern } : null;
+  switch (raw.type) {
+    case "pipeline_pullrequest_target": {
+      const source = trimmed(raw.source);
+      const destination = trimmed(raw.destination);
+      const destinationCommit = trimmed(raw.destination_commit?.hash);
+      const pullRequest = raw.pullrequest?.id;
+      if (
+        source === null ||
+        destination === null ||
+        destinationCommit === null ||
+        pullRequest == null ||
+        selectorType === null
+      ) {
+        return null;
+      }
+      return {
+        type: raw.type,
+        source,
+        destination,
+        destination_commit: { hash: destinationCommit },
+        commit: { hash: commit },
+        pullrequest: { id: String(pullRequest) },
+        selector: { type: selectorType, ...(pattern === null ? {} : { pattern }) },
+      };
+    }
+    case "pipeline_ref_target": {
+      const refType = trimmed(raw.ref_type);
+      const refName = trimmed(raw.ref_name);
+      if (refType === null || refName === null) return null;
+      return {
+        type: raw.type,
+        ref_type: refType,
+        ref_name: refName,
+        commit: { type: "commit", hash: commit },
+        ...(custom === null ? {} : { selector: custom }),
+      };
+    }
+    case "pipeline_commit_target":
+      return custom === null
+        ? null
+        : { type: raw.type, commit: { type: "commit", hash: commit }, selector: custom };
+    default:
+      return null;
+  }
+}
+
+export function decodePipelineJson(raw: string): Result.Result<BitbucketPipeline, DecodeFailure> {
+  const decoded = decodePipeline(raw);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const pipeline = decoded.success;
+  // A secured variable reads back empty, so a run that had variables cannot be repeated.
+  const target = pipeline.has_variables === true ? null : rerunTarget(pipeline.target);
+  return Result.succeed({
+    uuid: pipeline.uuid,
+    commit: trimmed(pipeline.target?.commit?.hash),
+    completed: pipeline.state?.name?.trim().toUpperCase() === "COMPLETED",
+    rerunBody: target === null ? null : JSON.stringify({ target }),
+  });
+}
+
+export interface BitbucketPipelineStep {
+  readonly uuid: string;
+  readonly name: string;
+  /** False for a step that is waiting, or that Bitbucket passed over. */
+  readonly ran: boolean;
+  readonly failed: boolean;
+}
+
+export function decodePipelineStepsJson(
+  raw: string,
+): Result.Result<BitbucketPage<BitbucketPipelineStep>, DecodeFailure> {
+  const decoded = decodePage(raw);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const steps: BitbucketPipelineStep[] = [];
+  for (const entry of decoded.success.values) {
+    const decodedStep = decodePipelineStepEntry(entry);
+    if (Exit.isFailure(decodedStep)) continue;
+    const step = decodedStep.value;
+    const result = trimmed(step.state?.result?.name)?.toUpperCase() ?? null;
+    // Bitbucket dates a step it passed over too: NOT_RUN after a failure, SKIPPED by its condition.
+    const ran = trimmed(step.started_on) !== null && result !== "NOT_RUN" && result !== "SKIPPED";
+    steps.push({
+      uuid: step.uuid,
+      name: trimmed(step.name) ?? "Unnamed step",
+      ran,
+      // Bitbucket sends results its API reference leaves out, so only its failures count as one.
+      failed: ran && (result === "FAILED" || result === "ERROR"),
+    });
+  }
+  return Result.succeed({ items: steps, next: trimmed(decoded.success.next) });
 }
 
 export interface BitbucketDiffStat {
@@ -595,24 +717,19 @@ export function decodeDiffstatJson(
   raw: string,
 ): Result.Result<BitbucketDiffStatPage, DecodeFailure> {
   const decoded = decodePage(raw);
-
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-
   let additions = 0;
   let deletions = 0;
   let changedFiles = 0;
-
   for (const entry of decoded.success.values) {
     const decodedStat = decodeDiffstatEntry(entry);
-
     if (Exit.isFailure(decodedStat)) continue;
     additions += decodedStat.value.lines_added ?? 0;
     deletions += decodedStat.value.lines_removed ?? 0;
     changedFiles += 1;
   }
-
   return Result.succeed({
     additions,
     deletions,
@@ -625,7 +742,6 @@ export function decodeConflictsJson(
   raw: string,
 ): Result.Result<PullRequestMergeability, DecodeFailure> {
   const decoded = decodeConflicts(raw);
-
   return Result.isSuccess(decoded)
     ? Result.succeed(decoded.success.values.length === 0 ? "mergeable" : "conflicting")
     : Result.fail(decoded.failure);

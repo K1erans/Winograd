@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
+import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import type { PullRequestAction, PullRequestSummary } from "@t3tools/contracts";
 import { msg, useGT, useMessages, select } from "gt-react";
 import { createContext, use, type ReactNode } from "react";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 
-import { m } from "~/i18n/messages";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
@@ -12,7 +13,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { resolvePullRequestMergeMethod } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { pullRequestQuickActions, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   usePullRequestActionRunner,
   usePullRequestDefaultMergeMethodResolver,
@@ -51,36 +52,28 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
 }) {
   const gt = useGT();
   const resolve = useMessages();
-
   const canWrite = useAtomValue(
     pullRequestEnvironment.runAction.permissionAtom(entry.environmentId),
   );
-
   const resolveProjectDefault = usePullRequestDefaultMergeMethodResolver(
     entry.environmentId,
     entry.projectId,
   );
-
   const reference = {
     projectId: entry.projectId,
     host: entry.host,
     repository: entry.repository,
     number: entry.number,
   };
-
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId: entry.environmentId,
     reference,
     terminology,
     onSuccess: (action, reply) => onActed?.({ entry, action, reply }),
     resolveMergeMethod: (detail) => {
-      const allowed = detail.capabilities.mergeMethods.filter(
-        (method) => detail.mergeCapabilities[method],
-      );
-
+      const allowed = allowedPullRequestMergeMethods(detail);
       if (allowed.length === 0)
-        throw new Error(m(msg("No merge method is available for this repository.")));
-
+        throw new Error(resolve(msg("No merge method is available for this repository.")));
       return resolvePullRequestMergeMethod(
         allowed,
         null,
@@ -89,12 +82,9 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       );
     },
   });
-
   const actions = pullRequestQuickActions(entry, hostActions);
   const busy = actionPending || closing || sweeping;
-
   if (actions.length === 0) return null;
-
   return (
     <SpeedModeGroup
       busy={busy}
@@ -111,7 +101,6 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       {actions.map((action) => {
         const label = resolve(ACTIONS[action].label);
         const Icon = ACTIONS[action].Icon;
-
         const stackTooltip =
           action === "merge" && entry.stack !== undefined
             ? gt`Open this ${select(
@@ -123,7 +112,6 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
                 },
               )} to merge its stack`
             : undefined;
-
         return (
           <SharedTooltipTrigger
             key={action}
@@ -165,13 +153,17 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
  */
 export const PullRequestSpeedModeContext = createContext(false);
 
+function isShiftOnly(event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey" | "altKey">) {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
+export function usePullRequestSpeedMode() {
+  return isShiftOnly(useShortcutModifierState(true));
+}
+
 /** Tracks Shift for the quick actions below it. */
 export function PullRequestSpeedModeProvider({ children }: { children: ReactNode }) {
-  const modifiers = useShortcutModifierState(true);
-
-  const speedMode =
-    modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
-
+  const speedMode = usePullRequestSpeedMode();
   return <PullRequestSpeedModeContext value={speedMode}>{children}</PullRequestSpeedModeContext>;
 }
 
@@ -187,13 +179,19 @@ function SpeedModeGroup({
   children: ReactNode;
 }) {
   const speedMode = use(PullRequestSpeedModeContext);
-
   return (
     <div
       className="shrink-0 items-center gap-1 pr-3"
       style={{ display: speedMode || busy ? "flex" : "none" }}
       role="group"
       aria-label={label}
+      onPointerDownCapture={(event) => {
+        if (!isShiftOnly(event)) event.stopPropagation();
+      }}
+      onClickCapture={(event) => {
+        // Keyboard and assistive clicks have no pointer click count.
+        if (event.detail > 0 && !isShiftOnly(event)) event.stopPropagation();
+      }}
       data-pull-request-action-pending={pending}
     >
       {children}

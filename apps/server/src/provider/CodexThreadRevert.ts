@@ -21,14 +21,11 @@ export const revertCodexThread = Effect.fn("revertCodexThread")(function* (
   let beforeTurnId: string | undefined;
   let cursor: string | null = null;
   const visited = new Set<string | null>();
-
   while (remaining > 0) {
     if (visited.has(cursor)) {
       return yield* repeatedCursorError();
     }
-
     visited.add(cursor);
-
     const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request("thread/turns/list", {
       threadId,
       cursor,
@@ -36,15 +33,11 @@ export const revertCodexThread = Effect.fn("revertCodexThread")(function* (
       sortDirection: "desc",
       itemsView: "summary",
     });
-
     for (const turn of page.data) {
       beforeTurnId = turn.id;
-
       if (--remaining === 0) break;
     }
-
     cursor = page.nextCursor ?? null;
-
     if (cursor === null) break;
   }
 
@@ -66,14 +59,11 @@ export const revertCodexThreadAfterTurn = Effect.fn("revertCodexThreadAfterTurn"
   let oldestRevertedTurnId: string | undefined;
   let cursor: string | null = null;
   const visited = new Set<string | null>();
-
   while (true) {
     if (visited.has(cursor)) {
       return yield* repeatedCursorError();
     }
-
     visited.add(cursor);
-
     const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request("thread/turns/list", {
       threadId,
       cursor,
@@ -81,7 +71,6 @@ export const revertCodexThreadAfterTurn = Effect.fn("revertCodexThreadAfterTurn"
       sortDirection: "desc",
       itemsView: "summary",
     });
-
     for (const turn of page.data) {
       if (turn.id === keptTurnId) {
         return oldestRevertedTurnId === undefined
@@ -91,12 +80,9 @@ export const revertCodexThreadAfterTurn = Effect.fn("revertCodexThreadAfterTurn"
               beforeTurnId: oldestRevertedTurnId,
             });
       }
-
       oldestRevertedTurnId = turn.id;
     }
-
     cursor = page.nextCursor ?? null;
-
     if (cursor === null) {
       return yield* CodexErrors.CodexAppServerRequestError.internalError(
         `Turn ${keptTurnId} is not in Codex thread ${threadId}.`,
@@ -114,11 +100,9 @@ export const revertCodexThreadFromKnownTurns = Effect.fn("revertCodexThreadFromK
     let beforeTurnId: string | undefined;
     let cursor: string | null = null;
     const visited = new Set<string | null>();
-
     while (remaining.size > 0) {
       if (visited.has(cursor)) return yield* repeatedCursorError();
       visited.add(cursor);
-
       const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
         "thread/turns/list",
         {
@@ -129,13 +113,10 @@ export const revertCodexThreadFromKnownTurns = Effect.fn("revertCodexThreadFromK
           itemsView: "summary",
         },
       );
-
       for (const turn of page.data) {
         if (remaining.delete(turn.id)) beforeTurnId = turn.id;
       }
-
       cursor = page.nextCursor ?? null;
-
       if (cursor === null) break;
     }
 

@@ -6,20 +6,14 @@ import type { NativeReviewDiffRow } from "./nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "./nativeReviewDiffTypes";
 import { highlightNativeReviewDiffVisibleRows } from "./nativeReviewDiffHighlighter";
 
-interface TokenizationProbe {
-  calls: string[];
-  afterCall: (() => void) | undefined;
-}
-
-const tokenization = vi.hoisted((): TokenizationProbe => ({
-  calls: [],
-  afterCall: undefined,
+const tokenization = vi.hoisted(() => ({
+  calls: [] as string[],
+  afterCall: undefined as (() => void) | undefined,
 }));
 
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
   const module = createWasmHighlightsModule();
-
   return {
     NitroModules: {
       hasHybridObject: () => true,
@@ -28,7 +22,6 @@ vi.mock("react-native-nitro-modules", async () => {
           tokenization.calls.push(code);
           const records = module.tokenize(code, language);
           tokenization.afterCall?.();
-
           return records;
         },
       }),
@@ -62,17 +55,14 @@ function makeLine(
 describe("highlightNativeReviewDiffVisibleRows", () => {
   it("keeps overscan within the visible files, including a file header at the viewport edge", async () => {
     const loadedFiles: string[] = [];
-
     const files = Array.from({ length: 14 }, (_, index) => {
       const id = `file-${index}`;
       const source = Array.from({ length: 3 }, (_, line) => `const value${line} = ${line};`);
-
       return {
         ...TYPESCRIPT_FILE,
         id,
         loadContents: async () => {
           loadedFiles.push(id);
-
           return { oldContents: "", newContents: source.join("\n") };
         },
         rows: [
@@ -90,7 +80,6 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
         ] satisfies NativeReviewDiffRow[],
       };
     });
-
     const input = {
       rows: files.flatMap((file) => file.rows),
       files,
@@ -98,28 +87,23 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       firstRowIndex: 30,
       lastRowIndex: 32,
     };
-
     const viewport = await highlightNativeReviewDiffVisibleRows({ ...input, overscanRows: 0 });
     const visibleIds = ["file-7-line-2", "file-7-line-3"];
     expect(Object.keys(viewport.tokensByRowId)).toEqual(visibleIds);
-
     const overscan = await highlightNativeReviewDiffVisibleRows({
       ...input,
       overscanRows: 160,
       alreadyHighlightedRowIds: new Set(visibleIds),
     });
-
     expect(Object.keys(overscan.tokensByRowId).sort()).toEqual([
       "file-7-line-1",
       "file-8-line-1",
       "file-8-line-2",
       "file-8-line-3",
     ]);
-
     for (const tokens of Object.values({ ...viewport.tokensByRowId, ...overscan.tokensByRowId })) {
       expect(tokens.some((token) => token.color !== null)).toBe(true);
     }
-
     expect([...new Set(loadedFiles)].sort()).toEqual(["file-7", "file-8"]);
   });
 });
@@ -138,7 +122,6 @@ const OLD_SOURCE = [
   "  return heading.trim();",
   "}",
 ];
-
 const NEW_SOURCE = [
   "export function render(name: string) {",
   "  const heading = `Greetings ${name}",
@@ -192,7 +175,6 @@ describe("source context", () => {
     const rows = completeDiffRows();
     const oldTokens = await authoritativeTokens(OLD_SOURCE);
     const newTokens = await authoritativeTokens(NEW_SOURCE);
-
     const result = await highlightNativeReviewDiffVisibleRows({
       rows,
       files: [TYPESCRIPT_FILE],
@@ -201,13 +183,11 @@ describe("source context", () => {
       lastRowIndex: rows.length - 1,
       overscanRows: 0,
     });
-
     for (const row of rows) {
       const expected =
         row.change === "delete"
           ? oldTokens[row.oldLineNumber! - 1]
           : newTokens[row.newLineNumber! - 1];
-
       expect(result.tokensByRowId[row.id], row.id).toEqual(expected);
     }
   });
@@ -218,7 +198,6 @@ it("reuses full native records across viewport and theme changes and evicts old 
     oldContents: "",
     newContents: `/* ${i}\ninside\n*/\nconst tail = 2;`,
   }));
-
   const rows = [
     makeLine({
       id: "body",
@@ -235,7 +214,6 @@ it("reuses full native records across viewport and theme changes and evicts old 
       newLineNumber: 4,
     }),
   ];
-
   const input = {
     rows,
     scheme: "dark" as const,
@@ -243,17 +221,14 @@ it("reuses full native records across viewport and theme changes and evicts old 
     lastRowIndex: 0,
     overscanRows: 0,
   };
-
   const files = [{ ...TYPESCRIPT_FILE, loadContents: async () => sources[0]! }];
   const initial = await highlightNativeReviewDiffVisibleRows({ ...input, files });
-
   const moved = await highlightNativeReviewDiffVisibleRows({
     ...input,
     files,
     firstRowIndex: 1,
     lastRowIndex: 1,
   });
-
   await highlightNativeReviewDiffVisibleRows({ ...input, files, scheme: "light" });
   expect(tokenization.calls).toEqual([sources[0]!.newContents]);
   expect(initial.tokensByRowId.body).toEqual(
@@ -263,14 +238,12 @@ it("reuses full native records across viewport and theme changes and evicts old 
     highlightCode(sources[0]!.newContents, "typescript", "dark")[3],
   );
   tokenization.calls = [];
-
   for (const source of sources.slice(1)) {
     await highlightNativeReviewDiffVisibleRows({
       ...input,
       files: [{ ...TYPESCRIPT_FILE, loadContents: async () => source }],
     });
   }
-
   await highlightNativeReviewDiffVisibleRows({ ...input, files });
   expect(tokenization.calls).toHaveLength(9);
   expect(tokenization.calls.at(-1)).toBe(sources[0]!.newContents);
@@ -281,7 +254,6 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<{ oldContents: string; newContents: string }>();
   const chunks = vi.fn();
-
   const work = highlightNativeReviewDiffVisibleRows({
     rows: [sourceRow("add", 3)],
     files: [
@@ -289,7 +261,6 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
         ...TYPESCRIPT_FILE,
         loadContents: () => {
           started.resolve();
-
           return response.promise;
         },
       },
@@ -300,7 +271,6 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
     signal: controller.signal,
     onChunk: chunks,
   });
-
   await started.promise;
   controller.abort();
   response.resolve({ oldContents: "", newContents: NEW_SOURCE.join("\n") });

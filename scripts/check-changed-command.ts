@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeURL from "node:url";
 
 export function vitePlusCommand(
@@ -15,6 +14,5 @@ export function vitePlusCommand(
       [NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")), ...args],
     ];
   }
-
   return ["vp", [...args]];
 }

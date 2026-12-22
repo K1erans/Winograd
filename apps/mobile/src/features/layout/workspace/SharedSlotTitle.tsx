@@ -23,11 +23,9 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const selectTab = useSelectWorkspaceTab();
   const { scale } = useAndroidControlSizing();
   const preferences = useAtomValue(mobilePreferencesAtom);
-
   const hidden = AsyncResult.isSuccess(preferences)
     ? (preferences.value.hiddenNavigationTabs ?? [])
     : [];
-
   const title = (
     <Text
       allowFontScaling={Platform.OS === "ios"}
@@ -39,9 +37,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
       {messages(TITLES[props.tab])}
     </Text>
   );
-
   if (hidden.includes(props.tab === "issues" ? "pullRequests" : "issues")) return title;
-
   return (
     <Menu
       actions={Object.entries(TITLES)
@@ -53,7 +49,6 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         }))}
       onPressAction={({ nativeEvent }) => {
         const id = nativeEvent.event;
-
         if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);
       }}
     >

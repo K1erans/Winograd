@@ -1,15 +1,13 @@
 import * as NodeZlib from "node:zlib";
 
-import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, type Connect, type Plugin, type UserConfig } from "vite-plus";
+import { defineConfig, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
-import * as Predicate from "effect/Predicate";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
@@ -19,27 +17,24 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
-
 Object.assign(process.env, repoEnv);
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
 
 const port = Number(process.env.PORT ?? 5733);
-
 // The dev runner names the address its announced URL uses; a HOST from .env must not move the
 // bind elsewhere, where another account could serve that URL.
 const runnerHost = process.env.T3CODE_DEV_WEB_HOST?.trim();
 const inheritedHost = process.env.HOST?.trim();
-
 // Desktop dev pins HMR with HOST equal to the runner's host; any other HOST is ignored then.
 const explicitHost = runnerHost && inheritedHost !== runnerHost ? undefined : inheritedHost;
-
 // Numeric, so the dev server and the URL the runner announces name the same socket.
 const host = runnerHost || explicitHost || "127.0.0.1";
 const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?.trim();
@@ -52,33 +47,25 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
-
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-
 const configuredDesktopUpdateRepository =
   process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
-
 const configuredHostedAppUrl = (() => {
   const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
-
   if (explicitHostedAppUrl) {
     return explicitHostedAppUrl;
   }
-
   if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
-
   if (process.env.VERCEL_URL) {
     return `https://${process.env.VERCEL_URL}`;
   }
-
   return undefined;
 })();
-
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -102,6 +89,7 @@ const buildSourcemap: boolean | "hidden" =
 
 const unitTestProject = {
   extends: true,
+  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
@@ -109,6 +97,7 @@ const unitTestProject = {
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
+      "./test/i18n.ts",
       "../../packages/shared/src/testing/longTempDir.ts",
       "../../packages/shared/src/testing/providerEnv.ts",
       "../../packages/shared/src/testing/gitEnv.ts",
@@ -126,8 +115,20 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// Requests under this path never answer, so a test can hold a download open without CDP Fetch
+// interception (Fetch.enable can reply before the test frame's requests pass through it).
+function pendingResponsePlugin(): Plugin {
+  return {
+    name: "t3code:test-pending-response",
+    configureServer(server) {
+      server.middlewares.use("/__test-pending/", () => {});
+    },
+  };
+}
+
 const browserTestProject = {
   extends: true,
+  plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -198,13 +199,11 @@ function resolveDevProxyTarget(
   wsUrl: string | undefined,
 ): string | undefined {
   const port = Number(backendPort?.trim());
-
   if (Number.isInteger(port) && port > 0) {
     // Numeric: a `localhost` target can reach another account's listener on the other family.
     const normalized = backendHost?.trim().replace(/^\[|\]$/gu, "");
     // A `::` wildcard can be IPv6-only (bindv6only), but it always answers on ::1.
     const loopback = normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
-
     return `http://${loopback}:${port}/`;
   }
 
@@ -215,17 +214,14 @@ function resolveDevProxyTarget(
 
   try {
     const url = new URL(wsUrl);
-
     if (url.protocol === "ws:") {
       url.protocol = "http:";
     } else if (url.protocol === "wss:") {
       url.protocol = "https:";
     }
-
     url.pathname = "";
     url.search = "";
     url.hash = "";
-
     return url.toString();
   } catch {
     return undefined;
@@ -245,10 +241,9 @@ function devCompressionPlugin(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use(
-        // SAFETY: compression only uses the Node request/response APIs that Connect passes to middleware.
         compression({
           brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
-        }) as Connect.NextHandleFunction,
+        }) as unknown as Connect.NextHandleFunction,
       );
     },
   };
@@ -262,23 +257,17 @@ function chunkCycleGuardPlugin(): Plugin {
     apply: "build",
     generateBundle(_options, bundle) {
       const done = new Set<string>();
-
       const visit = (fileName: string, path: string[]) => {
         if (done.has(fileName)) return;
         const start = path.indexOf(fileName);
-
         if (start !== -1) {
           this.error(`Chunk import cycle: ${[...path.slice(start), fileName].join(" -> ")}`);
         }
-
         const chunk = bundle[fileName];
-
         if (chunk?.type !== "chunk") return;
-
         for (const imported of chunk.imports) visit(imported, [...path, fileName]);
         done.add(fileName);
       };
-
       for (const fileName of Object.keys(bundle)) visit(fileName, []);
     },
   };
@@ -294,7 +283,6 @@ function dropUnreferencedAssetsPlugin(): Plugin {
     enforce: "post",
     generateBundle(_options, bundle) {
       const files = Object.values(bundle);
-
       const candidates = files
         .filter(
           (file) =>
@@ -307,7 +295,6 @@ function dropUnreferencedAssetsPlugin(): Plugin {
           name: fileName.slice(fileName.lastIndexOf("/") + 1),
           referencedBy: new Set<string>(),
         }));
-
       if (candidates.length === 0) return;
 
       // A suffix lookup lets us check each extension occurrence without rescanning the bundle per asset.
@@ -315,34 +302,27 @@ function dropUnreferencedAssetsPlugin(): Plugin {
         (length, { name }) => Math.min(length, name.length),
         12,
       );
-
       const candidatesBySuffix = new Map<string, typeof candidates>();
-
       for (const candidate of candidates) {
         const suffix = candidate.name.slice(-suffixLength);
         const matches = candidatesBySuffix.get(suffix);
-
         if (matches) matches.push(candidate);
         else candidatesBySuffix.set(suffix, [candidate]);
       }
 
       const decoder = new TextDecoder();
-
       for (const file of files) {
         const content = file.type === "chunk" ? file.code : file.source;
-
         if (
-          !Predicate.isString(content) &&
+          typeof content !== "string" &&
           !/\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
         )
           continue;
 
-        const source = Predicate.isString(content) ? content : decoder.decode(content);
-
+        const source = typeof content === "string" ? content : decoder.decode(content);
         for (const match of source.matchAll(/\.(?:wasm|m?js)/g)) {
           const end = match.index + match[0].length;
           const matches = candidatesBySuffix.get(source.substring(end - suffixLength, end));
-
           for (const candidate of matches ?? []) {
             if (candidate.fileName !== file.fileName && source.endsWith(candidate.name, end)) {
               candidate.referencedBy.add(file.fileName);
@@ -352,15 +332,12 @@ function dropUnreferencedAssetsPlugin(): Plugin {
       }
 
       let removed = true;
-
       while (removed) {
         removed = false;
-
         for (const candidate of candidates) {
           const referenced = Array.from(candidate.referencedBy).some(
             (fileName) => fileName in bundle,
           );
-
           if (referenced || !(candidate.fileName in bundle)) continue;
           delete bundle[candidate.fileName];
           delete bundle[`${candidate.fileName}.map`];
@@ -375,16 +352,13 @@ function dropUnreferencedAssetsPlugin(): Plugin {
 // slices (`<Face>/...`), 27 MB each. Our Office previews hand the engines whole faces through
 // `loadBundledFontBytes` and never a sliced provider, so only the whole files are ever fetched.
 const CJK_SLICE_ENTRY = /^[ \t]*"[^"\n/]+\/[^"\n]*": \(\) => new URL\([^\n]*\),?[ \t]*$/gm;
-
 function wholeCjkFontsOnlyPlugin(): Plugin {
   return {
     name: "t3code:whole-cjk-fonts-only",
     transform(code, id) {
       if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/.test(id)) return;
       const stripped = code.replace(CJK_SLICE_ENTRY, "");
-
       if (stripped === code) this.warn("found no CJK font slice entries to drop");
-
       return { code: stripped, map: null };
     },
   };
@@ -409,7 +383,6 @@ function bundledDevStableNamesPlugin(): Plugin {
 // Desktop swaps in its injected branding from an inline script in index.html.
 function bootstrapTitlePlugin(): Plugin {
   let development = false;
-
   return {
     name: "t3code:bootstrap-title",
     configResolved(config) {
@@ -421,9 +394,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-
       const title = formatAppDisplayName({ baseName: "Winograd", stageLabel });
-
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
@@ -434,14 +405,7 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
   .map((entry) => entry.trim())
   .filter((entry) => entry.length > 0);
-
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
-
-type ServerConfig = NonNullable<UserConfig["server"]>;
-
-type DevProxyOptions = Exclude<NonNullable<ServerConfig["proxy"]>[string], string>;
-
-type BuildConfig = NonNullable<UserConfig["build"]>;
 
 export default defineConfig(({ command, mode }) => {
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
@@ -451,66 +415,15 @@ export default defineConfig(({ command, mode }) => {
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
-
-  const server: ServerConfig = {
-    host,
-    port,
-    strictPort: true,
-    allowedHosts,
-    // Warm the module graph before first request to avoid serial import transforms over tailnet.
-    // Bundled dev ignores this; warmBundledDevPlugin handles it there.
-    warmup: {
-      clientFiles: ["./src/main.tsx"],
-    },
-    watch: { exclude: rolldownWatchExclude },
-  };
-
-  // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
-  if (devProxyTarget && mode !== "test") {
-    // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
-    server.proxy = Object.fromEntries(
-      DEV_PROXIED_PATH_PREFIXES.map((prefix) => {
-        const proxy: DevProxyOptions = {
-          target: devProxyTarget,
-          // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
-          // all compare against the URL the client used.
-          changeOrigin: false,
-        };
-
-        if (prefix === "/ws" || prefix === "/api") proxy.ws = true;
-
-        return [prefix, proxy];
-      }),
-    );
-  }
-
-  // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
-  if (explicitHost) {
-    server.hmr = {
-      protocol: "ws",
-      host: explicitHost,
-      clientPort: port,
-    };
-  }
-
-  const buildWatch: Pick<BuildConfig, "watch"> = {};
-
-  if (builtDev) buildWatch.watch = { exclude: rolldownWatchExclude };
-
   return {
     run: {
-      tasks: {
-        // A local tsbuildinfo is leftover build state, not a typecheck input.
-        typecheck: {
-          command: "effect-tsgo tsrs --noEmit",
-          cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-        },
-      },
+      tasks: {},
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
+      desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -526,8 +439,10 @@ export default defineConfig(({ command, mode }) => {
             ],
           }),
       tanstackRouter({ autoCodeSplitting: true }),
-      // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
-      { ...gtCompiler(), apply: "build" },
+      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
+      command === "build"
+        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
+        : undefined,
       react({ compiler: true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
@@ -574,20 +489,65 @@ export default defineConfig(({ command, mode }) => {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
     },
+    // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
+    // Mirror the build's baseline-widely-available list; Oxc lowers `using` for
+    // chrome111 (its compat data has no Safari entry, so safari16.4 alone won't).
+    oxc: {
+      target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"],
+    },
     experimental: {
       bundledDev,
     },
-    server,
+    server: {
+      host,
+      port,
+      strictPort: true,
+      allowedHosts,
+      // Warm the module graph before first request to avoid serial import transforms over tailnet.
+      // Bundled dev ignores this; warmBundledDevPlugin handles it there.
+      warmup: {
+        clientFiles: ["./src/main.tsx"],
+      },
+      watch: { exclude: rolldownWatchExclude },
+      // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
+      ...(devProxyTarget && mode !== "test"
+        ? {
+            // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
+            proxy: Object.fromEntries(
+              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+                prefix,
+                {
+                  target: devProxyTarget,
+                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+                  // all compare against the URL the client used.
+                  changeOrigin: false,
+                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                },
+              ]),
+            ),
+          }
+        : {}),
+      // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
+      ...(explicitHost
+        ? {
+            hmr: {
+              protocol: "ws",
+              host: explicitHost,
+              clientPort: port,
+            },
+          }
+        : {}),
+    },
     // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
     css: {
       devSourcemap: buildSourcemap !== false,
     },
     build: {
-      ...buildWatch,
       outDir: "dist",
       emptyOutDir: true,
       manifest: true,
       sourcemap: buildSourcemap,
+      ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
         output: {

@@ -14,7 +14,6 @@ export function ConnectionTraceId({
 }) {
   const gt = useGT();
   const copy = () => copyTextWithHaptic(traceId, { target: "connection-trace-id" });
-
   return (
     <>
       {" "}
@@ -28,7 +27,6 @@ export function ConnectionTraceId({
         accessibilityActions={[{ name: "activate", label: gt`Copy trace ID` }]}
         onAccessibilityAction={(event) => {
           event.stopPropagation();
-
           if (event.nativeEvent.actionName === "activate") copy();
         }}
         className={cn(
@@ -45,7 +43,6 @@ export function ConnectionTraceId({
         }
         onPress={(event) => {
           event.stopPropagation();
-
           if (activation === "press") copy();
         }}
       >

@@ -24,8 +24,8 @@ const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;
 const repositoryName = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull-requests\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commits\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/src\/[^/]/u;
+const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
@@ -34,7 +34,6 @@ const CLOUD_SSH_HOST_KEY = /^(?:alt)?ssh\.bitbucket\.org\/([^/]+\/[^/]+)$/u;
 
 function canonicalRepositoryKey(key: string): string | null {
   const repository = CLOUD_SSH_HOST_KEY.exec(key)?.[1];
-
   return repository === undefined ? null : `bitbucket.org/${repository}`;
 }
 
@@ -47,19 +46,38 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
   identity: Identity,
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
-
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
 }
 
 function isBitbucketHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-
   return (
     host === "bitbucket.org" ||
     host.endsWith(".bitbucket.org") ||
     host.split(".").includes("bitbucket")
   );
 }
+
+const apiTokenScopes = [
+  "read:user:bitbucket",
+  "read:workspace:bitbucket",
+  "read:repository:bitbucket",
+  "write:repository:bitbucket",
+  "admin:repository:bitbucket",
+  "read:pullrequest:bitbucket",
+  "write:pullrequest:bitbucket",
+  "read:pipeline:bitbucket",
+  "write:pipeline:bitbucket",
+];
+
+const apiTokenCreationUrl = `https://id.atlassian.com/manage-profile/security/api-tokens?${new URLSearchParams(
+  {
+    autofillToken: "",
+    appId: "bitbucket",
+    selectedScopes: JSON.stringify(apiTokenScopes),
+    expiryDays: "30",
+  },
+)}`;
 
 const text = (annotations: Schema.Annotations.Key<string>) =>
   TrimmedString.pipe(
@@ -70,7 +88,10 @@ const text = (annotations: Schema.Annotations.Key<string>) =>
 const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
   SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
-    Schema.annotateKey({ ...annotations, providerSettingsForm: { control: "password" } }),
+    Schema.annotateKey({
+      ...annotations,
+      providerSettingsForm: { ...annotations.providerSettingsForm, control: "password" },
+    }),
   );
 
 export const settings = makeProviderSettingsSchema(
@@ -87,13 +108,14 @@ export const settings = makeProviderSettingsSchema(
     }),
     apiToken: secret({
       title: "API token",
-      description:
-        "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
+      description: "Reaches every repository your Atlassian account can.",
+      providerSettingsForm: {
+        descriptionLink: { label: "Create an API token", href: apiTokenCreationUrl },
+      },
     }),
   },
   { order: ["accessToken", "email", "apiToken"] },
 );
-
 export type BitbucketSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
@@ -141,7 +163,6 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: () => null,
   isChangeRequestReference: (reference) => {
     const url = parseUrl(reference);
-
     return (
       url !== null &&
       isBitbucketHost(url.hostname) &&
@@ -160,7 +181,6 @@ export const definition = defineSourceControl({
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
-
     return isChangeRequestInProjectRepository(
       projectChangeRequestHost(identity, KIND),
       identity,
@@ -169,7 +189,6 @@ export const definition = defineSourceControl({
   },
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);
-
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
   settings,

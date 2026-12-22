@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Poll TCC only while the native permission helper is open.
+// oxlint-disable effecttsgo/global-timers -- Poll TCC only while the native permission helper is open.
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -12,14 +12,14 @@ import {
 } from "./MacSettingsWindow.ts";
 
 import { MAC_PERMISSION_SETUP_TITLES, type MacPermission } from "./MacPermission.ts";
+import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
+import helperTemplate from "./macPermissionHelper.html?raw";
 
 const permissionGranted = (permission: MacPermission) => {
   if (permission === "screen-recording")
     return Electron.systemPreferences.getMediaAccessStatus("screen") === "granted";
-
   if (permission === "accessibility")
     return Electron.systemPreferences.isTrustedAccessibilityClient(false);
-
   return false;
 };
 
@@ -27,47 +27,15 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (character) => {
-    switch (character) {
-      case "&":
-        return "&amp;";
-      case "<":
-        return "&lt;";
-      case ">":
-        return "&gt;";
-      case '"':
-        return "&quot;";
-      default:
-        return "&#39;";
-    }
-  });
-
 function helperHtml(permission: MacPermission, icon: string) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
-
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-<title>${title}</title><style>
-:root { color-scheme: light dark; --base: #fff; --row: #e7e7e7; --text: #292929; --line: #e3e3e3; }
-@media (prefers-color-scheme: dark) { :root { --base: #242424; --row: #383838; --text: #f5f5f5; --line: #484848; } }
-* { box-sizing: border-box; }
-html { background: transparent; }
-body { margin: 0; background: transparent; color: var(--text); font: 15px/22px -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
-#panel { position: relative; margin: 2px; padding: 20px; height: 136px; border: 1px solid var(--line); border-radius: 24px; background: var(--base); }
-header { font-weight: 600; white-space: nowrap; }
-button { font: inherit; color: inherit; }
-button:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
-#close { position: absolute; right: 8px; top: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--base); font-size: 18px; cursor: pointer; opacity: 0; }
-#panel:hover #close, #close:focus-visible { opacity: 1; }
-#app { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; margin-top: 20px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--row); cursor: grab; text-align: left; font-size: 16px; font-weight: 600; }
-#app:active { cursor: grabbing; }
-img { width: 32px; height: 32px; pointer-events: none; }
-</style></head><body><main id="panel">
-<button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<header>${escapeHtml(m(msg("↑ Drag Winograd into the list above")))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag Winograd to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">Winograd</button>
-</main></body></html>`;
+  return renderHtml(helperTemplate, {
+    title,
+    icon: escapeHtml(icon),
+    close: escapeHtml(m(msg("Close permission helper"))),
+    heading: escapeHtml(m(msg("↑ Drag Winograd into the list above"))),
+    drag: escapeHtml(m(msg("Drag Winograd to System Settings, or click to reveal in Finder"))),
+  });
 }
 
 export class MacPermissionHelper {
@@ -89,24 +57,17 @@ export class MacPermissionHelper {
   ) {
     this.close();
     const generation = this.generation;
-
     if (await isGranted()) return;
-
     if (generation !== this.generation) return;
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
-
     if (!bundle) return;
-
     if (owner?.isDestroyed()) return;
-
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
       .find((image) => !image.isEmpty());
-
     if (!appIcon) throw new Error("The packaged Winograd icon is missing.");
     const icon = appIcon.resize({ width: 64, height: 64 });
-
     const window = new Electron.BrowserWindow({
       width: 560,
       height: 140,
@@ -125,24 +86,18 @@ export class MacPermissionHelper {
       title: m(MAC_PERMISSION_SETUP_TITLES[permission]),
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-
     this.window = window;
-
     const finish = () => {
       window.close();
-
       if (owner && !owner.isDestroyed()) {
         owner.show();
         owner.focus();
       }
     };
-
     let checking = false;
-
     const check = async () => {
       if (checking || window.isDestroyed()) return;
       checking = true;
-
       try {
         if ((await isGranted()) && !window.isDestroyed()) finish();
       } catch {
@@ -150,11 +105,9 @@ export class MacPermissionHelper {
         checking = false;
       }
     };
-
     const onMessage = (event: Electron.IpcMainEvent, action: unknown) => {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
         return;
-
       if (action === "drag") {
         try {
           window.webContents.startDrag({ file: bundle, icon });
@@ -167,35 +120,25 @@ export class MacPermissionHelper {
         finish();
       }
     };
-
     let settingsWindow: SettingsWindow = null;
     let foundSettings = false;
     let trackingAvailable = true;
-
     const syncPosition = () => {
       if (window.isDestroyed()) return;
-
       if (!trackingAvailable) {
         window.hide();
-
         return;
       }
-
       if (!settingsWindow && foundSettings) {
         finish();
-
         return;
       }
-
       if (!settingsWindow || (!settingsWindow.frontmost && !window.isFocused())) {
         window.hide();
-
         return;
       }
-
       const bounds = settingsHelperBounds(settingsWindow);
       const current = window.getBounds();
-
       if (
         current.x !== bounds.x ||
         current.y !== bounds.y ||
@@ -204,12 +147,9 @@ export class MacPermissionHelper {
       ) {
         window.setBounds(bounds, false);
       }
-
       if (!window.isVisible()) window.showInactive();
     };
-
     let stopTracking = () => {};
-
     window.on("blur", syncPosition);
     const onOwnerClosed = () => window.destroy();
     Electron.ipcMain.on(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
@@ -220,23 +160,19 @@ export class MacPermissionHelper {
       stopTracking();
       Electron.ipcMain.removeListener(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
       owner?.removeListener("closed", onOwnerClosed);
-
       if (this.window === window) this.window = undefined;
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-
     try {
       await window.loadURL(
         `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
       );
-
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(
           (current) => {
             trackingAvailable = true;
             settingsWindow = current;
-
             if (current) foundSettings = true;
             syncPosition();
           },

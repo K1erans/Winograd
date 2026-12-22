@@ -29,6 +29,8 @@ export class DesktopState extends Context.Service<
     readonly beginUpdateInstall: Effect.Effect<boolean>;
     /** Returns whether the install still owned the exit, i.e. no quit took over. */
     readonly endUpdateInstall: Effect.Effect<boolean>;
+    // A plain quit destroyed every window and waits on shutdown; no restart or install owns the exit.
+    readonly quitClosedWindows: Ref.Ref<boolean>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
@@ -48,6 +50,7 @@ export const make = Effect.gen(function* () {
     endUpdateInstall: Ref.modify(quitOwner, (owner) =>
       owner === "update-install" ? [true, "none" as const] : [false, owner],
     ),
+    quitClosedWindows: yield* Ref.make(false),
     canInstallUpdates: yield* Ref.make(false),
     primaryBackendStartup: yield* SubscriptionRef.make<PrimaryBackendStartup>(
       PrimaryBackendStartup.Starting(),

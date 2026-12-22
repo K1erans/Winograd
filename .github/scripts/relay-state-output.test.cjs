@@ -6,26 +6,22 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 
 const workflow = readFileSync(join(__dirname, "../workflows/release.yml"), "utf8");
-
 const step = workflow.match(
   /- name: Read production relay tracing config\n[\s\S]*?        run: \|\n((?:          .*\n|\n)+)/,
 );
-
 assert.ok(step, "Could not find the relay state workflow step");
-
 const script = step[1].replace(/^          /gm, "");
-
 const config = {
-  clientTracingUrl: "https://example.invalid/traces",
-  clientTracingDataset: "fixture-dataset",
-  clientTracingToken: { __redacted__: "fixture-token" },
+  input: {
+    clientTracingUrl: "https://example.invalid/traces",
+    clientTracingDataset: "fixture-dataset",
+    clientTracingToken: "fixture-token",
+  },
 };
-
 const json = JSON.stringify(config, null, 2);
 
 function runStep(stdout, exitCode = 0) {
   const runnerTemp = mkdtempSync(join(tmpdir(), "t3-relay-state-test-"));
-
   try {
     const result = spawnSync(
       "bash",
@@ -40,10 +36,8 @@ function runStep(stdout, exitCode = 0) {
         },
       },
     );
-
     assert.ifError(result.error);
     const envPath = join(runnerTemp, "relay-client-tracing.env");
-
     return {
       ...result,
       envFile: existsSync(envPath) ? readFileSync(envPath, "utf8") : undefined,

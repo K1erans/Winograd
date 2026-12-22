@@ -69,7 +69,6 @@ describe("togglePendingUserInputOptionSelection", () => {
       bothSelected,
       " first\t",
     );
-
     expect(buildPendingUserInputAnswers([question], { result: secondSelected })).toEqual({
       result: ["second"],
     });
@@ -81,7 +80,6 @@ describe("togglePendingUserInputOptionSelection", () => {
       undefined,
       " first\t",
     );
-
     expect(isPendingUserInputOptionSelected(nativeChoiceQuestion, first, " first\t")).toBe(true);
     expect(isPendingUserInputOptionSelected(nativeChoiceQuestion, first, "second")).toBe(false);
     expect(buildPendingUserInputAnswers([nativeChoiceQuestion], { result: first })).toEqual({
@@ -136,13 +134,11 @@ describe("buildPendingUserInputAnswers", () => {
       options: [{ label: "Lint" }, { label: "Tests" }, { label: "CI" }],
       multiSelect: true,
     } as const;
-
     const uncheckedAgain = togglePendingUserInputOptionSelection(
       extrasQuestion,
       togglePendingUserInputOptionSelection(extrasQuestion, undefined, "Lint"),
       "Lint",
     );
-
     const scope = { selectedOptionValues: ["Node.js"] };
 
     expect(buildPendingUserInputAnswers([singleSelectQuestion, extrasQuestion], { scope })).toEqual(

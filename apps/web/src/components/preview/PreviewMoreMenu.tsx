@@ -57,7 +57,6 @@ interface Props {
 
 const MenuTriggerButton = () => {
   const gt = useGT();
-
   return (
     <SharedTooltipTrigger
       render={
@@ -94,7 +93,6 @@ export function PreviewMoreMenu({
   const m = useMessages();
   const zoomLabel = `${Math.round(zoomFactor * 100)}%`;
   const disabled = !enabled;
-
   return (
     <Menu>
       <MenuTriggerButton />
@@ -131,10 +129,7 @@ export function PreviewMoreMenu({
           <MenuSubPopup>
             <MenuRadioGroup
               value={colorScheme}
-              onValueChange={(value) =>
-                // SAFETY: every radio item value comes from COLOR_SCHEME_OPTIONS, which are DesktopPreviewColorScheme values.
-                actions.setColorScheme(value as DesktopPreviewColorScheme)
-              }
+              onValueChange={(value) => actions.setColorScheme(value as DesktopPreviewColorScheme)}
             >
               {COLOR_SCHEME_OPTIONS.map((option) => (
                 <MenuRadioItem key={option.value} value={option.value}>

@@ -23,9 +23,7 @@ const DpopPrivateJwk = Schema.Struct({
   y: Schema.String,
   d: Schema.String,
 });
-
 type DpopPrivateJwk = typeof DpopPrivateJwk.Type;
-
 type DpopPublicJwk = DpopProof.DpopProofKey["publicJwk"];
 
 const DpopPrivateJwkJson = Schema.fromJsonString(DpopPrivateJwk);
@@ -48,11 +46,9 @@ export interface DpopNative {
 
 function coordinateBytes(value: string): Uint8Array {
   const bytes = Result.getOrThrow(Base64Url.decode(value));
-
   if (bytes.length !== 32 || Base64Url.encode(bytes) !== value) {
     throw new Error("DPoP key coordinate is not 32 canonical bytes.");
   }
-
   return bytes;
 }
 
@@ -61,7 +57,6 @@ function uncompressedPublicKey(jwk: DpopPublicJwk): Uint8Array {
   point[0] = 0x04;
   point.set(coordinateBytes(jwk.x), 1);
   point.set(coordinateBytes(jwk.y), 33);
-
   return point;
 }
 
@@ -69,7 +64,6 @@ function publicJwkFromPoint(point: Uint8Array): DpopPublicJwk {
   if (point.length !== 65 || point[0] !== 0x04) {
     throw new Error("Generated DPoP public key is not an uncompressed P-256 point.");
   }
-
   return {
     kty: "EC",
     crv: "P-256",
@@ -85,12 +79,10 @@ const loadOrCreatePrivateJwk = Effect.fn("dpop.loadOrCreatePrivateJwk")(function
     try: () => native.getSecureItem(DPOP_PROOF_KEY_STORAGE_KEY),
     catch: cloudDpopError("Could not read the DPoP proof key."),
   });
-
   if (stored !== undefined && stored !== "") {
     const jwk = yield* decodePrivateJwk(stored).pipe(
       Effect.mapError(cloudDpopError("Stored DPoP proof key is invalid.")),
     );
-
     const matches = yield* Effect.try({
       try: () =>
         native.dpopKeyMatches(
@@ -99,31 +91,24 @@ const loadOrCreatePrivateJwk = Effect.fn("dpop.loadOrCreatePrivateJwk")(function
         ),
       catch: cloudDpopError("Stored DPoP proof key is invalid."),
     });
-
     if (!matches)
       return yield* new CloudDpopError({ message: "Stored DPoP proof key is invalid." });
-
     return jwk;
   }
-
   const jwk = yield* Effect.try({
     try: (): DpopPrivateJwk => {
       const key = new Uint8Array(native.generateDpopKey());
-
       return { ...publicJwkFromPoint(key.slice(32)), d: Base64Url.encode(key.slice(0, 32)) };
     },
     catch: cloudDpopError("Could not generate the DPoP key pair."),
   });
-
   const encoded = yield* encodePrivateJwk(jwk).pipe(
     Effect.mapError(cloudDpopError("Could not encode the DPoP proof key.")),
   );
-
   yield* Effect.try({
     try: () => native.setSecureItem(DPOP_PROOF_KEY_STORAGE_KEY, encoded),
     catch: cloudDpopError("Could not store the DPoP proof key."),
   });
-
   return jwk;
 });
 
@@ -131,19 +116,16 @@ export const makeLoadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(f
   native: DpopNative,
 ) {
   const { d, ...publicJwk } = yield* loadOrCreatePrivateJwk(native);
-
   const privateKey = yield* Effect.try({
     try: () => toArrayBuffer(Result.getOrThrow(Base64Url.decode(d))),
     catch: cloudDpopError("Could not import the DPoP private key."),
   });
-
   return {
     publicJwk,
     sign: (signingInput) =>
       Effect.try({
         try: () => {
           markStartupPhase("DPoP signature started");
-
           try {
             return new Uint8Array(native.signDpop(privateKey, toArrayBuffer(signingInput)));
           } finally {
@@ -155,13 +137,3 @@ export const makeLoadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(f
       }),
   } satisfies DpopProof.DpopProofKey;
 });
-
-/**
- * The relay DPoP signer over the native key store, which is first asked for when a key loads.
- * The Keychain-backed key reports as "expo-secure-store", the only native store the contract names.
- */
-export const layerSigner = (native: () => DpopNative) =>
-  DpopProof.layerSigner({
-    keyStore: "expo-secure-store",
-    loadOrCreateKey: Effect.suspend(() => makeLoadOrCreateProofKey(native())),
-  });

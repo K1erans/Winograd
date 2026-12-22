@@ -1,10 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Predicate from "effect/Predicate";
 import * as Socket from "effect/socket/Socket";
 
-import { nativeWebSocketConstructor, type NativeSocket } from "./webSocketConnection.ts";
+import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
 class FakeNativeSocket implements NativeSocket {
   readonly sent: Array<string | ArrayBuffer> = [];
@@ -63,7 +62,6 @@ class FakeNativeSocket implements NativeSocket {
   }
   #add<A>(set: Set<A>, listener: A) {
     set.add(listener);
-
     return { remove: () => void set.delete(listener) };
   }
 }
@@ -72,7 +70,7 @@ const connect = (native: FakeNativeSocket) =>
   Socket.makeWebSocket("ws://host.test/ws").pipe(
     Effect.provideService(
       Socket.WebSocketConstructor,
-      nativeWebSocketConstructor(() => native),
+      makeConstructor(() => native),
     ),
   );
 
@@ -83,13 +81,12 @@ const open = (native: FakeNativeSocket) =>
     // The adapter is built when the reader acquires the connection.
     yield* Effect.yieldNow;
     native.emitOpen();
-
     return { reader: yield* Fiber.join(reader), writer: yield* socket.writer };
   });
 
 it("starts delivering to a listener added during dispatch on the next message", () => {
   const native = new FakeNativeSocket();
-  const socket = nativeWebSocketConstructor(() => native)("ws://host.test/ws");
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
   let received = 0;
   const added = () => received++;
   socket.addEventListener("message", () => socket.addEventListener("message", added));
@@ -111,7 +108,6 @@ it.effect("keeps Effect's synchronous writes in order across async native sends"
     yield* Effect.promise(() => allSent);
     assert.strictEqual(native.maxInFlight, 1);
     assert.strictEqual(native.sent[0], "first");
-    // SAFETY: the second write was a Uint8Array, which Connection.send converts to an ArrayBuffer slice before it reaches the native socket.
     assert.deepStrictEqual([...new Uint8Array(native.sent[1] as ArrayBuffer)], [1, 2, 3]);
     assert.strictEqual(native.sent[2], "third");
 
@@ -119,6 +115,19 @@ it.effect("keeps Effect's synchronous writes in order across async native sends"
     assert.deepStrictEqual(yield* reader.pull, ["hello"]);
   }).pipe(Effect.scoped),
 );
+
+it("keeps order when a long outbox is compacted mid-drain", async () => {
+  const native = new FakeNativeSocket();
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
+  native.emitOpen();
+  const expected = Array.from({ length: 3010 }, (_, index) => `frame-${index}`);
+  for (const frame of expected.slice(0, 3000)) socket.send(frame);
+  await native.sentCount(1600);
+  for (const frame of expected.slice(3000)) socket.send(frame);
+  await native.sentCount(expected.length);
+  assert.strictEqual(native.maxInFlight, 1);
+  assert.deepStrictEqual(native.sent, expected);
+});
 
 it.effect("fails the reader when the native socket errors", () =>
   Effect.gen(function* () {
@@ -138,30 +147,29 @@ it.effect("reports a peer close without a status as an abnormal close", () =>
     native.emitClosed();
     const error = yield* Effect.flip(reader.pull);
     const reason = error.reason;
-    assert.strictEqual(Predicate.isTagged(reason, "SocketCloseError") ? reason.code : null, 1005);
+    assert.strictEqual(reason._tag === "SocketCloseError" ? reason.code : null, 1005);
   }).pipe(Effect.scoped),
 );
 
 it("forwards custom headers to the native socket factory", () => {
   const native = new FakeNativeSocket();
   let capturedHeaders: Readonly<Record<string, string>> | undefined;
-
-  const ctor = nativeWebSocketConstructor((_url, headers) => {
+  const ctor = makeConstructor((_url, headers) => {
     capturedHeaders = headers;
-
     return native;
   });
-
   ctor("ws://host.test/ws", { headers: { authorization: "Bearer secret" } });
   assert.deepStrictEqual(capturedHeaders, { authorization: "Bearer secret" });
 });
 
 it("buffers messages received before open and flushes them right after open", () => {
   const native = new FakeNativeSocket();
-  const socket = nativeWebSocketConstructor(() => native)("ws://host.test/ws");
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
   const events: Array<string> = [];
   socket.addEventListener("open", () => events.push("open"));
-  socket.addEventListener("message", (event) => events.push(`message:${String(event.data)}`));
+  socket.addEventListener("message", (event) =>
+    events.push(`message:${String((event as { data?: unknown }).data)}`),
+  );
 
   native.emitMessage("early-1");
   native.emitMessage("early-2");
@@ -175,14 +183,12 @@ it.effect("fails and closes when a native send stalls on a half-open socket", ()
   Effect.gen(function* () {
     const native = new FakeNativeSocket();
     native.send = () => new Promise<void>(() => {});
-
     const socket = yield* Socket.makeWebSocket("ws://host.test/ws").pipe(
       Effect.provideService(
         Socket.WebSocketConstructor,
-        nativeWebSocketConstructor(() => native, { sendTimeoutMs: 20 }),
+        makeConstructor(() => native, { sendTimeoutMs: 20 }),
       ),
     );
-
     const reader = yield* socket.reader.pipe(Effect.forkScoped);
     yield* Effect.yieldNow;
     native.emitOpen();
@@ -201,11 +207,10 @@ it("still closes cleanly when native close throws", () => {
   native.close = () => {
     throw new Error("already disposed");
   };
-
-  const socket = nativeWebSocketConstructor(() => native)("ws://host.test/ws");
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
   let closedCode: number | undefined;
   socket.addEventListener("close", (event) => {
-    closedCode = event.code;
+    closedCode = (event as { code?: number }).code;
   });
   native.emitOpen();
   socket.close(1000);

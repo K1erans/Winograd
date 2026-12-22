@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import * as Socket from "effect/socket/Socket";
 
 type EventType = "open" | "message" | "error" | "close";
@@ -17,11 +16,6 @@ export interface NativeSocket {
   addOnErrorListener(listener: (error: Error) => void): Subscription;
 }
 
-interface DispatchedEvent extends Socket.WebSocketEvent {
-  readonly message?: string;
-  readonly wasClean?: boolean;
-}
-
 interface Listener {
   readonly listener: (event: Socket.WebSocketEvent) => void;
   readonly once: boolean;
@@ -32,6 +26,7 @@ const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
 const DEFAULT_SEND_TIMEOUT_MS = 15_000;
+const OUTBOX_COMPACT_THRESHOLD = 1024;
 
 export interface ConnectionOptions {
   /** Max time a single native `send()` may stay pending before the socket is treated as dead. */
@@ -47,7 +42,8 @@ export class Connection implements Socket.WebSocketLike {
   readonly #listeners = new Map<EventType, Array<Listener>>();
   readonly #subscriptions: ReadonlyArray<Subscription>;
   // Nitro only keeps order between sends that were awaited, and Effect writes synchronously.
-  readonly #outbox: Array<string | ArrayBuffer> = [];
+  #outbox: Array<string | ArrayBuffer | undefined> = [];
+  #outboxHead = 0;
   // Native receive loops can deliver a frame before `didOpen` runs on JS; hold until OPEN.
   readonly #pendingMessages: Array<string | ArrayBuffer> = [];
   #draining = false;
@@ -73,7 +69,6 @@ export class Connection implements Socket.WebSocketLike {
     options?: { readonly once?: boolean },
   ): void {
     const entries = this.#listeners.get(type) ?? [];
-
     if (entries.some((entry) => entry.listener === listener)) return;
     entries.push({ listener, once: options?.once === true });
     this.#listeners.set(type, entries);
@@ -81,7 +76,6 @@ export class Connection implements Socket.WebSocketLike {
 
   removeEventListener(type: EventType, listener: (event: Socket.WebSocketEvent) => void): void {
     const entries = this.#listeners.get(type);
-
     if (entries === undefined) return;
     this.#listeners.set(
       type,
@@ -93,15 +87,13 @@ export class Connection implements Socket.WebSocketLike {
     if (this.readyState === CONNECTING) {
       throw new Error("InvalidStateError: WebSocket is still connecting");
     }
-
     // Browsers drop writes after close instead of throwing.
     if (this.readyState !== OPEN) return;
     this.#outbox.push(
-      Predicate.isString(data)
+      typeof data === "string"
         ? data
         : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
     );
-
     if (!this.#draining) void this.#drain();
   }
 
@@ -110,8 +102,8 @@ export class Connection implements Socket.WebSocketLike {
     this.readyState = CLOSING;
     this.#localCloseCode = code;
     this.#outbox.length = 0;
+    this.#outboxHead = 0;
     this.#pendingMessages.length = 0;
-
     try {
       this.#native.close();
     } catch {
@@ -123,16 +115,13 @@ export class Connection implements Socket.WebSocketLike {
     if (this.#sendTimeoutMs <= 0 || !Number.isFinite(this.#sendTimeoutMs)) {
       return this.#native.send(payload);
     }
-
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         reject(new Error(`WebSocket send timed out after ${this.#sendTimeoutMs}ms`));
       }, this.#sendTimeoutMs);
-
       this.#native.send(payload).then(
         () => {
           if (settled) return;
@@ -152,11 +141,21 @@ export class Connection implements Socket.WebSocketLike {
 
   async #drain(): Promise<void> {
     this.#draining = true;
-
     try {
-      while (this.#outbox.length > 0 && this.readyState === OPEN) {
-        const next = this.#outbox.shift()!;
-
+      while (this.#outboxHead < this.#outbox.length && this.readyState === OPEN) {
+        const head = this.#outboxHead;
+        const next = this.#outbox[head]!;
+        const nextHead = head + 1;
+        if (nextHead >= this.#outbox.length) {
+          this.#outbox.length = 0;
+          this.#outboxHead = 0;
+        } else if (nextHead >= OUTBOX_COMPACT_THRESHOLD && nextHead * 2 >= this.#outbox.length) {
+          this.#outbox = this.#outbox.slice(nextHead);
+          this.#outboxHead = 0;
+        } else {
+          this.#outbox[head] = undefined;
+          this.#outboxHead = nextHead;
+        }
         try {
           await this.#sendWithTimeout(next);
         } catch (cause) {
@@ -168,12 +167,10 @@ export class Connection implements Socket.WebSocketLike {
           this.close(1006);
           this.#deferClose = false;
           this.#handleError(error);
-
           if (this.#deferredClosePending) {
             this.#deferredClosePending = false;
             this.#handleClose();
           }
-
           return;
         }
       }
@@ -186,10 +183,8 @@ export class Connection implements Socket.WebSocketLike {
     if (this.readyState !== CONNECTING) return;
     this.readyState = OPEN;
     this.#dispatch("open", { type: "open" });
-
     if (this.#pendingMessages.length > 0 && this.readyState === OPEN) {
       const queued = this.#pendingMessages.splice(0);
-
       for (const data of queued) {
         if (this.readyState !== OPEN) break;
         this.#dispatch("message", { type: "message", data });
@@ -200,10 +195,8 @@ export class Connection implements Socket.WebSocketLike {
   #handleMessage(data: string | ArrayBuffer): void {
     if (this.readyState === CONNECTING) {
       this.#pendingMessages.push(data);
-
       return;
     }
-
     if (this.readyState !== OPEN) return;
     this.#dispatch("message", { type: "message", data });
   }
@@ -216,42 +209,36 @@ export class Connection implements Socket.WebSocketLike {
 
   #handleClose(): void {
     if (this.readyState === CLOSED) return;
-
     if (this.#deferClose) {
       this.#deferredClosePending = true;
-
       return;
     }
-
     this.readyState = CLOSED;
-
+    this.#outbox.length = 0;
+    this.#outboxHead = 0;
     for (const subscription of this.#subscriptions) subscription.remove();
     // Nitro reports no close code: 1005 is the spec's "no status received".
     const code = this.#localCloseCode ?? (this.#failed ? 1006 : 1005);
     this.#dispatch("close", { type: "close", code, reason: "", wasClean: !this.#failed });
   }
 
-  #dispatch(type: EventType, event: DispatchedEvent): void {
+  #dispatch(type: EventType, event: Socket.WebSocketEvent & Record<string, unknown>): void {
     const entries = this.#listeners.get(type);
-
     if (entries === undefined || entries.length === 0) return;
-
     if (entries.some((entry) => entry.once)) {
       this.#listeners.set(
         type,
         entries.filter((entry) => !entry.once),
       );
     }
-
     const listenerCount = entries.length;
-
     for (let index = 0; index < listenerCount; index++) {
       entries[index]!.listener(event);
     }
   }
 }
 
-export const nativeWebSocketConstructor =
+export const makeConstructor =
   (
     open: (url: string, headers?: Readonly<Record<string, string>>) => NativeSocket,
     connectionOptions?: ConnectionOptions,
@@ -260,15 +247,13 @@ export const nativeWebSocketConstructor =
     if (options === undefined || (Array.isArray(options) && options.length === 0)) {
       return new Connection(open(url), connectionOptions);
     }
-
     if (
-      !Predicate.isString(options) &&
+      typeof options === "object" &&
       !Array.isArray(options) &&
       (options.protocols === undefined ||
         (Array.isArray(options.protocols) && options.protocols.length === 0))
     ) {
       return new Connection(open(url, options.headers), connectionOptions);
     }
-
     throw new TypeError("WebSocket subprotocols are not supported by Nitro UI");
   };

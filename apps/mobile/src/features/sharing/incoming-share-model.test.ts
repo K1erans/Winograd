@@ -10,7 +10,6 @@ import {
   selectIncomingShareAttachments,
   selectIncomingShareAttachmentsForServer,
 } from "./incoming-share-model";
-import { Predicate } from "effect";
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
@@ -20,13 +19,11 @@ vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { PNG: "png", JPEG: "jpeg" },
   ImageManipulator: {
     manipulate: (source: string | { width: number; height: number }) => {
-      let size = Predicate.isString(source) ? { width: 3000, height: 1500 } : source;
-
+      let size = typeof source === "string" ? { width: 3000, height: 1500 } : source;
       const context = {
         resize: (next: { width: number; height: number }) => {
           nativeImage.resize(next);
           size = next;
-
           return context;
         },
         renderAsync: async () => ({
@@ -35,7 +32,6 @@ vi.mock("expo-image-manipulator", () => ({
           saveAsync: async () => ({ uri: "file:///cache/resized.png", base64: "YWJj" }),
         }),
       };
-
       return context;
     },
   },
@@ -48,14 +44,12 @@ describe("incoming native shares", () => {
       value: "file:///shared/Screenshot.png",
       mimeType: "image/png",
     };
-
     const payloads: SharePayload[] = [
       { shareType: "text", value: "Please explain this error" },
       { shareType: "url", value: "https://example.com/issue/1" },
       { shareType: "text", value: "Please explain this error" },
       image,
     ];
-
     const resolvedImage: ResolvedSharePayload = {
       ...image,
       contentUri: image.value,
@@ -64,7 +58,6 @@ describe("incoming native shares", () => {
       contentSize: 3,
       originalName: "Screenshot.png",
     };
-
     const removeOwnedFile = vi.fn(() => Promise.resolve());
     const readBase64 = vi.fn(async () => "YWJj");
     const persistedUri = "file:///documents/t3-composer-attachments/Screenshot.png";
@@ -148,13 +141,64 @@ describe("incoming native shares", () => {
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
   });
 
+  it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
+    const persistedUri = "file:///documents/t3-composer-attachments/photo.jpg";
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-jpg",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/photo.jpg", mimeType: "image/jpg" },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => "YWJj",
+        persistFile: async () => persistedUri,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(draft.warnings).toEqual([]);
+    expect(draft.attachments).toEqual([
+      expect.objectContaining({ type: "image", mimeType: "image/jpeg", fileUri: persistedUri }),
+    ]);
+  });
+
+  it("compresses oversized shared images without metadata when resizeImages is false", async () => {
+    nativeImage.resize.mockClear();
+    const oversizedBase64 = "A".repeat(Math.ceil((PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1) / 3) * 4);
+    const persistedUri = "file:///documents/t3-composer-attachments/large.jpg";
+    const persistFile = vi.fn(async () => persistedUri);
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-oversized-no-resize",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/large.jpg", mimeType: "image/jpeg" },
+      ],
+      resolvedPayloads: [],
+      resizeImages: false,
+      fileReader: {
+        readBase64: async () => oversizedBase64,
+        persistFile,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(nativeImage.resize).not.toHaveBeenCalled();
+    expect(persistFile).toHaveBeenCalledWith("file:///cache/resized.png", "large.jpg");
+    expect(draft.attachments).toHaveLength(1);
+    expect(draft.warnings).toEqual([]);
+  });
+
   it("skips oversized images and releases the temporary native file", async () => {
     const image: SharePayload = {
       shareType: "image",
       value: "file:///shared/huge.png",
       mimeType: "image/png",
     };
-
     const readBase64 = vi.fn(async () => "unused");
     const removeOwnedFile = vi.fn(() => Promise.resolve());
 
@@ -188,7 +232,6 @@ describe("incoming native shares", () => {
       value: "file:///shared/report.pdf",
       mimeType: "application/pdf",
     };
-
     const readBase64 = vi.fn(async () => "unused");
     const persistFile = vi.fn(async () => "file:///documents/report.pdf");
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
@@ -278,7 +321,6 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
-
     const persistFile = vi.fn(async () => "file:///documents/report.pdf");
     const readSize = vi.fn(async (uri: string) => (uri.startsWith("content:") ? null : 42));
 
@@ -395,14 +437,12 @@ describe("share cleanup ownership", () => {
 
   it("deletes only the resolver's share copies on Android", () => {
     const data = "file:///data/user/0/codes.t3.app";
-
     const owned = (uri: string, platform = "android") =>
       isOwnedShareFileUri(uri, {
         platform,
         cacheUri: `${data}/cache/`,
         otherRootUris: [`${data}/files/`],
       });
-
     const copy = `${data}/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11`;
     expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
     expect(
@@ -410,7 +450,6 @@ describe("share cleanup ownership", () => {
         "file:///data/data/codes.t3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
       ),
     ).toBe(true);
-
     for (const uri of [
       `${data}/files/t3-composer-attachments/id-report.pdf`,
       `${data}/files/SQLite/state.db`,
@@ -421,7 +460,6 @@ describe("share cleanup ownership", () => {
     ]) {
       expect(owned(uri)).toBe(false);
     }
-
     expect(owned(`${data}/files/SQLite/state.db`, "ios")).toBe(true);
   });
 });

@@ -23,11 +23,9 @@ vi.mock("expo-crypto", () => ({
 
 const secureStore = new Map<string, string>();
 let failNextRead = false;
-
 vi.mock("expo", async () => {
   const { createNodeDpopKeysModule } = await import("./dpop.testing");
   const dpopKeys = createNodeDpopKeysModule();
-
   return { requireNativeModule: () => dpopKeys };
 });
 
@@ -35,20 +33,16 @@ vi.mock("expo-secure-store", () => ({
   getItemAsync: (key: string) => {
     if (failNextRead) {
       failNextRead = false;
-
       return Promise.reject(new Error("keychain locked"));
     }
-
     return Promise.resolve(secureStore.get(key) ?? null);
   },
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
-
     return Promise.resolve();
   },
   deleteItemAsync: (key: string) => {
     secureStore.delete(key);
-
     return Promise.resolve();
   },
 }));

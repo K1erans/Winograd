@@ -11,7 +11,8 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
-import { mFallback, msg } from "gt-i18n";
+import { presentConnectionState } from "./presentation.ts";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
@@ -25,6 +26,7 @@ export interface ConnectionDiagnosisHop {
 export interface ConnectionDiagnosis {
   /** Names the part that failed, e.g. "Mac mini's tunnel is offline". */
   readonly headline: string;
+  readonly retryAttempt: number | null;
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
   readonly steps: ReadonlyArray<string>;
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
@@ -66,45 +68,34 @@ const NOT_ANSWERING: ReadonlySet<ConnectionFailureCause> = new Set([
 
 function locate(input: ConnectionDiagnosisInput): Located | null {
   const failure = input.state.lastFailure;
-
   if (input.state.network === "offline" || input.state.phase === "offline") {
     return { hop: "device", cause: "offline" };
   }
-
   if (failure?._tag === "ConnectionBlockedError" && failure.serverUpdateRequired) {
     return { hop: "server", cause: "outdated" };
   }
-
   if (failure?.reason === "session-pending") {
     return { hop: "device", cause: "session_pending" };
   }
-
   if (failure?.hop !== undefined) {
     return { hop: failure.hop, cause: failure.failureCause ?? null };
   }
-
   if (failure !== null) {
     const unreachable =
       failure.reason === "network" ||
       failure.reason === "timeout" ||
       failure.reason === "transport";
-
     const via = failure.via ?? input.via;
-
     return {
       hop: unreachable && via === "relay" ? "tunnel" : "server",
       cause: null,
       guessed: true,
     };
   }
-
   const status = input.relayStatus;
-
   if (status?.status !== "offline") return null;
-
   if (status.offlineReason === "tunnel_released") return { hop: "tunnel", cause: "released" };
   const cause = status.endpointFailure ?? null;
-
   return { hop: cause !== null && NOT_ANSWERING.has(cause) ? "server" : "tunnel", cause };
 }
 
@@ -125,6 +116,16 @@ function headline(
       return resolve(msg`${{ host }} runs an older Winograd`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
+    case "session_expired":
+      return resolve(msg`This device's session on ${{ host }} expired`);
+    case "session_revoked":
+      return resolve(msg`This device's access to ${{ host }} was revoked`);
+    case "missing_credential":
+      return resolve(msg`Winograd on ${{ host }} did not receive this device's sign-in`);
+    case "dpop_proof_rejected":
+      return located.hop === "relay"
+        ? resolve(msg("T3 Connect rejected this device's sign-in proof"))
+        : resolve(msg`Winograd on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -152,7 +153,6 @@ function headline(
     case null:
       break;
   }
-
   switch (located.hop) {
     case "device":
       return resolve(msg("This device could not prepare the connection"));
@@ -168,7 +168,10 @@ function headline(
         ? resolve(msg`This device can't reach ${{ host }}'s tunnel`)
         : resolve(msg`T3 Connect could not reach ${{ host }}'s tunnel`);
     case "server":
-      return failure?.reason === "authentication" || failure?.reason === "permission"
+      if (failure?.reason === "permission") {
+        return resolve(msg`This device does not have permission to access ${{ host }}`);
+      }
+      return failure?.reason === "authentication"
         ? resolve(msg`Winograd on ${{ host }} did not accept this device`)
         : resolve(msg`Winograd on ${{ host }} did not answer`);
   }
@@ -178,12 +181,12 @@ function steps(
   host: string,
   located: Located,
   failure: ConnectionAttemptError | null,
+  relayPath: boolean,
   resolve: M,
 ): string[] {
   const checkHost = resolve(
     msg`On ${{ host }}, check Settings > Sharing & access or run \`wino connect status\`.`,
   );
-
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the internet. Winograd reconnects on its own."))];
@@ -195,7 +198,6 @@ function steps(
     case "approval_pending": {
       const code =
         failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
-
       return [
         code
           ? resolve(
@@ -209,7 +211,6 @@ function steps(
         ),
       ];
     }
-
     case "outdated":
       return [resolve(msg`Update Winograd on ${{ host }}.`)];
     case "clock_skew":
@@ -217,6 +218,42 @@ function steps(
         resolve(
           msg`Turn on automatic date and time on this device and on ${{ host }}, then retry.`,
         ),
+      ];
+    case "session_expired":
+      return [
+        relayPath
+          ? resolve(
+              msg`This device's session on ${{ host }} expired. Retry, or sign out of T3 Connect and sign in again.`,
+            )
+          : resolve(
+              msg`This device's session on ${{ host }} expired. Pair it again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "session_revoked":
+      return [
+        relayPath
+          ? resolve(
+              msg`This device's access to ${{ host }} was revoked. Retry, or approve this device again on ${{ host }}.`,
+            )
+          : resolve(
+              msg`This device's access to ${{ host }} was revoked. Pair it again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "missing_credential":
+      return [
+        relayPath
+          ? resolve(msg("Retry. If it keeps failing, sign out of T3 Connect and sign in again."))
+          : resolve(
+              msg`Check whether a reverse proxy in front of ${{ host }} is stripping the Authorization header, or pair this device again with a new pairing link from ${{ host }}.`,
+            ),
+      ];
+    case "dpop_proof_rejected":
+      return [
+        relayPath
+          ? resolve(msg("Retry. If it keeps failing, sign out of T3 Connect and sign in again."))
+          : resolve(
+              msg`Retry. If it keeps failing, check any proxy between this device and ${{ host }}, or pair this device again.`,
+            ),
       ];
     case "not_linked":
       return [
@@ -258,7 +295,6 @@ function steps(
     case null:
       break;
   }
-
   switch (located.hop) {
     case "device":
       return [
@@ -282,11 +318,26 @@ function steps(
           ]
         : [resolve(msg`Make sure ${{ host }} is awake and online.`), checkHost];
     case "server":
+      if (failure?.reason === "permission") {
+        return [
+          relayPath
+            ? resolve(
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Retry, or sign out of T3 Connect and sign in again.`,
+              )
+            : resolve(
+                msg`This device's sign-in to ${{ host }} does not grant the required access. Pair it again with a pairing link from ${{ host }} that grants the needed permissions.`,
+              ),
+        ];
+      }
       return failure?.reason === "authentication"
         ? [
-            resolve(
-              msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
-            ),
+            relayPath
+              ? resolve(
+                  msg`Winograd on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
+                )
+              : resolve(
+                  msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
+                ),
           ]
         : [
             resolve(msg`Make sure Winograd is running on ${{ host }}.`),
@@ -308,6 +359,10 @@ function helpSection(
       return "the-clock-is-off";
     case "session_pending":
     case "approval_pending":
+    case "session_expired":
+    case "session_revoked":
+    case "missing_credential":
+    case "dpop_proof_rejected":
     case "not_linked":
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
@@ -329,12 +384,10 @@ function helpSection(
     case null:
       break;
   }
-
   const onThisDevice =
     failure?.reason === "network" ||
     failure?.reason === "transport" ||
     failure?.reason === "timeout";
-
   switch (located.hop) {
     case "device":
       return "this-device-cant-reach-t3-connect";
@@ -377,23 +430,19 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
  */
 export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ConnectionDiagnosis | null {
   const located = locate(input);
-
   if (located === null) return null;
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
-
   const relayPath =
     located.hop === "relay" ||
     located.hop === "tunnel" ||
     (failure === null && input.relayStatus?.status === "offline") ||
     (failure?.via ?? input.via) === "relay";
-
   const order: ReadonlyArray<ConnectionHop> = HOP_ORDER[relayPath ? "relay" : "direct"];
   const failedIndex = order.indexOf(located.hop);
-
   const hops = order.map((hop, index): ConnectionDiagnosisHop => ({
     hop,
     label: hopLabel(hop, host, resolve),
@@ -408,11 +457,9 @@ export function presentConnectionDiagnosis(
   // The relay health check only explains the state when no attempt has failed yet.
   const httpStatus = failure !== null ? failure.httpStatus : input.relayStatus?.endpointStatus;
   const facts: Array<readonly [string, string]> = [];
-
   const add = (label: string, value: string | number | null | undefined) => {
     if (value !== null && value !== undefined && value !== "") facts.push([label, String(value)]);
   };
-
   add(
     resolve(msg({ context: "diagnostics field label" })`Cause`),
     located.cause ?? failure?.reason,
@@ -439,8 +486,10 @@ export function presentConnectionDiagnosis(
 
   return {
     headline: headline(host, located, failure, resolve),
+    retryAttempt:
+      presentConnectionState(input.state).phase === "reconnecting" ? input.state.attempt : null,
     hops,
-    steps: steps(host, located, failure, resolve),
+    steps: steps(host, located, failure, relayPath, resolve),
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"

@@ -8,10 +8,11 @@ import {
 } from "@t3tools/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
+import type { M } from "gt-react";
 import { Atom } from "effect/reactivity";
 
-import { m } from "~/i18n/messages";
 import { refreshDeviceHubAccess } from "~/state/device";
+import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;
@@ -39,6 +40,7 @@ export interface DeviceStreamSession {
 }
 
 export interface DeviceStreamKey {
+  readonly resolve: M;
   readonly environmentId: EnvironmentId;
   readonly hostId: string;
   readonly platform: DevicePlatform;
@@ -62,18 +64,6 @@ export const IDLE_DEVICE_STREAM_STATE: DeviceStreamState = {
   phoneUnavailable: false,
 };
 
-export const deviceScreenKey = (environmentId: EnvironmentId, hostId: string, deviceId: string) =>
-  `${environmentId}\u0000${hostId}\u0000${deviceId}`;
-
-/**
- * The screen one view's stream last reported, null while that view streams nothing.
- * Keyed by view, not device: two views of one device stream independently, and one
- * ending must not clear the other's size. The mini player lays out its frame from it.
- */
-export const deviceStreamScreenAtom = Atom.family((viewId: string) =>
-  Atom.make<DeviceScreenSize | null>(null).pipe(Atom.withLabel(`device-stream-screen:${viewId}`)),
-);
-
 /** A device's video and input connection, live while a view reads it. */
 export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
   Atom.make((get): DeviceStreamSession => {
@@ -86,13 +76,11 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
     let controlRejectedListener: (() => void) | null = null;
     let state = IDLE_DEVICE_STREAM_STATE;
     let session: DeviceStreamSession;
-
     const update = (patch: Partial<DeviceStreamState>) => {
       state = { ...state, ...patch };
       session = { ...session, state };
       get.setSelf(session);
     };
-
     const client = createDeviceStreamClient(
       {
         platform: key.platform,
@@ -109,7 +97,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         },
         onDuoUnavailable: () => update({ phoneUnavailable: true }),
         onStatus: (status, detail) =>
-          update(status === "streaming" ? { status, detail, hasFrame: true } : { status, detail }),
+          update({ status, detail, ...(status === "streaming" ? { hasFrame: true } : {}) }),
         onScreen: (screen) => {
           get.set(screenAtom, screen);
           update({ screen });
@@ -119,11 +107,10 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
           update({ mjpegUrl, mjpegGeneration: state.mjpegGeneration + 1 }),
         onCanvasVideo: () => update({ mjpegUrl: null }),
         onInputConnected: (connected, detail) =>
-          update({ input: detail ? { connected, detail } : { connected } }),
+          update({ input: { connected, ...(detail ? { detail } : {}) } }),
       },
-      m,
+      key.resolve,
     );
-
     session = {
       stream: client,
       canvas,
@@ -146,7 +133,6 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
       get.registry.set(screenAtom, null);
     });
     client.start();
-
     return session;
   }).pipe(Atom.withLabel(`device-stream:${key.platform}:${key.deviceId}`)),
 );

@@ -6,7 +6,6 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 
 export type ElectronThermalState = ReturnType<Electron.PowerMonitor["getCurrentThermalState"]>;
-
 export type ElectronIdleState = ReturnType<Electron.PowerMonitor["getSystemIdleState"]>;
 
 export class ElectronPowerMonitor extends Context.Service<
@@ -29,19 +28,16 @@ export class ElectronPowerMonitor extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronPowerMonitor") {}
 
-const onSimpleEvent: ElectronPowerMonitor["Service"]["onSimpleEvent"] = (eventName, listener) => {
-  const emitter: NodeJS.EventEmitter = Electron.powerMonitor;
-
-  return Effect.acquireRelease(
+const onSimpleEvent: ElectronPowerMonitor["Service"]["onSimpleEvent"] = (eventName, listener) =>
+  Effect.acquireRelease(
     Effect.sync(() => {
-      emitter.on(eventName, listener);
+      Electron.powerMonitor.on(eventName as any, listener as any);
     }),
     () =>
       Effect.sync(() => {
-        emitter.removeListener(eventName, listener);
+        Electron.powerMonitor.removeListener(eventName as any, listener as any);
       }),
   ).pipe(Effect.asVoid);
-};
 
 const onThermalStateChange: ElectronPowerMonitor["Service"]["onThermalStateChange"] = (
   listener,
@@ -51,7 +47,6 @@ const onThermalStateChange: ElectronPowerMonitor["Service"]["onThermalStateChang
   ): void => {
     listener(event.state);
   };
-
   return Effect.acquireRelease(
     Effect.sync(() => {
       Electron.powerMonitor.on("thermal-state-change", wrapped);
@@ -69,7 +64,6 @@ const onSpeedLimitChange: ElectronPowerMonitor["Service"]["onSpeedLimitChange"] 
   ): void => {
     listener(event.limit);
   };
-
   return Effect.acquireRelease(
     Effect.sync(() => {
       Electron.powerMonitor.on("speed-limit-change", wrapped);

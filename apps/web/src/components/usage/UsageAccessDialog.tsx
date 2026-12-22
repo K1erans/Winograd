@@ -12,7 +12,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { Predicate } from "effect";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -48,21 +47,17 @@ const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${pro
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
 function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
   const gt = useGT();
-
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
   });
-
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
 
   const toggle = (prompt: UsageAccessPrompt, checked: boolean) =>
     setDeclined((current) => {
       const next = new Set(current);
-
       if (checked) next.delete(promptKey(prompt));
       else next.add(promptKey(prompt));
-
       return next;
     });
 
@@ -70,23 +65,17 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     const configs = prompts.map((prompt) =>
       appAtomRegistry.get(serverEnvironment.configValueAtom(prompt.environmentId)),
     );
-
     // A save rewrites the instance from its saved settings, so it waits until they have loaded.
     if (configs.some((config) => config === null)) {
       toastManager.add({ type: "error", title: gt`Could not save usage access` });
-
       return;
     }
-
     setSaving(true);
-
     const results = await Promise.all(
       prompts.map((prompt, index) => {
         const access: ProviderUsageAccess =
           allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-
         const config = configs[index];
-
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
           input: {
@@ -104,21 +93,19 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
         });
       }),
     );
-
     setSaving(false);
-
     const failure = results.find(
-      (result) => Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result),
+      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
     );
-
-    if (failure !== undefined && Predicate.isTagged(failure, "Failure")) {
+    if (failure !== undefined && failure._tag === "Failure") {
       const cause = squashAtomCommandFailure(failure);
-      const toast = { type: "error" as const, title: gt`Could not save usage access` };
-      toastManager.add(cause instanceof Error ? { ...toast, description: cause.message } : toast);
-
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save usage access`,
+        ...(cause instanceof Error ? { description: cause.message } : {}),
+      });
       return;
     }
-
     onAnswered();
   };
 
@@ -135,12 +122,10 @@ type UsageAccessChoices = ReturnType<typeof useUsageAccessChoices>;
 
 function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-
   return prompts.map((prompt) => {
     const snapshot = presentations
       .get(prompt.environmentId)
       ?.serverConfig?.providers.find((provider) => provider.instanceId === prompt.instanceId);
-
     return {
       prompt,
       key: promptKey(prompt),
@@ -166,12 +151,10 @@ function UsageAccessRows({
   const m = useMessages();
   const agents = usePromptLabels(prompts);
   const environments = [...new Set(prompts.map((prompt) => prompt.environmentId))];
-
   return (
     <div className="flex flex-col gap-4">
       {environments.map((environmentId) => {
         const group = agents.filter((agent) => agent.prompt.environmentId === environmentId);
-
         return (
           <section key={environmentId} className="flex flex-col gap-2">
             {environments.length > 1 ? (
@@ -244,7 +227,6 @@ export function UsageAccessQuestion({
   readonly prompts: readonly UsageAccessPrompt[];
 }) {
   const choices = useUsageAccessChoices(prompts, () => {});
-
   return (
     <section
       aria-labelledby="usage-access-title"
@@ -280,7 +262,6 @@ export function UsageAccessDialog({
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const choices = useUsageAccessChoices(prompts, () => onOpenChange(false));
-
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-md">

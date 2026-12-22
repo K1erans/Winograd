@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The scenario computes GitHub's file anchor digest.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The scenario computes GitHub's file anchor digest.
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentHttpApi,
@@ -14,9 +14,8 @@ import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { run } from "./shell.ts";
-import { environmentId, createState, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A pull request line link finishes jumping after the connection returns",
@@ -25,12 +24,10 @@ test(
     const path = "notes.txt";
     const original = Array.from({ length: 60 }, (_, index) => `Note ${index + 1}`);
     const changed = original.with(0, "Edited first note").with(59, "Edited last note");
-
     const contents = {
       oldContents: `${original.join("\n")}\n`,
       newContents: `${changed.join("\n")}\n`,
     };
-
     const patch = [
       "diff --git a/notes.txt b/notes.txt",
       "--- a/notes.txt",
@@ -49,7 +46,6 @@ test(
       "+Edited last note",
       "",
     ].join("\n");
-
     const workspace = await t3.project("demo", { [path]: contents.oldContents });
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/scenario/demo.git"], {
@@ -58,26 +54,21 @@ test(
     );
     const origin = app.baseUrl!;
     const environment = await runPromise(environmentId(origin));
-
     const project = await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* createState(T3_HOME).cli([
+        const { stdout } = yield* makeState(T3_HOME).cli([
           "auth",
           "session",
           "issue",
           "--token-only",
         ]);
-
         const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-
         const { projects } = yield* client.projects.snapshot({
           headers: { authorization: `Bearer ${stdout.trim()}` },
         });
-
         return projects.find((project) => project.workspaceRoot === workspace)!;
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-
     const detail = {
       provider: SourceControlProviderKind.make("github"),
       projectId: project.id,
@@ -126,23 +117,19 @@ test(
 
     // Serve a local PR fixture and drop the browser socket during its first full-file read.
     await browser.addInitScript(
-      ({ detail, patch, contents, exitFrame, successExit }) => {
+      ({ detail, patch, contents }) => {
         let dropped: WebSocket | undefined;
         const fetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
           const url = new URL(input instanceof Request ? input.url : input, location.origin);
-
           if (url.pathname !== "/api/pull-requests/diff") return fetch(input, init);
-
           if (dropped) document.documentElement.setAttribute("data-pr-patch-reloaded", "");
-
           return Response.json({
             patch,
             nextCursor: null,
             truncated: false,
           } satisfies PullRequestDiffResult);
         };
-
         const send = WebSocket.prototype.send;
         WebSocket.prototype.send = function (data) {
           if (
@@ -156,31 +143,27 @@ test(
               { once: true },
             );
           }
-
           const request: {
             _tag: string;
             tag: string;
             id: string;
             payload?: { number?: number };
           } | null = typeof data === "string" ? JSON.parse(data) : null;
-
           if (request?._tag !== "Request" || request.payload?.number !== detail.number) {
             return send.call(this, data);
           }
-
-          const reply = (value: PullRequestDetail | PullRequestActivity | typeof contents | null) =>
+          const reply = (value: unknown) =>
             queueMicrotask(() =>
               this.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
-                    ...exitFrame,
+                    _tag: "Exit",
                     requestId: request.id,
-                    exit: { ...successExit, value },
+                    exit: { _tag: "Success", value },
                   }),
                 }),
               ),
             );
-
           switch (request.tag) {
             case "pullRequests.detail":
               return reply(detail);
@@ -198,18 +181,16 @@ test(
               if (dropped) return reply(contents);
               dropped = this;
               queueMicrotask(() => this.close(4000, "Interrupted connection"));
-
               return;
             default:
               return send.call(this, data);
           }
         };
       },
-      { detail, patch, contents, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
+      { detail, patch, contents },
     );
 
     const digest = NodeCrypto.createHash("sha256").update(path).digest("hex");
-
     const query = new URLSearchParams({
       repository: detail.repository,
       number: String(detail.number),
@@ -218,28 +199,22 @@ test(
       selectedHost: "github.com",
       selectedUrl: `${detail.url}/files#diff-${digest}R30`,
     });
-
     await t3.open(`/pull-requests?${query}`);
     await browser
       .locator("html[data-pr-connected-again][data-pr-patch-reloaded]")
       .waitFor({ state: "attached" });
     await screen.getByRole("button", "Collapse diff", { exact: true }).waitFor();
-
     const linkedLineInView = () =>
       browser.evaluate(() => {
         const view = document.querySelector(".diff-render-surface");
-
         const line = view
           ?.querySelector("diffs-container")
           ?.shadowRoot?.querySelector('[data-line="30"]');
-
         if (!view || line?.textContent?.trim() !== "Note 30") return false;
         const bounds = view.getBoundingClientRect();
         const row = line.getBoundingClientRect();
-
         return row.height > 0 && row.top >= bounds.top && row.bottom <= bounds.bottom;
       });
-
     try {
       await expect.poll(linkedLineInView).toBe(true);
     } finally {

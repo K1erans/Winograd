@@ -7,11 +7,12 @@ import type {
 } from "@t3tools/contracts";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
+  rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
@@ -41,8 +42,8 @@ import {
   isAndroidDiscoveryUncertain,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
+import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
-import { Predicate } from "effect";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
@@ -56,6 +57,7 @@ export function DevicePanel(props: {
 }) {
   const { environmentId, threadId } = props.threadRef;
   const gt = useGT();
+  const m = useMessages();
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const open = useAtomCommand(deviceEnvironment.open);
@@ -64,13 +66,11 @@ export function DevicePanel(props: {
   // The panel stays mounted across thread switches, so an in-flight open or
   // power-off is tagged with the thread it belongs to and only shown there.
   const scope = `${environmentId}\u0000${threadId}`;
-
   const [operation, setOperation] = useState<{
     readonly scope: string;
     readonly pending: DeviceSummary | null;
     readonly error: string | null;
   } | null>(null);
-
   const pendingDevice = operation?.scope === scope ? operation.pending : null;
   const operationError = operation?.scope === scope ? operation.error : null;
   const pendingDeviceKey = pendingDevice ? deviceKey(pendingDevice) : null;
@@ -78,17 +78,13 @@ export function DevicePanel(props: {
   const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set());
   const [stopErrors, setStopErrors] = useState<Readonly<Record<string, string>>>({});
   const stopError = stopErrors[environmentId];
-
   const setStopError = (message: string | undefined) =>
     setStopErrors((current) => {
       const next = { ...current };
-
       if (message === undefined) delete next[environmentId];
       else next[environmentId] = message;
-
       return next;
     });
-
   const stoppingKey = (device: DeviceSummary) => `${environmentId}\u0000${deviceKey(device)}`;
   const isStopping = (device: DeviceSummary) => stopping.has(stoppingKey(device));
 
@@ -101,7 +97,6 @@ export function DevicePanel(props: {
   );
 
   const sessions = state.sessions.filter((session) => session.threadId === threadId);
-
   const activeSession = props.surface.target
     ? sessions.find(
         (session) =>
@@ -109,13 +104,11 @@ export function DevicePanel(props: {
           session.hostId === props.surface.target.hostId,
       )
     : undefined;
-
   const activeDevice = activeSession
     ? state.devices.find(
         (device) => device.hostId === activeSession.hostId && device.id === activeSession.deviceId,
       )
     : undefined;
-
   const activeHost = activeDevice
     ? state.hosts.find((host) => host.id === activeDevice.hostId)
     : undefined;
@@ -126,7 +119,6 @@ export function DevicePanel(props: {
   const startOperation = (pending: DeviceSummary | null) => {
     const started = { scope, pending, error: null };
     setOperation(started);
-
     // Returning to the same thread can start a newer operation before this one settles.
     return (error: string | null) =>
       setOperation((current) =>
@@ -136,10 +128,22 @@ export function DevicePanel(props: {
 
   const selectDevice = async (value: string) => {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
-
     if (!device) return;
     const settleOperation = startOperation(device);
-
+    // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
+    const untrack = trackUserDeviceOpen(environmentId, threadId, {
+      hostId: device.hostId,
+      deviceId: device.id,
+    });
+    // Closing the picker while the device boots keeps its tab closed, even if it is reopened.
+    const hostRef = rightPanelHostRef(props.threadRef);
+    let pickerClosed = false;
+    const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
+      const pickerShown = selectThreadRightPanelState(store.byThreadKey, hostRef).surfaces.some(
+        (surface) => surface.id === props.surface.id,
+      );
+      if (!pickerShown) pickerClosed = true;
+    });
     const result = await open({
       environmentId,
       input: {
@@ -148,18 +152,21 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
+    }).finally(() => {
+      untrack();
+      stopWatchingPicker();
     });
-
-    if (Predicate.isTagged(result, "Failure"))
-      settleOperation(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
-      useRightPanelStore.getState().openDevice(props.threadRef, {
-        hostId: result.value.hostId,
-        deviceId: result.value.deviceId,
-        platform: device.platform,
-        name: device.name,
-      });
+      if (!pickerClosed) {
+        useRightPanelStore.getState().openDevice(props.threadRef, {
+          hostId: result.value.hostId,
+          deviceId: result.value.deviceId,
+          platform: device.platform,
+          name: device.name,
+        });
+      }
       settleOperation(null);
     }
   };
@@ -167,26 +174,27 @@ export function DevicePanel(props: {
   const stopDevices = async (devices: readonly DeviceSummary[]) => {
     setStopError(undefined);
     setStopping((current) => new Set([...current, ...devices.map(stoppingKey)]));
-
     const results = await Promise.all(
-      devices.map((device) =>
-        shutdown({
+      devices.map(async (device) => {
+        const result = await shutdown({
           environmentId,
           input: { hostId: device.hostId, deviceId: device.id, platform: device.platform },
         }).finally(() =>
           setStopping((current) => {
             const next = new Set(current);
             next.delete(stoppingKey(device));
-
             return next;
           }),
-        ),
-      ),
+        );
+        if (result._tag === "Success")
+          useRightPanelStore
+            .getState()
+            .closeStoppedDevice(environmentId, { hostId: device.hostId, deviceId: device.id });
+        return result;
+      }),
     );
-
-    const failure = results.find((result) => Predicate.isTagged(result, "Failure"));
-
-    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause));
+    const failure = results.find((result) => result._tag === "Failure");
+    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));
   };
 
   const floatActive = () => {
@@ -211,10 +219,8 @@ export function DevicePanel(props: {
   const closeActive = (powerOff: boolean) => {
     if (!powerOff) {
       closeSurface();
-
       return;
     }
-
     if (!activeSession) return;
     const settleOperation = startOperation(null);
     void close({
@@ -226,24 +232,20 @@ export function DevicePanel(props: {
         shutdown: powerOff,
       },
     }).then((result) => {
-      if (Predicate.isTagged(result, "Failure"))
-        settleOperation(formatEnvironmentQueryError(result.cause));
+      if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
       else closeSurface();
     });
   };
 
   const bootingDevices =
     state.bootingDevices?.filter((device) => device.threadId === threadId) ?? [];
-
   const { ready: hostReady, busy: hostBusy } = deviceHubReadiness(state);
   const loading = !activeDevice && (pendingDevice !== null || hostBusy || !loaded);
   // Without a first snapshot a failed subscription never settles on its own.
   const loadError = loaded ? null : stateError;
-
   const diagnostics = state.hosts.flatMap((host) => {
     const status = state.hostStatuses[host.id];
     const detail = status?.detail ?? (host.kind === "local" ? state.hostStatusDetail : undefined);
-
     return detail && (status?.status ?? state.hostStatus) === "ready"
       ? [
           {
@@ -255,7 +257,6 @@ export function DevicePanel(props: {
         ]
       : [];
   });
-
   const unavailablePlatforms = state.hosts.flatMap((host) =>
     host.platforms
       .filter((platform) => !platform.available)
@@ -293,9 +294,7 @@ export function DevicePanel(props: {
                 label={diagnostic.label}
                 detail={diagnostic.detail}
                 incompletePlatforms={diagnostic.incompletePlatforms}
-                onRetry={async () => {
-                  await list({ environmentId, input: {} });
-                }}
+                onRetry={() => list({ environmentId, input: {} })}
               />
             ))}
           </div>
@@ -519,7 +518,6 @@ export function DevicePanel(props: {
 
 function DeviceNotice(props: { readonly onDismiss: () => void; readonly children: ReactNode }) {
   const gt = useGT();
-
   return (
     <div
       role="alert"
@@ -548,23 +546,19 @@ function DeviceDiscoveryWarning(props: {
   readonly label: string;
   readonly detail: string;
   readonly incompletePlatforms: readonly DevicePlatform[];
-  readonly onRetry: () => Promise<void>;
+  readonly onRetry: () => Promise<unknown>;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [dismissedCause, setDismissedCause] = useState<string | null>(null);
   const cause = `${props.incompletePlatforms.join()}\u0000${props.detail}`;
-
   // A dismissal hides one occurrence; a cause that returns later shows again.
   if (dismissedCause !== null && dismissedCause !== cause) setDismissedCause(null);
-
   if (dismissedCause === cause) return null;
-
   const platforms = props.incompletePlatforms.map((platform) =>
     platform === "ios" ? "iOS" : "Android",
   );
-
   return (
     <div
       role="status"
@@ -626,14 +620,11 @@ function DeviceDiscoveryWarning(props: {
 
 function groupDevices(state: DeviceServiceState) {
   const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-
   for (const platform of ["ios", "android"] as const) {
     const devices = state.devices
       .filter((device) => device.platform === platform)
       .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
-
     if (devices.length > 0) groups.push({ platform, devices });
   }
-
   return groups;
 }

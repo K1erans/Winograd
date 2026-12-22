@@ -19,7 +19,6 @@ const models: Record<DeviceModelSource["id"], DeviceModelSource> = {
 
 export function deviceModel(platform: DevicePlatform, name: string): DeviceModelSource | null {
   const id = resolveDeviceModelId(platform, name);
-
   return id ? models[id] : null;
 }
 

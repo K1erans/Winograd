@@ -1,7 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,8 +17,6 @@ import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS = 6_000;
 
-const LoadResults = Data.taggedEnum<ThreadSnapshotLoader.ThreadSnapshotLoadResult>();
-
 export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   "clientRuntime.state.fetchEnvironmentBoundedThreadSnapshot",
 )(function* (input: {
@@ -29,6 +26,8 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   readonly remoteAuthorization?: Option.Option<
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
+  readonly deferTurns?: boolean;
+  readonly historyGap?: boolean;
   readonly timeoutMs?: number;
 }) {
   const endpoint = {
@@ -37,10 +36,13 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       compactTurnItems: "1",
       dedupeBodies: "1",
       compactIds: "1",
+      compactItemBodies: "1",
+      pruneOffWindowMessages: "1",
       deferWork: "1",
+      ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
+      ...(input.historyGap === true ? { historyGap: "1" } : {}),
     },
   };
-
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -73,49 +75,59 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
     const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
     const remoteAuthorization = yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
-
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
       load: Effect.fn("ThreadSnapshotLoader.load")(function (
         prepared: PreparedConnection,
         threadId: ThreadId,
+        options?: ThreadSnapshotLoader.ThreadSnapshotLoadOptions,
       ) {
         return fetchEnvironmentBoundedThreadSnapshot({
           prepared,
           threadId,
           signer,
           remoteAuthorization,
+          ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
+          ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
         }).pipe(
-          Effect.map((bounded) =>
-            LoadResults.present({
-              snapshot: {
-                snapshotSequence: bounded.snapshotSequence,
-                projection: bounded.projection,
-                latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-              },
-              history: {
-                historyCursor: bounded.historyCursor,
-                hasMoreHistory: bounded.hasMoreHistory,
-                latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-              },
-            }),
-          ),
+          Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: bounded.snapshotSequence,
+              projection: bounded.projection,
+              latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+            },
+            history: {
+              historyCursor: bounded.historyCursor,
+              hasMoreHistory: bounded.hasMoreHistory,
+              latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+              ...(bounded.historyGapCursor === undefined
+                ? {}
+                : { historyGapCursor: bounded.historyGapCursor }),
+            },
+          })),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.catchTags({
             EnvironmentResourceNotFoundError: () =>
               Effect.logDebug(
                 "Bounded thread snapshot not found over HTTP; treating the thread as deleted.",
-              ).pipe(Effect.annotateLogs({ threadId }), Effect.as(LoadResults.missing())),
+              ).pipe(
+                Effect.annotateLogs({ threadId }),
+                Effect.as({
+                  _tag: "missing",
+                } satisfies ThreadSnapshotLoader.ThreadSnapshotLoadResult),
+              ),
           }),
           Effect.catchCause((cause) =>
             Effect.logWarning(
               "Could not load the bounded thread snapshot over HTTP; using the socket snapshot instead.",
             ).pipe(
               Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
-              Effect.as(LoadResults.unavailable()),
+              Effect.as({
+                _tag: "unavailable",
+              } satisfies ThreadSnapshotLoader.ThreadSnapshotLoadResult),
             ),
           ),
         );

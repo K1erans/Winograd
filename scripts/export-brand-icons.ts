@@ -17,7 +17,6 @@ import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/bran
 import { encodePngIco, readPngDimensions, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
 
 const DESIGN_GENERATION = 26;
-
 const ICON_COMPOSER_EXECUTABLE_PARTS = [
   "Contents",
   "Applications",
@@ -26,21 +25,18 @@ const ICON_COMPOSER_EXECUTABLE_PARTS = [
   "Executables",
   "ictool",
 ] as const;
-
 const STANDALONE_ICON_COMPOSER_EXECUTABLE_PARTS = [
   "Icon Composer.app",
   "Contents",
   "Executables",
   "ictool",
 ] as const;
-
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const IconComposerVersion = Schema.Struct({
   "bundle-version": Schema.NonEmptyString,
   "short-bundle-version": Schema.NonEmptyString,
 });
-
 const decodeIconComposerVersion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(IconComposerVersion),
 );
@@ -181,7 +177,6 @@ export class IconExportRenditionError extends Schema.TaggedError<IconExportRendi
       this.actualWidth === undefined || this.actualHeight === undefined
         ? "an invalid PNG"
         : `${this.actualWidth}x${this.actualHeight}`;
-
     return `Icon Composer produced ${actual}; expected ${this.expectedSize}x${this.expectedSize} for ${this.sourcePath}.`;
   }
 }
@@ -286,7 +281,6 @@ const runCommand = Effect.fn("iconExport.runCommand")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const child = yield* spawner.spawn(ChildProcess.make(command, args)).pipe(
     Effect.mapError(
       (cause) =>
@@ -298,7 +292,6 @@ const runCommand = Effect.fn("iconExport.runCommand")(function* (
         }),
     ),
   );
-
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectStreamAsString(child.stdout).pipe(
@@ -348,10 +341,8 @@ const iconComposerToolFromDeveloperDirectory = (developerDirectory: string, path
 const readSelectedDeveloperDirectory = Effect.fn("iconExport.readSelectedDeveloperDirectory")(
   function* () {
     const result = yield* runCommand("xcode-select", ["-p"]).pipe(Effect.option);
-
     return Option.flatMap(result, (output) => {
       const developerDirectory = output.stdout.trim();
-
       return output.exitCode === 0 && developerDirectory.length > 0
         ? Option.some(developerDirectory)
         : Option.none();
@@ -364,7 +355,6 @@ const findXcodeAppCandidates = Effect.fn("iconExport.findXcodeAppCandidates")(fu
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
   const entries = yield* fs.readDirectory(directory).pipe(
     Effect.mapError(
       (cause) =>
@@ -376,7 +366,6 @@ const findXcodeAppCandidates = Effect.fn("iconExport.findXcodeAppCandidates")(fu
     ),
     Effect.orElseSucceed(() => []),
   );
-
   return entries
     .filter((entry) => /^Xcode.*\.app$/.test(entry))
     .map((entry) => path.join(directory, entry, ...ICON_COMPOSER_EXECUTABLE_PARTS));
@@ -386,7 +375,6 @@ const probeIconComposerTool = Effect.fn("iconExport.probeIconComposerTool")(func
   candidate: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-
   const exists = yield* fs.exists(candidate).pipe(
     Effect.mapError(
       (cause) =>
@@ -398,22 +386,18 @@ const probeIconComposerTool = Effect.fn("iconExport.probeIconComposerTool")(func
     ),
     Effect.orElseSucceed(() => false),
   );
-
   if (!exists) return Option.none<IconComposerTool>();
 
   const result = yield* runCommand(candidate, ["--version"]).pipe(Effect.option);
-
   if (Option.isNone(result) || result.value.exitCode !== 0) {
     return Option.none<IconComposerTool>();
   }
 
   const version = yield* decodeIconComposerVersion(result.value.stdout).pipe(Effect.option);
-
   if (Option.isNone(version)) return Option.none<IconComposerTool>();
 
   const bundleVersion = version.value["bundle-version"];
   const shortVersion = version.value["short-bundle-version"];
-
   return Option.some({
     path: candidate,
     version: `${shortVersion} (${bundleVersion})`,
@@ -426,10 +410,8 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const configuredTool = environment.ICON_COMPOSER_TOOL?.trim();
-
   if (configuredTool) {
     const tool = yield* probeIconComposerTool(configuredTool);
-
     if (Option.isNone(tool)) {
       return yield* new IconExportToolResolutionError({
         reason: "configured-invalid",
@@ -437,7 +419,6 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
         toolPath: configuredTool,
       });
     }
-
     if (!tool.value.supportsDesignGeneration) {
       return yield* new IconExportToolResolutionError({
         reason: "configured-outdated",
@@ -446,23 +427,19 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
         version: tool.value.version,
       });
     }
-
     return tool.value;
   }
 
   const selectedDeveloperDirectory = yield* readSelectedDeveloperDirectory();
   const configuredDeveloperDirectory = environment.DEVELOPER_DIR?.trim();
   const homeDirectory = environment.HOME?.trim();
-
   const searchDirectories = [
     "/Applications",
     ...(homeDirectory ? [path.join(homeDirectory, "Downloads")] : []),
   ];
-
   const xcodeCandidates = yield* Effect.forEach(searchDirectories, findXcodeAppCandidates, {
     concurrency: "unbounded",
   });
-
   const candidates = new Set<string>([
     ...(configuredDeveloperDirectory
       ? [iconComposerToolFromDeveloperDirectory(configuredDeveloperDirectory, path)]
@@ -479,11 +456,9 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
       : []),
     ...xcodeCandidates.flat(),
   ]);
-
   const probed = yield* Effect.forEach([...candidates], probeIconComposerTool, {
     concurrency: "unbounded",
   });
-
   const compatibleTools = probed
     .filter(Option.isSome)
     .map((tool) => tool.value)
@@ -491,9 +466,7 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
     .sort((left, right) =>
       right.bundleVersion.localeCompare(left.bundleVersion, undefined, { numeric: true }),
     );
-
   const newestTool = compatibleTools[0];
-
   if (newestTool) return newestTool;
 
   return yield* new IconExportToolResolutionError({
@@ -510,7 +483,6 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
   size: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
-
   const args = [
     sourcePath,
     "--export-image",
@@ -529,9 +501,7 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
     "--design-generation",
     String(DESIGN_GENERATION),
   ];
-
   const result = yield* runCommand(toolPath, args);
-
   if (result.exitCode !== 0) {
     return yield* new IconExportCommandFailedError({
       command: toolPath,
@@ -539,8 +509,8 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
       exitCode: result.exitCode,
       sourcePath,
       size,
-      stdout: result.stdout.trim() || undefined,
-      stderr: result.stderr.trim() || undefined,
+      ...(result.stdout.trim() ? { stdout: result.stdout.trim() } : {}),
+      ...(result.stderr.trim() ? { stderr: result.stderr.trim() } : {}),
     });
   }
 
@@ -554,9 +524,7 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
         }),
     ),
   );
-
   const buffer = Buffer.from(contents);
-
   const dimensions = yield* Effect.try({
     try: () => readPngDimensions(buffer),
     catch: (cause) =>
@@ -567,7 +535,6 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
         cause,
       }),
   });
-
   if (dimensions.width !== size || dimensions.height !== size) {
     return yield* new IconExportRenditionError({
       sourcePath,
@@ -577,7 +544,6 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
       actualHeight: dimensions.height,
     });
   }
-
   return buffer;
 });
 
@@ -590,7 +556,6 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sourcePath = path.join(repositoryRoot, variant.source);
-
   const sourceExists = yield* fs.exists(sourcePath).pipe(
     Effect.mapError(
       (cause) =>
@@ -601,37 +566,31 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
         }),
     ),
   );
-
   if (!sourceExists) {
     return yield* new IconExportSourceMissingError({ sourcePath: variant.source });
   }
 
   const renditionCache = new Map<string, Buffer>();
-
   const render = Effect.fn("iconExport.renderVariant.rendition")(function* (
     platform: IconPlatform,
     size: number,
   ) {
     const cacheKey = `${platform}-${size}`;
     const cached = renditionCache.get(cacheKey);
-
     if (cached) return cached;
 
     const outputPath = path.join(temporaryDirectory, `${variant.label}-${platform}-${size}.png`);
     const contents = yield* renderIcon(toolPath, sourcePath, outputPath, platform, size);
     renditionCache.set(cacheKey, contents);
-
     return contents;
   });
 
   const ios = yield* render("iOS", 1024);
-
   const icoRenditions = yield* Effect.forEach(
     WINDOWS_ICON_SIZES,
     (size) => render("iOS", size).pipe(Effect.map((contents) => ({ size, contents }))),
     { concurrency: 1 },
   );
-
   const ico = yield* Effect.try({
     try: () => encodePngIco(icoRenditions),
     catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
@@ -669,7 +628,6 @@ const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
         }),
     ),
   );
-
   const temporaryPath = yield* fs
     .makeTempFileScoped({
       directory: targetDirectory,
@@ -686,7 +644,6 @@ const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
           }),
       ),
     );
-
   yield* fs.writeFile(temporaryPath, contents).pipe(
     Effect.mapError(
       (cause) =>
@@ -717,7 +674,6 @@ const isCurrent = Effect.fn("iconExport.isCurrent")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const targetPath = path.join(repositoryRoot, relativePath);
-
   const exists = yield* fs.exists(targetPath).pipe(
     Effect.mapError(
       (cause) =>
@@ -728,7 +684,6 @@ const isCurrent = Effect.fn("iconExport.isCurrent")(function* (
         }),
     ),
   );
-
   if (!exists) return false;
 
   const actual = yield* fs.readFile(targetPath).pipe(
@@ -741,7 +696,6 @@ const isCurrent = Effect.fn("iconExport.isCurrent")(function* (
         }),
     ),
   );
-
   return Buffer.from(actual).equals(expected);
 });
 
@@ -749,7 +703,6 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
   const fs = yield* FileSystem.FileSystem;
   const repositoryRoot = yield* RepositoryRoot;
   const tool = yield* resolveIconComposerTool();
-
   const temporaryDirectory = yield* fs
     .makeTempDirectoryScoped({
       prefix: "t3-icon-export-",
@@ -764,23 +717,19 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
           }),
       ),
     );
-
   yield* Console.log(
     `Exporting icons with Icon Composer ${tool.version}, design generation ${DESIGN_GENERATION}.`,
   );
 
   const generated = new Map<string, Buffer>();
-
   for (const variant of ICON_VARIANTS) {
     yield* Console.log(`Rendering ${variant.label} from ${variant.source}...`);
-
     const variantAssets = yield* renderVariant(
       tool.path,
       repositoryRoot,
       temporaryDirectory,
       variant,
     );
-
     for (const [relativePath, contents] of variantAssets) {
       generated.set(relativePath, contents);
     }
@@ -788,13 +737,11 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
 
   for (const override of DEVELOPMENT_PUBLIC_ICON_OVERRIDES) {
     const sourceContents = generated.get(override.sourceRelativePath);
-
     if (sourceContents === undefined) {
       return yield* Effect.die(
         new Error(`Generated development web icon is missing: ${override.sourceRelativePath}`),
       );
     }
-
     generated.set(override.targetRelativePath, sourceContents);
   }
 
@@ -805,15 +752,12 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
         isCurrent(repositoryRoot, relativePath, contents).pipe(Effect.map((current) => !current)),
       { concurrency: "unbounded" },
     );
-
     if (stale.length > 0) {
       return yield* new IconExportAssetsStaleError({
         paths: stale.map(([relativePath]) => relativePath),
       });
     }
-
     yield* Console.log(`All ${generated.size} generated icon assets are current.`);
-
     return;
   }
 

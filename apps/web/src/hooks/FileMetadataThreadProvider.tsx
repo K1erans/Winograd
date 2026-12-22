@@ -21,11 +21,9 @@ export function FileMetadataThreadProvider(props: {
 }) {
   const { threadRef, cwd, checkpoints, checkpointScopes, children } = props;
   useAtomValue(threadRef ? projectEnvironment.fileMetadataThread(threadRef) : EMPTY_RETENTION);
-
   const invalidate = useAtomCommand(projectEnvironment.invalidateFileMetadata, {
     reportFailure: false,
   });
-
   const previous = useRef<{
     environmentId: ScopedThreadRef["environmentId"];
     threadId: ScopedThreadRef["threadId"];
@@ -37,13 +35,10 @@ export function FileMetadataThreadProvider(props: {
   useEffect(() => {
     if (!threadRef || !cwd || !checkpoints) {
       previous.current = null;
-
       return;
     }
-
     const before = previous.current;
     previous.current = { ...threadRef, cwd, checkpoints };
-
     if (
       !before ||
       before.environmentId !== threadRef.environmentId ||
@@ -52,34 +47,25 @@ export function FileMetadataThreadProvider(props: {
     )
       return;
     const oldById = new Map(before.checkpoints.map((checkpoint) => [checkpoint.id, checkpoint]));
-
     // A tracked repository's files are relative to its own folder, not the thread's.
     const repositoryCwdByScope = new Map(
       checkpointScopes?.flatMap((scope) =>
         isRepositoryCheckpointScope(scope) ? [[scope.id, scope.cwd] as const] : [],
       ),
     );
-
     const paths = new Set<string>();
-
     const add = (checkpoint: OrchestrationV2ThreadProjection["checkpoints"][number]) => {
       const root = repositoryCwdByScope.get(checkpoint.scopeId) ?? cwd;
-
       for (const file of checkpoint.files) paths.add(resolveWorkspaceFilePath(file.path, root));
     };
-
     for (const checkpoint of checkpoints) {
       const old = oldById.get(checkpoint.id);
       oldById.delete(checkpoint.id);
-
       if (old?.files === checkpoint.files && old?.status === checkpoint.status) continue;
       add(checkpoint);
-
       if (old) add(old);
     }
-
     for (const checkpoint of oldById.values()) add(checkpoint);
-
     if (paths.size > 0)
       void invalidate({ environmentId: threadRef.environmentId, input: { paths: [...paths] } });
   }, [threadRef, cwd, checkpoints, checkpointScopes, invalidate]);

@@ -12,63 +12,54 @@ const state = vi.hoisted(() => ({
   openFile: vi.fn(),
   clipboard: vi.fn(),
   copyText: vi.fn(),
-  // SAFETY: widens the initial null to the callback a shown menu stores here.
   menuFinished: null as (() => void) | null,
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A,>(callback: A) => callback,
   useRef: <A,>(current: A) => ({ current }),
   useState: <A,>(initial: A) => [initial, () => {}],
 }));
-
 vi.mock("../../hooks/useCopyToClipboard", () => ({ writeTextToClipboard: state.copyText }));
-
 vi.mock("../../localApi", () => ({
   readLocalApi: () => ({ contextMenu: { show: state.showMenu } }),
 }));
-
 vi.mock("../../state/assets", () => ({ assetEnvironment: { createUrl: {} } }));
-
 vi.mock("../../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
-
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
   readPreparedConnection: () => ({ httpBaseUrl: "https://host.test" }),
 }));
-
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (environmentId: string) => ({
     data: state.sessions.get(environmentId) ?? null,
     error: null,
   }),
 }));
-
 vi.mock("../../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) => {
       const session = state.sessions.get(environmentId);
-
       return session === undefined ? AsyncResult.initial() : AsyncResult.success(session);
     },
   },
 }));
-
 vi.mock("./mediaContent", () => ({ downloadMedia: state.download, readMediaPng: state.png }));
-
 vi.mock("../ui/tooltip", () => ({
   Tooltip: "Tooltip",
   TooltipTrigger: "TooltipTrigger",
   TooltipPopup: "TooltipPopup",
 }));
-
 vi.mock("../ui/toast", () => ({
   stackedThreadToast: <A,>(toast: A) => toast,
   toastManager: {
     add: (toast: { type: string }) => {
       if (toast.type !== "loading") state.menuFinished?.();
-
       return "toast";
     },
     update: () => state.menuFinished?.(),
@@ -79,7 +70,6 @@ import { MediaActions, useMediaActions, type MediaActionSource } from "./MediaAc
 
 const environmentId = EnvironmentId.make("media-environment");
 const threadId = ThreadId.make("media-thread");
-
 const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [],
@@ -96,34 +86,14 @@ function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): Media
   };
 }
 
-interface FakeContextMenuEvent {
-  readonly defaultPrevented: boolean;
-  preventDefault(): void;
-  stopPropagation(): void;
-  readonly currentTarget: { getBoundingClientRect(): { left: number; bottom: number } };
-  readonly type: string;
-  readonly button: number;
-  readonly clientX: number;
-  readonly clientY: number;
-}
-
 function openMenu(source: MediaActionSource) {
-  const find = (node: ReactNode): ((event: FakeContextMenuEvent) => void) | undefined => {
+  const find = (node: ReactNode): ((event: unknown) => void) | undefined => {
     if (Array.isArray(node)) return node.map(find).find((handler) => handler !== undefined);
-
-    if (
-      !isValidElement<{
-        children?: ReactNode;
-        onContextMenu?: (event: FakeContextMenuEvent) => void;
-      }>(node)
-    )
+    if (!isValidElement<{ children?: ReactNode; onContextMenu?: (event: unknown) => void }>(node))
       return undefined;
-
     return node.props.onContextMenu ?? find(node.props.children);
   };
-
   const handler = find(MediaActions({ source, children: createElement("img") }));
-
   if (!handler) throw new Error("Media menu handler missing");
   handler({
     defaultPrevented: false,
@@ -149,11 +119,9 @@ beforeEach(() => {
   state.openFile.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
   state.menuFinished = null;
-
   class TestClipboardItem {
     constructor(readonly items: Record<string, Promise<Blob>>) {}
   }
-
   state.clipboard.mockReset().mockImplementation(async (items: TestClipboardItem[]) => {
     await Promise.all(items.flatMap((item) => Object.values(item.items)));
   });
@@ -176,6 +144,22 @@ it("saves the original image and copies the decoded preview", async () => {
 
   expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
   expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
+it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
 });
 
 it.each(["workspace-file"] as const)(

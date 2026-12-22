@@ -10,7 +10,6 @@ export function DelimitedFilePreview(props: {
   readonly table: ReturnType<typeof parseDelimitedPreview>;
 }) {
   const gt = useGT();
-
   return (
     <NativeScrollView className="flex-1" contentInsetAdjustmentBehavior="automatic">
       {props.table.truncated ? (

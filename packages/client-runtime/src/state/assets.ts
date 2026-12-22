@@ -2,10 +2,9 @@ import {
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type AssetImageDimensions,
-  AssetResource,
+  type AssetResource,
   EnvironmentId,
   type ProjectCloneSnapshot,
-  WS_METHODS,
 } from "@t3tools/contracts";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -14,58 +13,29 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import type * as Types from "effect/Types";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { request } from "../rpc/client.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
-import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
-import { Predicate } from "effect";
+import * as AssetUrlMinter from "./assetUrlMinter.ts";
+import { resolveAssetUrl } from "./assetUrlMinter.ts";
+import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
+import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
-export const ASSET_URL_MAX_IN_FLIGHT = 6;
 
-export class InvalidAssetCollectionKeyError extends Schema.TaggedError<InvalidAssetCollectionKeyError>()(
-  "InvalidAssetCollectionKeyError",
-  {
-    key: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Invalid asset collection atom key: ${JSON.stringify(this.key)}.`;
-  }
-}
-
-const decodeAssetCollectionKey = Schema.decodeUnknownSync(
-  Schema.Tuple([EnvironmentId, Schema.Array(AssetResource)]),
-);
-
-function parseAssetCollectionKey(
-  key: string,
-): readonly [EnvironmentId, ReadonlyArray<AssetResource>] {
-  try {
-    return decodeAssetCollectionKey(JSON.parse(key));
-  } catch (cause) {
-    throw new InvalidAssetCollectionKeyError({ key, cause });
-  }
-}
-
-export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
-  try {
-    return new URL(relativeUrl, httpBaseUrl).toString();
-  } catch {
-    return null;
-  }
+// Family keys are built here from typed values. Re-decoding them against the wire schema would
+// throw in render on a resource the server is the one to reject, such as an over-long path.
+function parseAssetCollectionKey(key: string) {
+  return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
 
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
@@ -88,8 +58,6 @@ export type AssetUrlState =
       readonly mcpAppDocumentProof?: string;
     };
 
-const AssetUrlStates = Data.taggedEnum<AssetUrlState>();
-
 export function blockedAssetUrlState(
   resource: AssetResource | null,
   fileAccess: {
@@ -101,54 +69,85 @@ export function blockedAssetUrlState(
   if (
     resource === null ||
     fileAccess.canReadFiles ||
-    (!Predicate.isTagged(resource, "workspace-file") &&
-      !Predicate.isTagged(resource, "media-file") &&
-      !Predicate.isTagged(resource, "draft-workspace-file") &&
-      !(
-        Predicate.isTagged(resource, "native-app-icon") &&
-        Predicate.isTagged(resource.app, "app-path")
-      ))
+    (resource._tag !== "workspace-file" &&
+      resource._tag !== "media-file" &&
+      resource._tag !== "draft-workspace-file" &&
+      !(resource._tag === "native-app-icon" && resource.app._tag === "app-path"))
   ) {
     return null;
   }
-
-  if (fileAccess.isPending) return AssetUrlStates.Loading();
-
+  if (fileAccess.isPending) return { _tag: "Loading" };
   return fileAccess.error === null
-    ? AssetUrlStates.Failure({ reason: "missing-file-access" })
-    : AssetUrlStates.Failure({});
+    ? { _tag: "Failure", reason: "missing-file-access" }
+    : { _tag: "Failure" };
 }
 
 export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
 ): AssetUrlState {
-  if (Predicate.isTagged(result, "Failure")) return AssetUrlStates.Failure({});
-
-  if (httpBaseUrl === null || !Predicate.isTagged(result, "Success")) {
-    return AssetUrlStates.Loading();
-  }
-
+  if (result._tag === "Failure") return { _tag: "Failure" };
+  if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-
-  if (url === null) return AssetUrlStates.Failure({});
-
-  const { sourcePath, imageDimensions, fileRevision, mcpAppDocumentProof } = result.value;
-
-  const success: Types.Mutable<Data.TaggedEnum.Args<AssetUrlState, "Success">> = {
+  if (url === null) return { _tag: "Failure" };
+  return {
+    _tag: "Success",
     url,
     expiresAt: result.value.expiresAt,
+    ...(result.value.sourcePath !== undefined ? { sourcePath: result.value.sourcePath } : {}),
+    ...(result.value.imageDimensions !== undefined
+      ? { imageDimensions: result.value.imageDimensions }
+      : {}),
+    ...(result.value.fileRevision !== undefined ? { fileRevision: result.value.fileRevision } : {}),
+    ...(result.value.mcpAppDocumentProof !== undefined
+      ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
+      : {}),
   };
+}
 
-  if (sourcePath !== undefined) success.sourcePath = sourcePath;
+type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
 
-  if (imageDimensions !== undefined) success.imageDimensions = imageDimensions;
+export interface ShownAssetUrl {
+  readonly key: string;
+  readonly state: ResolvedAssetUrl;
+}
 
-  if (fileRevision !== undefined) success.fileRevision = fileRevision;
+/**
+ * Whether the host answered that it will not serve the asset. A failure while the environment
+ * is not connected, or while the query runs again, says nothing about the file.
+ */
+export function isAssetUrlRefused(
+  state: AssetUrlState,
+  connectionPhase: EnvironmentConnectionPhase | undefined,
+  waiting: boolean,
+): boolean {
+  return (
+    state._tag === "Failure" &&
+    (state.reason === "missing-file-access" || (connectionPhase === "connected" && !waiting))
+  );
+}
 
-  if (mcpAppDocumentProof !== undefined) success.mcpAppDocumentProof = mcpAppDocumentProof;
-
-  return AssetUrlStates.Success(success);
+/**
+ * The URL an image keeps showing. A dropped connection clears the route and fails the query, so
+ * only an answer from the host replaces or removes it: the image on screen is already loaded.
+ */
+export function retainShownAssetUrl(
+  shown: ShownAssetUrl | null,
+  key: string,
+  state: { readonly _tag: "Loading" | "Failure" } | ResolvedAssetUrl,
+  refused: boolean,
+): ShownAssetUrl | null {
+  const kept = shown?.key === key ? shown : null;
+  if (state._tag === "Success") {
+    return kept !== null &&
+      kept.state.url === state.url &&
+      kept.state.expiresAt === state.expiresAt &&
+      kept.state.fileRevision === state.fileRevision &&
+      kept.state.imageDimensions === state.imageDimensions
+      ? kept
+      : { key, state };
+  }
+  return refused ? null : kept;
 }
 
 type AssetUrlTarget = {
@@ -156,9 +155,8 @@ type AssetUrlTarget = {
   readonly input: { readonly resource: AssetResource };
 };
 
-const decodeRevisionedAssetUrlKey = Schema.decodeUnknownSync(
-  Schema.Tuple([EnvironmentId, AssetResource, Schema.NullOr(Schema.String)]),
-);
+const parseRevisionedAssetUrlKey = (key: string) =>
+  JSON.parse(key) as readonly [EnvironmentId, AssetResource, string | null];
 
 const isSettled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   !AsyncResult.isInitial(result) && !result.waiting;
@@ -175,17 +173,15 @@ function keepUnchangedFile(
   now: number,
 ) {
   if (
-    !Predicate.isTagged(shown, "Success") ||
-    !Predicate.isTagged(next, "Success") ||
+    shown._tag !== "Success" ||
+    next._tag !== "Success" ||
     next.value.fileRevision === undefined ||
     next.value.fileRevision !== shown.value.fileRevision ||
     shown.value.expiresAt - now <= KEEP_URL_MIN_LIFE_MS
   ) {
     return next;
   }
-
   const kept = AsyncResult.success(shown.value);
-
   return next.waiting ? AsyncResult.waiting(kept) : kept;
 }
 
@@ -206,63 +202,49 @@ export function makeRevisionedAssetUrlFamily(
   // purpose: pruning would forget the revision and re-mint on the next mount.
   // It holds one short entry per file shown, and goes with the registry.
   const mintedUnder = new WeakMap<AtomRegistry.AtomRegistry, Map<string, string | null>>();
-
   // Also per resource: a new revision builds a new node, which must keep the URL on screen.
   const shownUnder = new WeakMap<
     AtomRegistry.AtomRegistry,
     Map<string, AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>
   >();
-
   const family = Atom.family((key: string) => {
-    const [environmentId, resource, revision] = decodeRevisionedAssetUrlKey(JSON.parse(key));
+    const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
     const resourceKey = JSON.stringify([environmentId, resource]);
     const query = createUrl({ environmentId, input: { resource } });
-
     return Atom.transform(
       query,
       (get) => {
         let minted = mintedUnder.get(get.registry);
-
         if (minted === undefined) {
           minted = new Map();
           mintedUnder.set(get.registry, minted);
         }
-
         const firstRead = !minted.has(resourceKey);
         let pending = minted.get(resourceKey) !== revision;
         const current = get.once(query);
-
         if (pending && (firstRead || isSettled(current))) {
           pending = false;
           minted.set(resourceKey, revision);
-
           if (isSettled(current)) get.refresh(query);
         }
-
         let shownByResource = shownUnder.get(get.registry);
-
         if (shownByResource === undefined) {
           shownByResource = new Map();
           shownUnder.set(get.registry, shownByResource);
         }
-
         const show = (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
           const previous = shownByResource.get(resourceKey);
           const shown = previous === undefined ? value : keepUnchangedFile(previous, value, now());
           shownByResource.set(resourceKey, shown);
-
           return shown;
         };
-
         get.subscribe(query, (value) => {
           get.setSelf(show(value));
-
           if (!pending || !isSettled(value)) return;
           pending = false;
           minted.set(resourceKey, revision);
           get.refresh(query);
         });
-
         return show(get.once(query));
       },
       { initialValueTarget: query },
@@ -270,70 +252,51 @@ export function makeRevisionedAssetUrlFamily(
       // another one is compared against the record instead of a cached node.
     ).pipe(Atom.setIdleTTL(0));
   });
-
   return (target: AssetUrlTarget & { readonly revision: string | null }) =>
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
 export function createAssetEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<
+    EnvironmentRegistry.EnvironmentRegistry | AssetUrlMinter.AssetUrlMinter | R,
+    E
+  >,
   localMediaEnvironment?: Atom.Atom<{
     readonly environmentId: EnvironmentId;
     readonly httpBaseUrl: string;
   } | null>,
 ) {
-  // A thread with hundreds of images asks for hundreds of URLs at once. Over a slow remote
-  // they would all wait on one socket and read as stalled, so each environment gets a few
-  // at a time. A query that is interrupted, such as by a new session, gives its slot back.
-  const mintLimits = new Map<EnvironmentId, Semaphore.Semaphore>();
-
-  const mint = (environmentId: EnvironmentId, input: AssetCreateUrlInput) => {
-    let limit = mintLimits.get(environmentId);
-
-    if (limit === undefined) {
-      limit = Semaphore.makeUnsafe(ASSET_URL_MAX_IN_FLIGHT);
-      mintLimits.set(environmentId, limit);
-    }
-
-    return request(WS_METHODS.assetsCreateUrl, input).pipe(limit.withPermit);
-  };
-
   const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-    const result = yield* mint(supervisor.target.environmentId, input).pipe(Effect.result);
-
+    const minter = yield* AssetUrlMinter.AssetUrlMinter;
+    const result = yield* minter.mint(input).pipe(Effect.result);
     if (Result.isSuccess(result)) return result.success;
     const error = result.failure;
     const resource = input.resource;
-
     const local = localMediaEnvironment
       ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
       : null;
-
     if (
       !local ||
       local.environmentId === supervisor.target.environmentId ||
       !(
-        Predicate.isTagged(error, "AssetWorkspaceAssetNotFoundError") ||
-        Predicate.isTagged(error, "AssetWorkspaceAssetInspectionError") ||
-        Predicate.isTagged(error, "AssetWorkspaceContextNotFoundError")
+        error._tag === "AssetWorkspaceAssetNotFoundError" ||
+        error._tag === "AssetWorkspaceAssetInspectionError" ||
+        error._tag === "AssetWorkspaceContextNotFoundError"
       ) ||
-      !Predicate.isTagged(resource, "media-file") ||
+      resource._tag !== "media-file" ||
       resource.hostOnly ||
       !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
       mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
     )
       return yield* error;
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-
     // Map the full cause so retry defects and interruption survive.
     const asset = yield* registry
-      .run(local.environmentId, mint(local.environmentId, input))
+      .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
   });
-
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
     execute,
@@ -342,12 +305,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,
     refreshTrigger: ({ input }) =>
-      Predicate.isTagged(input.resource, "media-file") ? localMediaEnvironment : undefined,
+      input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
-
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
-
     return Atom.make((get) =>
       resources.map((resource) =>
         get(
@@ -373,24 +334,13 @@ export function createAssetEnvironmentAtoms<R, E>(
 }
 
 /**
- * The resource a project's icon URL is minted for. Refreshing the `createUrl` query for it makes
- * the server resolve the icon again instead of serving a cached answer.
+ * A project's icon URL from {@link ProjectFaviconUrls}, or null while it has none. With an image
+ * cache it is the cached image instead, and the server's "no icon file" placeholder reads as null.
+ * `refresh` mints the URL again, for a choice of icon path or an image that failed to load.
  */
-export function projectFaviconResource(cwd: string, path: string | null | undefined) {
-  return path
-    ? { _tag: "project-favicon" as const, cwd, path }
-    : { _tag: "project-favicon" as const, cwd };
-}
-
-export function createProjectFaviconUrlAtomFamily(input: {
+export function createProjectFaviconUrlAtomFamily<R, E>(input: {
+  readonly runtime: Atom.AtomRuntime<ProjectFaviconUrls.ProjectFaviconUrls | R, E>;
   readonly imageCache?: ProjectFaviconCache;
-  readonly createUrl: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: { readonly resource: AssetResource };
-  }) => Atom.Atom<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>;
-  readonly preparedConnection: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<Option.Option<{ readonly httpBaseUrl: string }>>;
   readonly projectClones?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<ProjectCloneSnapshot>>;
@@ -398,68 +348,64 @@ export function createProjectFaviconUrlAtomFamily(input: {
   const decodeKey = Schema.decodeUnknownSync(
     Schema.Tuple([EnvironmentId, Schema.String, Schema.NullOr(Schema.String)]),
   );
-
-  const projectClones = input.projectClones;
-
+  const { runtime, projectClones } = input;
+  const refreshUrl = (target: ProjectFaviconTarget) =>
+    Effect.flatMap(ProjectFaviconUrls.ProjectFaviconUrls, (urls) => urls.refresh(target));
   const family = Atom.family((key: string) => {
     const [environmentId, cwd, path] = decodeKey(JSON.parse(key));
-
-    const query = input.createUrl({
-      environmentId,
-      input: { resource: projectFaviconResource(cwd, path) },
-    });
-
+    const target = { environmentId, cwd, faviconPath: path };
+    const urlResult = runtime.atom(
+      Stream.unwrap(
+        Effect.map(ProjectFaviconUrls.ProjectFaviconUrls, (urls) => urls.changes(target)),
+      ),
+      { initialValue: null },
+    );
     // A cloned project exists before its files do, and the server reports its
     // icon missing until the clone lands. Ask again whenever the clone's phase
     // changes: the first list a client sees may already say done.
-    const request = projectClones
-      ? query.pipe(
-          Atom.makeRefreshOnSignal(
-            Atom.make(
-              (get) =>
-                get(projectClones(environmentId)).find((clone) => clone.destinationPath === cwd)
-                  ?.phase ?? null,
-            ),
-          ),
-        )
-      : query;
-
-    const resolvedUrl = Atom.make((get): string | null => {
-      const result = get(request);
-      const connection = get(input.preparedConnection(environmentId));
-
-      const state = assetUrlStateFromResult(
-        result,
-        Option.isSome(connection) ? connection.value.httpBaseUrl : null,
+    const clonePhase =
+      projectClones &&
+      Atom.make(
+        (get) =>
+          get(projectClones(environmentId)).find((clone) => clone.destinationPath === cwd)?.phase ??
+          null,
       );
-
-      return Predicate.isTagged(state, "Success")
-        ? state.url
-        : Option.getOrNull(get.self<string | null>());
+    const cloneRefresh =
+      clonePhase &&
+      runtime.atom((get) => {
+        get(clonePhase);
+        return Option.isNone(get.self()) ? Effect.void : refreshUrl(target);
+      });
+    const resolvedUrl = Atom.make((get): string | null => {
+      if (cloneRefresh) get.mount(cloneRefresh);
+      return AsyncResult.getOrElse(get(urlResult), () => null);
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
-
     const cache = input.imageCache;
-
     if (!cache) return resolvedUrl;
 
-    const target = { environmentId, cwd, faviconPath: path };
-
     const image = Atom.make((get) => {
-      get(request);
+      get(urlResult);
       const url = get(resolvedUrl);
-
       return Effect.promise((signal) => cache.resolve(target, url, signal));
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
 
     return Atom.make((get): string | null => {
       const result = get(image);
-
       if (isProjectFaviconFallbackUrl(get(resolvedUrl))) return null;
-
       return AsyncResult.getOrElse(result, () => cache.peek(target));
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
   });
-
-  return (target: ProjectFaviconTarget) =>
-    family(getProjectFaviconResourceKey(target.environmentId, target.cwd, target.faviconPath));
+  const refresh = createRuntimeCommand(runtime, {
+    label: "project-favicon-url:refresh",
+    execute: (target: ProjectFaviconTarget) => refreshUrl(target),
+  });
+  return Object.assign(
+    (target: ProjectFaviconTarget) =>
+      family(getProjectFaviconResourceKey(target.environmentId, target.cwd, target.faviconPath)),
+    { refresh },
+  );
 }
+
+export { resolveAssetUrl } from "./assetUrlMinter.ts";
+export * as AssetUrlMinter from "./assetUrlMinter.ts";
+export * as ProjectFaviconUrls from "./projectFaviconUrls.ts";

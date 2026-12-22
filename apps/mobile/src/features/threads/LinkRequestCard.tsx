@@ -1,9 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
   linkDestination,
+  type LinkPairing,
+  type LinkPairingInput,
+  linkPairing,
+  staleLinkChoices,
+  linkPairingNotice,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
   linkRequestDisplay,
@@ -36,14 +40,18 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import type { MessageResolver } from "../../i18n/messages";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
-import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../../state/session";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
-import { Predicate } from "effect";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
 export const LINK_ACCESS_CHOICES: ReadonlyArray<{
@@ -58,10 +66,8 @@ export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   },
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
 ];
-
 const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
   const label = LINK_ACCESS_CHOICES.find((choice) => choice.access === access)?.label;
-
   return label === undefined ? access : resolve(label);
 };
 
@@ -83,14 +89,11 @@ export function LinkRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
-
   if (item.type !== "link_request") return null;
   const display = linkRequestDisplay(item, visibility, (access) => accessLabel(access, m), m);
-
   if (display.kind === "pending") {
     return <PendingLinkRequest environmentId={props.environmentId} item={item} />;
   }
-
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LINK_SYMBOL
@@ -99,7 +102,6 @@ export function LinkRequestCard(props: {
         : display.outcome === "failed"
           ? "xmark"
           : "minus";
-
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -120,29 +122,23 @@ function PendingLinkRequest(props: {
   const [open, setOpen] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "decline link request",
     reportFailure: false,
     reportDefect: false,
   });
-
   const canAnswer = useAtomValue(
     peerLinkEnvironment.answerRequest.permissionAtom(props.environmentId),
   );
-
   const decline = async () => {
     const input = linkRequestAnswerInput(item, { type: "decline" });
-
     if (input === null) return;
     setDeclining(true);
     setError(null);
-
     const result = await answer({ environmentId: props.environmentId, input }).finally(() =>
       setDeclining(false),
     );
-
-    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
@@ -223,49 +219,59 @@ function LinkRequestSheet(props: {
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
-  const [pairingCode, setPairingCode] = useState("");
+  // Kept with the target it was pasted for, so it never goes to another machine or address.
+  const [pasted, setPasted] = useState({ key: "", code: "" });
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
-
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(item, machines, selected, m);
-
   const targetName =
     target.kind === "machine"
       ? target.label
       : item.url === undefined
         ? null
         : linkDestination(item.url);
-
   const targetId = target.kind === "machine" ? target.environmentId : null;
-  const connected = usePreparedConnection(targetId);
+  const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
-
+  const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
-
-  // This phone mints a code there when it is connected with a session that may
-  // create pairing links, and only for its own addresses: anything can answer
-  // as that machine at one typed in, so that one gets a code the user fetched.
-  const canMint =
-    targetId !== null &&
-    !needsAddress &&
-    Option.isSome(connected) &&
-    mayMint &&
-    !mintFailed.has(targetId);
-
+  const machine = machines.find((candidate) => candidate.environmentId === targetId);
+  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const failedHere = targetId !== null && mintFailed.has(targetId);
+  const pairingInput = {
+    machine,
+    needsAddress,
+    prepared: Option.isSome(prepared),
+    access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
+    mintFailed: failedHere,
+    pasted: pairingCode.trim().length > 0,
+    pasteChosen: manualFor === targetKey,
+  } satisfies LinkPairingInput;
+  const pairing = linkPairing(pairingInput);
+  // Dropped during render, keyed off the machine's own state rather than the form shown.
+  const stale = staleLinkChoices(pairingInput);
+  if (stale.mintFailed) {
+    setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
+    setError(null);
+  }
+  if (stale.pasteChosen) setManualFor(null);
+  const canMint = pairing.kind === "mint";
+  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;
-
   const ready =
     target.kind !== "none" &&
     (useExisting ||
@@ -273,29 +279,22 @@ function LinkRequestSheet(props: {
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
-
     if (target.kind === "machine" && target.linked) {
       return linkRequestAnswerInput(item, {
         type: "use-existing",
         environmentId: target.environmentId,
       });
     }
-
     let code = pairingCode;
-
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
-
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure, m));
-
         return null;
       }
-
       code = minted.success;
     }
-
     return linkRequestAnswerInput(item, {
       type: "link",
       target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
@@ -310,17 +309,13 @@ function LinkRequestSheet(props: {
     setBusy(true);
     setError(null);
     const input = await prepareAnswer();
-
     const result =
       input === null ? null : await answer({ environmentId: props.environmentId, input });
-
     inFlight.current = false;
     setBusy(false);
-
     if (result === null) return;
-
-    if (AsyncResult.isSuccess(result)) {
-      setPairingCode("");
+    if (result._tag === "Success") {
+      setPasted({ key: "", code: "" });
       props.onClose();
     } else if (!isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
@@ -434,13 +429,20 @@ function LinkRequestSheet(props: {
           </Text>
         ) : target.kind === "none" ? null : (
           <>
-            {canMint ? null : (
+            {canMint ? null : waiting !== null && machine !== undefined ? (
+              <LinkPairingWait
+                machine={machine}
+                pairing={waiting}
+                disabled={busy}
+                onUseCode={() => setManualFor(targetKey)}
+              />
+            ) : (
               <View className="gap-2">
                 <TextInput
                   accessibilityLabel={gt`Pairing code`}
                   placeholder={gt`Paste the code`}
                   value={pairingCode}
-                  onChangeText={setPairingCode}
+                  onChangeText={(code) => setPasted({ key: targetKey, code })}
                   editable={!busy}
                   autoCorrect={false}
                   autoCapitalize="none"
@@ -448,6 +450,11 @@ function LinkRequestSheet(props: {
                   textContentType="oneTimeCode"
                   spellCheck={false}
                 />
+                {pairing.kind === "manual" && pairing.denied ? (
+                  <Text className="font-sans text-xs text-foreground-muted">
+                    {gt`Your session on ${{ targetName }} cannot create pairing codes.`}
+                  </Text>
+                ) : null}
                 <Text className="font-sans text-xs text-foreground-muted">
                   {targetName === null ? (
                     <T>
@@ -518,6 +525,75 @@ function LinkRequestSheet(props: {
   );
 }
 
+/**
+ * Shown in place of the pairing code field while this app cannot create the code on a saved
+ * machine yet. Reconnect uses the same action as the machine's own connection controls.
+ */
+function LinkPairingWait(props: {
+  readonly machine: LinkableMachine;
+  readonly pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>;
+  readonly disabled: boolean;
+  readonly onUseCode: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const retry = useRetryEnvironment();
+  const notice = linkPairingNotice(props.pairing, props.machine, m);
+  const disabledTarget =
+    props.pairing.kind === "unavailable" && props.pairing.reason === "disabled";
+  return (
+    <View className="gap-2">
+      <View
+        accessibilityLiveRegion="polite"
+        className={
+          props.pairing.kind === "unavailable"
+            ? "gap-1 rounded-xl border border-warning-border bg-warning p-3"
+            : "gap-1 rounded-xl border border-border p-3"
+        }
+      >
+        <Text
+          className={
+            props.pairing.kind === "unavailable"
+              ? "font-t3-bold text-sm text-warning-foreground"
+              : "font-t3-bold text-sm text-foreground"
+          }
+        >
+          {notice.title}
+        </Text>
+        {notice.detail === null ? null : (
+          <Text
+            className={
+              props.pairing.kind === "unavailable"
+                ? "font-sans text-xs leading-snug text-warning-foreground"
+                : "font-sans text-xs leading-snug text-foreground-muted"
+            }
+          >
+            {notice.detail}
+          </Text>
+        )}
+      </View>
+      {notice.reconnect ? (
+        <Button
+          label={
+            disabledTarget ? gt({ context: "switch an environment on" })`Turn on` : gt`Reconnect`
+          }
+          tone="secondary"
+          disabled={props.disabled}
+          onPress={() => void retry(props.machine.environmentId)}
+          fullWidth
+        />
+      ) : null}
+      <Button
+        label={gt`Use a pairing code instead`}
+        tone="text"
+        disabled={props.disabled}
+        onPress={props.onUseCode}
+        fullWidth
+      />
+    </View>
+  );
+}
+
 /** One machine in the sheet's list: its glyph, name, and whether it is linked or reachable. */
 function MachineRow(props: {
   readonly machine: LinkableMachine;
@@ -528,7 +604,6 @@ function MachineRow(props: {
 }) {
   const gt = useGT();
   const { machine } = props;
-
   const status = machine.linked
     ? gt`Linked`
     : machine.connected
@@ -536,7 +611,6 @@ function MachineRow(props: {
       : machine.connectOnly
         ? "T3 Connect"
         : gt`Not connected`;
-
   return (
     <Pressable
       accessibilityRole="radio"

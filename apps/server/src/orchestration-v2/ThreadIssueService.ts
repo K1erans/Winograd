@@ -92,7 +92,6 @@ const make = Effect.gen(function* () {
         title: input.title,
         source: input.source,
       });
-
       return { alreadyLinked: false };
     },
   );
@@ -109,7 +108,6 @@ const make = Effect.gen(function* () {
         scope: input.key.scope,
         key: input.key.key,
       });
-
       return { wasLinked: true };
     },
   );

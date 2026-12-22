@@ -11,7 +11,6 @@ import {
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -24,7 +23,6 @@ export const HOOK_PREFIX = "wf-";
 
 // The dot between the two parts is never in either, so no two hooks share an id.
 const hookPart = (part: string) => encodeURIComponent(part).replaceAll(".", "%2E");
-
 /** The id of the hook `name` of `workflow`, which its URL and its secret are kept by. */
 export const hookId = (workflow: string, name: string) =>
   `${HOOK_PREFIX}${hookPart(workflow)}.${hookPart(name)}`;
@@ -150,6 +148,12 @@ export class Workflows extends Context.Service<
       readonly tag?: string;
       /** Only runs about this: their subject's web address, or its key, such as a thread id. */
       readonly subject?: string;
+      /**
+       * With `limit`, one page of a single ordered list: only runs after the run with this id.
+       * A page leaves out skipped runs no other run invoked unless `status` asks for them.
+       */
+      readonly before?: string;
+      readonly limit?: number;
     }) => Effect.Effect<ReadonlyArray<WorkflowStore.WorkflowRun>, WorkflowInputError>;
     /**
      * The runs about an item, by its web address (as `list` reads `subject`) or by the issue or
@@ -252,8 +256,6 @@ export const disabled = Workflows.of({
   sweep: Effect.void,
 });
 
-export const layerDisabled = Layer.succeed(Workflows, disabled);
-
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
   updates.pipe(
@@ -261,7 +263,6 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       (): WorkflowRunsSnapshot | undefined => undefined,
       (list, update) => {
         const next = applyWorkflowRunsUpdate(list, update);
-
         return [next, [next]] as const;
       },
     ),

@@ -1,13 +1,9 @@
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { CloudSpeechError, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
-
-const encodeCloudSpeechError = Schema.encodeSync(CloudSpeechError);
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn<() => Promise<string | null>>(async () => null),
@@ -17,13 +13,10 @@ const mocks = vi.hoisted(() => ({
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
 }));
-
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
-
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
-
 vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///app/" },
   File: class {
@@ -34,30 +27,23 @@ vi.mock("expo-file-system", () => ({
     }
   },
 }));
-
 vi.mock("expo-secure-store", () => ({
   getItemAsync: mocks.read,
   setItem: mocks.write,
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
 }));
-
 vi.mock("../../lib/uuid", () => {
   let nextGrant = 0;
-
   return { uuidv4: () => `test-grant-${++nextGrant}` };
 });
-
 vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
-
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
-
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
-
       return Atom.make({
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
@@ -69,13 +55,8 @@ vi.mock("../../state/presentation", () => ({
     }),
   },
 }));
-
 vi.mock("../../state/session", async () => {
   const Option = await import("effect/Option");
-  const Data = await import("effect/Data");
-
-  const { Bearer: bearer } = Data.taggedEnum<{ readonly _tag: "Bearer"; readonly token: string }>();
-
   return {
     environmentSession: {
       preparedConnectionValueAtom: Atom.family((environmentId: string) =>
@@ -83,7 +64,7 @@ vi.mock("../../state/session", async () => {
           Option.some({
             environmentId,
             httpBaseUrl: `https://${environmentId}.test`,
-            httpAuthorization: bearer({ token: "fixture" }),
+            httpAuthorization: { _tag: "Bearer", token: "fixture" },
           }),
         ),
       ),
@@ -107,7 +88,6 @@ it.each(["secure store", "marker"])(
       marker = id;
     });
     const host = EnvironmentId.make("my-server");
-
     try {
       chooseVoiceDestination(host);
       expect(marker).toBe(appAtomRegistry.get(voiceGrantAtom)?.id);
@@ -143,7 +123,6 @@ it.each(["secure store", "marker"])(
 
 it("keeps local as the default and never reuses consent for an offline or reselected host", async () => {
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
-
   try {
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
     expect(mocks.probe).not.toHaveBeenCalled();
@@ -206,13 +185,16 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
     mocks.fetch.mockResolvedValueOnce(
       Response.json(
-        encodeCloudSpeechError(new CloudSpeechError({ provider: "xai", reason: "rejected-key" })),
+        {
+          _tag: "CloudSpeechError",
+          provider: "xai",
+          reason: "rejected-key",
+        },
         { status: 422 },
       ),
     );
-    const rejected = next.transcribe("file:///voice.m4a", options);
-    await expect(rejected).rejects.toBeInstanceOf(VoiceTranscriptionError);
-    await expect(rejected).rejects.toMatchObject({
+    await expect(next.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+      _tag: "VoiceTranscriptionError",
       code: "transcription-failed",
       message: expect.stringContaining("rejected this API key"),
     });
@@ -235,11 +217,9 @@ it("keeps local as the default and never reuses consent for an offline or resele
     const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
     expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
     expect(upload.searchParams.get("model")).toBe("acme/transcribe-1");
-
     const failWrite = () => {
       throw new Error("Device storage is unavailable");
     };
-
     mocks.markerWrite.mockImplementationOnce(failWrite);
     mocks.write.mockImplementationOnce(failWrite);
     expect(() => chooseVoiceDestination(null)).toThrow("Device storage is unavailable");

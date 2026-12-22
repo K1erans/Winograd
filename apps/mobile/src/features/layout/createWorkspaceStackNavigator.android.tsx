@@ -33,33 +33,26 @@ import {
 } from "./workspace-presentation-context";
 
 type ViewProps = ComponentProps<typeof NativeStackView>;
-
 type Descriptor = ViewProps["descriptors"][string];
-
 type Route = ViewProps["state"]["routes"][number];
 
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
-
   if (!renderColumns) return <NativeStackView {...props} />;
 
   const isOverlay = (route: Route) => {
     const descriptor = props.descriptors[route.key] ?? props.describe(route, true);
-
     return isPresentedRoute(descriptor.options);
   };
-
   const projection = projectStackPresentation(props.state, isOverlay);
   const workspaceRoutes = projection.workspace;
   const visibleRoute = workspaceRoutes.at(-1);
-
   if (!visibleRoute) return <NativeStackView {...props} />;
 
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
-
   const baseDescriptor: Descriptor = {
     ...visibleDescriptor,
     options: { headerShown: false, freezeOnBlur: false },
@@ -80,9 +73,7 @@ function WorkspaceStackView(props: ViewProps) {
       </WorkspaceVisibleRouteContext>
     ),
   };
-
   const routes = [baseRoute, ...projection.overlays];
-
   return (
     <NativeStackView
       {...props}
@@ -127,7 +118,6 @@ function WorkspaceStackNavigator({
     screenLayout,
     UNSTABLE_router,
   });
-
   return (
     <WorkspacePresentationHostContext value>
       <NavigationContent>

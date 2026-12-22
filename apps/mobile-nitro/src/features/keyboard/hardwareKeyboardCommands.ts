@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -30,12 +29,10 @@ export function useHardwareKeyboardCommand(
     latestHandler.current = handler;
   });
 
-  const commandKey = Predicate.isString(command) ? command : command.join(",");
+  const commandKey = typeof command === "string" ? command : command.join(",");
   useEffect(() => {
-    if (!isFocused) return;
-    // SAFETY: commandKey is one HardwareKeyboardCommand or the comma-join of several, and every member of that union is a comma-free string literal, so split(",") returns exactly the original commands.
+    if (!isFocused || commandKey === "") return;
     const commands = commandKey.split(",") as HardwareKeyboardCommand[];
-
     return registerHardwareKeyboardCommand(commands, (cmd) => latestHandler.current(cmd));
   }, [commandKey, isFocused]);
 }

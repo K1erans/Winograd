@@ -3,9 +3,13 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
+  COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
 } from "@t3tools/contracts";
 import type {
@@ -28,19 +32,26 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
-import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
+import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  clampReviewCommentFenceLanguage,
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
+  clampReviewCommentText,
+} from "@t3tools/shared/reviewCommentFormat";
 
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "./composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {
@@ -48,6 +59,7 @@ import {
   clampPageTitle,
   clampPageUrl,
   normalizeElementContextSelection,
+  truncateString,
 } from "./elementContext";
 import {
   formatTerminalContextLabel,
@@ -56,8 +68,8 @@ import {
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import type { MessageResolver } from "~/i18n/messages";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
-import { Predicate } from "effect";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
 const RESPONSE_LABEL_MAX_CHARS = 64;
@@ -70,9 +82,7 @@ function clampContextText(value: string, max: number): string {
   let end = Math.max(0, max - TRUNCATION_MARKER.length);
   // Never end on a lone high surrogate.
   const last = value.charCodeAt(end - 1);
-
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-
   return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
 }
 
@@ -91,13 +101,11 @@ function diffRangeLabel(
   if (resolve === undefined) {
     return `L${start}${end ? ` to L${end}` : ""}${before ? " (before)" : ""}`;
   }
-
   if (end === undefined) {
     return before
       ? resolve(msg({ context: "line in the old version of a diff" })`L${{ start }} (before)`)
       : `L${start}`;
   }
-
   return before
     ? resolve(
         msg({
@@ -113,42 +121,35 @@ export function reviewCommentContextLabel(
   resolve?: MessageResolver,
 ): string {
   const pullRequestNumber = pullRequestContextNumber(comment);
-
   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
     return `#${pullRequestNumber}`;
   }
-
-  const diffRange = /^([+-])(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
-
+  const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
     : comment.rangeLabel;
-
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
   const prefix = sectionPullRequest === undefined ? "" : `#${sectionPullRequest} `;
-
   return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
 }
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
+  ["File excerpt", msg("File excerpt")],
   ["Review guide", msg("Review guide")],
 ]);
 
 /** A stored review comment `sectionTitle` for display; the record itself stays English. */
 export function reviewCommentSectionText(sectionTitle: string, resolve: MessageResolver): string {
   const known = REVIEW_SECTION_TITLES.get(sectionTitle);
-
   if (known !== undefined) return resolve(known);
   const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
-
   return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
 }
 
 /** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
-
   return range === null
     ? rangeLabel
     : resolve(
@@ -156,6 +157,17 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
           context: "a range of lines in a file or diff",
         })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
       );
+}
+
+// Older records keep region and drawing counts only in the English summary.
+function previewAnnotationShapeCounts(
+  record: Pick<PreviewAnnotationContextRecord, "targetSummary" | "regionCount" | "strokeCount">,
+) {
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  return {
+    regions: record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/),
+    strokes: record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/),
+  };
 }
 
 /** A preview annotation record's `targetSummary` rebuilt in the UI language when it has counts. */
@@ -169,10 +181,9 @@ export function previewAnnotationTargetText(
   const parts: string[] = [];
   // The stored summary also counts selected elements whose details failed to normalize.
   const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
-
   const elements =
     summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
-
+  const { regions, strokes } = previewAnnotationShapeCounts(record);
   if (elements > 0) {
     parts.push(
       resolve(
@@ -186,42 +197,37 @@ export function previewAnnotationTargetText(
       ),
     );
   }
-
-  if ((record.regionCount ?? 0) > 0) {
+  if (regions > 0) {
     parts.push(
       resolve(
         msg`${gtPlural(
-          { count: record.regionCount! },
+          { count: regions },
           {
-            one: part`${{ count: record.regionCount! }} marked region`,
-            other: part`${{ count: record.regionCount! }} marked regions`,
+            one: part`${{ count: regions }} marked region`,
+            other: part`${{ count: regions }} marked regions`,
           },
         )}`,
       ),
     );
   }
-
-  if ((record.strokeCount ?? 0) > 0) {
+  if (strokes > 0) {
     parts.push(
       resolve(
         msg`${gtPlural(
-          { count: record.strokeCount! },
+          { count: strokes },
           {
-            one: part`${{ count: record.strokeCount! }} drawing`,
-            other: part`${{ count: record.strokeCount! }} drawings`,
+            one: part`${{ count: strokes }} drawing`,
+            other: part`${{ count: strokes }} drawings`,
           },
         )}`,
       ),
     );
   }
-
-  // Older records carry only the English summary.
   return parts.length === 0 ? record.targetSummary : parts.join(", ");
 }
 
 export function isPullRequestSummaryContext(comment: ReviewCommentPresentation): boolean {
   if (comment.pullRequest !== undefined) return true;
-
   return (
     comment.sectionId.startsWith("pull-request:") &&
     comment.diff.trim().length === 0 &&
@@ -232,7 +238,6 @@ export function isPullRequestSummaryContext(comment: ReviewCommentPresentation):
 function pullRequestContextNumber(comment: ReviewCommentPresentation): number | null {
   if (comment.pullRequest !== undefined) return comment.pullRequest.number;
   const legacyNumber = /^PR #(\d+)$/u.exec(comment.filePath)?.[1];
-
   return legacyNumber === undefined ? null : Number(legacyNumber);
 }
 
@@ -242,9 +247,7 @@ export function pullRequestContextDisplayState(
   comment: ReviewCommentPresentation,
 ): PullRequestContextDisplayState | null {
   const pullRequest = comment.pullRequest;
-
   if (pullRequest === undefined) return null;
-
   return pullRequest.state === "open" && pullRequest.isDraft ? "draft" : pullRequest.state;
 }
 
@@ -257,10 +260,8 @@ export function pullRequestContextKindLabel(
   const host = url === undefined ? null : sourceControlClients.findByChangeRequestUrl(url);
   const term = (host ?? sourceControlClients.get(undefined)).changeRequest.singular;
   const state = pullRequestContextDisplayState(comment);
-
   if (resolve !== undefined) {
     const variables = { term: changeRequestTermKind({ singular: term }) };
-
     switch (state) {
       case null:
         return resolve(
@@ -319,9 +320,7 @@ export function pullRequestContextKindLabel(
         );
     }
   }
-
   if (state === null) return capitalizeTerm(term);
-
   return `${capitalizeTerm(state)} ${term}`;
 }
 
@@ -331,21 +330,18 @@ export function previewAnnotationContextLabel(
   resolve?: MessageResolver,
 ): string {
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
-
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-
-    return `${comment.slice(0, end).trimEnd()}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    for (let units = 0; units + characters[end]!.length < PREVIEW_LABEL_MAX_CHARS; end++) {
+      units += characters[end]!.length;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
-
   const fallback = msg("Preview annotation");
-
-  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
+  return annotation.pageTitle?.trim() || (resolve ?? mSource)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -400,10 +396,8 @@ export function responseContextReference(record: ResponseContextRecord): Compose
 
 function responseContextLabel(text: string): string {
   const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
-
   const end =
     last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
-
   return sanitizeComposerContextLabel(text.slice(0, end), "response");
 }
 
@@ -417,27 +411,22 @@ export function responseContextRecord(
     }>;
   },
 ): ResponseContextRecord {
-  return input.subagents.length > 0
-    ? {
-        version: 1,
-        kind: "response",
-        contextId: toKindScopedComposerContextId("response", input.citation.messageId),
-        label: responseContextLabel(input.citation.text),
-        citation: input.citation,
-        itemId: input.itemId,
-        subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
-          ...subagent,
-          title: sanitizeComposerContextLabel(title, "response"),
-        })),
-      }
-    : {
-        version: 1,
-        kind: "response",
-        contextId: toKindScopedComposerContextId("response", input.citation.messageId),
-        label: responseContextLabel(input.citation.text),
-        citation: input.citation,
-        itemId: input.itemId,
-      };
+  return {
+    version: 1,
+    kind: "response",
+    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
+    label: responseContextLabel(input.citation.text),
+    citation: input.citation,
+    itemId: input.itemId,
+    ...(input.subagents.length > 0
+      ? {
+          subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
+            ...subagent,
+            title: sanitizeComposerContextLabel(title, "response"),
+          })),
+        }
+      : {}),
+  };
 }
 
 /** One record per machine: mentioning the same machine twice reuses the chip. */
@@ -445,19 +434,6 @@ export function environmentContextReference(
   record: EnvironmentContextRecord,
 ): ComposerContextReference {
   return { kind: "environment", contextId: record.contextId, label: record.label };
-}
-
-export function environmentContextRecord(
-  environmentId: EnvironmentId,
-  label: string,
-): EnvironmentContextRecord {
-  return {
-    version: 1,
-    kind: "environment",
-    contextId: toKindScopedComposerContextId("environment", environmentId),
-    label: sanitizeComposerContextLabel(label, "environment"),
-    environmentId,
-  };
 }
 
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
@@ -480,42 +456,34 @@ export function terminalContextRecord(context: TerminalContextDraft): TerminalCo
 export function reviewCommentContextRecord(
   comment: ReviewCommentContext,
 ): ReviewCommentContextRecord {
-  let record: ReviewCommentContextRecord = {
+  return {
     version: 1,
     contextId: reviewCommentContextId(comment.id),
     kind: "review-comment",
     label: sanitizeComposerContextLabel(reviewCommentContextLabel(comment), "review-comment"),
-    sectionId: comment.sectionId,
-    sectionTitle: comment.sectionTitle,
-    filePath: comment.filePath,
+    sectionId: clampReviewCommentSectionId(comment.sectionId),
+    sectionTitle: clampReviewCommentShortString(comment.sectionTitle),
+    filePath: clampReviewCommentShortString(comment.filePath),
     startIndex: comment.startIndex,
     endIndex: comment.endIndex,
-    rangeLabel: comment.rangeLabel,
-    text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
-    diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+    rangeLabel: clampReviewCommentShortString(comment.rangeLabel),
+    text: clampReviewCommentText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+    diff: clampReviewCommentText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+    ...(comment.fenceLanguage !== undefined
+      ? { fenceLanguage: clampReviewCommentFenceLanguage(comment.fenceLanguage) }
+      : {}),
+    ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
   };
-
-  if (comment.fenceLanguage !== undefined) {
-    record = { ...record, fenceLanguage: comment.fenceLanguage };
-  }
-
-  if (comment.pullRequest !== undefined) record = { ...record, pullRequest: comment.pullRequest };
-
-  return record;
 }
 
 // Stored in the record and read by the agent, so it stays English.
 function previewAnnotationTargetSummary(annotation: PreviewAnnotationPayload): string {
   const parts: string[] = [];
   const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
   if (annotation.elements.length > 0)
     parts.push(plural(annotation.elements.length, "selected element"));
-
   if (annotation.regions.length > 0) parts.push(plural(annotation.regions.length, "marked region"));
-
   if (annotation.strokes.length > 0) parts.push(plural(annotation.strokes.length, "drawing"));
-
   return parts.join(", ");
 }
 
@@ -523,13 +491,15 @@ export function previewAnnotationContextRecord(
   annotation: PreviewAnnotationPayload,
   options?: { screenshotContextId?: string | undefined },
 ): PreviewAnnotationContextRecord {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElementContextSelection(target.element);
-
-    return element ? [{ id: target.id, element }] : [];
-  });
-
-  let record: PreviewAnnotationContextRecord = {
+  // The screenshot still shows every target; the record keeps as many as it can hold.
+  const targets = annotation.elements
+    .flatMap((target) => {
+      const element = normalizeElementContextSelection(target.element);
+      return element ? [{ id: target.id, element }] : [];
+    })
+    .slice(0, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX);
+  const styleChanges = annotation.styleChanges.slice(0, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX);
+  return {
     version: 1,
     contextId: previewAnnotationContextId(annotation.id),
     kind: "preview-annotation",
@@ -545,35 +515,33 @@ export function previewAnnotationContextRecord(
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
     ),
     targetSummary: previewAnnotationTargetSummary(annotation),
-    styleChanges: annotation.styleChanges.map(
-      (change) => `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+    styleChanges: styleChanges.map((change) =>
+      truncateString(
+        `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+        COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+      ),
     ),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({
+    ...(targets.length > 0
+      ? {
+          elements: targets.map((target) => target.element),
+          elementIds: targets.map((target) => target.id),
+        }
+      : {}),
+    styleChangeDetails: styleChanges.map((change) => ({
       ...change,
       selector: clampOptionalShortString(change.selector),
+      previousValue: truncateString(
+        change.previousValue,
+        COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+      ),
+      value: truncateString(change.value, COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS),
     })),
+    ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
+    ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
+    ...(options?.screenshotContextId !== undefined
+      ? { screenshotContextId: toKindScopedComposerContextId("image", options.screenshotContextId) }
+      : {}),
   };
-
-  if (targets.length > 0) {
-    record = {
-      ...record,
-      elements: targets.map((target) => target.element),
-      elementIds: targets.map((target) => target.id),
-    };
-  }
-
-  if (annotation.regions.length > 0) record = { ...record, regionCount: annotation.regions.length };
-
-  if (annotation.strokes.length > 0) record = { ...record, strokeCount: annotation.strokes.length };
-
-  if (options?.screenshotContextId !== undefined) {
-    record = {
-      ...record,
-      screenshotContextId: toKindScopedComposerContextId("image", options.screenshotContextId),
-    };
-  }
-
-  return record;
 }
 
 export function imageContextReference(image: ComposerImageAttachment): ComposerContextReference {
@@ -588,7 +556,7 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
   return {
     kind: "file",
     contextId: toKindScopedComposerContextId("file", file.id),
-    label: file.name,
+    label: voiceMessageDuration(file) === null ? file.name : mSource(msg("Voice")),
   };
 }
 
@@ -620,7 +588,6 @@ export function uploadedAttachmentContextRecord(
       : upload?.status === "ready"
         ? upload.attachmentId
         : undefined;
-
   return attachmentId === undefined
     ? null
     : attachmentContextRecord({ attachment, attachmentId, contextId });
@@ -641,7 +608,6 @@ export function attachmentContextRecord(
   bound: BoundComposerAttachment,
 ): ImageContextRecord | FileContextRecord {
   const { attachment, attachmentId, contextId } = bound;
-
   const base = {
     version: 1 as const,
     contextId: contextId ?? toKindScopedComposerContextId(attachment.type, attachment.id),
@@ -651,11 +617,12 @@ export function attachmentContextRecord(
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
   };
-
   return attachment.type === "image"
-    ? attachment.source !== undefined
-      ? { ...base, kind: "image", source: attachment.source }
-      : { ...base, kind: "image" }
+    ? {
+        ...base,
+        kind: "image",
+        ...(attachment.source !== undefined ? { source: attachment.source } : {}),
+      }
     : { ...base, kind: "file" };
 }
 
@@ -673,7 +640,6 @@ export function buildMessageContext(input: {
       attachment.type === "image" ? [attachment.id] : [],
     ),
   );
-
   const records: ComposerContextRecord[] = [
     ...input.terminalContexts.map(terminalContextRecord),
     ...input.reviewComments.map(reviewCommentContextRecord),
@@ -687,7 +653,6 @@ export function buildMessageContext(input: {
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
-
   return records.length === 0 ? undefined : { version: 1, records };
 }
 
@@ -695,7 +660,6 @@ export function asKnownContextRecord(
   record: ComposerContextRecord | undefined,
 ): KnownComposerContextRecord | undefined {
   if (!record || "payload" in record) return undefined;
-
   return record;
 }
 
@@ -706,7 +670,6 @@ export function composerContextImportLookupIds(
     record.kind,
     producerIdFromComposerContextId(record.kind, record.contextId),
   );
-
   return destinationId === record.contextId
     ? [record.contextId]
     : [destinationId, record.contextId];
@@ -728,26 +691,21 @@ export function selectedMessageContextFragment(input: {
   const selectedIds = new Set(
     collectComposerContextReferences(input.markdown).map((occurrence) => occurrence.contextId),
   );
-
   const retainedIds = new Set(selectedIds);
-
   for (const record of input.records) {
     const known = asKnownContextRecord(record);
-
     if (known?.kind !== "preview-annotation" || !known.screenshotContextId) continue;
-
     if (selectedIds.has(known.contextId)) retainedIds.add(known.screenshotContextId);
   }
-
   const records = input.records.filter((record) => retainedIds.has(record.contextId));
-
   if (records.length === 0) return null;
-
   return encodeComposerContextFragment({
     version: 1,
-    source: input.threadId
-      ? { environmentId: input.environmentId, threadId: input.threadId, messageId: input.messageId }
-      : { environmentId: input.environmentId, messageId: input.messageId },
+    source: {
+      environmentId: input.environmentId,
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      messageId: input.messageId,
+    },
     records,
   });
 }
@@ -759,7 +717,6 @@ export function resolveUserMessageContext(message: {
   const resolved = message.context
     ? { text: message.text, records: message.context.records }
     : upgradeLegacyContextMessage(message.text);
-
   return {
     text: resolved.text,
     records: resolved.records,
@@ -784,7 +741,7 @@ export function terminalContextDraftFromRecord(
 }
 
 export function reviewCommentFromRecord(record: ReviewCommentContextRecord): ReviewCommentContext {
-  let comment: ReviewCommentContext = {
+  return {
     id: producerIdFromComposerContextId("review-comment", record.contextId),
     sectionId: record.sectionId,
     sectionTitle: record.sectionTitle,
@@ -794,20 +751,20 @@ export function reviewCommentFromRecord(record: ReviewCommentContextRecord): Rev
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,
+    ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
+    ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
   };
-
-  if (record.fenceLanguage !== undefined) {
-    comment = { ...comment, fenceLanguage: record.fenceLanguage };
-  }
-
-  if (record.pullRequest !== undefined) comment = { ...comment, pullRequest: record.pullRequest };
-
-  return comment;
 }
+
+const PREVIEW_ANNOTATION_SHAPES_MAX = 500;
 
 export function previewAnnotationFromRecord(
   record: PreviewAnnotationContextRecord,
 ): PreviewAnnotationPayload {
+  // Pasted records are untrusted and placeholders only carry the count, so cap the allocation.
+  const counts = previewAnnotationShapeCounts(record);
+  const regions = Math.min(counts.regions, PREVIEW_ANNOTATION_SHAPES_MAX);
+  const strokes = Math.min(counts.strokes, PREVIEW_ANNOTATION_SHAPES_MAX);
   return {
     id:
       record.annotationId ||
@@ -820,11 +777,11 @@ export function previewAnnotationFromRecord(
       rect: { x: 0, y: 0, width: 0, height: 0 },
       element: { ...element, stack: [], pickedAt: new Date().toISOString() },
     })),
-    regions: Array.from({ length: record.regionCount ?? 0 }, (_unused, index) => ({
+    regions: Array.from({ length: regions }, (_unused, index) => ({
       id: `${record.contextId}-region-${index + 1}`,
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })),
-    strokes: Array.from({ length: record.strokeCount ?? 0 }, (_unused, index) => ({
+    strokes: Array.from({ length: strokes }, (_unused, index) => ({
       id: `${record.contextId}-stroke-${index + 1}`,
       color: "",
       width: 0,
@@ -835,9 +792,7 @@ export function previewAnnotationFromRecord(
       record.styleChangeDetails ??
       record.styleChanges.flatMap((change) => {
         const match = /^(.+?): ([\s\S]*?) → ([\s\S]*)$/.exec(change);
-
         if (!match) return [];
-
         return [
           {
             targetId: record.elementIds?.[0] ?? `${record.contextId}-element-1`,
@@ -859,21 +814,18 @@ export function isSameComposerContextPayload(
   right: ComposerContextRecord,
 ): boolean {
   if (left.kind !== right.kind) return false;
-
   const stableKey = (record: ComposerContextRecord) => {
     const { label: _label, contextId: _contextId, ...rest } = record;
-
-    // The replacer sorts each object's keys so field order never affects equality.
-    return JSON.stringify(rest, (_key, value) =>
-      Predicate.isObjectOrArray(value) && !Array.isArray(value)
-        ? Object.fromEntries(
-            Object.entries(value).toSorted(([leftKey], [rightKey]) =>
-              leftKey.localeCompare(rightKey),
-            ),
-          )
-        : value,
-    );
+    const sortDeep = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(sortDeep);
+      if (value === null || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value)
+          .toSorted(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+          .map(([key, nested]) => [key, sortDeep(nested)]),
+      );
+    };
+    return JSON.stringify(sortDeep(rest));
   };
-
   return stableKey(left) === stableKey(right);
 }

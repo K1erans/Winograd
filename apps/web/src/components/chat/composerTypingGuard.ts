@@ -22,7 +22,6 @@ export function updateComposerTypingGuard(
     case "requests": {
       const seen = new Set(state.seen);
       const held = new Set([...state.held].filter((id) => event.requestIds.includes(id)));
-
       for (const id of event.requestIds) {
         if (
           !seen.has(id) &&
@@ -31,10 +30,8 @@ export function updateComposerTypingGuard(
         ) {
           held.add(id);
         }
-
         seen.add(id);
       }
-
       return {
         ...state,
         seen,
@@ -44,7 +41,6 @@ export function updateComposerTypingGuard(
             : held,
       };
     }
-
     case "type":
       return { ...state, lastTypedAt: event.now };
     case "focus":

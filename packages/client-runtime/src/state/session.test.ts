@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -16,14 +15,12 @@ import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
   type PreparedConnection,
-  type PreparedHttpAuthorization,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
-import { Predicate } from "effect";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -31,18 +28,14 @@ const TARGET = new PrimaryConnectionTarget({
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
 });
-
-const HttpAuthorization = Data.taggedEnum<PreparedHttpAuthorization>();
-
 const PREPARED: PreparedConnection = {
   environmentId: TARGET.environmentId,
   label: TARGET.label,
   httpBaseUrl: "https://environment.example.test",
   socketUrl: "wss://environment.example.test/ws",
-  httpAuthorization: HttpAuthorization.Bearer({ token: "bearer-token" }),
+  httpAuthorization: { _tag: "Bearer", token: "bearer-token" },
   target: TARGET,
 };
-
 const SESSION = {
   authenticated: true,
   auth: {
@@ -54,12 +47,7 @@ const SESSION = {
   scopes: ["orchestration:read"],
 } satisfies AuthSessionState;
 
-const rpcSession = (): RpcSession => {
-  const session: Partial<RpcSession> = { closed: Effect.never };
-
-  // SAFETY: the session atoms under test only watch `closed` on the RPC session.
-  return session as RpcSession;
-};
+const rpcSession = (): RpcSession => ({ closed: Effect.never }) as unknown as RpcSession;
 
 const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   reply: (requestNumber: number) => Promise<Response>,
@@ -67,7 +55,6 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   let requestCount = 0;
   const originChecks = yield* Ref.make(0);
   const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
-
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -78,52 +65,41 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
     retryNow: Effect.void,
     checkHttpOrigin: Ref.update(originChecks, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
-        // SAFETY: registry fake implementing only the methods the code under test calls.
         EnvironmentRegistry.EnvironmentRegistry.of({
           followStream,
           run,
-        } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
       ),
       RpcHttp.layerRemoteHttpClient(async () => reply(++requestCount)),
       // The test's clock, so the retry wait moves with `TestClock.adjust`.
       Layer.succeed(Clock.Clock, yield* Clock.Clock),
     ),
   );
-
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
-
   const results = yield* Queue.unbounded<AsyncResult.AsyncResult<AuthSessionState, unknown>>();
   const atom = createEnvironmentSessionAtoms(runtime).sessionStateAtom(TARGET.environmentId);
-
   const unsubscribe = registry.subscribe(atom, (result) => Queue.offerUnsafe(results, result), {
     immediate: true,
   });
-
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-
   const nextSettled = Effect.fn("TestSessionState.nextSettled")(function* () {
     for (;;) {
       const result = yield* Queue.take(results);
-
-      if (!result.waiting && !Predicate.isTagged(result, "Initial")) return result;
+      if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-
   return { transport, originChecks, nextSettled };
 });
 
@@ -135,14 +111,11 @@ describe("environment session state", () => {
       const harness = yield* makeHarness((requestNumber) =>
         requestNumber === 1 ? unreachable() : Promise.resolve(Response.json(SESSION)),
       );
-
       expect((yield* harness.nextSettled())._tag).toBe("Failure");
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
 
-      const settled = yield* harness.nextSettled();
-      expect(settled._tag).toBe("Success");
-      expect(settled).toMatchObject({ value: SESSION });
+      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
     }),
   );
 
@@ -151,7 +124,6 @@ describe("environment session state", () => {
       const harness = yield* makeHarness((requestNumber) =>
         requestNumber <= 3 ? unreachable() : Promise.resolve(Response.json(SESSION)),
       );
-
       expect((yield* harness.nextSettled())._tag).toBe("Failure");
 
       yield* TestClock.adjust("2 seconds");
@@ -161,9 +133,7 @@ describe("environment session state", () => {
       expect((yield* harness.nextSettled())._tag).toBe("Failure");
 
       yield* TestClock.adjust("2 seconds");
-      const settled = yield* harness.nextSettled();
-      expect(settled._tag).toBe("Success");
-      expect(settled).toMatchObject({ value: SESSION });
+      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
     }),
   );
 
@@ -172,12 +142,9 @@ describe("environment session state", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness((requestNumber) => {
         if (requestNumber === 1) return Promise.resolve(Response.json(SESSION));
-
         if (requestNumber === 2) return unreachable();
-
         return Promise.resolve(new Response(null, { status: 401 }));
       });
-
       expect(sessionDeniesScope(AsyncResult.initial(), "orchestration:read")).toBe(false);
 
       const answered = yield* harness.nextSettled();

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync or sign.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync or sign.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -10,10 +10,8 @@ import {
 /** A client's DPoP key, signing proofs the way a browser or the mobile app does. */
 export const makeDpopKey = () => {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  // SAFETY: Node exports a P-256 public key as an EC JWK with kty, crv, x and y.
   const publicJwk = publicKey.export({ format: "jwk" }) as DpopPublicJwk;
   let proofCount = 0;
-
   return {
     thumbprint: computeDpopJwkThumbprint(publicJwk),
     sign: (input: {
@@ -22,9 +20,8 @@ export const makeDpopKey = () => {
       readonly token: string;
       readonly iat: number;
     }) => {
-      const encode = <T>(value: T) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
       const header = encode({ typ: "dpop+jwt", alg: "ES256", jwk: publicJwk });
-
       const payload = encode({
         htm: input.method,
         htu: input.url,
@@ -32,12 +29,10 @@ export const makeDpopKey = () => {
         iat: input.iat,
         ath: computeDpopAccessTokenHash(input.token),
       });
-
       const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
         key: privateKey,
         dsaEncoding: "ieee-p1363",
       }).toString("base64url");
-
       return `${header}.${payload}.${signature}`;
     },
   };

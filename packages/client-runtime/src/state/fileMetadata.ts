@@ -26,7 +26,6 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
-import { Predicate } from "effect";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
@@ -60,44 +59,34 @@ export function createFileMetadataAtoms<R, E>(
   const cache = new WeakMap<RpcSession, Map<string, CachedMetadata>>();
   const invalidationVersions = new WeakMap<RpcSession, number>();
   const inFlight = new WeakMap<RpcSession, Map<string, Set<{ valid: boolean }>>>();
-
   const retainedThreads = new Map<
     string,
     { readers: number; sessions: WeakMap<RpcSession, RetainedMetadata> }
   >();
-
   const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, ref.threadId]);
-
   const retainThreadFamily = Atom.family((key: string) =>
     Atom.make((get) => {
       let retained = retainedThreads.get(key);
-
       if (!retained) {
         retained = { readers: 0, sessions: new WeakMap() };
         retainedThreads.set(key, retained);
       }
-
       retained.readers++;
       get.addFinalizer(() => {
         if (--retained.readers === 0) retainedThreads.delete(key);
       });
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`file-metadata-thread:${key}`)),
   );
-
   const revisions = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.withLabel(`file-metadata-revision:${key}`)),
   );
-
   const revision = (environmentId: EnvironmentId, path: string) =>
     revisions(JSON.stringify([environmentId, normalizeFileMetadataPath(path)]));
-
   const knownEntry = (session: RpcSession, path: string, now: number) => {
     const key = normalizeFileMetadataPath(path);
     const cached = cache.get(session)?.get(key);
-
     return cached && cached.expires > now ? cached : undefined;
   };
-
   const remember = (
     session: RpcSession,
     path: string,
@@ -106,21 +95,17 @@ export function createFileMetadataAtoms<R, E>(
     partial = false,
   ) => {
     let entries = cache.get(session);
-
     if (!entries) {
       entries = new Map();
       cache.set(session, entries);
     }
-
     const key = normalizeFileMetadataPath(path);
     entries.delete(key);
     const entry = { value, expires: now + METADATA_STALE_TIME_MS };
     entries.set(key, entry);
-
     for (const thread of retainedThreads.values()) {
       const retained = thread.sessions.get(session);
       const previous = retained?.get(key);
-
       if (retained && previous)
         retained.set(key, {
           ...entry,
@@ -130,14 +115,11 @@ export function createFileMetadataAtoms<R, E>(
               : value,
         });
     }
-
     if (entries.size > METADATA_CACHE_LIMIT) {
       const oldest = entries.keys().next().value;
-
       if (oldest !== undefined) entries.delete(oldest);
     }
   };
-
   const resolver = RequestResolver.makeWith<FileMetadataRequest>({
     batchKey: (entry) => entry.request.session,
     delay: Effect.yieldNow,
@@ -145,25 +127,19 @@ export function createFileMetadataAtoms<R, E>(
     runAll: Effect.fnUntraced(function* (entries) {
       const session = entries[0].request.session;
       let pending = [...entries];
-
       while (pending.length > 0) {
         const paths = [...new Set(pending.map((entry) => entry.request.path))];
         let requests = inFlight.get(session);
-
         if (!requests) {
           requests = new Map();
           inFlight.set(session, requests);
         }
-
         const tokens = new Map(paths.map((path) => [path, { valid: true }]));
-
         for (const [path, token] of tokens) {
           let active = requests.get(path);
-
           if (!active) requests.set(path, (active = new Set()));
           active.add(token);
         }
-
         const activeRequests = requests;
         pending = yield* Effect.gen(function* () {
           const result = yield* request(WS_METHODS.filesystemGetMetadata, { paths }).pipe(
@@ -172,11 +148,9 @@ export function createFileMetadataAtoms<R, E>(
               entries[0].request.supervisor,
             ),
           );
-
           const now = yield* Clock.currentTimeMillis;
           const byPath = new Map(paths.map((path, index) => [path, result.entries[index] ?? null]));
           const retry: typeof pending = [];
-
           for (const entry of pending) {
             // Retry only paths invalidated during this request. Never retain the
             // old response or complete a waiting chip with pre-write metadata.
@@ -184,7 +158,6 @@ export function createFileMetadataAtoms<R, E>(
               retry.push(entry);
               continue;
             }
-
             const value = byPath.get(entry.request.path) ?? null;
             remember(session, entry.request.path, value, now);
             entry.request.retained?.set(entry.request.path, {
@@ -193,7 +166,6 @@ export function createFileMetadataAtoms<R, E>(
             });
             entry.completeUnsafe(Exit.succeed(value));
           }
-
           return retry;
         }).pipe(
           Effect.ensuring(
@@ -201,7 +173,6 @@ export function createFileMetadataAtoms<R, E>(
               for (const [path, token] of tokens) {
                 const active = activeRequests.get(path);
                 active?.delete(token);
-
                 if (active?.size === 0) activeRequests.delete(path);
               }
             }),
@@ -218,42 +189,34 @@ export function createFileMetadataAtoms<R, E>(
     execute: Effect.fnUntraced(function* (input: FileMetadataInput) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
-
-      if (Predicate.isTagged(session, "None")) return null;
-
+      if (session._tag === "None") return null;
       const thread = input.threadId
         ? retainedThreads.get(
             threadKey({ environmentId: supervisor.target.environmentId, threadId: input.threadId }),
           )
         : undefined;
-
       let retained = thread?.sessions.get(session.value);
-
       if (thread && !retained) {
         retained = new Map();
         thread.sessions.set(session.value, retained);
       }
-
       const retainedEntry = retained?.get(input.path);
       const now = yield* Clock.currentTimeMillis;
-
       // Agents mention paths before creating them, so misses must still expire within a thread.
       if (retainedEntry && (retainedEntry.value !== null || retainedEntry.expires > now))
         return retainedEntry.value;
       const cached = knownEntry(session.value, input.path, now);
-
       if (cached) {
         retained?.set(input.path, cached);
-
         return cached.value;
       }
-
       return yield* Effect.request(
-        new FileMetadataRequest(
-          retained
-            ? { path: input.path, session: session.value, supervisor, retained }
-            : { path: input.path, session: session.value, supervisor },
-        ),
+        new FileMetadataRequest({
+          path: input.path,
+          session: session.value,
+          supervisor,
+          ...(retained ? { retained } : {}),
+        }),
         resolver,
       );
     }),
@@ -265,15 +228,12 @@ export function createFileMetadataAtoms<R, E>(
       input: FileMetadataInput;
     }) => revision(environmentId, input.path),
   });
-
   const refreshMissing = Atom.family((query: ReturnType<typeof metadataFamily>) => {
     const retry = query.pipe(Atom.withRefresh(METADATA_STALE_TIME_MS), Atom.setIdleTTL(0));
-
     return Atom.transform(
       query,
       (get) => {
         const result = get(query);
-
         return Option.exists(AsyncResult.value(result), (value) => value === null)
           ? get(retry)
           : result;
@@ -281,7 +241,6 @@ export function createFileMetadataAtoms<R, E>(
       { initialValueTarget: query },
     ).pipe(Atom.setIdleTTL(0));
   });
-
   const metadata = (target: {
     environmentId: EnvironmentId;
     input: { path: string; threadId?: ThreadId };
@@ -300,15 +259,11 @@ export function createFileMetadataAtoms<R, E>(
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const session = yield* SubscriptionRef.get(supervisor.session);
-
-    if (Predicate.isTagged(session, "None")) return;
+    if (session._tag === "None") return;
     const now = yield* Clock.currentTimeMillis;
-
     if (isCurrent && !isCurrent(session.value)) return;
-
     for (const entry of entries) {
       const path = resolveWorkspaceFilePath(entry.path, cwd);
-
       if (entry.kind === "directory") {
         if (knownEntry(session.value, path, now)?.value?.kind !== "directory")
           remember(session.value, path, { kind: "directory" }, now, true);
@@ -318,14 +273,11 @@ export function createFileMetadataAtoms<R, E>(
       // A file listing can invalidate the cached kind but only a stat supplies full metadata.
       const key = normalizeFileMetadataPath(path);
       const cached = cache.get(session.value);
-
       if (cached?.get(key)?.value?.kind === "file") continue;
       cached?.delete(key);
-
       for (const thread of retainedThreads.values()) {
         const retained = thread.sessions.get(session.value);
         const previous = retained?.get(key);
-
         if (previous && previous.value?.kind !== "file") retained?.delete(key);
       }
     }
@@ -334,14 +286,11 @@ export function createFileMetadataAtoms<R, E>(
   const invalidate = Effect.fnUntraced(function* (path: string) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const session = yield* SubscriptionRef.get(supervisor.session);
-
-    if (Predicate.isTagged(session, "Some")) {
+    if (session._tag === "Some") {
       invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
       const key = normalizeFileMetadataPath(path);
-
       for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
       cache.get(session.value)?.delete(key);
-
       for (const thread of retainedThreads.values())
         thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
     }
@@ -354,11 +303,9 @@ export function createFileMetadataAtoms<R, E>(
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const session = yield* SubscriptionRef.get(supervisor.session);
-
-    if (Predicate.isTagged(session, "None")) return;
+    if (session._tag === "None") return;
     const path = resolveWorkspaceFilePath(file.relativePath, cwd);
     const now = yield* Clock.currentTimeMillis;
-
     if (isCurrent && !isCurrent(session.value)) return;
     const previous = knownEntry(session.value, path, now)?.value;
     remember(
@@ -385,22 +332,17 @@ export function createFileMetadataAtoms<R, E>(
     ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
-
-      const version = Predicate.isTagged(session, "Some")
-        ? (invalidationVersions.get(session.value) ?? 0)
-        : 0;
-
+      const version = session._tag === "Some" ? (invalidationVersions.get(session.value) ?? 0) : 0;
       const result = yield* read;
       // Seeding is optional. Any intervening invalidation or reconnect makes
       // the old response unsuitable for the current metadata cache.
       yield* seed(
         result,
         (current) =>
-          Predicate.isTagged(session, "Some") &&
+          session._tag === "Some" &&
           current === session.value &&
           (invalidationVersions.get(current) ?? 0) === version,
       );
-
       return result;
     });
 

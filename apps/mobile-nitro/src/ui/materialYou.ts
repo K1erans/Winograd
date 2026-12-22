@@ -40,7 +40,6 @@ export interface MaterialYouPalettes {
 
 export function isSystemColorsAvailable(): boolean {
   if (Platform.OS !== "android") return false;
-
   try {
     return t3Platform().isSystemColorsAvailable();
   } catch {
@@ -50,16 +49,11 @@ export function isSystemColorsAvailable(): boolean {
 
 export function readSystemColorPalettes(): MaterialYouPalettes | null {
   if (!isSystemColorsAvailable()) return null;
-
   try {
     const raw = t3Platform().getSystemColorPalettesJson();
-
     if (!raw) return null;
-    // SAFETY: HybridT3Platform.getSystemColorPalettesJson on Android emits {light, dark} with every MaterialYouPalette field as a string; a missing appearance is rejected below.
     const parsed = JSON.parse(raw) as Partial<MaterialYouPalettes>;
-
     if (!parsed.light || !parsed.dark) return null;
-
     return { light: parsed.light, dark: parsed.dark };
   } catch {
     return null;

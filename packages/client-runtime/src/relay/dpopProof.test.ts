@@ -19,8 +19,6 @@ const layer = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pi
 // Mirrors the web adapter: a non-extractable WebCrypto key signed through Signature.
 const webCryptoProofKey = Effect.gen(function* () {
   const signature = yield* Signature.Signature;
-
-  // SAFETY: generateKey with an asymmetric ECDSA algorithm always resolves to a key pair.
   const pair = yield* Effect.promise(
     () =>
       crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
@@ -28,16 +26,13 @@ const webCryptoProofKey = Effect.gen(function* () {
         "verify",
       ]) as Promise<CryptoKeyPair>,
   );
-
   const publicJwk = yield* Effect.promise(() =>
     crypto.subtle.exportKey("jwk", pair.publicKey),
   ).pipe(Effect.flatMap(decodePublicJwk), Effect.orDie);
-
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     pair.privateKey,
   ).pipe(Effect.orDie);
-
   return {
     publicJwk,
     sign: (data) => signature.sign(privateKey, data).pipe(Effect.orDie),
@@ -51,7 +46,6 @@ describe("DpopProof", () => {
       const key = yield* webCryptoProofKey;
       const thumbprint = yield* DpopProof.thumbprint(key.publicJwk);
       const url = "https://relay.example.test/v1/environments/env-1/connect?debug=1#ignored";
-
       const proof = yield* DpopProof.createProof({
         method: "post",
         url,

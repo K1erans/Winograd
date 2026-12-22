@@ -15,12 +15,10 @@ test(
     await t3.open(thread);
 
     const composer = screen.getByRole("textbox");
-
     for (const [index, line] of LINES.entries()) {
       if (index > 0) await composer.press("Shift+Enter");
       await composer.pressSequentially(line);
     }
-
     await composer.press("Enter");
     await expect(screen.getByText("second fixture turn complete", { exact: false })).toBeVisible();
     await app.screenshot("sent");
@@ -32,7 +30,6 @@ test(
           .map((body) => body.innerText)
           .find((text) => text.includes("Detail b")) ?? null,
     );
-
     expect(shown).toBe(LINES.join("\n"));
   },
 );

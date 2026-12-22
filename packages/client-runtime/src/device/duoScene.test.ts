@@ -17,23 +17,18 @@ function fixture() {
   left.name = "left-half";
   const right = new Group();
   right.name = "right-half";
-
   const screen = (name: string, x: number, z: number, rear = false) => {
     const mesh = new Mesh(new PlaneGeometry(1, 2), new MeshBasicMaterial());
-
     if (rear) mesh.geometry.rotateY(Math.PI);
     mesh.geometry.translate(x, 0, z);
     mesh.name = name;
-
     return mesh;
   };
-
   const innerLeft = screen("inner-display-left", -0.5, 0.06);
   const innerRight = screen("inner-display-right", 0.5, 0.06);
   const cover = screen("cover-display", -0.5, -0.06, true);
   left.add(innerLeft, cover);
   right.add(innerRight);
-
   for (const [group, x] of [
     [left, -0.5],
     [right, 0.5],
@@ -42,13 +37,11 @@ function fixture() {
     body.geometry.translate(x, 0, 0);
     group.add(body);
   }
-
   asset.add(left, right);
   const scene = createDuoScene(asset, { 1: new Texture(), 3: new Texture() });
   const camera = new PerspectiveCamera(36, 1, 0.1, 50);
   camera.position.z = 6;
   camera.updateMatrixWorld();
-
   return { scene, camera, left, right, innerLeft, innerRight };
 }
 
@@ -59,10 +52,8 @@ it("maps active display input through hardware mounting and blocks rear, inactiv
   const key = duoDisplayKey(screen);
   scene.root.updateMatrixWorld();
   const world = innerLeft.localToWorld(new Vector3(-0.5, -0.5, 0.06)).project(camera);
-
   const x = (world.x + 1) / 2,
     y = (1 - world.y) / 2;
-
   const hit = scene.screenPoint(x, y, camera, screen, key);
   expect(hit?.x).toBeCloseTo(0.75);
   expect(hit?.y).toBeCloseTo(0.75);

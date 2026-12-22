@@ -1,9 +1,10 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
-
 type Assigned = Pick<IssueDetail, "assignees">;
 
 /**
@@ -15,15 +16,14 @@ function mergeIssueAssigneeCandidates(
   searched: ReadonlyArray<IssueAssigneeCandidate>,
   query: string,
 ): ReadonlyArray<IssueAssigneeCandidate> {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const known = new Set(loaded.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
-
   return [
     ...loaded.filter(
       (candidate) =>
         matched.has(candidate.id) ||
-        `${candidate.login} ${candidate.name ?? ""}`.toLowerCase().includes(needle),
+        foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];
@@ -43,18 +43,28 @@ export function issueAssigneeSearchView(input: {
 }) {
   const searching = input.searchable && input.query.trim().length > 0;
   const current = searching && input.query.trim() === input.debouncedQuery;
-
   const candidates = mergeIssueAssigneeCandidates(
     input.loaded,
     current ? (input.search.data?.assignees ?? []) : [],
     input.query,
   );
-
   return {
     candidates,
     pending: searching && (!current || input.search.isPending) && candidates.length === 0,
     error: current && candidates.length === 0 ? input.search.error : null,
   };
+}
+
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" | "description">>(
+  labels: ReadonlyArray<T>,
+  query: string,
+): ReadonlyArray<T> {
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
 }
 
 /**
@@ -67,10 +77,8 @@ export function issueLabelsAfterPicks(
 ): ReadonlyArray<string> | null {
   const names = detail.labels.map((label) => label.name);
   const { add, remove } = selectionChanges(draft, (name) => names.includes(name));
-
   if (add.length + remove.length === 0) return null;
   const removed = new Set(remove.map((label) => label.name));
-
   return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
 }
 
@@ -85,10 +93,8 @@ export function issueAssigneesAfterPicks(
   const { add, remove } = selectionChanges(draft, (_, candidate) =>
     issueAssigneeHeld(detail, candidate),
   );
-
   if (add.length + remove.length === 0) return null;
   const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
-
   return [
     ...detail.assignees
       .map((actor) => actor.login)
@@ -99,7 +105,7 @@ export function issueAssigneesAfterPicks(
 
 /** A picker's picks, the read of the issue they were made against, and the set they last wrote. */
 export interface IssuePicks<T> {
-  readonly basis: Labelled | Assigned | null;
+  readonly basis: object | null;
   readonly draft: SelectionDraft<T>;
   readonly written: ReadonlyArray<string> | null;
 }
@@ -116,11 +122,10 @@ export function noIssuePicks<T>(): IssuePicks<T> {
  */
 export function issuePicksFor<T>(
   picks: IssuePicks<T>,
-  detail: Labelled | Assigned,
+  detail: object,
   open: boolean,
 ): IssuePicks<T> {
   if (picks.basis === detail) return picks;
-
   return { basis: detail, draft: open ? picks.draft : new Map(), written: null };
 }
 
@@ -133,7 +138,6 @@ export function issuePicksAfterFailedWrite<T>(
   sent: IssuePicks<T>,
 ): IssuePicks<T> {
   if (latest.written !== sent.written) return latest;
-
   return latest.draft === sent.draft ? noIssuePicks() : { ...latest, written: null };
 }
 
@@ -146,6 +150,5 @@ export function issueWriteAfterPicks(
   const target = after ?? held;
   const sent = written ?? held;
   const same = target.length === sent.length && target.every((value) => sent.includes(value));
-
   return same ? null : target;
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Build configs resolve the tag before an Effect runtime exists.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Build configs resolve the tag before an Effect runtime exists.
 import * as NodeChildProcess from "node:child_process";
 
 export const releasePackageFiles = [
@@ -20,15 +20,12 @@ export function resolveTaggedSourceVersion(repoRoot: string, manifestVersion: st
   try {
     // Release jobs and the desktop packager write the version they build into the manifests.
     git("diff", "--quiet", "HEAD", "--", ...releasePackageFiles);
-
     const stableTags = git("tag", "--points-at", "HEAD")
       .split("\n")
       .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
-
     if (stableTags.length === 1) return stableTags[0]!.slice(1);
   } catch {
     // No Git, a source archive, or edited manifests: the manifest is the version.
   }
-
   return manifestVersion;
 }

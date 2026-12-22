@@ -5,12 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Metric from "effect/Metric";
 import { dual } from "effect/Function";
 
-import {
-  compactMetricAttributes,
-  type MetricAttributeInputs,
-  outcomeFromExit,
-} from "./Attributes.ts";
-import { Predicate } from "effect";
+import { compactMetricAttributes, outcomeFromExit } from "./Attributes.ts";
 
 export const rpcRequestsTotal = Metric.counter("t3_rpc_requests_total", {
   description: "Total RPC requests handled by the websocket RPC server.",
@@ -149,22 +144,24 @@ export const secretRefsConsumedTotal = Metric.counter("t3_secret_refs_consumed_t
 });
 
 export const metricAttributes = (
-  attributes: MetricAttributeInputs,
+  attributes: Readonly<Record<string, unknown>>,
 ): ReadonlyArray<[string, string]> => Object.entries(compactMetricAttributes(attributes));
 
 export const increment = (
   metric: Metric.Metric<number, unknown>,
-  attributes: MetricAttributeInputs,
+  attributes: Readonly<Record<string, unknown>>,
   amount = 1,
 ) => Metric.update(Metric.withAttributes(metric, metricAttributes(attributes)), amount);
 
 export interface WithMetricsOptions {
   readonly counter?: Metric.Metric<number, unknown>;
   readonly timer?: Metric.Metric<Duration.Duration, unknown>;
-  readonly attributes?: MetricAttributeInputs | (() => MetricAttributeInputs);
+  readonly attributes?:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>);
   readonly outcomeAttributes?: (
     outcome: ReturnType<typeof outcomeFromExit>,
-  ) => MetricAttributeInputs;
+  ) => Readonly<Record<string, unknown>>;
 }
 
 const recordMetrics =
@@ -175,10 +172,8 @@ const recordMetrics =
     exit: Exit.Exit<unknown, unknown>,
   ) {
     const duration = Duration.nanos((yield* Clock.monotonicTimeNanos) - startedAt);
-
-    const baseAttributes = Predicate.isFunction(options.attributes)
-      ? options.attributes()
-      : (options.attributes ?? {});
+    const baseAttributes =
+      typeof options.attributes === "function" ? options.attributes() : (options.attributes ?? {});
 
     if (options.timer) {
       yield* Metric.update(
@@ -192,11 +187,11 @@ const recordMetrics =
       yield* Metric.update(
         Metric.withAttributes(
           options.counter,
-          metricAttributes(
-            options.outcomeAttributes
-              ? { ...baseAttributes, outcome, ...options.outcomeAttributes(outcome) }
-              : { ...baseAttributes, outcome },
-          ),
+          metricAttributes({
+            ...baseAttributes,
+            outcome,
+            ...(options.outcomeAttributes ? options.outcomeAttributes(outcome) : {}),
+          }),
         ),
         1,
       );

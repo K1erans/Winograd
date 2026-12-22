@@ -10,6 +10,12 @@ const state = vi.hoisted(() => {
   const customOpenProfiles: CustomOpenProfile[] = [];
 
   return {
+    config: {
+      availableEditors: ["cursor", "file-manager"],
+      shellRevealInFileManager: true,
+      shellRevealInFileManagerKind: "files",
+      environment: { platform: { os: "linux" } },
+    },
     remoteOpen,
     customOpenProfiles,
     openInEditor: vi.fn(async () =>
@@ -25,18 +31,13 @@ vi.mock("./hooks/useSettings", () => ({
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
-    shellRevealInFileManager: true,
-    shellRevealInFileManagerKind: "xdg-open",
-    environment: { platform: { os: "linux" } },
-  }),
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
 }));
 
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
-
-  return { ...gt, useMessages: () => gt.mFallback };
+  return { ...gt, useMessages: () => gt.mSource };
 });
 
 vi.mock(import("./state/session"), async (orig) => ({
@@ -118,10 +119,21 @@ describe("fileContextMenu", () => {
         { id: "profile:emacs", label: "Emacs", icon: "terminal", separatorBefore: true },
       ]);
       await localMenu.activate("open", BASE);
-      expect(state.openInEditor).toHaveBeenCalledWith({
-        environmentId: BASE.environmentId,
-        input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
-      });
+      await localMenu.activate("editor:cursor", { ...BASE, filePath: "report.txt:12" });
+      expect(state.openInEditor.mock.calls).toEqual([
+        [
+          {
+            environmentId: BASE.environmentId,
+            input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager", position: {} },
+          },
+        ],
+        [
+          {
+            environmentId: BASE.environmentId,
+            input: { cwd: "/workspace/project/report.txt:12", editor: "cursor", position: {} },
+          },
+        ],
+      ]);
       await localMenu.activate("profile:emacs", BASE);
       expect(openProfile).toHaveBeenCalledWith({
         path: "/workspace/project/src/index.ts",

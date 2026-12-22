@@ -3,9 +3,10 @@ import type {
   ServerProviderVersionAdvisory,
   ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
@@ -30,10 +31,9 @@ export type ProviderStatusKey = keyof typeof PROVIDER_STATUS_STYLES;
 /** The server names a custom endpoint in English; other auth labels are product or plan names. */
 export function providerAuthLabel(
   auth: Pick<ServerProvider["auth"], "label" | "type">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
-
   return auth.label ?? auth.type;
 }
 
@@ -53,15 +53,13 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
 
 export function getProviderStatusKey(provider: ServerProvider | undefined): ProviderStatusKey {
   if (provider && !provider.enabled) return "disabled";
-
   if (provider && isAntigravitySignInUnchecked(provider)) return "neutral";
-
   return provider?.status ?? "warning";
 }
 
 export function getProviderSummary(
   provider: ServerProvider | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (!provider) {
     return {
@@ -71,7 +69,6 @@ export function getProviderSummary(
       ),
     };
   }
-
   if (!provider.enabled || provider.status === "disabled") {
     return {
       headline: resolve(msg({ context: "provider status" })`Disabled`),
@@ -80,17 +77,20 @@ export function getProviderSummary(
         resolve(msg("This provider is installed but disabled for new sessions in Winograd.")),
     };
   }
-
+  if (welcomeAgentState(provider, null) === "checking") {
+    return {
+      headline: resolve(msg("Checking provider status")),
+      detail: provider.message ?? null,
+    };
+  }
   if (!provider.installed) {
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
       detail: provider.message ?? resolve(msg("CLI not detected on PATH.")),
     };
   }
-
   if (provider.auth.status === "unauthenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
-
     return {
       headline: authLabel
         ? resolve(msg`Not authenticated · ${{ method: authLabel }}`)
@@ -98,14 +98,12 @@ export function getProviderSummary(
       detail: provider.message ?? null,
     };
   }
-
   if (isAntigravitySignInUnchecked(provider)) {
     return {
       headline: resolve(msg("Installed · Sign-in not checked")),
       detail: provider.message ?? null,
     };
   }
-
   if (provider.status === "warning") {
     return {
       headline: resolve(msg("Needs attention")),
@@ -114,17 +112,14 @@ export function getProviderSummary(
         resolve(msg("The provider is installed, but the server could not fully verify it.")),
     };
   }
-
   if (provider.status === "error") {
     return {
       headline: resolve(msg({ context: "provider status" })`Unavailable`),
       detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
-
   if (provider.auth.status === "authenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
-
     return {
       headline: authLabel
         ? resolve(msg`Authenticated · ${{ method: authLabel }}`)
@@ -132,7 +127,6 @@ export function getProviderSummary(
       detail: provider.message ?? null,
     };
   }
-
   return {
     headline: resolve(msg({ context: "provider status" })`Available`),
     detail: provider.message ?? null,
@@ -142,13 +136,10 @@ export function getProviderSummary(
 export function getProviderVersionLabel(version: string | null | undefined) {
   if (!version) return null;
   const antigravity = /^agy_acp_server_(\d{4})(\d{2})(\d{2})_\d+(?:_(\w+))?$/.exec(version);
-
   if (antigravity) {
     const [, year, month, day, candidate] = antigravity;
-
     return `${year}-${month}-${day}${candidate ? ` ${candidate}` : ""}`;
   }
-
   return /^\d/.test(version) ? `v${version}` : version;
 }
 
@@ -162,7 +153,7 @@ export function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
   showCompatibility = true,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly title: string;
   readonly detail: string;
@@ -173,7 +164,6 @@ export function getProviderVersionAdvisoryPresentation(
   const latestIsIncompatible =
     compatibility?.latestVersionStatus === "broken" ||
     compatibility?.latestVersionStatus === "unsupported";
-
   if (
     showCompatibility &&
     compatibility &&
@@ -185,7 +175,6 @@ export function getProviderVersionAdvisoryPresentation(
     const recommendation = getProviderVersionLabel(targetVersion) ?? compatibility.recommendedRange;
     // Latest package versions cannot be updated into recommendations requiring another package.
     const isAlreadyLatest = advisory?.status === "current";
-
     return {
       title: resolve(COMPATIBILITY_TITLES[compatibility.status]),
       detail:
@@ -201,7 +190,6 @@ export function getProviderVersionAdvisoryPresentation(
       targetVersion,
     };
   }
-
   if (
     !advisory ||
     advisory.status === "current" ||
@@ -232,7 +220,6 @@ const MISSING_PLATFORM_PACKAGE = "Missing optional dependency";
 
 export function getProviderReinstallCommand(provider: ServerProvider | undefined) {
   const advisory = provider?.versionAdvisory;
-
   if (
     !provider?.installed ||
     provider.status !== "error" ||
@@ -245,6 +232,5 @@ export function getProviderReinstallCommand(provider: ServerProvider | undefined
   ) {
     return null;
   }
-
   return advisory.updateCommand;
 }

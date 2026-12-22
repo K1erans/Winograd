@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -708,9 +709,11 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
 
     hubAnswers = true;
     failForwards = false;
-    yield* host.ensureReady(() => Effect.void);
-    expect(forwards).toBe(1);
+    // The failure report holds the host lock, so a caller's reconnect starts once it is done.
+    const reconnecting = yield* host.ensureReady(() => Effect.void).pipe(Effect.forkChild);
     yield* Deferred.succeed(releaseFailure, undefined);
+    yield* Fiber.join(reconnecting);
+    expect(forwards).toBe(1);
     yield* TestClock.adjust("1 minute");
     expect(forwards).toBe(1);
     expect(yield* host.current).not.toBeNull();

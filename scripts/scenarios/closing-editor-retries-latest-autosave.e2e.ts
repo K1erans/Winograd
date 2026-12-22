@@ -1,25 +1,8 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
-import * as Schema from "effect/Schema";
 
-import { rpcExitFrame, rpcFailReason, rpcFailureExit } from "./rpc-wire.ts";
 import { runPromise, test, WEB } from "./t3.ts";
-
-// The encoded fields of the contract's ProjectWriteFileError that this fake failure sends; the
-// contract's own constructor always derives its message and requires a classified failure.
-const WriteFileErrorWire = Schema.TaggedStruct("ProjectWriteFileError", {
-  cwd: Schema.String,
-  relativePath: Schema.String,
-  message: Schema.String,
-});
-
-// The page fills in the request's own `cwd` and `relativePath`.
-const writeError = WriteFileErrorWire.make({
-  cwd: "",
-  relativePath: "",
-  message: "Temporary save failure.",
-});
 
 declare global {
   interface Window {
@@ -34,68 +17,60 @@ test(
     const project = await t3.project("demo", { "notes.txt": "Original notes" });
     const thread = await t3.thread({ project, title: "Edit notes", messages: ["Start"] });
 
-    await browser.addInitScript(
-      ({ exitFrame, failureExit, failReason, writeError }) => {
-        const send = WebSocket.prototype.send;
-        let writes = 0;
-        WebSocket.prototype.send = function (data) {
-          const request: {
-            _tag?: string;
-            tag?: string;
-            id?: string;
-            payload?: { cwd: string; relativePath: string; contents: string };
-          } | null = typeof data === "string" ? JSON.parse(data) : null;
+    await browser.addInitScript(() => {
+      const send = WebSocket.prototype.send;
+      let writes = 0;
+      WebSocket.prototype.send = function (data) {
+        const request: {
+          _tag?: string;
+          tag?: string;
+          id?: string;
+          payload?: { cwd: string; relativePath: string; contents: string };
+        } | null = typeof data === "string" ? JSON.parse(data) : null;
+        if (
+          request?._tag !== "Request" ||
+          request.tag !== "projects.writeFile" ||
+          request.payload?.relativePath !== "notes.txt"
+        ) {
+          return send.call(this, data);
+        }
+        const { cwd, relativePath } = request.payload;
+        writes += 1;
+        if (writes === 1) {
+          window.releaseFirstNotesSave = () => send.call(this, data);
+          document.documentElement.dataset.heldNotesSaveContents = request.payload.contents;
+          return;
+        }
+        if (writes !== 2) return send.call(this, data);
+        document.documentElement.dataset.failedNotesSaveContents = request.payload.contents;
 
-          if (
-            request?._tag !== "Request" ||
-            request.tag !== "projects.writeFile" ||
-            request.payload?.relativePath !== "notes.txt"
-          ) {
-            return send.call(this, data);
-          }
-
-          const { cwd, relativePath } = request.payload;
-          writes += 1;
-
-          if (writes === 1) {
-            window.releaseFirstNotesSave = () => send.call(this, data);
-            document.documentElement.dataset.heldNotesSaveContents = request.payload.contents;
-
-            return;
-          }
-
-          if (writes !== 2) return send.call(this, data);
-          document.documentElement.dataset.failedNotesSaveContents = request.payload.contents;
-
-          // The first follow-up fails once. Successful writes always reach the real filesystem.
-          queueMicrotask(() => {
-            this.dispatchEvent(
-              new MessageEvent("message", {
-                data: JSON.stringify({
-                  ...exitFrame,
-                  requestId: request.id,
-                  exit: {
-                    ...failureExit,
-                    cause: [
-                      {
-                        ...failReason,
-                        error: { ...writeError, cwd, relativePath },
+        // The first follow-up fails once. Successful writes always reach the real filesystem.
+        queueMicrotask(() => {
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: request.id,
+                exit: {
+                  _tag: "Failure",
+                  cause: [
+                    {
+                      _tag: "Fail",
+                      error: {
+                        _tag: "ProjectWriteFileError",
+                        cwd,
+                        relativePath,
+                        message: "Temporary save failure.",
                       },
-                    ],
-                  },
-                }),
+                    },
+                  ],
+                },
               }),
-            );
-          });
-        };
-      },
-      {
-        exitFrame: rpcExitFrame(),
-        failureExit: rpcFailureExit([]),
-        failReason: rpcFailReason(),
-        writeError,
-      },
-    );
+            }),
+          );
+        });
+      };
+    });
 
     await t3.open(thread);
     await screen
@@ -119,24 +94,19 @@ test(
     await close.waitFor({ state: "hidden" });
     await browser.evaluate(() => {
       window.releaseFirstNotesSave();
-
       return null;
     });
 
     await browser
       .locator('html[data-failed-notes-save-contents="Final draft"]')
       .waitFor({ state: "attached" });
-
     const savedNotes = () =>
       runPromise(FileSystem.FileSystem.use((fs) => fs.readFileString(`${project}/notes.txt`)));
-
     try {
       const diffTab = screen.getByText("Diff", { exact: true });
-
       if (!(await diffTab.isVisible())) {
         await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
       }
-
       await diffTab.tap();
       await screen.getByRole("button", "Refresh diff", { exact: true }).tap();
       await screen.getByRole("button", "Expand all files", { exact: true }).tap();

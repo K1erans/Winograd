@@ -61,7 +61,6 @@ type Builder = ReturnType<
     {}
   >
 >;
-
 type Route = Builder["state"]["routes"][number];
 
 interface ModalHostProps extends SharedViewProps {
@@ -108,33 +107,26 @@ function SheetStackNavigator(props: NavigatorProps) {
   >(StackRouter, props);
 
   const groups: Route[][] = [];
-
   for (const route of state.routes) {
     const options = descriptors[route.key]?.options ?? {};
-
     if (groups.length === 0 || isPresentedOptions(options)) groups.push([]);
     groups.at(-1)?.push(route);
   }
-
   // A swipe can report after JS already removed the group, so count from the latest state.
   const dismissGroup = (rootKey: string) => {
     const current = navigation.getState();
     const index = current.routes.findIndex((route) => route.key === rootKey);
-
     if (index <= 0) return;
     navigation.dispatch({
       ...StackActions.pop(current.routes.length - index),
       target: current.key,
     });
   };
-
   const stackOf = (routes: Route[]) => (
     <GroupStack navigation={navigation} stateKey={state.key}>
       {routes.map((route) => {
         const descriptor = descriptors[route.key];
-
         if (descriptor === undefined) throw new Error(`Missing descriptor for ${route.name}`);
-
         return (
           <StackScreen
             key={route.key}
@@ -160,16 +152,13 @@ function SheetStackNavigator(props: NavigatorProps) {
   );
 
   const [base, ...presented] = groups;
-
   return render(
     <>
       {base === undefined ? null : stackOf(base)}
       {presented.map((routes) => {
         const root = routes[0];
-
         if (root === undefined) return null;
         const options = descriptors[root.key]?.options ?? {};
-
         return (
           <PresentedGroup
             key={root.key}
@@ -196,20 +185,14 @@ export function GroupStack(props: {
   const { navigation, stateKey } = props;
   useLayoutEffect(() => {
     stack.attachTo(parent);
-
     const subscription = stack.addOnPopListener((count) => {
-      // SAFETY: GroupStack's navigation prop types dispatch's action as never because the owning
-      // navigator's action union is not nameable here; the action is a StackActions pop aimed at
-      // this group's state key, which that navigator's dispatch accepts.
       navigation.dispatch({ ...StackActions.pop(count), target: stateKey } as never);
     });
-
     return () => {
       subscription.remove();
       stack.removeFromParent();
     };
   }, [stack, parent, navigation, stateKey]);
-
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       {props.children}
@@ -227,7 +210,6 @@ export function PresentedGroup(props: {
   const size = useViewControllerSize(modal.viewController);
   // React detaches this ref before it tears down the content, so the snapshot still has it.
   const dismissOnUnmount = useCallback(() => () => modal.dismiss(), [modal]);
-
   return (
     <ModalHost
       modal={modal}
@@ -246,15 +228,12 @@ export function PresentedGroup(props: {
 
 function createSizeStore(controller: ViewController) {
   let snapshot = { width: 0, height: 0 };
-
   return {
     getSnapshot: () => {
       const frame = controller.view.getFrame();
-
       if (frame.width !== snapshot.width || frame.height !== snapshot.height) {
         snapshot = { width: frame.width, height: frame.height };
       }
-
       return snapshot;
     },
     subscribe: (onChange: () => void) => controller.addOnSizeChangedListener(onChange).remove,
@@ -264,7 +243,6 @@ function createSizeStore(controller: ViewController) {
 /** nitro-ui-navigation's own (unexported) hook: the controller's view size, kept current. */
 export function useViewControllerSize(controller: ViewController) {
   const store = useMemo(() => createSizeStore(controller), [controller]);
-
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 

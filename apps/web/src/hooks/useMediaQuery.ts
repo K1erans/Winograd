@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from "react";
-import { Predicate } from "effect";
+import { use, useSyncExternalStore } from "react";
+
+import { OwnerWindowContext } from "../lib/ownerWindow";
 
 const BREAKPOINTS = {
   "2xl": 1536,
@@ -13,52 +14,38 @@ const BREAKPOINTS = {
 
 type Breakpoint = keyof typeof BREAKPOINTS;
 
-function isBreakpoint(value: string): value is Breakpoint {
-  return value in BREAKPOINTS;
-}
-
 type BreakpointQuery = Breakpoint | `max-${Breakpoint}` | `${Breakpoint}:max-${Breakpoint}`;
 
 function resolveMin(value: Breakpoint | number): string {
-  const px = Predicate.isNumber(value) ? value : BREAKPOINTS[value];
-
+  const px = typeof value === "number" ? value : BREAKPOINTS[value];
   return `(min-width: ${px}px)`;
 }
 
 function resolveMax(value: Breakpoint | number): string {
-  const px = Predicate.isNumber(value) ? value : BREAKPOINTS[value];
-
+  const px = typeof value === "number" ? value : BREAKPOINTS[value];
   return `(max-width: ${px - 1}px)`;
 }
 
 function parseQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): string {
-  if (!Predicate.isString(query)) {
+  if (typeof query !== "string") {
     const parts: string[] = [];
-
     if (query.min != null) parts.push(resolveMin(query.min));
-
     if (query.max != null) parts.push(resolveMax(query.max));
-
     if (query.pointer === "coarse") parts.push("(pointer: coarse)");
-
     if (query.pointer === "fine") parts.push("(pointer: fine)");
-
     if (parts.length === 0) return "(min-width: 0px)";
-
     return parts.join(" and ");
   }
 
   if (query.startsWith("(")) return query;
 
   const parts: string[] = [];
-
   for (const segment of query.split(":")) {
     if (segment.startsWith("max-")) {
       const bp = segment.slice(4);
-
-      if (isBreakpoint(bp)) parts.push(resolveMax(bp));
-    } else if (isBreakpoint(segment)) {
-      parts.push(resolveMin(segment));
+      if (bp in BREAKPOINTS) parts.push(resolveMax(bp as Breakpoint));
+    } else if (segment in BREAKPOINTS) {
+      parts.push(resolveMin(segment as Breakpoint));
     }
   }
 
@@ -75,23 +62,19 @@ export type MediaQueryInput = {
   pointer?: "coarse" | "fine";
 };
 
+/** Matches against the window that shows the caller, so a thread pop-out follows its own size. */
 export function useMediaQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): boolean {
   const mediaQuery = parseQuery(query);
+  const view = use(OwnerWindowContext) ?? (typeof window === "undefined" ? null : window);
 
   const subscribe = (callback: () => void) => {
-    if (typeof window === "undefined") return () => {};
-
-    const mql = window.matchMedia(mediaQuery);
+    if (view === null) return () => {};
+    const mql = view.matchMedia(mediaQuery);
     mql.addEventListener("change", callback);
-
     return () => mql.removeEventListener("change", callback);
   };
 
-  const getSnapshot = () => {
-    if (typeof window === "undefined") return false;
-
-    return window.matchMedia(mediaQuery).matches;
-  };
+  const getSnapshot = () => view?.matchMedia(mediaQuery).matches ?? false;
 
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

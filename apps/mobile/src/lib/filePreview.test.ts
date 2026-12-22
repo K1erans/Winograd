@@ -35,7 +35,7 @@ const audio = vi.hoisted(() => ({
     seekTo: vi.fn(async () => {}),
   },
   refresh: vi.fn<() => Promise<string | null>>(),
-  setAudioMode: vi.fn(async <Mode>(_mode: Mode) => {}),
+  setAudioMode: vi.fn(async (_mode: unknown) => {}),
   setActive: vi.fn(async (_active: boolean) => {}),
   setSessionOwner: vi.fn((_owned: boolean) => {}),
   sessionOwned: false,
@@ -47,7 +47,7 @@ const audio = vi.hoisted(() => ({
     status: "readyToPlay",
     play: vi.fn(),
     pause: vi.fn(),
-    replaceAsync: vi.fn(async <Source>(_source: Source) => {}),
+    replaceAsync: vi.fn(async (_source: unknown) => {}),
     addListener: vi.fn(),
   },
   videoListeners: new Set<(event: { isPlaying: boolean }) => void>(),
@@ -57,7 +57,21 @@ const audio = vi.hoisted(() => ({
   navigate: vi.fn(),
   query: vi.fn(),
 }));
-
+vi.mock("../features/read-aloud/ReadAloudButton", () => ({
+  ReadAloudButton: () => null,
+  useReadAloudHighlight: () => null,
+}));
+vi.mock("../features/read-aloud/useReadAloudSettings", () => ({
+  useReadAloudSettings: () => ({ provider: "off" }),
+}));
+vi.mock("../features/read-aloud/playback", () => ({
+  readAloudController: {
+    getSnapshot: () => ({ id: null }),
+    subscribe: () => () => {},
+    isReading: () => false,
+    stop: vi.fn(),
+  },
+}));
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },
   useAudioPlayer: () => audio.player,
@@ -66,7 +80,6 @@ vi.mock("expo-audio", () => ({
   setAudioModeAsync: audio.setAudioMode,
   setIsAudioActiveAsync: audio.setActive,
 }));
-
 vi.mock("@react-navigation/native", () => ({
   createNavigationContainerRef: () => ({ isReady: () => false }),
   useIsFocused: () => true,
@@ -74,10 +87,9 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ name: "Thread", params: {} }),
   useFocusEffect: (callback: () => (() => void) | undefined) => useEffect(callback, [callback]),
 }));
-
 vi.mock("react-native", () => ({
   Platform: { OS: "android", select: (values: { android?: unknown }) => values.android },
-  StyleSheet: { create: <Styles>(styles: Styles) => styles },
+  StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -105,23 +117,18 @@ vi.mock("react-native", () => ({
       props.children,
     ),
 }));
-
 vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
-
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
 }));
-
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-
 vi.mock("../components/ui/Button", () => ({
   Button: (props: { label: string; onPress(): void; disabled?: boolean }) =>
     createElement("button", { onClick: props.onPress, disabled: props.disabled }, props.label),
 }));
-
 vi.mock("expo", () => ({
   requireNativeModule: () => ({ is24HourFormat: () => true }),
-  useEvent: <Initial>(_player: typeof audio.player, _event: string, initial: Initial) => initial,
+  useEvent: (_player: unknown, _event: unknown, initial: unknown) => initial,
   useReleasingSharedObjectWithLifecycle: (
     lifecycle: {
       factory: () => typeof audio.player;
@@ -131,43 +138,38 @@ vi.mock("expo", () => ({
   ) => {
     const player = useMemo(lifecycle.factory, dependencies);
     useEffect(() => () => lifecycle.release(player), [player]);
-
     return player;
   },
 }));
-
 vi.mock("expo-video", () => ({
   useVideoPlayer: () => audio.video,
   VideoView: () => null,
 }));
-
 vi.mock("../components/VideoThumbnailImage", () => ({ VideoThumbnailImage: () => null }));
-
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-
 vi.mock("../components/MediaActionsMenu", () => ({
   MediaActionsMenu: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ sharing: false, actions: [] }),
 }));
-
 vi.mock("./videoAudioSession", () => ({
   useMediaAudioSessionHold() {},
   useFullscreenVideoOpen: () => false,
 }));
-
 vi.mock("../state/assets", () => ({
   useRefreshAssetUrl: () => audio.refresh,
+  useRefreshAssetUrlSuccess: () => async () => {
+    const url = await audio.refresh();
+    return url === null ? null : { url };
+  },
   useAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
+  useImageAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
   assetEnvironment: {},
 }));
-
 vi.mock("../features/threads/ThreadMarkdownVideo", async (importOriginal) => {
   const { createContext } = await import("react");
   const actual = await importOriginal<typeof import("../features/threads/ThreadMarkdownVideo")>();
-
   return {
     ...actual,
     ThreadMediaVisibleContext: createContext(true),
@@ -180,55 +182,41 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
   executeAtomQuery: (...args: unknown[]) => audio.query(...args),
 }));
-
 vi.mock("../state/projects", () => ({
   projectEnvironment: {
-    searchEntries: <Input>(input: Input) => input,
-    fileMetadata: <Input>(input: Input) => input,
+    searchEntries: (input: unknown) => input,
+    fileMetadata: (input: unknown) => input,
   },
 }));
-
-vi.mock("../state/server", () => ({ serverEnvironment: {} }));
-
-vi.mock("../state/session", async () => {
-  const Option = await import("effect/Option");
-
-  return {
-    readEnvironmentScope: () => true,
-    usePreparedConnection: () => Option.some({ httpBaseUrl: "https://example.com" }),
-  };
+vi.mock("../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const noConfig = Atom.make(null);
+  return { serverEnvironment: { configValueAtom: () => noConfig } };
 });
-
+vi.mock("../state/session", () => ({
+  readEnvironmentScope: () => true,
+  usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
+}));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
-
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
-
+vi.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
 vi.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
-  useThreadChipIcons: () => new Map(),
   useEnvironmentPreviewTunnelOff: () => false,
 }));
-
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
-
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
-
 vi.mock("../features/threads/HandoffRequestCard", () => ({ HandoffRequestCard: () => null }));
-
 vi.mock("../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: null }),
 }));
-
 vi.mock("../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
 }));
-
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
-
 vi.mock("../state/use-atom-command", () => ({}));
-
 vi.mock("../state/v2-item-support", () => ({}));
-
 vi.mock("../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: {
     markdown: string;
@@ -236,7 +224,6 @@ vi.mock("../native/SelectableMarkdownText", () => ({
     renderImage?: MarkdownImageRenderer;
   }) => {
     const embeds = [...props.markdown.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)];
-
     return createElement(
       "div",
       null,
@@ -251,7 +238,6 @@ vi.mock("../native/SelectableMarkdownText", () => ({
     );
   },
 }));
-
 vi.mock("@legendapp/list/keyboard", () => ({
   KeyboardAwareLegendList: (props: {
     data: ThreadFeedEntry[];
@@ -261,15 +247,18 @@ vi.mock("@legendapp/list/keyboard", () => ({
       createElement("div", { key: item.id }, props.renderItem({ item, index })),
     ),
 }));
-
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardController: { dismiss: vi.fn() },
+}));
+vi.mock("react-native-nitro-modules", () => ({
+  NitroModules: { hasHybridObject: () => false },
+}));
 vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
     useEffect(() => callback({ sizeVisible: 1 }), [callback]),
 }));
-
 vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
-
   return {
     default: { View: ({ children }: { children?: ReactNode }) => children },
     FadeIn: transition,
@@ -277,40 +266,28 @@ vi.mock("react-native-reanimated", () => {
     FadeInUp: transition,
   };
 });
-
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
-
 vi.mock("expo-image", () => ({ Image: () => null }));
-
 vi.mock("expo/fetch", () => ({}));
-
 vi.mock("react-native-svg", () => ({}));
-
 vi.mock("uniwind", () => ({}));
-
 vi.mock("../components/ui/Dialog", () => ({}));
-
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../components/ui/ListActionRow", () => ({
   ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) =>
     createElement("button", { onClick: onPress }, label),
 }));
-
 vi.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../components/ui/Menu", () => ({
   Menu: ({ children }: { children?: ReactNode }) => children,
 }));
-
 function previewPath(item: FilePreviewItem) {
   return "resource" in item && "path" in item.resource ? item.resource.path : null;
 }
@@ -325,40 +302,29 @@ vi.mock("../components/ui/FilePreviewModal", () => ({
         })
       : null,
 }));
-
 vi.mock("../components/ui/Toast", () => ({ Toast: () => null }));
-
 vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
-
 vi.mock("../components/ComposerContextSheet", () => ({}));
-
 vi.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => vi.fn() }));
-
 vi.mock("../native/useMarkdownImageSource", () => ({ useMarkdownImageSource: () => vi.fn() }));
-
 vi.mock("../native/useEnrichedLinkVariants", () => ({
   enrichedThreadLinkCustomization: () => undefined,
   enrichedContextLinkCustomization: () => undefined,
-  withChipIcon: <Value>(value: Value) => value,
+  withChipIcon: (value: unknown) => value,
 }));
-
 vi.mock("../native/NativeScrollViewMarker", () => ({
   NativeScrollViewMarker: ({ children }: { children?: ReactNode }) => children,
 }));
-
 vi.mock("../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));
-
 vi.mock("../native/native-layout-metrics", () => ({
   useDeviceType: () => "phone",
   useNativeColumnLayoutMetrics: () => null,
 }));
-
 vi.mock("../features/layout/workspace-content-width", () => ({
   useWorkspaceSettledContentWidth: () => null,
 }));
-
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { baseFontSize: 14 },
@@ -367,66 +333,41 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
     monoFontFamily: "ui-monospace",
   }),
 }));
-
 vi.mock("./useUniwindTheme", () => ({
   useUniwindTheme: () => new Proxy({}, { get: () => "#000000" }),
 }));
-
 vi.mock("./composerContextClipboard", () => ({}));
-
 vi.mock("./copyTextWithHaptic", () => ({}));
-
 vi.mock("./openExternalUrl", () => ({}));
-
 vi.mock("./attachmentDownload", () => ({}));
-
 vi.mock("./uuid", () => ({}));
-
 vi.mock("../features/threads/thread-context-divider", () => ({}));
-
-vi.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchDivider: () => null }));
-
+vi.mock("../features/threads/thread-handoff-row", () => ({ ThreadModelSwitchNote: () => null }));
 vi.mock("../features/threads/ThreadGuestShareBar", () => ({ useThreadGuestShare: () => null }));
-
 vi.mock("../features/threads/SecretRequestCard", () => ({}));
-
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
-
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
-
 vi.mock("../features/threads/CopyTextButton", () => ({ CopyTextButton: () => null }));
-
 vi.mock("../features/threads/thread-work-log", () => ({ THREAD_DISCLOSURE_TRANSITION_MS: 100 }));
-
+vi.mock("../features/threads/thread-subagent-group", () => ({ ThreadSubagentGroup: () => null }));
 vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
 }));
-
 vi.mock("../features/threads/HtmlRenderWebView", () => ({}));
-
 vi.mock("../features/threads/McpAppWebView", () => ({}));
-
 vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
 }));
-
 vi.mock("../features/threads/thread-workflow-opening", () => ({ useWorkflowOpening: () => null }));
-
 vi.mock("../features/threads/useFileChipShare", () => ({ useFileChipShare: () => vi.fn() }));
-
 vi.mock("../features/threads/ZoomableImagePressable", async () => {
   const { Pressable } = await import("react-native");
-
   return { ZoomableImagePressable: Pressable };
 });
-
 vi.mock("../features/review/ReviewCommentCard", () => ({ useReviewCommentColors: () => ({}) }));
-
 vi.mock("../features/prompt-links/prompt-link-actions", () => ({}));
-
 vi.mock("@react-navigation/elements", async () => {
   const { createContext } = await import("react");
-
   return { HeaderHeightContext: createContext(0) };
 });
 
@@ -447,45 +388,32 @@ describe("ThreadInlineFilePreview playback", () => {
       if (audio.enabled) audio.played();
     });
     audio.video.addListener.mockImplementation(
-      (event: string, listener: (event: never) => void) => {
+      (event: string, listener: (event: { isPlaying: boolean }) => void) => {
         if (event === "playbackRequestedChange") {
-          // SAFETY: expo-video passes playbackRequestedChange listeners this event payload.
-          const requestListener = listener as (event: { isPlaybackRequested: boolean }) => void;
-
+          const requestListener = listener as unknown as (event: {
+            isPlaybackRequested: boolean;
+          }) => void;
           audio.videoRequestListeners.add(requestListener);
-
           return { remove: () => audio.videoRequestListeners.delete(requestListener) };
         }
-
         if (event === "statusChange") {
-          // SAFETY: expo-video passes statusChange listeners this event payload.
-          const statusListener = listener as (event: { status: string }) => void;
+          const statusListener = listener as unknown as (event: { status: string }) => void;
           audio.videoStatusListeners.add(statusListener);
-
           return { remove: () => audio.videoStatusListeners.delete(statusListener) };
         }
-
         if (event === "playToEnd") {
-          // SAFETY: expo-video calls playToEnd listeners without a payload.
-          const endListener = listener as () => void;
+          const endListener = listener as unknown as () => void;
           audio.videoEndListeners.add(endListener);
-
           return { remove: () => audio.videoEndListeners.delete(endListener) };
         }
-
-        // SAFETY: the remaining subscription is playingChange, whose payload carries isPlaying.
-        const playingListener = listener as (event: { isPlaying: boolean }) => void;
-        audio.videoListeners.add(playingListener);
-
-        return { remove: () => audio.videoListeners.delete(playingListener) };
+        audio.videoListeners.add(listener);
+        return { remove: () => audio.videoListeners.delete(listener) };
       },
     );
     audio.video.play.mockImplementation(() => {
       audio.video.playing = true;
       audio.video.playbackRequested = true;
-
       for (const listener of audio.videoRequestListeners) listener({ isPlaybackRequested: true });
-
       for (const listener of audio.videoListeners) listener({ isPlaying: audio.video.playing });
     });
     audio.video.pause.mockImplementation(() => {
@@ -493,12 +421,10 @@ describe("ThreadInlineFilePreview playback", () => {
       const wasPlaying = audio.video.playing;
       audio.video.playbackRequested = false;
       audio.video.playing = false;
-
       if (wasRequested) {
         for (const listener of audio.videoRequestListeners)
           listener({ isPlaybackRequested: false });
       }
-
       if (wasPlaying) {
         for (const listener of audio.videoListeners) listener({ isPlaying: false });
       }
@@ -524,17 +450,14 @@ describe("ThreadInlineFilePreview playback", () => {
   });
 
   it("plays inline, opens the file viewer, and yields viewer playback to recording", async () => {
-    // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     audio.status = { ...audio.status, isLoaded: true };
     const container = document.createElement("div");
     root = createRoot(container);
-
     const openViewer = () =>
       root!.render(
         createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
       );
-
     await act(async () =>
       root!.render(
         createElement(ThreadInlineFilePreview, {
@@ -551,11 +474,9 @@ describe("ThreadInlineFilePreview playback", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Open sound.mp3"]')!.click(),
     );
     expect(audio.enabled).toBe(true);
-
     const play = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Play",
     )!;
-
     await act(async () => play.click());
     expect(audio.played).toHaveBeenCalledTimes(2);
     audio.player.pause.mockClear();
@@ -574,7 +495,6 @@ describe("ThreadInlineFilePreview playback", () => {
   });
 
   it("keeps thread video playback and native controls working after audio releases", async () => {
-    // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const recording = acquireAudioSession("recording");
     await activateAudioSession(recording);
@@ -614,13 +534,11 @@ describe("ThreadInlineFilePreview playback", () => {
   });
 
   it("keeps a started inline audio player mounted when its row scrolls out of view", async () => {
-    // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     audio.status = { ...audio.status, isLoaded: true };
     const container = document.createElement("div");
     root = createRoot(container);
     const retainRow = vi.fn();
-
     const render = (visible: boolean) =>
       root!.render(
         createElement(
@@ -636,15 +554,11 @@ describe("ThreadInlineFilePreview playback", () => {
           ),
         ),
       );
-
     await act(async () => render(true));
-
     const playButton = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]');
-
     const pauseButton = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]');
-
     expect(playButton()).not.toBeNull();
     // An idle preview still unmounts off-screen, so off-screen rows stay cheap.
     await act(async () => render(false));
@@ -694,14 +608,12 @@ describe("inline file previews", () => {
 
 describe("ThreadFeed previews", () => {
   it("opens a tapped workspace image on its own gallery page, in message order", async () => {
-    // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const threadId = ThreadId.make("thread-1");
     const messageId = MessageId.make("message-1");
     const timestamp = "2026-10-20T00:00:00.000Z";
     const container = document.createElement("div");
     const root = createRoot(container);
-
     try {
       await act(async () =>
         root.render(
@@ -737,11 +649,7 @@ describe("ThreadFeed previews", () => {
             latestRun: null,
             activeWorkStartedAt: null,
             listRef: { current: null },
-            // SAFETY: ThreadFeed only reads `.value` from its shared values in this DOM test.
-            // SAFETY: ThreadFeed only reads `.value` from its shared values in this DOM test.
             freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
-            // SAFETY: ThreadFeed only reads `.value` from its shared values in this DOM test.
-            // SAFETY: ThreadFeed only reads `.value` from its shared values in this DOM test.
             contentInsetEndAdjustment: { value: 0 } as Parameters<
               typeof ThreadFeed
             >[0]["contentInsetEndAdjustment"],

@@ -18,7 +18,6 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 
 import * as GitCafeClient from "../shared/definition.ts";
-import { Predicate } from "effect";
 
 const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
@@ -93,13 +92,10 @@ export function environmentToken(
   env: Readonly<Record<string, string | undefined>>,
 ): string | null {
   const configured = env.CAFE_HOST?.trim();
-
   const configuredHost = configured
     ? URL.parse(configured.includes("://") ? configured : `https://${configured}`)?.host
     : DEFAULT_HOST;
-
   if (configuredHost?.toLowerCase() !== normalizeHost(host)) return null;
-
   return env.CAFE_TOKEN?.trim() || null;
 }
 
@@ -107,7 +103,6 @@ function credentialPassword(output: string): string | null {
   for (const line of output.split(/\r?\n/u)) {
     if (line.startsWith("password=")) return line.slice("password=".length).trim() || null;
   }
-
   return null;
 }
 
@@ -132,13 +127,13 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((error) =>
-          Predicate.isTagged(error, "VcsProcessSpawnError") &&
+          error._tag === "VcsProcessSpawnError" &&
           error.cause instanceof PlatformError.PlatformError &&
-          Predicate.isTagged(error.cause.reason, "NotFound")
+          error.cause.reason._tag === "NotFound"
             ? new GitCafeCliMissingError({ host })
-            : Predicate.isTagged(error, "VcsProcessExitError")
+            : error._tag === "VcsProcessExitError"
               ? new GitCafeNotSignedInError({ host })
-              : Predicate.isTagged(error, "VcsProcessTimeoutError")
+              : error._tag === "VcsProcessTimeoutError"
                 ? new GitCafeCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
                 : new GitCafeCliFailedError({ host, cause: error }),
         ),
@@ -172,7 +167,6 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<GitCafeCredential, GitCafeCredentialUnavailableError> {
     const fromEnv = environmentToken(host, environment);
     const token = fromEnv ?? (yield* fromCafe(host));
-
     return { host, token: Redacted.make(token), source: fromEnv !== null ? "env" : "cafe" };
   });
 
@@ -184,8 +178,7 @@ export const make = Effect.gen(function* () {
         : Exit.findErrorOption(exit).pipe(
               Option.exists(
                 (error) =>
-                  Predicate.isTagged(error, "GitCafeCliFailedError") ||
-                  Predicate.isTagged(error, "GitCafeCliTimeoutError"),
+                  error._tag === "GitCafeCliFailedError" || error._tag === "GitCafeCliTimeoutError",
               ),
             )
           ? Duration.zero

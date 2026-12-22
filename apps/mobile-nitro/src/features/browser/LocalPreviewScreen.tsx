@@ -8,6 +8,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -17,8 +18,7 @@ import {
   type TunnelWebViewRef,
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
-import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
-import { type BrowserBarProps, BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
+import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
 
 export interface LocalPreviewInspectorProps {
@@ -34,7 +34,6 @@ export interface LocalPreviewInspectorProps {
  */
 export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewInspectorProps }) {
   const navigation = useNavigation();
-  // SAFETY: detailScreens registers this component as the ThreadLocalPreview screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadLocalPreview"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -42,12 +41,11 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const m = useMessages();
   const theme = useTheme();
   const initialUrl = forDevice(url);
-
   const environmentLabel =
-    useAtomValue(settingsTargetsAtom).find((entry) => entry.environmentId === environmentId)
-      ?.label ??
-    m(msg({ context: "stands in for an environment name in a sentence" })`the environment`);
-
+    useAtomValue(
+      environmentPresentations.presentationAtom(environmentId),
+      (presentation) => presentation?.entry.target.label,
+    ) ?? m(msg({ context: "stands in for an environment name in a sentence" })`the environment`);
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
   const [requested, setRequested] = useState(initialUrl);
@@ -63,26 +61,21 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const open = (value: string) => {
     const normalized = normalizedOrNull(value);
     const next = normalized === null ? null : forDevice(normalized);
-
     if (next === null) {
       alert(
         resolveNow(msg("Could not open this address")),
         resolveNow(msg("Enter an http or https URL.")),
       );
-
       return;
     }
-
     setFailed(false);
     setRequested(next);
     webView.current?.loadUrl(next);
   };
-
   const retry = () => {
     setFailed(false);
     webView.current?.reload();
   };
-
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
 
   const notice = tunnelOff
@@ -125,24 +118,20 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
 
   const { ink, scheme } = browserInk(pageColor || theme.sheet);
 
-  const bar: BrowserBarProps = {
-    url: current,
-    editable: true,
-    canGoBack: page?.canGoBack ?? false,
-    onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
-    onBack: () => webView.current?.goBack(),
-    onReload: retry,
-    onSubmit: open,
-    pageColor,
-  };
-
   return (
     <BrowserChrome
-      bar={
-        inspector === undefined
-          ? bar
+      bar={{
+        url: current,
+        editable: true,
+        canGoBack: page?.canGoBack ?? false,
+        onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
+        onBack: () => webView.current?.goBack(),
+        onReload: retry,
+        onSubmit: open,
+        pageColor,
+        ...(inspector === undefined
+          ? {}
           : {
-              ...bar,
               trailing: (
                 <RoundButton
                   icon="arrow.up.left.and.arrow.down.right"
@@ -151,8 +140,8 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
                   onPress={() => inspector.onMaximize(current)}
                 />
               ),
-            }
-      }
+            }),
+      }}
     >
       <TunnelWebView
         key={environmentId}
@@ -167,11 +156,9 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         onAccess={(available) => setDisconnected(!available)}
         onLoadError={(failure) => {
           if (failure.unsupported) return setUnsupported(failure.description);
-
           // A link to another port fails with that port's address, not the one typed earlier.
           if (failure.url) setRequested(failure.url);
           setDebug(failure.debug);
-
           // Without a cause, a refused tunnel request reported through onAccess stands in.
           if (failure.cause) setDisconnected(failure.cause === "environment");
           setOutdated(failure.cause === "outdated");
@@ -224,7 +211,6 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
 function portOf(value: string): string {
   try {
     const url = new URL(value);
-
     return url.port || (url.protocol === "https:" ? "443" : "80");
   } catch {
     return "?";

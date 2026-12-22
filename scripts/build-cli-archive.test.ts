@@ -23,15 +23,12 @@ type NotaryReply = { readonly exitCode: number; readonly stdout?: string };
 /** Stands in for `xcrun notarytool`, codesign and ditto; records each invocation. */
 function stubSpawner(notary: (subcommand: string) => NotaryReply) {
   const calls: Array<ReadonlyArray<string>> = [];
-
   const spawner = ChildProcessSpawner.make((command) => {
     const argv = ChildProcess.isStandardCommand(command)
       ? [command.command, ...command.args.map(String)]
       : [];
-
     calls.push(argv);
     const reply = argv[1] === "notarytool" ? notary(argv[2] ?? "") : { exitCode: 0 };
-
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -52,7 +49,6 @@ function stubSpawner(notary: (subcommand: string) => NotaryReply) {
       }),
     );
   });
-
   return { calls, spawner };
 }
 
@@ -74,18 +70,16 @@ const makeContent = Effect.fn("test.makeContent")(function* () {
   yield* fs.makeDirectory(contentDir);
   const executablePath = path.join(contentDir, "wino");
   yield* fs.writeFileString(executablePath, "wino");
-
   return { root, contentDir, executablePath, submissionFile: path.join(root, "submission") };
 });
 
 const notarySubcommands = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
-  calls.flatMap((argv) => (argv[1] === "notarytool" ? [argv.slice(2)] : []));
+  calls.filter((argv) => argv[1] === "notarytool").map((argv) => argv.slice(2));
 
 it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
   it.effect("records a deferred submission without waiting, then gates on Accepted", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-
       // Apple documents id and path for an unwaited submit; a pending status must not fail it.
       for (const submitted of [
         '{"id":"new-id","message":"Successfully uploaded file","path":"t3.zip"}',
@@ -93,7 +87,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       ]) {
         const content = yield* makeContent();
         yield* fs.writeFileString(content.submissionFile, "stale-id");
-
         const stub = stubSpawner((subcommand) =>
           subcommand === "submit"
             ? { exitCode: 0, stdout: submitted }
@@ -123,7 +116,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
   it.effect("fails the gate unless Apple accepted the submission", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-
       const cases: ReadonlyArray<{
         readonly name: string;
         readonly wait: NotaryReply;
@@ -189,19 +181,15 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
           error: undefined,
         },
       ];
-
       for (const testCase of cases) {
         const content = yield* makeContent();
-
         if (testCase.submitted !== false) yield* fs.writeFileString(content.submissionFile, "sub");
         const stub = stubSpawner(() => testCase.wait);
-
         const exit = yield* withStubs(
           awaitCliNotarization(content.submissionFile),
           stub,
           testCase.env,
         ).pipe(Effect.flip, Effect.option);
-
         assert.equal(Option.getOrUndefined(exit)?._tag, testCase.error, testCase.name);
         assert.equal(
           notarySubcommands(stub.calls).some((argv) => argv[0] === "log"),
@@ -216,7 +204,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
     Effect.gen(function* () {
       const content = yield* makeContent();
       const stub = stubSpawner(() => ({ exitCode: 0, stdout: '{"id":"sub","status":"Invalid"}' }));
-
       const error = yield* withStubs(
         signMacArchiveContents({
           repoRoot: content.root,
@@ -226,7 +213,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
         }),
         stub,
       ).pipe(Effect.flip);
-
       assert.equal(error._tag, "CliArchiveNotarizationRejectedError");
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),

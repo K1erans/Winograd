@@ -56,12 +56,11 @@ describe("WorktreeSetupTracker", () => {
         fiber: null,
       });
 
-      const collected = yield* tracker.stream(threadId).pipe(
+      const collected = yield* tracker.stream({ threadId }).pipe(
         Stream.takeUntil((snapshot) => snapshot?.sequence === 2),
         Stream.runCollect,
         Effect.forkChild,
       );
-
       yield* Effect.yieldNow;
       yield* tracker.stageStatus(threadId, "agent", "running");
       yield* tracker.appendTail(threadId, "agent", "line 1");
@@ -74,16 +73,35 @@ describe("WorktreeSetupTracker", () => {
     }),
   );
 
+  it.effect("only sends the extra project check to subscribers that understand it", () =>
+    Effect.gen(function* () {
+      const tracker = yield* WorktreeSetupTracker.make;
+      yield* tracker.begin({
+        threadId,
+        branch: null,
+        baseRef: "HEAD",
+        stages: ["fetch", "checkout"],
+        projectCheckStartedAt: "2026-01-01T00:00:00.000Z",
+        fiber: null,
+      });
+      const [legacy] = yield* tracker.stream({ threadId }).pipe(Stream.take(1), Stream.runCollect);
+      const [current] = yield* tracker
+        .stream({ threadId, includeProjectCheck: true })
+        .pipe(Stream.take(1), Stream.runCollect);
+      expect(legacy?.stages.map((stage) => stage.id)).toEqual(["fetch", "checkout"]);
+      expect(current?.stages[0]).toMatchObject({ id: "check-project", status: "done" });
+      expect(current?.stages.slice(1)).toEqual(legacy?.stages);
+    }),
+  );
+
   it.effect("cancel interrupts the bootstrap fiber and reports whether one was running", () =>
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;
       const started = yield* Deferred.make<void>();
-
       const fiber = yield* Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Effect.never),
         Effect.forkChild,
       );
-
       yield* Deferred.await(started);
       yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: ["agent"], fiber });
 

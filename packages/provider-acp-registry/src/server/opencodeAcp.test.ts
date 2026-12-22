@@ -1,22 +1,11 @@
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 
-type ElicitationRequest = Parameters<NonNullable<AcpAdapterV2Flavor["extractElicitationForm"]>>[0];
+type ElicitationRequest = Parameters<NonNullable<AcpAdapterFlavor["extractElicitationForm"]>>[0];
 
-type ElicitationPropertyValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<ElicitationPropertyValue>
-  | { readonly [key: string]: ElicitationPropertyValue };
-
-type ElicitationProperties = { readonly [key: string]: ElicitationPropertyValue };
-
-const request = (properties: ElicitationProperties): ElicitationRequest =>
-  // SAFETY: test fixture passes arbitrary JSON-schema property maps including malformed fallback cases.
+const request = (properties: Record<string, unknown>): ElicitationRequest =>
   ({
     mode: "form",
     sessionId: "session-id",
@@ -34,14 +23,12 @@ const colorQuestion = {
   ],
   default: "red",
 };
-
 const colorCompanion = {
   type: "string",
   title: "Color preference (other)",
   description: "Type your own answer",
   minLength: 1,
 };
-
 const multiColorQuestion = {
   type: "array",
   title: "Colors",
@@ -53,7 +40,6 @@ const multiColorQuestion = {
     ],
   },
 };
-
 const multiColorCompanion = { type: "string", description: "Add your own answer" };
 
 describe("OpenCode ACP question form", () => {

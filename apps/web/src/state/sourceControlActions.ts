@@ -25,7 +25,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { m } from "../i18n/messages";
+
 import { gitEnvironment } from "./git";
 import { useEnvironmentQuery } from "./query";
 import { readEnvironmentScope, useEnvironmentScope } from "./session";
@@ -33,7 +33,6 @@ import { sourceControlEnvironment } from "./sourceControl";
 import { useAtomCommand } from "./use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "./vcs";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
-import { Predicate } from "effect";
 
 export type SourceControlActionKind =
   | "init"
@@ -81,9 +80,9 @@ function useAction<
   readonly label: string;
   readonly scope: SourceControlActionScope;
   readonly action: (...args: TArgs) => Promise<R>;
-  readonly onSuccess?: () => void;
   readonly managedExternally?: boolean;
 }): SourceControlActionState<TArgs, R> {
+  const m = useMessages();
   const isAllowed = useEnvironmentScope(input.scope.environmentId, AuthSourceControlWriteScope);
   const operation = ACTION_OPERATION[input.kind];
   const state = useAtomValue(vcsActionManager.stateAtom(input.scope));
@@ -107,20 +106,13 @@ function useAction<
         ),
       );
     }
-
     const execute = async (): Promise<
       AtomCommandResult<AtomCommandSuccess<R>, AtomCommandFailure<R>>
-    > => {
-      const result = await input.action(...args);
-
-      if (AsyncResult.isSuccess(result)) {
-        input.onSuccess?.();
-      }
-
-      // SAFETY: the command settles with the success and failure types its result type R names.
-      return result as AtomCommandResult<AtomCommandSuccess<R>, AtomCommandFailure<R>>;
-    };
-
+    > =>
+      (await input.action(...args)) as AtomCommandResult<
+        AtomCommandSuccess<R>,
+        AtomCommandFailure<R>
+      >;
     return input.managedExternally === true
       ? execute()
       : vcsActionManager.track(
@@ -147,7 +139,6 @@ function resolveScope(scope: SourceControlActionScope) {
   if (scope.environmentId === null || scope.cwd === null) {
     return null;
   }
-
   return {
     environmentId: scope.environmentId,
     cwd: scope.cwd,
@@ -159,7 +150,6 @@ export function useSourceControlActionRunning(
   kinds: ReadonlyArray<SourceControlActionKind>,
 ): boolean {
   const state = useAtomValue(vcsActionManager.stateAtom(scope));
-
   return (
     state.isRunning &&
     state.operation !== null &&
@@ -169,10 +159,8 @@ export function useSourceControlActionRunning(
 
 export function useVcsInitAction(scope: SourceControlActionScope) {
   const init = useAtomCommand(vcsEnvironment.init, { reportFailure: false });
-
   const action = async () => {
     const target = resolveScope(scope);
-
     if (target === null) {
       return AsyncResult.failure<never, VcsActionUnavailableError>(
         Cause.fail(
@@ -184,31 +172,18 @@ export function useVcsInitAction(scope: SourceControlActionScope) {
         ),
       );
     }
-
     return init({
       environmentId: target.environmentId,
       input: { cwd: target.cwd },
     });
   };
-
   return useAction({ kind: "init", label: msg("Initializing repository"), scope, action });
 }
 
 export function useVcsPullAction(scope: SourceControlActionScope) {
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
-
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
-
   const action = async () => {
     const target = resolveScope(scope);
-
     if (target === null) {
       return AsyncResult.failure<never, VcsActionUnavailableError>(
         Cause.fail(
@@ -220,19 +195,16 @@ export function useVcsPullAction(scope: SourceControlActionScope) {
         ),
       );
     }
-
     return pull({
       environmentId: target.environmentId,
       input: { cwd: target.cwd },
     });
   };
-
   return useAction({
     kind: "pull",
     label: msg("Pulling latest changes..."),
     scope,
     action,
-    onSuccess: status.refresh,
   });
 }
 
@@ -240,15 +212,6 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
   const runStackedAction = useAtomCommand(vcsActionManager.runStackedAction(scope), {
     reportFailure: false,
   });
-
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
 
   const action = async (input: RunVcsStackedActionInput) => {
     if (resolveScope(scope) === null) {
@@ -262,7 +225,6 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
         ),
       );
     }
-
     return runStackedAction(input);
   };
 
@@ -271,7 +233,6 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
     label: msg("Running source control action"),
     scope,
     action,
-    onSuccess: status.refresh,
     managedExternally: true,
   });
 }
@@ -280,25 +241,15 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
-
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
-
   const action = async (input: {
     provider: SourceControlProviderKind;
     repository: string;
     visibility: SourceControlRepositoryVisibility;
+    expectedHost?: string;
     remoteName: string;
     protocol: SourceControlCloneProtocol;
   }) => {
     const target = resolveScope(scope);
-
     if (target === null) {
       return AsyncResult.failure<never, VcsActionUnavailableError>(
         Cause.fail(
@@ -310,7 +261,6 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
         ),
       );
     }
-
     const result = await publishRepository({
       environmentId: target.environmentId,
       input: {
@@ -318,35 +268,30 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
         ...input,
       },
     });
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       void suggestAppAccessForRemote(target.environmentId, result.value.remoteUrl);
     }
-
     return result;
   };
-
   return useAction({
     kind: "publishRepository",
     label: msg("Publishing repository"),
     scope,
     action,
-    onSuccess: status.refresh,
   });
 }
 
 export function usePreparePullRequestThreadAction(scope: SourceControlActionScope) {
+  const m = useMessages();
   const preparePullRequestThread = useAtomCommand(gitEnvironment.preparePullRequestThread, {
     reportFailure: false,
   });
-
   const action = async (input: {
     reference: string;
     mode: "local" | "worktree";
     threadId?: ThreadId;
   }) => {
     const target = resolveScope(scope);
-
     if (target === null) {
       return AsyncResult.failure<never, VcsActionUnavailableError>(
         Cause.fail(
@@ -358,7 +303,6 @@ export function usePreparePullRequestThreadAction(scope: SourceControlActionScop
         ),
       );
     }
-
     if (
       input.mode === "worktree" &&
       input.threadId !== undefined &&
@@ -373,20 +317,16 @@ export function usePreparePullRequestThreadAction(scope: SourceControlActionScop
         ),
       );
     }
-
     return preparePullRequestThread({
       environmentId: target.environmentId,
-      input: input.threadId
-        ? {
-            cwd: target.cwd,
-            reference: input.reference,
-            mode: input.mode,
-            threadId: input.threadId,
-          }
-        : { cwd: target.cwd, reference: input.reference, mode: input.mode },
+      input: {
+        cwd: target.cwd,
+        reference: input.reference,
+        mode: input.mode,
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+      },
     });
   };
-
   return useAction({
     kind: "preparePullRequestThread",
     label: msg("Preparing pull request thread"),
@@ -407,7 +347,6 @@ export function readCachedPullRequestResolution(
   if (target.environmentId === null || target.cwd === null || target.reference === null) {
     return null;
   }
-
   return AsyncResult.getOrElse(
     appAtomRegistry.get(
       gitEnvironment.pullRequestResolution({
@@ -421,7 +360,6 @@ export function readCachedPullRequestResolution(
 
 export function usePullRequestResolutionState(target: PullRequestResolutionTarget) {
   const resolve = useMessages();
-
   const query = useEnvironmentQuery(
     target.environmentId !== null && target.cwd !== null && target.reference !== null
       ? gitEnvironment.pullRequestResolution({
@@ -434,7 +372,6 @@ export function usePullRequestResolutionState(target: PullRequestResolutionTarge
       : null,
     resolve,
   );
-
   const cached = readCachedPullRequestResolution(target);
 
   return {

@@ -13,20 +13,23 @@ import { useUiStateStore } from "../uiStateStore";
  */
 export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry): () => void {
   const migratedThreadKeys = new Set<string>();
-
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
   const migrate = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-    for (const thread of threads) {
+    // Shells are immutable. A row unchanged in place has already been checked; the key
+    // set still handles reorders, remote environments and shells recreated on reconnect.
+    const prior = previous;
+    previous = threads;
+    for (let index = 0; index < threads.length; index++) {
+      const thread = threads[index]!;
+      if (thread === prior[index]) continue;
       // An established server watermark may be deliberately older after Mark unread.
       if (thread.lastVisitedAt !== null) continue;
       const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-
       if (migratedThreadKeys.has(threadKey)) continue;
       migratedThreadKeys.add(threadKey);
       const local = useUiStateStore.getState().threadLastVisitedAtById[threadKey];
-
       if (!local) continue;
       const localMs = Date.parse(local);
-
       if (!Number.isFinite(localMs)) continue;
       void runAtomCommand(
         registry,
@@ -36,7 +39,6 @@ export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry)
       );
     }
   };
-
   return registry.subscribe(environmentThreadShells.threadShellsAtom, migrate, {
     immediate: true,
   });

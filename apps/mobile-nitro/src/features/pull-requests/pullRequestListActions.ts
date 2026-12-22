@@ -1,7 +1,8 @@
+import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -12,6 +13,7 @@ import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, forgeEnvironmentsAtom, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import type { MenuEntry } from "../../ui/ContextMenu.tsx";
 import { confirmAlert, copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 import {
@@ -21,7 +23,7 @@ import {
 } from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
-import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 
 function entryParams(entry: EnvironmentPullRequestListEntry): DetailRoutes["PullRequest"] {
   return {
@@ -33,6 +35,43 @@ function entryParams(entry: EnvironmentPullRequestListEntry): DetailRoutes["Pull
     title: `#${entry.number}`,
     initialSummary: entry,
   };
+}
+
+/**
+ * apps/mobile's useOpenPullRequestReference: a pull request URL submitted in the list search opens
+ * that pull request, through any project on its host. False leaves the text to search as typed.
+ */
+export function openPullRequestReference(
+  navigation: StackNavigationProp<DetailRoutes>,
+  query: string,
+  splitRole: SplitRole | null,
+): boolean {
+  const reference = parsePullRequestReference(query);
+  if (reference === null) return false;
+  // Server configs are cached, so a loaded one says nothing about the machine being reachable.
+  const environments = appAtomRegistry.get(forgeEnvironmentsAtom);
+  const target = resolveChangeRequestLinkTarget({
+    url: reference,
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    configLoaded: (environmentId) =>
+      environments.some(
+        (environment) =>
+          environment.environmentId === environmentId &&
+          environment.connected &&
+          environment.pullRequests,
+      ),
+    lendHostProject: true,
+  });
+  if (target === null) return false;
+  selectSplitDetail<DetailRoutes, "PullRequest">(navigation, splitRole, "PullRequest", {
+    environmentId: target.project.environmentId,
+    projectId: target.project.id,
+    repository: target.repository,
+    number: target.number,
+    title: `#${target.number}`,
+    ...(target.host === undefined ? {} : { host: target.host }),
+  });
+  return true;
 }
 
 /** Whether rows of the environment offer state changes; one boolean, so rows rarely re-render. */
@@ -53,7 +92,6 @@ export function pullRequestRowMenu(
   resolve: MessageResolver,
 ): ReadonlyArray<MenuEntry> {
   const term = changeRequestTerm(entry.provider);
-
   return [
     {
       id: "open",
@@ -115,16 +153,13 @@ async function act(
   pending = true;
   const term = changeRequestTermKind(changeRequestTerm(entry.provider));
   const target = pullRequestTarget(entryParams(entry));
-
   const failure = await (async () => {
     const response = await executeAtomQuery(appAtomRegistry, pullRequests.detail(target), {
       refresh: true,
       reportFailure: false,
     });
-
-    if (Predicate.isTagged(response, "Failure")) return commandError(response);
+    if (response._tag === "Failure") return commandError(response);
     const pr = response.value;
-
     if (action === "request-review") {
       if (
         !appAtomRegistry.get(pullRequests.requestReviewers.permissionAtom(entry.environmentId)) ||
@@ -142,10 +177,8 @@ async function act(
         entryParams(entry),
       );
       navigation.push("PullRequestReviewers", entryParams(entry));
-
       return null;
     }
-
     if (
       !appAtomRegistry.get(pullRequests.runAction.permissionAtom(entry.environmentId)) ||
       !canPerformPullRequestAction(pr, action)
@@ -153,7 +186,6 @@ async function act(
       return mNow(
         msg`This action isn't available for this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
       );
-
     return commandError(
       await runAtomCommand(
         appAtomRegistry,
@@ -163,9 +195,7 @@ async function act(
       ),
     );
   })();
-
   pending = false;
-
   if (failure !== null)
     void showAlert(
       mNow(
@@ -189,23 +219,18 @@ export function selectPullRequestRowAction(
         "PullRequest",
         entryParams(entry),
       );
-
       return;
     case "request-review":
       void act(navigation, entry, id, splitRole);
-
       return;
     case "copy":
       copyText(entry.url);
-
       return;
     case "share":
       shareUrl(entry.url);
-
       return;
     case "provider":
       openUrl(entry.url);
-
       return;
     case "close":
     case "reopen":

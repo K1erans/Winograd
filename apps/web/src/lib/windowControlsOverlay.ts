@@ -22,26 +22,22 @@ interface NavigatorWithWindowControlsOverlay extends Navigator {
   readonly windowControlsOverlay?: WindowControlsOverlayLike;
 }
 
-function getWindowControlsOverlay(): WindowControlsOverlayLike | null {
-  if (typeof navigator === "undefined") {
-    return null;
-  }
-
-  // SAFETY: the DOM lib lacks Chromium's Window Controls Overlay API; the property is
-  // optional, so browsers without it read undefined.
-  return (navigator as NavigatorWithWindowControlsOverlay).windowControlsOverlay ?? null;
+function getWindowControlsOverlay(view?: Window): WindowControlsOverlayLike | null {
+  const nav = view?.navigator ?? (typeof navigator === "undefined" ? undefined : navigator);
+  return (nav as NavigatorWithWindowControlsOverlay | undefined)?.windowControlsOverlay ?? null;
 }
 
 /** Height of the native caption strip drawn over the page, or 0 when the window has none. */
-export function windowControlsOverlayHeight(): number {
-  const overlay = getWindowControlsOverlay();
-
+export function windowControlsOverlayHeight(view?: Window): number {
+  const overlay = getWindowControlsOverlay(view);
   return overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;
 }
 
-export function onWindowControlsOverlayGeometryChange(listener: () => void): () => void {
-  const overlay = getWindowControlsOverlay();
-
+export function onWindowControlsOverlayGeometryChange(
+  listener: () => void,
+  view?: Window,
+): () => void {
+  const overlay = getWindowControlsOverlay(view);
   if (!overlay) {
     return () => {};
   }

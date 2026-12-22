@@ -13,7 +13,6 @@ export function DeviceLoadingView(props: {
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
-
   return (
     <div
       role={props.error ? "alert" : "status"}

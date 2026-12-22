@@ -70,7 +70,6 @@ export function BrowserChrome(props: {
   // The page stays inset by the whole bar, so the bar shrinking never moves it, like Safari's.
   const fullBarHeight = useBrowserBarLayout(props.inPane === true).height;
   const [barHeight, setBarHeight] = useState(fullBarHeight);
-
   if (!compact && fullBarHeight !== barHeight) setBarHeight(fullBarHeight);
 
   const bar = (
@@ -82,12 +81,10 @@ export function BrowserChrome(props: {
       inPane={props.inPane === true}
     />
   );
-
   const page = props.children({
     topInset: overlay ? barHeight : 0,
     onScrollDirection: (direction) => setScrolledDown(direction === "down"),
   });
-
   if (!overlay) {
     return (
       <>
@@ -96,7 +93,6 @@ export function BrowserChrome(props: {
       </>
     );
   }
-
   return (
     <View className="flex-1">
       {page}
@@ -130,25 +126,20 @@ function BrowserBar(
   const expandedHeight = layout.height;
   const pillTop = props.compactHidesStatusBar ? 0 : layout.statusTop;
   const compactHeight = pillTop + PILL_ROW_HEIGHT;
-
   // One bar whose height follows the scroll, so nothing under it jumps between two layouts.
   const progress = useDerivedValue(() =>
     withTiming(compact ? 1 : 0, { duration: reduceMotion ? 0 : 280 }),
   );
-
   const barStyle = useAnimatedStyle(() => ({
     height: interpolate(progress.value, [0, 1], [expandedHeight, compactHeight]),
   }));
-
   const controlsStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [1, 0], "clamp"),
     transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.92]) }],
   }));
-
   const pillStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0.4, 1], [0, 1], "clamp"),
   }));
-
   const hairlineStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
 
   return (
@@ -293,7 +284,6 @@ function BrowserBar(
 }
 
 const EXPANDED_ROW_HEIGHT = 56;
-
 // UIKit's navigation bar in a workspace column, whose controls sit in its top 48pt.
 const NAVIGATION_BAR_HEIGHT = 58;
 const NAVIGATION_BAR_CONTROLS_HEIGHT = 48;
@@ -312,7 +302,6 @@ function useBrowserBarLayout(inPane: boolean) {
   const barInset = useBarInset();
   const columnTops = [...(columns?.byColumn.values() ?? [])].map((metrics) => metrics.safeArea.top);
   const paneHeight = Math.max(barInset, ...columnTops);
-
   if (inPane) {
     return {
       rowTop: Math.max(0, paneHeight - NAVIGATION_BAR_HEIGHT),
@@ -324,7 +313,6 @@ function useBrowserBarLayout(inPane: boolean) {
       height: paneHeight,
     };
   }
-
   if (band) {
     return {
       rowTop: 0,
@@ -336,7 +324,6 @@ function useBrowserBarLayout(inPane: boolean) {
       height: band.height,
     };
   }
-
   return {
     rowTop: safeTop,
     rowHeight: EXPANDED_ROW_HEIGHT,
@@ -389,7 +376,6 @@ function Glass(props: {
       </StyledGlassView>
     );
   }
-
   return (
     <View
       className={props.className}

@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import type * as Types from "effect/Types";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -17,7 +16,7 @@ import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import {
   recordCursorAgentSdkReplayTranscript,
   type CursorAgentSdkReplayTranscript,
-} from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   CURSOR_MODEL_SELECTION,
@@ -36,8 +35,8 @@ import {
   TOOL_CALL_READ_ONLY_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
   WORKSPACE_NEVER_POLICY,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { skillInvocationInput } from "../src/orchestration-v2/testkit/fixtures/skill_invocation/input.ts";
+} from "../testkit/fixtures/shared.ts";
+import { skillInvocationInput } from "../testkit/fixtures/skill_invocation/input.ts";
 import {
   cursorReplayPromptsForWorkspace,
   cursorReplayTranscriptCwd,
@@ -47,71 +46,67 @@ import {
 const RECORDINGS = {
   simple: {
     prompts: [SIMPLE_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/simple/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/simple/cursor_transcript.ndjson",
   },
   multi_turn: {
     prompts: [MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/multi_turn/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/multi_turn/cursor_transcript.ndjson",
   },
   message_steering: {
     prompts: [MESSAGE_STEERING_INITIAL_PROMPT, MESSAGE_STEERING_STEER_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/message_steering/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/message_steering/cursor_transcript.ndjson",
     steerAfterRunStartPromptIndex: 0,
   },
   provider_thread_resume: {
     prompts: [PROVIDER_THREAD_RESUME_FIRST_PROMPT, PROVIDER_THREAD_RESUME_SECOND_PROMPT],
-    output:
-      "../src/orchestration-v2/testkit/fixtures/provider_thread_resume/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/provider_thread_resume/cursor_transcript.ndjson",
     restartBeforePromptIndex: 1,
   },
   queued_turn: {
     prompts: [MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/queued_turn/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/queued_turn/cursor_transcript.ndjson",
   },
   proposed_plan: {
     prompts: [PROPOSED_PLAN_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/proposed_plan/cursor_transcript.ndjson",
     interactionMode: "plan",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   todo_list: {
     prompts: [TODO_LIST_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/todo_list/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/todo_list/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   subagent: {
     prompts: [SUBAGENT_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/subagent/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/subagent/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   tool_call_read_only: {
     prompts: [TOOL_CALL_READ_ONLY_PROMPT],
-    output: "../src/orchestration-v2/testkit/fixtures/tool_call_read_only/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/tool_call_read_only/cursor_transcript.ndjson",
     runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
   },
   turn_interrupt_mid_tool: {
     prompts: [TURN_INTERRUPT_MID_TOOL_PROMPT],
-    output:
-      "../src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/turn_interrupt_mid_tool/cursor_transcript.ndjson",
     interruptAfterToolStart: true,
     runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
   },
   skill_invocation: {
     prompts: [SKILL_INVOCATION_CURSOR_MESSAGE],
-    output: "../src/orchestration-v2/testkit/fixtures/skill_invocation/cursor_transcript.ndjson",
+    output: "../testkit/fixtures/skill_invocation/cursor_transcript.ndjson",
     workspaceFiles: skillInvocationInput().workspaceFiles,
   },
 } as const;
 
 type RecordingName = keyof typeof RECORDINGS;
-
 const RECORDING_NAMES = Struct.keys(RECORDINGS);
 
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function encodeTranscriptNdjson(transcript: CursorAgentSdkReplayTranscript): string {
   const { entries, ...metadata } = transcript;
-
   return [
     encodeUnknownJsonString({ type: "transcript_start", ...metadata }),
     ...entries.map((entry) => encodeUnknownJsonString(entry)),
@@ -149,30 +144,24 @@ const recordScenario = Effect.fn("recordScenario")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const apiKey = yield* Config.Redacted("CURSOR_API_KEY");
-
   const model = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_MODEL").pipe(
     Config.withDefault(CURSOR_MODEL_SELECTION.model),
   );
-
   const configuredCwd = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_CWD").pipe(Config.option);
   const recording = RECORDINGS[scenario];
 
   const owned = Option.isNone(configuredCwd);
-
   const cwd = Option.isSome(configuredCwd)
     ? configuredCwd.value
     : yield* checkpointWorkspace(
         `cursor-agent-sdk-record-${scenario}`,
         "workspaceFiles" in recording ? recording.workspaceFiles : undefined,
       );
-
   if (shouldSeedCursorReplayWorkspace({ scenario, owned })) {
     yield* writeFixtureFiles(cwd);
   }
-
   const transcriptCwd = cursorReplayTranscriptCwd(scenario);
-
-  const recordInput: Types.Mutable<Parameters<typeof recordCursorAgentSdkReplayTranscript>[0]> = {
+  const transcript = yield* recordCursorAgentSdkReplayTranscript({
     scenario,
     prompts: cursorReplayPromptsForWorkspace({
       scenario,
@@ -180,34 +169,25 @@ const recordScenario = Effect.fn("recordScenario")(function* (
       packageJsonPath: path.join(cwd, "package.json"),
       tsconfigPath: path.join(cwd, "tsconfig.json"),
     }),
+    ...(scenario === "tool_call_read_only" ? { transcriptPrompts: recording.prompts } : {}),
     modelSelection: { ...CURSOR_MODEL_SELECTION, model },
     cwd,
+    ...(transcriptCwd === undefined ? {} : { transcriptCwd }),
     apiKey: Redacted.value(apiKey),
-  };
-
-  if (scenario === "tool_call_read_only") recordInput.transcriptPrompts = recording.prompts;
-
-  if (transcriptCwd !== undefined) recordInput.transcriptCwd = transcriptCwd;
-
-  if ("interactionMode" in recording) recordInput.interactionMode = recording.interactionMode;
-
-  if ("runtimePolicyOverride" in recording) {
-    recordInput.runtimePolicyOverride = recording.runtimePolicyOverride;
-  }
-
-  if ("interruptAfterToolStart" in recording) {
-    recordInput.interruptAfterToolStart = recording.interruptAfterToolStart;
-  }
-
-  if ("steerAfterRunStartPromptIndex" in recording) {
-    recordInput.steerAfterRunStartPromptIndex = recording.steerAfterRunStartPromptIndex;
-  }
-
-  if ("restartBeforePromptIndex" in recording) {
-    recordInput.restartBeforePromptIndex = recording.restartBeforePromptIndex;
-  }
-
-  const transcript = yield* recordCursorAgentSdkReplayTranscript(recordInput);
+    ...("interactionMode" in recording ? { interactionMode: recording.interactionMode } : {}),
+    ...("runtimePolicyOverride" in recording
+      ? { runtimePolicyOverride: recording.runtimePolicyOverride }
+      : {}),
+    ...("interruptAfterToolStart" in recording
+      ? { interruptAfterToolStart: recording.interruptAfterToolStart }
+      : {}),
+    ...("steerAfterRunStartPromptIndex" in recording
+      ? { steerAfterRunStartPromptIndex: recording.steerAfterRunStartPromptIndex }
+      : {}),
+    ...("restartBeforePromptIndex" in recording
+      ? { restartBeforePromptIndex: recording.restartBeforePromptIndex }
+      : {}),
+  });
 
   const outputPath = out ?? (yield* path.fromFileUrl(new URL(recording.output, import.meta.url)));
   yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });

@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   squashAtomCommandFailure,
@@ -14,9 +14,7 @@ import type {
   ReviewDiffPreviewSourceKind,
 } from "@t3tools/contracts";
 
-import { m } from "../i18n/messages";
-import { resolveFileDiffPath } from "./diffRendering";
-import { Predicate } from "effect";
+import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
@@ -46,7 +44,14 @@ type GetPullRequestDiffFileContents<E> = (request: {
 
 // Mirrors Pierre's splitFileContents so line counts match its hydration.
 function splitLines(contents: string): ReadonlyArray<string> {
-  return contents === "" ? [] : contents.split(/(?<=\n)/);
+  const lines: string[] = [];
+  let start = 0;
+  for (let end = contents.indexOf("\n"); end !== -1; end = contents.indexOf("\n", start)) {
+    lines.push(contents.slice(start, end + 1));
+    start = end + 1;
+  }
+  if (start < contents.length) lines.push(contents.slice(start));
+  return lines;
 }
 
 // Whitespace-insensitive: `git diff -w` prints context lines from only one side.
@@ -54,7 +59,9 @@ function sameLine(patchLine: string | undefined, fileLine: string | undefined): 
   return (
     patchLine !== undefined &&
     fileLine !== undefined &&
-    patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, "")
+    (patchLine === fileLine ||
+      patchLine.replace(GIT_IGNORED_WHITESPACE, "") ===
+        fileLine.replace(GIT_IGNORED_WHITESPACE, ""))
   );
 }
 
@@ -70,11 +77,9 @@ function hunkSideMatches(
   count: number,
 ): boolean {
   const fileIndex = hunkSideEnd(start, count) - count;
-
   for (let offset = 0; offset < count; offset++) {
     if (!sameLine(patchLines[patchIndex + offset], fileLines[fileIndex + offset])) return false;
   }
-
   return true;
 }
 
@@ -82,11 +87,9 @@ function hunkSideMatches(
 // changed since the patch was computed make it render corrupt hunks or throw.
 function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newContents: string) {
   const lastHunk = fileDiff.hunks.at(-1);
-
   if (lastHunk === undefined) return true;
   const oldLines = splitLines(oldContents);
   const newLines = splitLines(newContents);
-
   const hunksMatch = fileDiff.hunks.every(
     (hunk) =>
       hunkSideMatches(
@@ -104,7 +107,6 @@ function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newCon
         hunk.additionCount,
       ),
   );
-
   return (
     hunksMatch &&
     oldLines.length - hunkSideEnd(lastHunk.deletionStart, lastHunk.deletionCount) ===
@@ -122,29 +124,25 @@ function createDiffFileContentsLoader(
 ): FileDiffContentsLoader {
   return async (fileDiff) => {
     const newPath = resolveFileDiffPath(fileDiff);
-
     const oldPath = fileDiff.prevName
       ? resolveFileDiffPath({ ...fileDiff, name: fileDiff.prevName })
       : newPath;
-
     const contents = await load({ changeType: fileDiff.type, oldPath, newPath });
-
     const newFile = {
       name: newPath,
       contents: contents.newContents,
       cacheKey: `${cacheKey}:new:${newPath}`,
     };
-
     if (fileDiff.type === "rename-pure") {
       return { oldFile: null, newFile };
     }
-
     if (!reproducesPatch(fileDiff, contents.oldContents, contents.newContents)) {
       throw new Error(
-        m(msg("This file changed since the diff was loaded. Refresh the diff to expand it.")),
+        (await getMessages())(
+          msg("This file changed since the diff was loaded. Refresh the diff to expand it."),
+        ),
       );
     }
-
     return {
       oldFile: {
         name: oldPath,
@@ -173,11 +171,9 @@ export function createGitDiffFileContentsLoader<E>(
         newPath,
       },
     });
-
-    if (!Predicate.isTagged(result, "Success")) {
+    if (result._tag !== "Success") {
       throw squashAtomCommandFailure(result);
     }
-
     return result.value;
   }, source.cacheKey);
 }
@@ -189,16 +185,17 @@ export function createPullRequestDiffFileContentsLoader<E>(
   return createDiffFileContentsLoader(async ({ changeType, oldPath, newPath }) => {
     const result = await getDiffFileContents({
       environmentId: source.environmentId,
-      input:
-        source.commit === null
-          ? { ...source.reference, changeType, oldPath, newPath }
-          : { ...source.reference, commit: source.commit, changeType, oldPath, newPath },
+      input: {
+        ...source.reference,
+        ...(source.commit === null ? {} : { commit: source.commit }),
+        changeType,
+        oldPath,
+        newPath,
+      },
     });
-
-    if (!Predicate.isTagged(result, "Success")) {
+    if (result._tag !== "Success") {
       throw squashAtomCommandFailure(result);
     }
-
     return result.value;
   }, source.cacheKey);
 }

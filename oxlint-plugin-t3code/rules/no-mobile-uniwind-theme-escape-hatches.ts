@@ -1,31 +1,33 @@
 import { defineRule, type Variable } from "@oxlint/plugins";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 
-import { getPropertyName, unwrapExpression, type MaybeAstNode } from "../utils.ts";
+import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const APPEARANCE_VARIANT_PATTERN = /\b(?:dark|light):(?=\S)/u;
-
 const APPEARANCE_VARIANT_MESSAGE =
   "dark:/light: utilities do not follow registered custom themes; use an adaptive semantic token.";
 
-const RuleOptions = Schema.Struct({
-  allowUniwindTheme: Schema.optional(Schema.Boolean),
-});
-
-const decodeRuleOptions = Schema.decodeUnknownOption(RuleOptions);
+const literalStringValue = (node: unknown): Option.Option<string> => {
+  if (typeof node !== "object" || node === null) return Option.none();
+  if (!("type" in node) || node.type !== "Literal") return Option.none();
+  if (!("value" in node) || typeof node.value !== "string") return Option.none();
+  return Option.some(node.value);
+};
 
 const reportsAppearanceVariant = (value: string) => APPEARANCE_VARIANT_PATTERN.test(value);
 
 const importsModule = (source: string, modulePath: string): boolean =>
   source.replace(/\.[cm]?[jt]sx?$/u, "").endsWith(modulePath);
 
-const readAllowUniwindTheme = (options: ReadonlyArray<unknown>): boolean =>
-  Option.getOrElse(
-    Option.map(decodeRuleOptions(options[0]), (parsed) => parsed.allowUniwindTheme === true),
-    () => false,
+const readAllowUniwindTheme = (options: ReadonlyArray<unknown>): boolean => {
+  const [first] = options;
+  return (
+    typeof first === "object" &&
+    first !== null &&
+    "allowUniwindTheme" in first &&
+    first.allowUniwindTheme === true
   );
+};
 
 export default defineRule({
   meta: {
@@ -53,16 +55,13 @@ export default defineRule({
     const allowUniwindTheme = readAllowUniwindTheme(context.options);
     const uniwindNamespaces = new Set<Variable>();
 
-    const resolveVariable = (node: MaybeAstNode): Variable | undefined => {
+    const resolveVariable = (node: unknown): Variable | undefined => {
       const identifier = unwrapExpression(node);
-
       if (Option.isNone(identifier) || identifier.value.type !== "Identifier") return undefined;
 
       let scope = context.sourceCode.getScope(identifier.value);
-
       while (true) {
         const variable = scope.set.get(identifier.value.name);
-
         if (variable !== undefined || scope.upper === null) return variable;
         scope = scope.upper;
       }
@@ -70,17 +69,16 @@ export default defineRule({
 
     return {
       ImportDeclaration(node) {
-        const source = node.source.value;
+        const source = literalStringValue(node.source);
+        if (Option.isNone(source)) return;
         const declaredVariables = context.sourceCode.getDeclaredVariables(node);
 
         for (const specifier of node.specifiers) {
           const local = unwrapExpression(specifier.local);
-
           const importedName =
             specifier.type === "ImportSpecifier"
               ? getPropertyName(specifier.imported)
               : Option.none();
-
           const isTypeOnly =
             node.importKind === "type" ||
             (specifier.type === "ImportSpecifier" && specifier.importKind === "type");
@@ -93,15 +91,14 @@ export default defineRule({
           ) {
             const localName = local.value.name;
             const variable = declaredVariables.find((candidate) => candidate.name === localName);
-
-            if (source === "uniwind" && variable !== undefined) {
+            if (source.value === "uniwind" && variable !== undefined) {
               uniwindNamespaces.add(variable);
             }
           }
 
           if (
             !isTypeOnly &&
-            source === "uniwind" &&
+            source.value === "uniwind" &&
             Option.isSome(importedName) &&
             importedName.value === "useCSSVariable"
           ) {
@@ -112,14 +109,18 @@ export default defineRule({
             });
           }
 
-          if (!isTypeOnly && importsModule(source, "/useThemeColor")) {
+          if (!isTypeOnly && importsModule(source.value, "/useThemeColor")) {
             context.report({
               node: specifier,
               message: "useThemeColor was replaced by semantic Uniwind classes.",
             });
           }
 
-          if (!isTypeOnly && !allowUniwindTheme && importsModule(source, "/useUniwindTheme")) {
+          if (
+            !isTypeOnly &&
+            !allowUniwindTheme &&
+            importsModule(source.value, "/useUniwindTheme")
+          ) {
             context.report({
               node: specifier,
               message:
@@ -130,15 +131,12 @@ export default defineRule({
       },
       MemberExpression(node) {
         const object = unwrapExpression(node.object);
-
         if (Option.isNone(object) || object.value.type !== "Identifier") return;
 
         const property = getPropertyName(node.property);
-
         if (Option.isNone(property)) return;
 
         const namespace = resolveVariable(object.value);
-
         if (
           namespace !== undefined &&
           uniwindNamespaces.has(namespace) &&
@@ -154,7 +152,6 @@ export default defineRule({
       VariableDeclarator(node) {
         const initializer = unwrapExpression(node.init);
         const binding = unwrapExpression(node.id);
-
         if (
           Option.isNone(initializer) ||
           initializer.value.type !== "Identifier" ||
@@ -164,41 +161,33 @@ export default defineRule({
         }
 
         const namespace = resolveVariable(initializer.value);
-
         if (namespace === undefined || !uniwindNamespaces.has(namespace)) return;
 
         if (binding.value.type === "Identifier") {
           const bindingName = binding.value.name;
-
           const variable = context.sourceCode
             .getDeclaredVariables(node)
             .find((candidate) => candidate.name === bindingName);
-
           if (variable !== undefined) uniwindNamespaces.add(variable);
-
           return;
         }
 
         if (binding.value.type !== "ObjectPattern") return;
 
         const declaredVariables = context.sourceCode.getDeclaredVariables(node);
-
         for (const propertyNode of binding.value.properties) {
           if (propertyNode.type === "RestElement") {
             const restBinding = unwrapExpression(propertyNode.argument);
-
             if (Option.isNone(restBinding) || restBinding.value.type !== "Identifier") continue;
 
             const restName = restBinding.value.name;
             const variable = declaredVariables.find((candidate) => candidate.name === restName);
-
             if (variable !== undefined) uniwindNamespaces.add(variable);
             continue;
           }
 
           if (propertyNode.type !== "Property") continue;
           const property = getPropertyName(propertyNode.key);
-
           if (Option.isNone(property)) continue;
 
           if (property.value === "useCSSVariable") {
@@ -211,7 +200,7 @@ export default defineRule({
         }
       },
       Literal(node) {
-        if (!Predicate.isString(node.value) || !reportsAppearanceVariant(node.value)) return;
+        if (typeof node.value !== "string" || !reportsAppearanceVariant(node.value)) return;
         context.report({ node, message: APPEARANCE_VARIANT_MESSAGE });
       },
       TemplateElement(node) {

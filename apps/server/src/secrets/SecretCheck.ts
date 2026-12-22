@@ -1,4 +1,4 @@
-import { type SecretReference, SecretSourceCheckResult } from "@t3tools/contracts";
+import type { SecretReference, SecretSourceCheckResult } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,24 +17,20 @@ export class SecretCheck extends Context.Service<
   }
 >()("wino/secrets/SecretCheck") {}
 
-const [Resolved, Failed] = SecretSourceCheckResult.members;
-
 const make = Effect.gen(function* () {
   const resolver = yield* SecretResolver.SecretResolver;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
 
   const check = Effect.fn("SecretCheck.check")(function* (reference: SecretReference) {
     const [value] = yield* resolver.read([reference], { fresh: true });
-
     if (value === undefined || value.trim() === "") {
-      return Failed.make({
+      return {
+        _tag: "Failed",
         detail: `Could not read this secret from "${yield* resolver.label(reference.provider)}". Check the provider's settings and that its store is unlocked.`,
-      });
+      } as const;
     }
-
     yield* providerRegistry.applySecretAndRefresh(reference, value);
-
-    return Resolved.make({});
+    return { _tag: "Resolved" } as const;
   });
 
   return SecretCheck.of({ check });

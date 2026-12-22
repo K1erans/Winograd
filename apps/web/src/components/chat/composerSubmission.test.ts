@@ -19,7 +19,6 @@ describe("submitComposerDraft", () => {
           dispatchedDrafts.push(draft);
         },
       });
-
       validationMessage = result.validationMessage;
     };
 

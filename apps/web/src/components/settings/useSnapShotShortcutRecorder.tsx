@@ -1,12 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   isModifierPairShortcut,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@t3tools/contracts";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import {
@@ -18,15 +18,14 @@ import { Button } from "../ui/button";
 import { keybindingFromKeyboardEvent } from "./KeybindingsSettings.logic";
 import { createRecordingRequestTracker } from "./SnapShotSettings.logic";
 
-const MODIFIER_FROM_KEY: ReadonlyMap<string, SnapShotModifier> = new Map([
-  ["Shift", "shift"],
-  ["Meta", "meta"],
-  ["OS", "meta"],
-  ["Control", "control"],
-  ["Alt", "alt"],
-  ["AltGraph", "alt"],
-]);
-
+const MODIFIER_FROM_KEY: Readonly<Record<string, SnapShotModifier>> = {
+  Shift: "shift",
+  Meta: "meta",
+  OS: "meta",
+  Control: "control",
+  Alt: "alt",
+  AltGraph: "alt",
+};
 const MODIFIER_CODES: Readonly<Record<SnapShotModifier, readonly [string, string]>> = {
   shift: ["ShiftLeft", "ShiftRight"],
   meta: ["MetaLeft", "MetaRight"],
@@ -51,31 +50,34 @@ export function useSnapShotShortcutRecorder({
   onStart?: () => void;
   onError: (message: string) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const bridge = getDesktopSnapShotBridge();
   const displayShortcut = shortcutLabel ? parseDesktopSnapShotShortcut(shortcutLabel) : shortcut;
   const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const [requests] = useState(createRecordingRequestTracker);
   const heldModifierCodes = useRef(new Set<string>());
-
   const stopRecording = () => {
     requests.clear();
     heldModifierCodes.current.clear();
     setRecording(false);
+    setHint(null);
     void bridge?.setSnapShotShortcutSuppressed(false).catch(() => undefined);
   };
-
   const startRecording = async () => {
     if (!bridge || disabled) return;
+    if (recording || requests.isActive()) {
+      stopRecording();
+      return;
+    }
     const request = requests.tryBegin();
-
     if (!request) return;
     heldModifierCodes.current.clear();
+    setHint(null);
     onStart?.();
-
     try {
       await bridge.setSnapShotShortcutSuppressed(true);
-
       if (requests.owns(request)) setRecording(true);
     } catch (error) {
       if (!requests.owns(request)) return;
@@ -87,7 +89,6 @@ export function useSnapShotShortcutRecorder({
       );
     }
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop bridge's SnapShot shortcut suppression on unmount
   useEffect(
     () => () => {
@@ -96,48 +97,39 @@ export function useSnapShotShortcutRecorder({
     },
     [bridge, requests],
   );
-
   const recordShortcut = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!recording || event.key === "Tab" || event.repeat) return;
     event.preventDefault();
     event.stopPropagation();
-
     if (event.key === "Escape") {
       stopRecording();
-
       return;
     }
-
-    const modifier = MODIFIER_FROM_KEY.get(event.key);
-
+    const modifier = MODIFIER_FROM_KEY[event.key];
     if (modifier) {
       const held = heldModifierCodes.current;
       held.add(event.code);
       const [left, right] = MODIFIER_CODES[modifier];
-
       if (held.has(left) && held.has(right)) {
         if (!allowModifierPairs) {
-          onError(gt`Add a letter, number, or function key to your shortcut.`);
-
+          setHint(gt`Add a letter, number, or function key to your shortcut.`);
           return;
         }
-
         stopRecording();
         onRecord(
           modifier === "shift" ? { kind: "both-shift-keys" } : { kind: "modifier-pair", modifier },
         );
       }
-
       return;
     }
-
     // A global shortcut without a modifier would take that key from every app.
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return;
+    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      setHint(gt`Try a shortcut such as Ctrl+Shift+2.`);
+      return;
+    }
     const input = keybindingFromKeyboardEvent(event, navigator.platform);
-
     if (!input) return;
     const next = parseKeybindingShortcut(input);
-
     if (!next) return;
     stopRecording();
     onRecord(next);
@@ -145,6 +137,7 @@ export function useSnapShotShortcutRecorder({
 
   return {
     recording,
+    hint,
     stopRecording,
     input: (
       <Button

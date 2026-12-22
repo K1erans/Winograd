@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -16,7 +16,6 @@ const threadRuntimeSettings = Effect.gen(function* () {
   const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
-
   return {
     supervise: fs.writeFileString(
       settingsPath,
@@ -31,21 +30,18 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const settings = await runPromise(threadRuntimeSettings);
-
     try {
       // Supervised mode makes the approval recording wait for an answer, which holds its turn open.
       await runPromise(settings.supervise);
       const project = await t3.project("demo");
       await t3.thread({ project, title: "Release notes", messages: ["Draft the notes"] });
-
       const thread = await t3.thread({
         project,
         title: "Waiting work",
         messages: ["Change the file"],
         model: "approval",
       });
-
-      const { cli } = createState(T3_HOME);
+      const { cli } = makeState(T3_HOME);
       await runPromise(cli(["thread", "send", thread.threadId, "Queued message"]));
       await t3.open(thread);
 

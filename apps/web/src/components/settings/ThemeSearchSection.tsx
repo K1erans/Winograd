@@ -8,7 +8,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "../../openVsxThemes";
+} from "@t3tools/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,
@@ -30,19 +30,16 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m } from "../../i18n/messages";
 
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
-
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
   { value: "downloadCount", label: msg("Most downloaded") },
   { value: "rating", label: msg("Best rated") },
   { value: "timestamp", label: msg("Newest") },
   { value: "relevance", label: msg("Most relevant") },
 ];
-
 const SEARCH_DEBOUNCE_MS = 350;
 
 function sourceHost(url: string): string | null {
@@ -57,7 +54,6 @@ function sourceLinkIcon(url: string): ReactNode {
   const host = sourceHost(url);
   const definition = host === null ? undefined : sourceControlClients.findByPublicDomain(host);
   const Icon = definition ? sourceControlIcon(definition) : ExternalLinkIcon;
-
   return <Icon className="size-3.5" />;
 }
 
@@ -98,7 +94,8 @@ type SearchThemes = typeof searchOpenVsxThemes;
 export function createThemeSearch(
   view: ThemeSearchView,
   signal: AbortSignal,
-  search: SearchThemes = searchOpenVsxThemes,
+  search: SearchThemes = async (query, options) =>
+    searchOpenVsxThemes(query, { ...options, resolve: await getMessages() }),
 ) {
   let query = "";
   let sortBy: OpenVsxThemeSort = "downloadCount";
@@ -112,12 +109,10 @@ export function createThemeSearch(
   let interrupted = false;
 
   const keyOf = () => `${query}\u0000${sortBy}`;
-
   const abortRequest = () => {
     request?.abort();
     request = null;
   };
-
   const cancelDebounce = () => {
     if (debounce !== null) clearTimeout(debounce);
     debounce = null;
@@ -135,7 +130,8 @@ export function createThemeSearch(
           view.setResults(results);
           shownKey = key;
         },
-        (cause: unknown) => {
+        async (cause: unknown) => {
+          const m = await getMessages();
           if (controller.signal.aborted) return;
           view.setResults(null);
           shownKey = null;
@@ -167,15 +163,12 @@ export function createThemeSearch(
     if (install !== null || signal.aborted || query === "") return;
     const key = keyOf();
     const keyChanged = handledKey !== key;
-
     if (!keyChanged && !interrupted) return;
     handledKey = key;
     interrupted = false;
     const shouldFetch = shownKey !== key;
-
     if (shouldFetch || keyChanged) view.setError(null);
     view.setIsSearching(shouldFetch);
-
     if (shouldFetch) fetchResults();
     else abortRequest();
   };
@@ -194,17 +187,13 @@ export function createThemeSearch(
     /** An unsettled query would hit Open VSX for text that is no longer visible, so typing waits. */
     setQuery(nextQuery: string) {
       const trimmed = nextQuery.trim();
-
       if (trimmed === query) return;
       query = trimmed;
       cancelDebounce();
-
       if (trimmed === "") {
         if (install === null) clear();
-
         return;
       }
-
       debounce = setTimeout(() => {
         debounce = null;
         settle();
@@ -212,7 +201,6 @@ export function createThemeSearch(
     },
     setSortBy(nextSort: OpenVsxThemeSort) {
       sortBy = nextSort;
-
       if (debounce === null) settle();
     },
     /** Enter or re-picking the current suggestion searches again even for the shown key. */
@@ -232,16 +220,13 @@ export function createThemeSearch(
       install = new AbortController();
       interrupted = true;
       view.setIsSearching(false);
-
       return install.signal;
     },
     endInstall(installSignal: AbortSignal): boolean {
       if (install?.signal !== installSignal) return false;
       install = null;
-
       if (query === "") clear();
       else if (debounce === null) settle();
-
       return true;
     },
   };
@@ -256,12 +241,10 @@ export function ThemeSearchSection({
 }) {
   const messages = useMessages();
   const gt = useGT();
-
   const downloadFormat = new Intl.NumberFormat(useFormattingLocale(), {
     notation: "compact",
     maximumFractionDigits: 1,
   });
-
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<OpenVsxThemeSort>("downloadCount");
   const [results, setResults] = useState<ReadonlyArray<OpenVsxThemeExtension> | null>(null);
@@ -269,7 +252,6 @@ export function ThemeSearchSection({
   const [isSearching, setIsSearching] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<OpenVsxThemeExtension | null>(null);
-
   const [themeSearch] = useState(() =>
     createThemeSearch({ setResults, setError, setIsSearching }, signal),
   );
@@ -281,7 +263,6 @@ export function ThemeSearchSection({
 
   const handleSortChange = (value: OpenVsxThemeSort | null) => {
     const nextSort = SORT_OPTIONS.find((option) => option.value === value)?.value;
-
     if (!nextSort) return;
     setSortBy(nextSort);
     themeSearch.setSortBy(nextSort);
@@ -290,50 +271,42 @@ export function ThemeSearchSection({
   const handleInstall = async (extension: OpenVsxThemeExtension, allowUpdate: boolean) => {
     setError(null);
     let installedCollection: ReadonlyArray<ThemeDefinition>;
-
     try {
       installedCollection = getStoredCustomThemeCollection(extension.collectionId);
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (thrownErrorMessage(cause, m) ?? cause.message)
+          ? (thrownErrorMessage(cause, messages) ?? cause.message)
           : gt`Installed themes could not be read.`,
       );
-
       return;
     }
-
     const updated = installedCollection.length > 0;
-
     if (updated && !allowUpdate) {
       setPendingUpdate(extension);
-
       return;
     }
 
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
-
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal);
-
+      const themes = await importOpenVsxThemeExtension(extension, installSignal, messages);
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,
         });
-
         onInstalled(imported, { updated });
       }
     } catch (cause) {
+      const m = await getMessages();
       if (!installSignal.aborted) {
         setError(
           cause instanceof Error
             ? (thrownErrorMessage(cause, m) ?? cause.message)
-            : gt`That theme could not be added.`,
+            : m(msg("That theme could not be added.")),
         );
       }
     }
-
     if (themeSearch.endInstall(installSignal)) setInstallingId(null);
   };
 
@@ -358,13 +331,11 @@ export function ThemeSearchSection({
           onChange={(event) => changeQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
             if (event.key === "Escape" && (query || event.repeat)) {
               event.preventDefault();
               event.stopPropagation();
               changeQuery("");
             }
-
             if (event.key === "Enter" && !isSearching && installingId === null)
               themeSearch.searchNow();
           }}
@@ -468,13 +439,10 @@ export function ThemeSearchSection({
           <div className="grid gap-2 sm:grid-cols-2">
             {results.map((extension) => {
               const isInstalling = installingId === extension.id;
-
               const isInstalled = getCustomThemes().some(
                 (theme) => theme.collection?.id === extension.collectionId,
               );
-
               const action = isInstalled ? gt`Update` : gt`Install`;
-
               return (
                 <article
                   className="group flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 transition-colors hover:bg-accent/20"
@@ -572,7 +540,6 @@ export function ThemeSearchSection({
               onClick={() => {
                 const extension = pendingUpdate;
                 setPendingUpdate(null);
-
                 if (extension) void handleInstall(extension, true);
               }}
             >

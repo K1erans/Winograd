@@ -1,5 +1,5 @@
 // Exercise the raw Node HTTP boundary before Effect attaches serving handlers.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -18,11 +18,9 @@ const sockets: NodeNet.Socket[] = [];
 function listen(server: NodeHttp.Server): Promise<number> {
   servers.push(server);
   server.on("connection", (socket) => sockets.push(socket));
-
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
-      // SAFETY: a server listening on a TCP host and port reports an AddressInfo, not a pipe path.
       resolve((server.address() as NodeNet.AddressInfo).port);
     });
   });
@@ -38,17 +36,6 @@ function fetchResponse(
   headers: NodeHttp.IncomingHttpHeaders;
   body: string;
 }> {
-  const headers: NodeHttp.OutgoingHttpHeaders = {};
-
-  if (accept) headers.accept = accept;
-
-  if (upgrade) {
-    headers.connection = "Upgrade";
-    headers.upgrade = "websocket";
-    headers["sec-websocket-key"] = "dGhlIHNhbXBsZSBub25jZQ==";
-    headers["sec-websocket-version"] = "13";
-  }
-
   return new Promise((resolve, reject) => {
     const request = NodeHttp.get(
       {
@@ -56,7 +43,17 @@ function fetchResponse(
         port,
         path,
         agent: false,
-        headers,
+        headers: {
+          ...(accept ? { accept } : {}),
+          ...(upgrade
+            ? {
+                connection: "Upgrade",
+                upgrade: "websocket",
+                "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "sec-websocket-version": "13",
+              }
+            : {}),
+        },
       },
       (response) => {
         response.on("error", reject);
@@ -70,7 +67,6 @@ function fetchResponse(
         );
       },
     );
-
     requests.push(request);
     request.on("error", reject);
     request.on("upgrade", (response, socket) => {
@@ -88,11 +84,9 @@ afterEach(async () => {
   for (const request of requests.splice(0)) {
     request.destroy();
   }
-
   for (const socket of sockets.splice(0)) {
     socket.destroy();
   }
-
   await Promise.all(
     servers
       .splice(0)
@@ -102,9 +96,8 @@ afterEach(async () => {
 
 describe("guardHttpResponseWriteErrors", () => {
   it("contains an upgrade socket write failure instead of crashing the process", async () => {
-    const writeErrors: Error[] = [];
+    const writeErrors: unknown[] = [];
     const failureObserved = Promise.withResolvers<void>();
-
     const server = guardHttpResponseWriteErrors(NodeHttp.createServer(), (error) => {
       writeErrors.push(error);
       failureObserved.resolve();
@@ -131,7 +124,6 @@ describe("guardHttpResponseWriteErrors", () => {
         ].join("\r\n"),
       );
     });
-
     sockets.push(client);
     client.on("error", () => {});
 
@@ -140,7 +132,7 @@ describe("guardHttpResponseWriteErrors", () => {
 
     expect(writeErrors).toHaveLength(1);
     expect(writeErrors[0]).toBeInstanceOf(Error);
-    expect(writeErrors[0]).toHaveProperty("code", "EPIPE");
+    expect((writeErrors[0] as NodeJS.ErrnoException).code).toBe("EPIPE");
 
     server.on("request", (_request, response) => {
       response.writeHead(200, { "content-type": "text/plain" });
@@ -172,7 +164,6 @@ describe("keepIdleConnections", () => {
         response.on("end", () => resolve(bytes));
         response.on("error", reject);
       });
-
       requests.push(request);
       request.on("error", reject);
     });
@@ -184,16 +175,58 @@ describe("keepIdleConnections", () => {
   });
 });
 
+describe("exemptLongUploadsFromRequestTimeout", () => {
+  it("keeps the request limit on every request but an accepted upload", async () => {
+    const server = HttpResponseErrorGuard.exemptLongUploadsFromRequestTimeout(
+      NodeHttp.createServer({ requestTimeout: 50, connectionsCheckingInterval: 10 }),
+    );
+    const uploadArrived = Promise.withResolvers<void>();
+    server.on("request", (request, response) => {
+      if (request.url === "/upload") {
+        HttpResponseErrorGuard.allowLongUpload(request);
+        uploadArrived.resolve();
+      }
+      request.resume().on("end", () => response.end());
+    });
+    const port = await listen(server);
+    // Each request sends its headers and holds back its body.
+    const open = (path: string) => {
+      const request = NodeHttp.request({
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: false,
+        headers: { "content-length": 1 },
+      });
+      requests.push(request);
+      request.on("error", () => {});
+      request.flushHeaders();
+      return request;
+    };
+
+    const upload = open("/upload");
+    await uploadArrived.promise;
+    const other = open("/other");
+    // Only the server can end this request, and Node checks the older upload in the same pass.
+    await new Promise((resolve) => other.once("close", resolve));
+
+    const uploaded = new Promise<number | undefined>((resolve) =>
+      upload.once("response", (response) => resolve(response.statusCode)),
+    );
+    upload.end("x");
+    await expect(uploaded).resolves.toBe(200);
+  });
+});
+
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
-    const writeErrors: Error[] = [];
+    const writeErrors: unknown[] = [];
     let progress: { current: number; total: number } | null = { current: 2, total: 7 };
-
     const server = HttpResponseErrorGuard.rejectRequestsUntilServing(
       guardHttpResponseWriteErrors(NodeHttp.createServer(), (error) => writeErrors.push(error)),
       () => progress,
     );
-
     const port = await listen(server);
 
     const earlyHttp = await fetchResponse(port, "/");
@@ -206,9 +239,8 @@ describe("rejectRequestsUntilServing", () => {
       false,
       "text/html",
     );
-
     const startupHtml = startup.body;
-    expect(startupHtml).toContain("Upgrading database (2 of 7)");
+    expect(startupHtml).toContain("Step 2 of 7");
     expect(startupHtml).not.toContain("<script>");
     expect(startup.headers["cache-control"]).toBe("no-store");
     expect(startup.headers["content-security-policy"]).toContain("default-src 'none'");
@@ -219,7 +251,7 @@ describe("rejectRequestsUntilServing", () => {
     const finished = await fetchResponse(port, "/.well-known/t3/environment");
     expect(JSON.parse(finished.body)).toEqual({ status: "starting", migration: null });
     const finishingPage = await fetchResponse(port, "/", false, "text/html");
-    expect(finishingPage.body).not.toContain("Upgrading database");
+    expect(finishingPage.body).not.toContain("Finishing update");
 
     const earlyUpgrade = await fetchResponse(port, "/rpc", true);
     expect(earlyUpgrade.statusCode).toBe(503);
@@ -261,8 +293,6 @@ describe("rejectRequestsUntilServing", () => {
               ),
             { host: "127.0.0.1", port: 0 },
           );
-
-          // SAFETY: the server was started on a TCP host and port, so its address is a TcpAddress.
           const port = (server.address as { readonly port: number }).port;
 
           const early = yield* Effect.promise(() => fetchResponse(port, "/"));

@@ -10,9 +10,14 @@ function item(
   kind: CommandPaletteItem["kind"],
   searchTerms: string[] = [],
 ): CommandPaletteItem {
-  return kind === "thread"
-    ? { key, title, kind, searchTerms, threadSearch: { title, activityAt: NOW }, run: () => {} }
-    : { key, title, kind, searchTerms, run: () => {} };
+  return {
+    key,
+    title,
+    kind,
+    searchTerms,
+    ...(kind === "thread" ? { threadSearch: { title, activityAt: NOW } } : {}),
+    run: () => {},
+  };
 }
 
 const items = [
@@ -22,7 +27,6 @@ const items = [
   item("siva:one", "Keyboard shortcuts", "thread"),
   item("mac:one", "Mobile app layout", "thread"),
 ];
-
 const keys = (results: ReadonlyArray<{ readonly key: string }>) =>
   results.map((entry) => entry.key);
 

@@ -35,7 +35,6 @@ function notifyTabSplitListeners(): void {
 /** Records the current native split layout for `tab` and notifies listeners (e.g. tab bar chrome). */
 export function reportTabSplitLayout(tab: keyof TabRoutes, layout: TabSplitLayoutState): void {
   const prev = tabSplitLayouts.get(tab);
-
   if (
     prev !== undefined &&
     prev.isCollapsed === layout.isCollapsed &&
@@ -45,7 +44,6 @@ export function reportTabSplitLayout(tab: keyof TabRoutes, layout: TabSplitLayou
   ) {
     return;
   }
-
   tabSplitLayouts.set(tab, layout);
   notifyTabSplitListeners();
 }
@@ -54,7 +52,6 @@ export function reportTabSplitLayout(tab: keyof TabRoutes, layout: TabSplitLayou
 export function clearTabSplitLayout(tab: keyof TabRoutes): void {
   const deletedLayout = tabSplitLayouts.delete(tab);
   const deletedController = tabSplitControllers.delete(tab);
-
   if (!deletedLayout && !deletedController) return;
   notifyTabSplitListeners();
 }
@@ -85,7 +82,6 @@ export function getTabSplitController(tab: keyof TabRoutes): TabSplitController 
 
 export function subscribeTabSplitLayout(listener: () => void): () => void {
   tabSplitListeners.add(listener);
-
   return () => {
     tabSplitListeners.delete(listener);
   };
@@ -116,32 +112,24 @@ export function reconcileMountedInspectorPanes(
   },
 ): MountedInspectorState {
   const { routeKey, activeKey, visible, availableKeys } = input;
-
   if (routeKey === null || availableKeys.length === 0) {
     if (current.mountedKeys.length === 0) return current;
-
     return { routeKey, mountedKeys: [] };
   }
-
   const available = new Set(availableKeys);
   const canMountActive = visible && activeKey !== null && available.has(activeKey);
-
   if (current.routeKey !== routeKey) {
     if (!canMountActive && current.mountedKeys.length === 0) return current;
-
     return { routeKey, mountedKeys: canMountActive ? [activeKey] : [] };
   }
-
   const kept = current.mountedKeys.filter((key) => available.has(key));
   const nextKeys = canMountActive && !kept.includes(activeKey) ? [...kept, activeKey] : kept;
-
   if (
     nextKeys.length === current.mountedKeys.length &&
     nextKeys.every((key, index) => key === current.mountedKeys[index])
   ) {
     return current;
   }
-
   return { routeKey, mountedKeys: nextKeys };
 }
 
@@ -188,7 +176,6 @@ export function reconcileInspectorVisibility(
     ) {
       return current;
     }
-
     return {
       rootDetailKey: input.rootDetailKey,
       showsColumn: false,
@@ -196,7 +183,6 @@ export function reconcileInspectorVisibility(
       autoRevealedRouteKey: null,
     };
   }
-
   let showsColumn = current.showsColumn;
   let sheetRouteKey = current.sheetRouteKey;
   let autoRevealedRouteKey = current.autoRevealedRouteKey;
@@ -205,14 +191,12 @@ export function reconcileInspectorVisibility(
     showsColumn = false;
     autoRevealedRouteKey = null;
   }
-
   if (
     sheetRouteKey !== null &&
     (input.inspectorColumnSupported || !input.baseRouteKeys.has(sheetRouteKey))
   ) {
     sheetRouteKey = null;
   }
-
   if (
     showsColumn === current.showsColumn &&
     sheetRouteKey === current.sheetRouteKey &&
@@ -220,7 +204,6 @@ export function reconcileInspectorVisibility(
   ) {
     return current;
   }
-
   return {
     rootDetailKey: current.rootDetailKey,
     showsColumn,
@@ -257,7 +240,6 @@ export function closeInspectorVisibility(
   ) {
     return current;
   }
-
   return {
     rootDetailKey: current.rootDetailKey,
     showsColumn: false,
@@ -272,7 +254,6 @@ export function autoRevealInspectorVisibility(
   input: { readonly rootDetailKey: string | null; readonly routeKey: string },
 ): InspectorVisibilityState {
   if (current.showsColumn) return current;
-
   return {
     rootDetailKey: input.rootDetailKey,
     showsColumn: true,
@@ -291,11 +272,9 @@ export function supportsInspectorColumn(input: {
   readonly fallback: boolean;
 }): boolean {
   if (input.isCollapsed) return false;
-
   if (input.containerWidth > 0) {
     return input.containerWidth >= FILE_INSPECTOR_MIN_VIEWPORT_WIDTH;
   }
-
   return input.fallback;
 }
 
@@ -312,7 +291,6 @@ export function shouldAutoRevealInspector(input: {
   if (input.isCollapsed || input.routeKey === undefined || input.revealKey === undefined) {
     return false;
   }
-
   return input.revealedByRoute.get(input.routeKey) !== input.revealKey;
 }
 
@@ -329,8 +307,15 @@ export function shouldHideComposeTabBar(input: {
   if (input.splitLayout !== null && !input.splitLayout.isCollapsed) {
     return input.platform === "ios" && input.splitLayout.displayMode === "detailOnly";
   }
-
   return input.visibleBaseRouteCount > 1;
+}
+
+interface SelectableNavigation {
+  readonly dispatch: (action: {
+    readonly type: "SHOW_DETAIL";
+    readonly payload: { readonly name: string; readonly params?: object };
+  }) => void;
+  readonly push: (screen: never, params?: never) => void;
 }
 
 /**
@@ -349,16 +334,13 @@ export function selectSplitDetail<
     : [screen: RouteName, params: ParamList[RouteName]]
 ): void {
   const [name, params] = args;
-
+  const nav = navigation as unknown as SelectableNavigation;
   if (role === "sidebar") {
-    navigation.dispatch({
+    nav.dispatch({
       type: "SHOW_DETAIL",
       payload: params === undefined ? { name } : { name, params },
     });
-
     return;
   }
-
-  // SAFETY: `name` and `params` come from `args`, which the signature types as a matching route name and its params, so the pair is valid for this navigator's `push`; `never` only erases the generic ParamList that TypeScript cannot resolve through the deferred conditional.
-  navigation.push(...([name, params] as never));
+  nav.push(name as never, params as never);
 }

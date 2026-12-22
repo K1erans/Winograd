@@ -1,12 +1,19 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -19,16 +26,23 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSearchTarget,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
+import { textDirection } from "~/textDirection";
 
 const ARCHIVE_ACTIONS = [
   {
@@ -46,7 +60,6 @@ const ARCHIVE_ACTIONS = [
     Icon: Trash2Icon,
   },
 ] as const;
-
 type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
@@ -60,17 +73,14 @@ function ArchivedThreadChunk(props: {
   readonly renderRows: () => ReactNode;
 }) {
   const { rowCount } = props;
-
   const [view, setView] = useState({
     near: props.initiallyMounted,
     rowHeight: ESTIMATED_ARCHIVED_ROW_PX,
   });
-
   return (
     <div
       ref={(node) => {
         if (!node) return;
-
         return observeIntersection(
           node,
           (entry) =>
@@ -96,8 +106,9 @@ export function ArchivedThreadsPanel() {
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
-
   const {
     snapshots: archivedSnapshots,
     error: archiveError,
@@ -110,7 +121,6 @@ export function ArchivedThreadsPanel() {
       scope.kind === "project" || scope.kind === "checkout"
         ? new Set(scope.members.map((member) => `${member.environmentId}:${member.id}`))
         : null;
-
     const projectsByEnvironmentAndId = new Map(
       archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
         snapshot.projects
@@ -120,35 +130,38 @@ export function ArchivedThreadsPanel() {
               selectedProjectKeys.has(`${environmentId}:${project.id}`),
           )
           .map(
-            (project) => [`${environmentId}:${project.id}`, { ...project, environmentId }] as const,
+            (project) =>
+              [
+                `${environmentId}:${project.id}`,
+                {
+                  ...project,
+                  environmentId,
+                  searchPath: projectSearchPathTerm(project.workspaceRoot),
+                },
+              ] as const,
           ),
       ),
     );
-
     const environmentLabels = new Map(
       environments.map((environment) => {
         const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-
         return [environment.environmentId, secondary ? `${primary} (${secondary})` : primary];
       }),
     );
-
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
-      snapshot.threads.map((thread) => ({
-        ...presentThreadShell(environmentId, thread),
-        environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
-      })),
+      snapshot.threads.flatMap((thread) => {
+        const project = projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
+        if (!project) return [];
+        return [
+          {
+            ...presentThreadShell(environmentId, thread),
+            environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
+            project,
+          },
+        ];
+      }),
     );
-
-    const hasMultipleEnvironments =
-      new Set(
-        threads
-          .filter((thread) =>
-            projectsByEnvironmentAndId.has(`${thread.environmentId}:${thread.projectId}`),
-          )
-          .map((thread) => thread.environmentId),
-      ).size > 1;
-
+    const hasMultipleEnvironments = new Set(threads.map((thread) => thread.environmentId)).size > 1;
     const logicalGroupsByProjectKey = new Map(
       projectGroups.flatMap((group) =>
         group.memberProjectRefs.map(
@@ -158,7 +171,6 @@ export function ArchivedThreadsPanel() {
     );
 
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
-
     const groups = new Map<
       string,
       {
@@ -167,26 +179,15 @@ export function ArchivedThreadsPanel() {
         readonly threads: Array<(typeof threads)[number]>;
       }
     >();
-
     for (const project of archivedProjects) {
-      const projectThreads: Array<(typeof threads)[number]> = [];
-
-      for (const thread of threads) {
-        if (thread.projectId === project.id && thread.environmentId === project.environmentId) {
-          projectThreads.push(thread);
-        }
-      }
-
+      const projectThreads = threads.filter((thread) => thread.project === project);
       if (projectThreads.length > 0) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
-
         const logicalGroup = hasMultipleEnvironments
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
           : undefined;
-
         const groupKey = logicalGroup?.projectKey ?? physicalProjectKey;
         const group = groups.get(groupKey);
-
         if (group) {
           group.threads.push(...projectThreads);
         } else {
@@ -198,29 +199,74 @@ export function ArchivedThreadsPanel() {
         }
       }
     }
-
     const sortedGroups = [];
-    let firstRow = 0;
-
     for (const [key, group] of groups) {
       sortedGroups.push({
         ...group,
         key,
-        firstRow,
         threads: group.threads.toSorted((left, right) => {
           const leftKey = left.archivedAt ?? left.createdAt;
           const rightKey = right.archivedAt ?? right.createdAt;
-
           return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
         }),
       });
-      firstRow += group.threads.length;
     }
-
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
 
+  const filteredGroups = (() => {
+    const query = foldSearchText(searchQuery.trim());
+    const foldedQuery = foldSearchQuery(searchQuery);
+    const matches = (text: string) => foldSearchText(text).includes(query);
+    const filtered = [];
+    let firstRow = 0;
+    for (const group of archivedGroups) {
+      let threads = group.threads;
+      if (query && !matches(group.title)) {
+        // As in rankSearchItems, only try typos without a strong match. Keep archive order.
+        for (const typos of [false, true]) {
+          let strong = false;
+          threads = [];
+          for (const thread of group.threads) {
+            if (
+              matches(thread.project.title) ||
+              matches(thread.project.searchPath) ||
+              (hasMultipleEnvironments && matches(thread.environmentLabel))
+            ) {
+              strong = true;
+              threads.push(thread);
+              continue;
+            }
+            if (!foldedQuery) continue;
+            const match = scoreThreadSearch(
+              foldedQuery,
+              threadSearchSubject(
+                thread,
+                group.title,
+                hasMultipleEnvironments ? thread.environmentLabel : undefined,
+              ),
+              0,
+              { typos, picks: false },
+            );
+            if (match?.strong) strong = true;
+            if (match) threads.push(thread);
+          }
+          if (strong || !foldedQuery) break;
+        }
+      }
+      if (threads.length === 0) continue;
+      filtered.push({ ...group, threads, firstRow });
+      firstRow += threads.length;
+    }
+    return filtered;
+  })();
+
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
+
+  const clearSearch = () => {
+    setSearchQuery("");
+    searchInputRef.current?.focus();
+  };
 
   const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -231,7 +277,7 @@ export function ArchivedThreadsPanel() {
         title,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? error.message)
             : gt`An error occurred.`,
       }),
     );
@@ -242,26 +288,21 @@ export function ArchivedThreadsPanel() {
     const key = scopedThreadKey(target);
     // Context menus can outlive their render, so checks and cleanup use the live set.
     const pending = pendingActionsRef.current;
-
     if (pending.has(key)) return;
     pending.add(key);
     setPendingKeys(new Set(pending));
-
     const result = await settlePromise(async () => {
       const result = await (action === "unarchive"
         ? unarchiveThread(target)
         : confirmAndDeleteThread(target, thread.title));
-
-      if (Predicate.isTagged(result, "Success")) refreshArchivedThreads();
-
+      if (result._tag === "Success") refreshArchivedThreads();
       return result;
     }).finally(() => {
       pending.delete(key);
       setPendingKeys(new Set(pending));
     });
-
     reportFailure(
-      Predicate.isTagged(result, "Failure") ? result : result.value,
+      result._tag === "Failure" ? result : result.value,
       m(ARCHIVE_ACTIONS.find((entry) => entry.action === action)!.failureTitle),
     );
   };
@@ -272,9 +313,7 @@ export function ArchivedThreadsPanel() {
     source: ContextMenuSource,
   ) => {
     const pending = pendingActionsRef.current;
-
     if (pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))) return;
-
     const result = await settlePromise(async () => {
       const clicked = await readLocalApi()?.contextMenu.show(
         ARCHIVE_ACTIONS.map(({ action, label }) => ({
@@ -285,17 +324,14 @@ export function ArchivedThreadsPanel() {
         position,
         source,
       );
-
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
-
     reportFailure(result, gt`Archived thread action failed`);
   };
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
@@ -308,14 +344,19 @@ export function ArchivedThreadsPanel() {
             contextMenuSourceOf(event),
           );
         }}
-        title={thread.title}
+        title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
             <T>
-              Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+              Archived{" "}
+              <Var>
+                <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+              </Var>
               {" \u00b7 Created "}
-              <RelativeTime timestamp={thread.createdAt} />
+              <Var>
+                <RelativeTime timestamp={thread.createdAt} />
+              </Var>
             </T>
           </span>
         }
@@ -345,9 +386,37 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer>
-      {archivedGroups.length === 0 ? (
+    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
+      {empty ? (
+        <SettingsSection
+          id={searchableSetting("archive").id}
+          title={searchableSetting("archive").title}
+          hideTitle
+          variant="plain"
+          className="flex flex-1 flex-col justify-center pt-20"
+        >
+          <PageEmptyState
+            icon={<ArchiveIcon />}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay here and can be restored at any time.`}
+          >
+            <PageEmptyTiles>
+              <PageEmptyTile
+                icon={<ArchiveIcon />}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
+              />
+              <PageEmptyTile
+                icon={<CheckCheckIcon />}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
+              />
+            </PageEmptyTiles>
+          </PageEmptyState>
+        </SettingsSection>
+      ) : archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
@@ -362,44 +431,92 @@ export function ArchivedThreadsPanel() {
                 )}
                 {isLoadingArchive
                   ? gt`Loading archived threads`
-                  : archiveError
-                    ? gt`Could not load archived threads`
-                    : gt`No archived threads`}
+                  : gt`Could not load archived threads`}
               </span>
             }
-            description={
-              isLoadingArchive
-                ? gt`Checking connected environments.`
-                : (archiveError ?? gt`Archived threads will appear here.`)
-            }
+            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
           />
         </SettingsSection>
       ) : (
-        archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
-          <SettingsSection
-            key={key}
-            id={index === 0 ? searchableSetting("archive").id : undefined}
-            title={title}
-            icon={<ProjectFavicon project={project} />}
-          >
-            {Array.from(
-              { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
-              (_, chunkIndex) => {
-                const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-
-                return (
-                  <ArchivedThreadChunk
-                    key={chunkIndex}
-                    rowCount={rows.length}
-                    initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
-                    renderRows={() => rows.map(renderRow)}
-                  />
-                );
-              },
-            )}
-          </SettingsSection>
-        ))
+        <>
+          <SettingsSearchTarget {...searchableSetting("archive")}>
+            <InputGroup
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || event.defaultPrevented) return;
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                if (composing) {
+                  event.stopPropagation();
+                  return;
+                }
+                if (searchQuery.length === 0 && !event.repeat) return;
+                event.preventDefault();
+                event.stopPropagation();
+                clearSearch();
+              }}
+            >
+              <InputGroupAddon>
+                <SearchIcon aria-hidden />
+              </InputGroupAddon>
+              {/* Native search inputs clear on Escape even during IME composition. */}
+              <InputGroupInput
+                ref={searchInputRef}
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
+                spellCheck={false}
+                autoComplete="off"
+                aria-label={gt`Search archived threads`}
+                placeholder={gt`Search archived threads`}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.currentTarget.value)}
+              />
+              {searchQuery.length > 0 ? (
+                <InputGroupAddon align="inline-end">
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={gt`Clear search`}
+                    onClick={clearSearch}
+                  >
+                    <XIcon className="size-3" />
+                  </Button>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          </SettingsSearchTarget>
+          {filteredGroups.length === 0 ? (
+            <div role="status">
+              <PageEmptyState
+                icon={<SearchIcon />}
+                title={gt`No matching archived threads`}
+                description={gt`Try another title, project, or environment.`}
+                className="py-12"
+              />
+            </div>
+          ) : (
+            filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
+              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
+                {Array.from(
+                  { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+                  (_, chunkIndex) => {
+                    const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+                    const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+                    return (
+                      <ArchivedThreadChunk
+                        key={chunkIndex}
+                        rowCount={rows.length}
+                        initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
+                        renderRows={() => rows.map(renderRow)}
+                      />
+                    );
+                  },
+                )}
+              </SettingsSection>
+            ))
+          )}
+        </>
       )}
     </SettingsPageContainer>
   );

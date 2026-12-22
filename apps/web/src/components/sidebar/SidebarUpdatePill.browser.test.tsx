@@ -7,38 +7,24 @@ import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
-interface UpdatePillMocks {
-  version: number;
-  isElectron: boolean;
-  update: DesktopUpdateState | null;
-  hasUpdates: boolean;
-  rows: ReadonlyArray<UpdateEverythingRow>;
-  subscribe: (listener: () => void) => () => boolean;
-  notify: () => void;
-}
-
-const mocks = vi.hoisted((): UpdatePillMocks => {
+const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
-
   return {
     version: 0,
     isElectron: true,
-    update: null,
+    update: null as DesktopUpdateState | null,
     hasUpdates: false,
-    rows: [],
+    rows: [] as ReadonlyArray<UpdateEverythingRow>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-
       return () => listeners.delete(listener);
     },
     notify: () => {
       mocks.version += 1;
-
       for (const listener of listeners) listener();
     },
   };
 });
-
 vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
@@ -47,21 +33,17 @@ vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
     () => mocks.update,
   ),
 }));
-
 vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
   get isElectron() {
     return mocks.isElectron;
   },
 }));
-
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
-
   return {
     useUpdateEverything: () => {
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
-
       return {
         hasUpdates: mocks.hasUpdates,
         summary: "Update everything",
@@ -121,7 +103,6 @@ describe("SidebarUpdatePill update everything", () => {
       status: "up-to-date",
       availableVersion: null,
     };
-
     const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
     using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
     setup(upToDate, { hasUpdates: true });
@@ -153,5 +134,26 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it("still surfaces the update button for remote or provider updates when desktop updates are disabled", async () => {
+    const disabled: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      availableVersion: null,
+      message: "Automatic updates on Linux require the AppImage or the .deb package.",
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: false, state: disabled }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(disabled, { isElectron: true, hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    const button = screen.getByRole("button", { name: "Update everything" });
+    await expect.element(button).toBeVisible();
+    await userEvent.click(button);
+
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(checkForUpdate).not.toHaveBeenCalled();
   });
 });

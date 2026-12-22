@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -10,7 +13,6 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -37,12 +39,10 @@ function ProjectChoiceRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -56,14 +56,20 @@ function ProjectChoiceRow(props: {
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.label}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
           {props.description}
         </Text>
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
@@ -88,11 +94,9 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-
   const candidates =
     needsProject && projectChoices
       ? [
@@ -100,19 +104,15 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-
   const key = source?.repositoryIdentity?.canonicalKey;
-
   const matches =
     key && !projectChoices
       ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
       : [];
-
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
     ) ?? (matches.length === 1 ? matches[0] : undefined);
-
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
@@ -123,24 +123,21 @@ export function useHandoffProject(
     projectId: project?.id,
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () => {
-            const handoff: Types.Mutable<
-              NonNullable<DetailRoutes["AddProjectDestination"]["handoff"]>
-            > = {
-              environmentId: threadRef.environmentId,
-              threadId: threadRef.threadId,
-            };
-
-            if (turnItemId !== undefined) handoff.turnItemId = turnItemId;
-
+        ? () =>
             navigation.push("AddProjectDestination", {
               environmentId: targetId,
               remoteUrl,
               repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
               repositoryName: getCloneDirectoryName(remoteUrl),
-              handoff,
-            });
-          }
+              subdirectory: source
+                ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
+                : "",
+              handoff: {
+                environmentId: threadRef.environmentId,
+                threadId: threadRef.threadId,
+                ...(turnItemId === undefined ? {} : { turnItemId }),
+              },
+            })
         : undefined,
     picker:
       needsProject && candidates.length > 0 ? (

@@ -14,7 +14,6 @@ async function renderPicker(ui: ReactNode) {
   stack.use(vi.spyOn(HTMLElement.prototype, "setPointerCapture").mockImplementation(() => {}));
   const screen = stack.use(await render(ui));
   const environment = stack.move();
-
   return Object.assign(screen, {
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
   });
@@ -22,9 +21,7 @@ async function renderPicker(ui: ReactNode) {
 
 function byLabel<T extends HTMLElement = HTMLElement>(label: string) {
   const element = document.querySelector<T>(`[aria-label="${label}"]`);
-
   if (!element) throw new Error(`No element labelled ${label}`);
-
   return element;
 }
 
@@ -44,7 +41,6 @@ async function press(label: string, key: string, shift = false) {
 describe("provider accent color picker", () => {
   it("keeps live color editing and allows clearing back to unset", async () => {
     const onCommit = vi.fn();
-
     await using screen = await renderPicker(
       <ProviderAccentColorPicker
         displayName="Example provider"

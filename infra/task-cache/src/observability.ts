@@ -2,6 +2,7 @@ import * as Axiom from "@alchemy.run/axiom";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { cacheName } from "./resources.ts";
+import { missReasons } from "./taskOutcomes.ts";
 
 // Native summaries may be observed by nested launchers and retried after a lost response.
 // Deduplicate before summing; task runtime is a compute proxy, not measured CPU or critical-path time.
@@ -33,13 +34,23 @@ const nativeInstalls = (dataset: string) =>
     `| extend event_id = tostring(a['cache.event_id']), task = tostring(a['task.name']), source = tostring(a['cache.source']), saved_ms = tolong(a['cache.saved_ms']), host = tostring(['attributes.host.name']), developer = tostring(a['developer.id'])`,
     `| summarize arg_max(_time, task, source, saved_ms, host, developer) by event_id`,
   ].join("\n");
+// Reports from collectors that predate miss reasons count as zero in every reason.
+const missReasonTrend = (dataset: string) =>
+  [
+    `['${dataset}']`,
+    `| where name == 'TaskCache.summary'`,
+    `| extend a = ['attributes.custom']`,
+    `| extend event_id = tostring(a['cache.event_id']), recorded_at = tolong(a['cache.recorded_at']), ${missReasons.map((reason) => `${reason} = coalesce(tolong(a['cache.miss_${reason}']), 0)`).join(", ")}`,
+    `| summarize arg_max(_time, recorded_at, ${missReasons.join(", ")}) by event_id`,
+    "| extend _time = unixtime_milliseconds_todatetime(recorded_at)",
+    `| summarize ${missReasons.map((reason) => `${reason} = sum(${reason})`).join(", ")} by bin_auto(_time)`,
+  ].join("\n");
 
 const nativeCounts =
   "local = countif(source == 'local'), remote = countif(source == 'remote'), built = countif(source == 'executed'), failed = countif(source == 'failed')";
 
 export const Observability = Effect.gen(function* () {
   const name = yield* cacheName;
-
   const traces = yield* Axiom.Dataset("CacheTraces", {
     name: `${name}-traces`,
     kind: "otel:traces:v1",
@@ -47,14 +58,12 @@ export const Observability = Effect.gen(function* () {
     retentionDays: 30,
     useRetentionPeriod: true,
   });
-
   const token = yield* Axiom.ApiToken("CacheIngestToken", {
     name: `${name}-otel-ingest`,
     datasetCapabilities: Output.map(traces.name, (dataset) => ({
       [dataset]: { ingest: ["create" as const] },
     })),
   });
-
   const charts = [
     {
       id: "total",
@@ -254,8 +263,28 @@ export const Observability = Effect.gen(function* () {
       query: (dataset: string) =>
         `['${dataset}']\n| where name == 'NativeClients.handle' and tostring(['attributes.custom']['native.operation']) == 'download'\n| extend result = tostring(['attributes.custom']['native.result'])\n| summarize hits = countif(result == 'hit'), misses = countif(result == 'miss') by bin_auto(_time)`,
     },
+    {
+      id: "miss-reasons",
+      name: "🔍 Why cached tasks ran (first difference)",
+      type: "TimeSeries",
+      x: 0,
+      y: 29,
+      w: 8,
+      h: 5,
+      query: missReasonTrend,
+    },
+    {
+      id: "request-failures",
+      name: "🚧 Cache request failures by reason",
+      type: "TimeSeries",
+      x: 8,
+      y: 29,
+      w: 4,
+      h: 5,
+      query: (dataset: string) =>
+        `['${dataset}']\n| where name == 'TaskCache.handle'\n| extend a = ['attributes.custom']\n| extend operation = tostring(a['cache.operation']), reason = tostring(a['cache.error'])\n| where isnotempty(reason) and reason != 'miss'\n| summarize failures = count() by bin_auto(_time), failure = strcat(operation, ' ', reason)`,
+    },
   ] as const;
-
   for (const chart of charts) {
     yield* Axiom.View(`CacheSavings-${chart.id}`, {
       name: `${name}-${chart.id}-savings`,
@@ -264,7 +293,6 @@ export const Observability = Effect.gen(function* () {
       aplQuery: Output.map(traces.name, chart.query),
     });
   }
-
   const dashboard = yield* Axiom.Dashboard("CacheSavingsDashboard", {
     dashboard: {
       name: "⚡ Task Cache · Time Back",
@@ -281,7 +309,6 @@ export const Observability = Effect.gen(function* () {
           name: chart.name,
           query: { apl: Output.map(traces.name, chart.query) },
         };
-
         switch (chart.type) {
           case "Statistic":
             return { ...common, type: "Statistic" as const };
@@ -307,6 +334,5 @@ export const Observability = Effect.gen(function* () {
       layout: charts.map(({ id, x, y, w, h }) => ({ i: id, x, y, w, h })),
     },
   });
-
   return { traces, token, dashboard };
 });

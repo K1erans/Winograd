@@ -8,7 +8,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -17,14 +16,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const V2_SCHEMA_RELEASE = "schema-v2.0.0-alpha.3";
 const V1_SCHEMA_RELEASE = "schema-v1.35.0";
 
-class GenerateCommandError extends Schema.TaggedError<GenerateCommandError>()(
-  "GenerateCommandError",
-  { message: Schema.String },
-) {}
-
-interface GeneratedSchemaOutput {
-  readonly output: string;
-  readonly count: number;
+interface GenerateCommandError {
+  readonly _tag: "GenerateCommandError";
+  readonly message: string;
 }
 
 interface GeneratedPaths {
@@ -41,21 +35,17 @@ interface GeneratedPaths {
 const UpstreamJsonSchemaSchema = Schema.Struct({
   $defs: Schema.Record(Schema.String, Schema.Json),
 });
-
 const MetaJsonSchema = Schema.Struct({
   agentMethods: Schema.Record(Schema.String, Schema.String),
   clientMethods: Schema.Record(Schema.String, Schema.String),
   version: Schema.Union([Schema.Number, Schema.String]),
 });
-
 const encodeAgentMethods = Schema.encodeEffect(
   Schema.fromJsonString(MetaJsonSchema.fields.agentMethods),
 );
-
 const encodeClientMethods = Schema.encodeEffect(
   Schema.fromJsonString(MetaJsonSchema.fields.clientMethods),
 );
-
 const encodeVersion = Schema.encodeEffect(Schema.fromJsonString(MetaJsonSchema.fields.version));
 
 const decodeUpstreamSchema = Schema.decodeEffect(Schema.fromJsonString(UpstreamJsonSchemaSchema));
@@ -64,7 +54,6 @@ const decodeMetaJson = Schema.decodeEffect(Schema.fromJsonString(MetaJsonSchema)
 const getGeneratedPaths = Effect.fn("getGeneratedPaths")(function* () {
   const path = yield* Path.Path;
   const generatedDir = path.join(import.meta.dirname, "..", "src", "_generated");
-
   return {
     generatedDir,
     upstreamSchemaPath: path.join(generatedDir, "upstream-schema.json"),
@@ -122,9 +111,19 @@ const downloadSchemas = Effect.fn("downloadSchemas")(function* (
 
 const readFileString = Effect.fn("readJsonFile")(function* (filePath: string) {
   const fs = yield* FileSystem.FileSystem;
-
   return yield* fs.readFileString(filePath);
 });
+
+// Protocol composition reads `.fields` synchronously; suspend hides them.
+const EAGER_STRUCT_SCHEMAS = new Set([
+  "ToolCallUpdate",
+  "NewSessionResponse",
+  "LoadSessionResponse",
+  "ForkSessionResponse",
+  "ResumeSessionResponse",
+  "UpdateSessionNotification",
+  "SessionNotification",
+]);
 
 function collectSchemaEntries(
   chunk: string,
@@ -133,31 +132,27 @@ function collectSchemaEntries(
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("//"));
-
   const entries: Array<{ name: string; code: string }> = [];
 
   for (let index = 0; index < lines.length; index += 1) {
     const typeLine = lines[index];
-
     if (!typeLine?.startsWith("export type ")) {
       continue;
     }
 
     const constLine = lines[index + 1];
-
     if (!constLine?.startsWith("export const ")) {
       throw new Error(`Malformed generator output near: ${typeLine}`);
     }
 
     const match = /^export type ([A-Za-z0-9_]+)/.exec(typeLine);
-
     if (!match?.[1]) {
       throw new Error(`Could not extract schema name from: ${typeLine}`);
     }
 
     entries.push({
       name: match[1],
-      code: `${typeLine}\n${constLine}`,
+      code: schemaEntryCode(typeLine, constLine, match[1]),
     });
     index += 1;
   }
@@ -165,14 +160,19 @@ function collectSchemaEntries(
   return entries;
 }
 
-function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> {
-  return Array.isArray(value);
+function schemaEntryCode(typeLine: string, constLine: string, name: string): string {
+  const prefix = `export const ${name} = `;
+  if (!constLine.startsWith(prefix)) {
+    throw new Error(`Malformed generated schema constant for ${name}: ${constLine.slice(0, 160)}`);
+  }
+  if (EAGER_STRUCT_SCHEMAS.has(name)) {
+    return `${typeLine}\n${constLine}`;
+  }
+  return `${typeLine}\n${prefix}Schema.suspend(() => ${constLine.slice(prefix.length)});`;
 }
 
-function isJsonObject(
-  value: Schema.Json | undefined,
-): value is { readonly [key: string]: Schema.Json } {
-  return Predicate.isObject(value);
+function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> {
+  return Array.isArray(value);
 }
 
 // Keywords whose values are literal JSON data, not schemas.
@@ -188,8 +188,12 @@ function mapSubschemas(
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => {
       if (DATA_KEYWORDS.has(key)) return [key, child];
-
-      if (key === "properties" && isJsonObject(child)) {
+      if (
+        key === "properties" &&
+        child !== null &&
+        typeof child === "object" &&
+        !isJsonArray(child)
+      ) {
         return [
           key,
           Object.fromEntries(
@@ -197,7 +201,6 @@ function mapSubschemas(
           ),
         ];
       }
-
       return [key, isJsonArray(child) ? child.map(transform) : transform(child)];
     }),
   );
@@ -207,55 +210,55 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
   if (isJsonArray(value)) {
     return value.map(normalizeSchemaKeywords);
   }
-
-  if (!isJsonObject(value)) {
+  if (value === null || typeof value !== "object") {
     return value;
   }
 
   const normalizedObject = mapSubschemas(value, normalizeSchemaKeywords);
-
   // ACP's forward-compatible variants exclude known discriminator values.
   // The Effect generator does not support `not`; express this exact exclusion
   // as a string pattern while preserving validation of the known variants.
   if (normalizedObject.not !== undefined) {
     const exclusion = normalizedObject.not;
-
-    if (!isJsonObject(exclusion)) {
+    if (exclusion === null || typeof exclusion !== "object" || isJsonArray(exclusion)) {
       throw new Error("Unsupported ACP schema exclusion");
     }
-
     const excludedVariants = isJsonArray(exclusion.anyOf) ? exclusion.anyOf : [exclusion];
-
     const excluded = excludedVariants.map((variant) => {
-      if (!isJsonObject(variant)) throw new Error("Invalid ACP excluded variant");
+      if (variant === null || typeof variant !== "object" || isJsonArray(variant))
+        throw new Error("Invalid ACP excluded variant");
       const properties = variant.properties;
-
-      if (!isJsonObject(properties)) throw new Error("Invalid ACP excluded properties");
+      if (properties === null || typeof properties !== "object" || isJsonArray(properties))
+        throw new Error("Invalid ACP excluded properties");
       const entries = Object.entries(properties);
       const entry = entries[0];
-
       if (entries.length !== 1 || entry === undefined) throw new Error("Invalid ACP discriminator");
       const [key, schema] = entry;
-
-      if (!isJsonObject(schema) || !Predicate.isString(schema.const))
+      if (
+        schema === null ||
+        typeof schema !== "object" ||
+        isJsonArray(schema) ||
+        typeof schema.const !== "string"
+      )
         throw new Error("Invalid ACP discriminator value");
-
       return { key, value: schema.const };
     });
-
     const discriminator = excluded[0]?.key;
     const properties = normalizedObject.properties;
-
     if (
       discriminator === undefined ||
       excluded.some((entry) => entry.key !== discriminator) ||
-      !isJsonObject(properties)
+      properties === null ||
+      typeof properties !== "object" ||
+      isJsonArray(properties)
     )
       throw new Error("Unsupported ACP discriminator exclusion");
     const pattern = `^(?!(?:${excluded.map(({ value }) => RegExp.escape(value)).join("|")})$)[\\s\\S]*$`;
     const property = properties[discriminator];
-
-    if (property !== undefined && !isJsonObject(property))
+    if (
+      property !== undefined &&
+      (property === null || typeof property !== "object" || isJsonArray(property))
+    )
       throw new Error("Invalid ACP discriminator property");
     normalizedObject.properties = {
       ...properties,
@@ -273,7 +276,6 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
     };
     delete normalizedObject.not;
   }
-
   // Effect has no conditional constraint. ACP uses `if`/`then` only to require more
   // fields (`mcp/message` attribution), so decoding is looser than upstream, never stricter.
   if (normalizedObject.if !== undefined) {
@@ -282,58 +284,60 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
     delete normalizedObject.if;
     delete normalizedObject.then;
   }
-
   if (normalizedObject.unevaluatedProperties !== undefined) {
     if (normalizedObject.unevaluatedProperties !== true)
       throw new Error("Unsupported ACP unevaluated properties constraint");
     normalizedObject.additionalProperties = true;
     delete normalizedObject.unevaluatedProperties;
   }
-
   if (isJsonArray(normalizedObject.oneOf)) {
     const discriminator = normalizedObject.discriminator;
-    const propertyName = isJsonObject(discriminator) ? discriminator.propertyName : undefined;
-
+    const propertyName =
+      discriminator !== null && typeof discriminator === "object" && !isJsonArray(discriminator)
+        ? discriminator.propertyName
+        : undefined;
     const values = normalizedObject.oneOf.map((entry) => {
-      if (!isJsonObject(entry)) return undefined;
-
-      if (Predicate.isString(entry.const)) return entry.const;
+      if (entry === null || typeof entry !== "object" || isJsonArray(entry)) return undefined;
+      if (typeof entry.const === "string") return entry.const;
       const properties = entry.properties;
-
-      if (!Predicate.isString(propertyName) || !isJsonObject(properties)) return undefined;
+      if (
+        typeof propertyName !== "string" ||
+        properties === null ||
+        typeof properties !== "object" ||
+        isJsonArray(properties)
+      )
+        return undefined;
       const property = properties[propertyName];
-
-      return isJsonObject(property) ? property.const : undefined;
+      return property !== null && typeof property === "object" && !isJsonArray(property)
+        ? property.const
+        : undefined;
     });
-
-    if (values.every(Predicate.isString) && new Set(values).size === values.length) {
+    if (
+      values.every((entry) => typeof entry === "string") &&
+      new Set(values).size === values.length
+    ) {
       normalizedObject.anyOf = normalizedObject.oneOf;
       delete normalizedObject.oneOf;
     }
   }
-
   const typeValue = normalizedObject.type;
 
   if (!isJsonArray(typeValue)) {
     return normalizedObject;
   }
 
-  const normalizedTypes = typeValue.filter(Predicate.isString);
-
+  const normalizedTypes = typeValue.filter((entry): entry is string => typeof entry === "string");
   if (normalizedTypes.length !== typeValue.length || !normalizedTypes.includes("null")) {
     return normalizedObject;
   }
 
   const nonNullTypes = normalizedTypes.filter((entry) => entry !== "null");
-
   if (nonNullTypes.length !== 1) {
     return normalizedObject;
   }
-
   const nonNullType = nonNullTypes[0]!;
 
   const nextObject: Record<string, Schema.Json> = {};
-
   for (const [key, child] of Object.entries(normalizedObject)) {
     if (key !== "type") {
       nextObject[key] = child;
@@ -352,21 +356,15 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
 }
 
 function jsonTypesOf(schema: Schema.Json | undefined): ReadonlySet<string> | undefined {
-  if (!isJsonObject(schema)) return undefined;
-
-  if (Predicate.isString(schema.type)) return new Set([schema.type]);
-
+  if (schema === null || typeof schema !== "object" || isJsonArray(schema)) return undefined;
+  if (typeof schema.type === "string") return new Set([schema.type]);
   if (!isJsonArray(schema.anyOf)) return undefined;
   const types = new Set<string>();
-
   for (const branch of schema.anyOf) {
     const branchTypes = jsonTypesOf(branch);
-
     if (branchTypes === undefined) return undefined;
-
     for (const type of branchTypes) types.add(type);
   }
-
   return types;
 }
 
@@ -375,7 +373,6 @@ function jsonTypesOf(schema: Schema.Json | undefined): ReadonlySet<string> | und
 function narrowsJsonTypes(narrow: Schema.Json, wide: Schema.Json | undefined): boolean {
   const narrowTypes = jsonTypesOf(narrow);
   const wideTypes = jsonTypesOf(wide);
-
   return (
     narrowTypes !== undefined &&
     wideTypes !== undefined &&
@@ -394,45 +391,47 @@ function flattenCompositions(
   definitions: Readonly<Record<string, Schema.Json>>,
 ): Schema.Json {
   if (isJsonArray(value)) return value.map((child) => flattenCompositions(child, definitions));
-
-  if (!isJsonObject(value)) return value;
+  if (value === null || typeof value !== "object") return value;
   const normalized = mapSubschemas(value, (child) => flattenCompositions(child, definitions));
   const { allOf, anyOf, ...base } = normalized;
-
   const merge = (left: Schema.Json, right: Schema.Json): Schema.Json => {
-    if (!isJsonObject(left) || !isJsonObject(right))
+    if (
+      left === null ||
+      typeof left !== "object" ||
+      isJsonArray(left) ||
+      right === null ||
+      typeof right !== "object" ||
+      isJsonArray(right)
+    )
       throw new Error("Unsupported ACP schema intersection");
-
-    if (Predicate.isString(right.$ref)) {
+    if (typeof right.$ref === "string") {
       // Keep references when the sibling only describes the referenced schema.
       // Inlining these repeats entire protocol unions in every request schema.
       if (Object.keys(left).every(isAnnotationKeyword)) return { ...right, ...left };
       const target = definitions[right.$ref.replace("#/$defs/", "")];
-
       if (target === undefined) throw new Error(`Missing ACP definition ${right.$ref}`);
-
       return merge(left, flattenCompositions(normalizeSchemaKeywords(target), definitions));
     }
-
     if (isJsonArray(left.anyOf)) return { anyOf: left.anyOf.map((branch) => merge(branch, right)) };
-
     if (isJsonArray(right.anyOf))
       return { anyOf: right.anyOf.map((branch) => merge(left, branch)) };
-
     for (const key of Object.keys(left)) {
       if (key === "properties" || key === "required" || isAnnotationKeyword(key)) continue;
-
       if (right[key] !== undefined && JSON.stringify(left[key]) !== JSON.stringify(right[key])) {
         throw new Error(`Unsupported conflicting ACP schema constraint: ${key}`);
       }
     }
-
     const result = { ...left, ...right };
-
-    if (isJsonObject(left.properties) && isJsonObject(right.properties)) {
+    if (
+      left.properties &&
+      right.properties &&
+      typeof left.properties === "object" &&
+      !isJsonArray(left.properties) &&
+      typeof right.properties === "object" &&
+      !isJsonArray(right.properties)
+    ) {
       for (const key of Object.keys(left.properties)) {
         const rightProperty = right.properties[key];
-
         if (
           rightProperty !== undefined &&
           JSON.stringify(left.properties[key]) !== JSON.stringify(rightProperty) &&
@@ -441,10 +440,8 @@ function flattenCompositions(
           throw new Error(`Unsupported overlapping ACP schema property: ${key}`);
         }
       }
-
       result.properties = { ...left.properties, ...right.properties };
     }
-
     if (isJsonArray(left.required) || isJsonArray(right.required)) {
       result.required = [
         ...new Set([
@@ -453,35 +450,27 @@ function flattenCompositions(
         ]),
       ];
     }
-
     return result;
   };
-
   let combined: Schema.Json = base;
-
   if (isJsonArray(allOf)) for (const part of allOf) combined = merge(combined, part);
-
   if (isJsonArray(anyOf) && !isJsonArray(allOf) && Object.keys(base).every(isAnnotationKeyword)) {
     return { ...base, anyOf };
   }
-
   return isJsonArray(anyOf) ? merge(combined, { anyOf }) : combined;
 }
 
 function generateSchemaOutput(
   upstreamSchema: { readonly $defs: Readonly<Record<string, Schema.Json>> },
   release: string,
-): GeneratedSchemaOutput {
+): { readonly output: string; readonly count: number } {
   const normalizedDefinitions = Object.fromEntries(
     Object.entries(upstreamSchema.$defs).map(([name, schema]) => [
       name,
       flattenCompositions(normalizeSchemaKeywords(schema), upstreamSchema.$defs),
     ]),
   );
-
   const generatedEntries = new Map<string, string>();
-
-  // SAFETY: Normalized `$defs` map satisfies JsonSchemaGenerator's definitions table.
   const generated = makeJsonSchemaGenerator()
     .generate("openapi-3.1", normalizedDefinitions as never, false, {
       includeSchemas: Object.keys(normalizedDefinitions).toSorted((left, right) =>
@@ -492,7 +481,6 @@ function generateSchemaOutput(
       closeObjects: true,
     })
     .trim();
-
   if (generated.length > 0) {
     for (const entry of collectSchemaEntries(generated)) {
       if (!generatedEntries.has(entry.name)) {
@@ -517,17 +505,13 @@ function generateSchemaOutput(
 
 const generateV2 = Effect.fn("generateV2")(function* (paths: GeneratedPaths) {
   const fs = yield* FileSystem.FileSystem;
-
   const upstreamSchema = yield* readFileString(paths.upstreamSchemaPath).pipe(
     Effect.flatMap(decodeUpstreamSchema),
   );
-
   const upstreamMeta = yield* readFileString(paths.upstreamMetaPath).pipe(
     Effect.flatMap(decodeMetaJson),
   );
-
   const v2Schema = generateSchemaOutput(upstreamSchema, V2_SCHEMA_RELEASE);
-
   const metaOutput = [
     `// This file is generated by the effect-acp package. Do not edit manually.`,
     `// Current ACP schema release: ${V2_SCHEMA_RELEASE}`,
@@ -543,32 +527,27 @@ const generateV2 = Effect.fn("generateV2")(function* (paths: GeneratedPaths) {
   yield* fs.writeFileString(paths.schemaOutputPath, v2Schema.output);
   yield* fs.writeFileString(paths.metaOutputPath, metaOutput);
   yield* Effect.log(`Generated ${v2Schema.count} ACP v2 schemas`);
-
   return [paths.schemaOutputPath, paths.metaOutputPath];
 });
 
 const generateV1 = Effect.fn("generateV1")(function* (paths: GeneratedPaths) {
   const fs = yield* FileSystem.FileSystem;
-
   const upstreamV1Schema = yield* readFileString(paths.upstreamV1SchemaPath).pipe(
     Effect.flatMap(decodeUpstreamSchema),
   );
-
   const upstreamV1Meta = yield* readFileString(paths.upstreamV1MetaPath).pipe(
     Effect.flatMap(decodeMetaJson),
   );
-
   if (upstreamV1Meta.version !== 1) {
-    return yield* new GenerateCommandError({
+    return yield* Effect.fail<GenerateCommandError>({
+      _tag: "GenerateCommandError",
       message: `${V1_SCHEMA_RELEASE} declares protocol version ${upstreamV1Meta.version}, expected 1`,
     });
   }
-
   const v1Schema = generateSchemaOutput(upstreamV1Schema, V1_SCHEMA_RELEASE);
 
   yield* fs.writeFileString(paths.v1SchemaOutputPath, v1Schema.output);
   yield* Effect.log(`Generated ${v1Schema.count} ACP v1 compatibility schemas`);
-
   return [paths.v1SchemaOutputPath];
 });
 
@@ -633,7 +612,10 @@ export const generateSchemas = Effect.fn("generateSchemas")(function* (
     Effect.tap((code) =>
       code === 0
         ? Effect.void
-        : Effect.fail(new GenerateCommandError({ message: `oxfmt failed with exit code ${code}` })),
+        : Effect.fail<GenerateCommandError>({
+            _tag: "GenerateCommandError",
+            message: `oxfmt failed with exit code ${code}`,
+          }),
     ),
   );
 });

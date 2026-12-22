@@ -16,7 +16,6 @@ export function ManagedControl({
   children: ReactNode;
 }) {
   if (reason === undefined) return children;
-
   return (
     <SharedTooltipTrigger
       render={

@@ -19,15 +19,12 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 30_000;
-
+const DIFF_WORKER_IDLE_TTL_MS = 120_000;
 function resolveDiffWorkerPoolSize() {
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
-
   return Math.max(2, Math.min(6, Math.floor(cores / 2)));
 }
-
 let sharedWorkerPool:
   | {
       readonly pool: WorkerPoolManager;
@@ -43,7 +40,6 @@ function applyDiffWorkerTheme(pool: WorkerPoolManager) {
   void (async () => {
     try {
       const current = pool.getDiffRenderOptions();
-
       if (current.theme === themeName) return;
       operation = "set-render-options";
       await pool.setRenderOptions({ ...current, theme: themeName });
@@ -57,7 +53,6 @@ function applyDiffWorkerTheme(pool: WorkerPoolManager) {
 // mounted provider to carry a theme change across.
 function createDiffWorkerPool(poolSize: number) {
   const themeName = resolveDiffThemeName(getRenderedAppearance());
-
   const pool = new WorkerPoolManager(
     {
       workerFactory: () => {
@@ -77,10 +72,8 @@ function createDiffWorkerPool(poolSize: number) {
       useTokenTransformer: true,
     },
   );
-
   const unsubscribeAppearance = subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool));
   const unsubscribeSyntax = subscribeToThemeSyntax(() => applyDiffWorkerTheme(pool));
-
   return {
     pool,
     unsubscribeTheme: () => {
@@ -97,14 +90,12 @@ function acquireDiffWorkerPool(poolSize: number) {
   clearTimeout(entry.idleTimer);
   entry.idleTimer = undefined;
   entry.consumers += 1;
-
   return entry;
 }
 
 // Plain-text views do not queue a highlight task that could retry a blank first render.
 function DiffWorkerReady({ children }: { children?: ReactNode }) {
   const ready = useDiffWorkerPoolReady(useWorkerPool());
-
   return ready ? (
     children
   ) : (
@@ -119,7 +110,6 @@ function DiffWorkerReady({ children }: { children?: ReactNode }) {
 
 export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined) {
   const [readyPool, setReadyPool] = useState<WorkerPoolManager>();
-
   const ready = workerPool
     ? readyPool === workerPool || workerPool.isInitialized() || !workerPool.isWorkingPool()
     : typeof window === "undefined";
@@ -129,13 +119,10 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
     if (ready || !workerPool) return;
 
     let mounted = true;
-
     const finish = () => {
       if (mounted) setReadyPool(workerPool);
     };
-
     void workerPool.initialize().then(finish, finish);
-
     return () => {
       mounted = false;
     };
@@ -148,19 +135,15 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
 // the shared pool on every render.
 function subscribeSharedWorkerPool(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-
   const entry = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
   onStoreChange();
-
   return () => {
     entry.consumers -= 1;
-
     if (entry.consumers !== 0) return;
     entry.idleTimer = setTimeout(() => {
       entry.idleTimer = undefined;
       entry.unsubscribeTheme();
       entry.pool.terminate();
-
       if (sharedWorkerPool === entry) sharedWorkerPool = undefined;
     }, DIFF_WORKER_IDLE_TTL_MS);
   };

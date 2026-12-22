@@ -9,11 +9,11 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -28,20 +28,29 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { promptSecret, showAlert } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  settingsConfigPendingAtom,
+  type SettingsTarget,
+  settingsTargetsAtom,
+} from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const configPending = useAtomValue(settingsConfigPendingAtom);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-
   return (
-    <SettingsPage>
-      {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
+    <SettingsPage lazy>
+      {targets.length === 0 ? (
+        <Note>
+          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+        </Note>
+      ) : null}
       {targets.map((target) => (
         <EnvironmentProviders
           key={target.environmentId}
@@ -68,17 +77,14 @@ function EnvironmentProviders(props: {
   const m = useMessages();
   const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
   const accounts = props.providers.filter(canManageProvider);
-
-  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = props.providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
-
   const canAddClaude = isManagedDriverAllowed(
     props.target.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
   );
-
   if (!canManage) {
     return (
       <GroupedSection title={props.target.label}>
@@ -93,7 +99,6 @@ function EnvironmentProviders(props: {
       </GroupedSection>
     );
   }
-
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
@@ -104,7 +109,7 @@ function EnvironmentProviders(props: {
           provider={provider}
         />
       ))}
-      {accounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <TextBlock
           lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
         />
@@ -129,65 +134,51 @@ function ProviderAccount(props: {
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
-
-  const authError = Predicate.isTagged(authResult, "Failure")
-    ? m(msg("Could not read the sign-in state."))
-    : null;
-
+  const authError =
+    authResult._tag === "Failure" ? m(msg("Could not read the sign-in state.")) : null;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consented, setConsented] = useState<string | null>(null);
-
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
   }>({ id: "", fields: {} });
-
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
-
   const setField = (name: string, value: string) =>
     setValues({ id: draftId, fields: { ...fields, [name]: value } });
 
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
-
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
-
   const discovering =
     provider.driver === "acpRegistry" &&
     !active &&
     !signedIn &&
     authError === null &&
     state?.methods === undefined;
-
   const needsExternalSetup =
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-
   const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
-
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
-
   const disabled = pending || authError !== null || discovering || state === null;
-
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl) ?? null;
-
   const needsConsent =
     interaction?.type === "browser" && interaction.requiresConsent && consented !== interaction.id;
-
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
+  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pending) return false;
@@ -195,9 +186,7 @@ function ProviderAccount(props: {
     setError(null);
     const result = await command();
     setPending(false);
-
-    if (Predicate.isTagged(result, "Success")) return true;
-
+    if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(
@@ -206,15 +195,11 @@ function ProviderAccount(props: {
           : m(msg("Could not update provider sign-in.")),
       );
     }
-
     return false;
   };
-
   const send = (response: ProviderAuthResponse) => {
     const flowId = state?.flowId;
-
     if (!flowId || !interaction) return Promise.resolve(false);
-
     return run(() =>
       runAtomCommand(appAtomRegistry, serverEnvironment.respondProviderAuth, {
         environmentId,
@@ -222,7 +207,16 @@ function ProviderAccount(props: {
       }),
     );
   };
-
+  const complete = (callbackUrl: string | undefined) => {
+    const flowId = state?.flowId;
+    if (!flowId || !callbackUrl?.trim()) return;
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
+        environmentId,
+        input: { instanceId, flowId, callbackUrl },
+      }),
+    );
+  };
   const start = (methodId?: string) =>
     void run(() =>
       runAtomCommand(
@@ -246,11 +240,10 @@ function ProviderAccount(props: {
               : !provider.installed
                 ? m(msg("Not installed"))
                 : m(msg("Not signed in"));
-
   const methods = state?.methods ?? [];
-  const name = provider.displayName ?? provider.driver;
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
-
   const signOut = async () => {
     const choice = await showAlert(
       m(msg("Sign out?")),
@@ -262,14 +255,23 @@ function ProviderAccount(props: {
         { title: m(msg("Sign out")), style: "destructive" },
       ],
     );
-
     if (choice !== 1) return;
     void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
   };
 
   return (
     <View>
-      <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+      <ProviderAccountSummary
+        key={email}
+        provider={provider}
+        name={name}
+        status={
+          name === providerName || provider.driver === "acpRegistry"
+            ? status
+            : [providerName, status].filter(Boolean).join(" · ")
+        }
+        email={email}
+      />
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
@@ -343,7 +345,20 @@ function ProviderAccount(props: {
           />
         </>
       ) : null}
-      {showCallback ? (
+      {showCallback && callbackIsCode ? (
+        <ActionRow
+          icon="key"
+          title={m(msg("Paste the code"))}
+          disabled={disabled}
+          onPress={() =>
+            void promptSecret({
+              title: name,
+              placeholder: m(msg("Paste the code")),
+              confirmText: m(msg("Continue")),
+            }).then(complete)
+          }
+        />
+      ) : showCallback ? (
         <>
           <FieldRow
             key={`${draftId}:callback`}
@@ -355,18 +370,7 @@ function ProviderAccount(props: {
             icon="arrow.right"
             title={m(msg("Continue"))}
             disabled={disabled || !fields.callback?.trim()}
-            onPress={() => {
-              const flowId = state?.flowId;
-              const callbackUrl = fields.callback;
-
-              if (!flowId || callbackUrl === undefined) return;
-              void run(() =>
-                runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
-                  environmentId,
-                  input: { instanceId, flowId, callbackUrl },
-                }),
-              );
-            }}
+            onPress={() => complete(fields.callback)}
           />
         </>
       ) : null}
@@ -427,27 +431,38 @@ function ProviderAccount(props: {
 
 /** apps/mobile's ProviderAccountSummary: the account email stays masked until tapped. */
 function ProviderAccountSummary(props: {
+  readonly provider: ServerProvider;
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
 }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
-
   const content = (
-    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
-        {props.name}
-      </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
-        {props.email
-          ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
-          : (props.status ?? "")}
-      </Text>
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 14,
+        paddingBottom: 14,
+      }}
+    >
+      <ProviderIcon driver={props.provider.driver} iconUrl={props.provider.iconUrl} size={22} />
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+          {props.name}
+        </Text>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
+          {props.email
+            ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
+            : (props.status ?? "")}
+        </Text>
+      </View>
     </View>
   );
-
   if (!props.email) return content;
-
   return <Pressable onPress={() => setRevealed((value) => !value)}>{content}</Pressable>;
 }

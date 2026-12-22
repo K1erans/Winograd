@@ -1,20 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  EnvironmentId,
+  type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
-  PreviewNavStatus,
   ThreadId,
 } from "@t3tools/contracts";
-
-const [, , NavSuccess] = PreviewNavStatus.members;
-
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
 
-const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
-
+const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const diff = (threadRef: typeof refA) =>
   ({ kind: "panel-tab", threadRef, surface: { kind: "diff", id: "diff" } }) as const;
 
@@ -26,7 +21,7 @@ const snapshot: PreviewSessionSnapshot = {
   threadId: refA.threadId,
   tabId: "private-tab",
   profileId: INCOGNITO_BROWSER_PROFILE_ID,
-  navStatus: NavSuccess.make({ url: "https://private.example", title: "Private page" }),
+  navStatus: { _tag: "Success", url: "https://private.example", title: "Private page" },
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-10-06T17:00:00.000Z",
@@ -51,17 +46,13 @@ describe("closedViewStore", () => {
 
   it("removes private metadata and malformed entries from history saved by earlier versions", async () => {
     const store = useClosedViewStore.getState();
-
     const sideChatId = store.remember({
       kind: "panel-tab",
       threadRef: refA,
       // Saved before a side chat's tab became a `thread` surface.
-      // SAFETY: a legacy surface kind the current type no longer admits; migration renames it.
       surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" } as never,
     });
-
     const publicId = store.remember(diff(refA));
-
     const browserId = store.remember({
       kind: "browser",
       threadRef: refA,
@@ -69,14 +60,12 @@ describe("closedViewStore", () => {
         ...snapshot,
         tabId: "public-tab",
         profileId: "default",
-        navStatus: NavSuccess.make({ url: "https://public.example", title: "Public page" }),
+        navStatus: { _tag: "Success", url: "https://public.example", title: "Public page" },
       },
     });
-
     store.remember({ kind: "browser", threadRef: refA, snapshot });
     const { storage, name } = useClosedViewStore.persist.getOptions();
     await storage!.setItem(name!, {
-      // SAFETY: deliberately malformed saved entries; rehydration must discard them.
       state: {
         entries: [
           null,

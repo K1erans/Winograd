@@ -18,7 +18,6 @@ import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 function makeStorage(initial: Readonly<Record<string, string>>) {
   const values = new Map(Object.entries(initial));
   const deleted: Array<string> = [];
-
   const storage = MobileSecureStorage.MobileSecureStorage.of({
     getItem: (key) => Effect.sync(() => values.get(key) ?? null),
     setItem: (key, value) =>
@@ -31,7 +30,6 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
         values.delete(key);
       }),
   });
-
   return { deleted, storage, values };
 }
 
@@ -55,7 +53,6 @@ describe("mobile connection catalog storage", () => {
           ],
         }),
       });
-
       const catalog = yield* make().pipe(
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );

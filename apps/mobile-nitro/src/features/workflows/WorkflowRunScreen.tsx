@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  askedAgo,
+  formatRelativeTimeSentence,
+  workflowStartedAgo,
+} from "@t3tools/client-runtime/relative-time";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
@@ -14,8 +19,6 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -38,7 +41,6 @@ import {
   Facts,
   plain,
   reportFailure,
-  timeAgo,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -78,35 +80,31 @@ function QuestionCard(props: {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const [busy, setBusy] = useState<string | null>(null);
-
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null || !props.canAnswer) return;
     const given = reason?.text.trim() ?? "";
-
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
-
       return;
     }
-
     setBusy(choice);
-
-    const answer = { runId: question.runId, name: question.name, choice };
-
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.answerWorkflowQuestion,
       {
         environmentId: props.environmentId,
-        input: given === "" ? answer : { ...answer, reason: given },
+        input: {
+          runId: question.runId,
+          name: question.name,
+          choice,
+          ...(given === "" ? {} : { reason: given }),
+        },
       },
       { reportFailure: false },
     );
-
     setBusy(null);
     reportFailure(mNow(msg("Could not send the answer")), result);
   };
-
   return (
     <Card tone="input">
       {props.inline === true ? null : (
@@ -115,7 +113,7 @@ function QuestionCard(props: {
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {m(msg`asked ${{ time: timeAgo(question.askedAt, m) }}`)}
+            {formatRelativeTimeSentence(question.askedAt, askedAgo, m)}
           </Text>
         </View>
       )}
@@ -200,26 +198,19 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
   const threadTarget = useWorkflowThreadTarget(environmentId);
   const openThread = useOpenWorkflowThread();
-
   const detailResult = useAtomValue(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
-
   const detail = AsyncResult.getOrElse(detailResult, () => null);
-
-  const detailError = Predicate.isTagged(detailResult, "Failure")
-    ? workflowQueryError(detailResult.cause, m)
-    : null;
-
+  const detailError =
+    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
   const canOperate = useAtomValue(
     serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId),
   );
-
   const [busy, setBusy] = useState(false);
   const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
-
   const act = async (work: () => Promise<void>) => {
     if (acting.current) return;
     acting.current = true;
@@ -228,9 +219,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     acting.current = false;
     setBusy(false);
   };
-
   const target = { environmentId, input: { runId: run.runId } };
-
   const resumeRun = () =>
     act(async () =>
       reportFailure(
@@ -240,7 +229,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         }),
       ),
     );
-
   const cancelRun = () =>
     act(async () => {
       const choice = await showAlert(
@@ -251,7 +239,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           { title: mNow(msg("Cancel run")), style: "destructive" },
         ],
       );
-
       if (choice !== 1) return;
       reportFailure(
         mNow(msg("Could not cancel the run")),
@@ -260,37 +247,26 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         }),
       );
     });
-
   const openSubject = run.subject === undefined ? null : subjectOpener(run.subject);
-
   const openStep = (step: string, title: string) =>
     navigation.push("WorkflowStep", { environmentId, runId: run.runId, step, title });
 
   const state = workflowRunState(node, m);
   const feed = detail === null ? null : workflowRunFeedOf(node, detail);
-
   const beats = (feed ?? []).flatMap((row) =>
-    Match.value(row).pipe(
-      Match.when({ kind: "quick" }, () => []),
-      Match.when({ kind: "together" }, (together) => together.beats),
-      Match.orElse((beat) => [beat]),
-    ),
+    row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
-
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
       : null;
-
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
-
   const question = (asked: WorkflowQuestion, inline = false) => {
     const thread = asked.thread === null ? null : threadTarget(asked.thread);
     // A step asked again is a new question, so what was typed for the last one does not follow.
     const reasonKey = `${asked.name}:${asked.askedAt}`;
-
     return (
       <QuestionCard
         inline={inline}
@@ -306,9 +282,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       />
     );
   };
-
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
-
   const pause = (
     <Card key="pause" tone="failed">
       <Text fontSize={14} fontWeight="medium" color={theme.danger}>
@@ -332,20 +306,18 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       />
     </Card>
   );
-
   const ended = run.endedAt !== null;
   // A list sends a large result cut short; the run itself has all of it.
   const resultLines = workflowResultLines(detail?.run.result ?? run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
-
   const resultSaysMore =
     resultLines.length > 0 &&
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
 
   return (
-    <ScrollPage gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
       <View key="header" layout={{ gap: 4, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           <Text fontSize={18} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
@@ -357,8 +329,14 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         </View>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
-            {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
+            {formatRelativeTimeSentence(run.startedAt, workflowStartedAgo(run.workflow), m)}
           </Text>
         </View>
         {run.subject === undefined ? null : (
@@ -370,6 +348,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
               fontSize={14}
               color={openSubject === null ? theme.secondary : theme.primary}
               numberOfLines={1}
+              iosRenderer="label"
             >
               {workflowSubjectLine(run.subject)}
             </Text>
@@ -439,7 +418,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
 function CenteredMessage(props: { readonly title: string; readonly detail: string }) {
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
-
   return (
     <View
       layout={{
@@ -467,24 +445,18 @@ function CenteredMessage(props: { readonly title: string; readonly detail: strin
 export function WorkflowRunScreen() {
   const theme = useTheme();
   const m = useMessages();
-  // SAFETY: WorkflowRunScreen is mounted only as the "WorkflowRun" screen of DetailStack
-  // (detailScreens.tsx), so the route's params are always DetailRoutes["WorkflowRun"].
   const params = useRoute().params as DetailRoutes["WorkflowRun"];
   const { environmentId, runId } = params;
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-
   // A run the list leaves out is read on its own: the list holds only the newest runs.
   const detailResult = useAtomValue(
     serverEnvironment.workflowRun({ environmentId, input: { runId } }),
   );
-
   const live = AsyncResult.getOrElse(liveResult, () => null);
-
   const lookingUp =
     live !== null &&
     !live.runs.some((run) => run.runId === runId) &&
-    Predicate.isTagged(detailResult, "Initial");
-
+    detailResult._tag === "Initial";
   const snapshot =
     live === null || lookingUp
       ? null
@@ -492,22 +464,15 @@ export function WorkflowRunScreen() {
           live,
           AsyncResult.getOrElse(detailResult, () => null),
         );
-
-  const liveError = Predicate.isTagged(liveResult, "Failure")
-    ? workflowQueryError(liveResult.cause, m)
-    : null;
-
-  const unlistedError = Predicate.isTagged(detailResult, "Failure")
-    ? workflowQueryError(detailResult.cause, m)
-    : null;
-
+  const liveError = liveResult._tag === "Failure" ? workflowQueryError(liveResult.cause, m) : null;
+  const unlistedError =
+    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
   const node =
     snapshot === null
       ? undefined
       : allWorkflowRunNodes(
           groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === runId);
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {snapshot === null ? (

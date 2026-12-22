@@ -1,5 +1,5 @@
 import type { SnapShotSource } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 
@@ -31,7 +31,6 @@ export function SnapShotAccessibilityData({
   className?: string;
 }) {
   const resolvedTheme = useRenderedAppearance();
-
   const content =
     details.format === "json" ? (
       <RenderErrorBoundary fallback={details.content}>
@@ -70,7 +69,6 @@ export function snapShotAccessibilityDetails(
     source.accessibility?.format === "flat-text"
       ? source.accessibility.text.trim()
       : source.accessibleText?.trim();
-
   return text ? { content: text, format: "text" } : undefined;
 }
 
@@ -80,11 +78,14 @@ function snapShotIncludesAccessibility(source: SnapShotSource): boolean {
 
 export function SnapShotCopyButton({
   onCopy,
+  expanded = false,
   side = "top",
 }: {
   onCopy: () => Promise<void>;
+  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
 }) {
+  const m = useMessages();
   const gt = useGT();
   const ref = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
@@ -95,7 +96,7 @@ export function SnapShotCopyButton({
         render={
           <Button
             ref={ref}
-            aria-label={gt`Copy snapshot`}
+            aria-label={copied ? gt`Copied` : gt`Copy snapshot`}
             disabled={copied}
             onClick={(event) => {
               event.stopPropagation();
@@ -104,22 +105,23 @@ export function SnapShotCopyButton({
                   setCopied(true);
                   setTimeout(() => setCopied(false), ANCHORED_COPY_TOAST_TIMEOUT_MS);
                 },
-                (cause: unknown) =>
+                (error: unknown) =>
                   showAnchoredCopyErrorToast(
                     ref,
-                    cause instanceof Error ? cause : new Error(String(cause)),
+                    error instanceof Error ? error : new Error(String(error)),
+                    m,
                   ),
               );
             }}
-            size="xs"
-            variant="ghost-muted"
+            size={expanded ? "icon" : "xs"}
+            variant={expanded ? "media-action" : "ghost-muted"}
           />
         }
       >
         {copied ? (
-          <CheckIcon className="size-3 text-primary" aria-hidden="true" />
+          <CheckIcon className={expanded ? undefined : "size-3 text-primary"} aria-hidden="true" />
         ) : (
-          <CopyIcon className="size-3" aria-hidden="true" />
+          <CopyIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
         )}
       </TooltipTrigger>
       <TooltipPopup side={side}>
@@ -132,11 +134,13 @@ export function SnapShotCopyButton({
 export function SnapShotContentsButton({
   source,
   className,
+  expanded = false,
   side = "top",
   onCopySnapshot,
 }: {
   source: SnapShotSource;
   className?: string;
+  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
   onCopySnapshot?: (() => Promise<void>) | undefined;
 }) {
@@ -159,14 +163,14 @@ export function SnapShotContentsButton({
                   }
                   className={className}
                   onClick={(event) => event.stopPropagation()}
-                  size="icon-micro"
-                  variant="overlay"
+                  size={expanded ? "icon" : "icon-micro"}
+                  variant={expanded ? "media-action" : "overlay"}
                 />
               }
             />
           }
         >
-          <ContentsIcon className="size-3" aria-hidden="true" />
+          <ContentsIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
         </TooltipTrigger>
         <TooltipPopup side={side}>{tooltip}</TooltipPopup>
       </Tooltip>
@@ -215,7 +219,6 @@ export function SnapShotAttachmentDetails({
   className?: string;
 }) {
   const gt = useGT();
-
   return (
     <div
       className={cn(

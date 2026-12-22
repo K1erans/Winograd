@@ -1,5 +1,4 @@
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
-import * as Predicate from "effect/Predicate";
 import { SymbolIconView } from "app-t3uikit";
 import { memo } from "react";
 import { Platform } from "nitro-ui-core";
@@ -13,9 +12,10 @@ import {
 } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
-import { sourceControlMark } from "../features/settings/sourceControlIcons/index.ts";
-import { androidSymbolIcon } from "./icons/androidSymbols.ts";
-import { fileIcon, fileIcons, glyphIcon } from "./icons/index.ts";
+import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
+import { fileIcons, glyphIcons } from "./icons/index.ts";
+import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
+import { preloadSymbols } from "./uikit.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
   name?: string;
@@ -46,14 +46,12 @@ const layoutByKey = new Map<
   string,
   { readonly width: number; readonly height: number; readonly marginLeft?: number }
 >();
-
 const imageStyleByKey = new Map<string, ImageStyleProps>();
 const opacityStyleByValue = new Map<number, { readonly opacity: number }>();
 
 function iconLayout(size: number, marginLeft?: number) {
   const key = marginLeft === undefined || marginLeft === 0 ? `${size}` : `${size}:${marginLeft}`;
   let layout = layoutByKey.get(key);
-
   if (layout === undefined) {
     layout =
       marginLeft === undefined || marginLeft === 0
@@ -61,44 +59,70 @@ function iconLayout(size: number, marginLeft?: number) {
         : { width: size, height: size, marginLeft };
     layoutByKey.set(key, layout);
   }
+  return layout;
+}
 
+type PierreLayout = {
+  readonly width: number;
+  readonly height: number;
+  readonly marginTop: number;
+  readonly marginBottom: number;
+  readonly marginLeft: number;
+  readonly marginRight: number;
+};
+
+const pierreLayoutByKey = new Map<string, PierreLayout>();
+
+// Pierre icons keep a margin around their 24 grid for badges drawn past it, so the image is that
+// much larger and negative margins take it back: the glyph lands where a `size` box would.
+function pierreLayout(size: number, marginLeft?: number) {
+  const key = `${size}:${marginLeft ?? 0}`;
+  let layout = pierreLayoutByKey.get(key);
+  if (layout === undefined) {
+    const pad = (size * PIERRE_ICON_PAD) / 24;
+    layout = {
+      width: size + 2 * pad,
+      height: size + 2 * pad,
+      marginTop: -pad,
+      marginBottom: -pad,
+      marginLeft: (marginLeft ?? 0) - pad,
+      marginRight: -pad,
+    };
+    pierreLayoutByKey.set(key, layout);
+  }
   return layout;
 }
 
 function opacityStyle(opacity: number | undefined): { readonly opacity: number } | undefined {
   if (opacity === undefined || opacity === 1) return undefined;
   let style = opacityStyleByValue.get(opacity);
-
   if (style === undefined) {
     style = { opacity };
     opacityStyleByValue.set(opacity, style);
   }
-
   return style;
 }
 
 function tintedImageStyle(color: ColorValue, opacity?: number): ImageStyleProps {
   const key = opacity === undefined || opacity === 1 ? `${color}` : `${color}@${opacity}`;
   let style = imageStyleByKey.get(key);
-
   if (style === undefined) {
     if (imageStyleByKey.size > 256) imageStyleByKey.clear();
     style =
       opacity === undefined || opacity === 1 ? { tintColor: color } : { tintColor: color, opacity };
     imageStyleByKey.set(key, style);
   }
-
   return style;
 }
 
 function toCssColor(color: ColorValue): string {
-  if (Predicate.isString(color)) return color;
-
+  if (typeof color === "string") return color;
   return `#${(color >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-const ALIASES = new Map([["pull-request", "arrow.triangle.pull"]]);
-
+const ALIASES: Record<string, string> = {
+  "pull-request": "arrow.triangle.pull",
+};
 const FILE_ICON_PREFIX = "filetype.";
 const MARK_PREFIX = "sourcecontrol.";
 
@@ -122,10 +146,8 @@ function IconView(props: {
   const size = props.size ?? 18;
   const layout = iconLayout(size, props.marginLeft);
   const alphaStyle = opacityStyle(props.opacity);
-
   if (props.name.startsWith(FILE_ICON_PREFIX)) {
-    const file = fileIcon(props.name.slice(FILE_ICON_PREFIX.length)) ?? fileIcons.default;
-
+    const file = fileIcons[props.name.slice(FILE_ICON_PREFIX.length)] ?? fileIcons.default!;
     return (
       <Image
         image={file}
@@ -135,11 +157,9 @@ function IconView(props: {
       />
     );
   }
-
   const mark = props.name.startsWith(MARK_PREFIX)
-    ? sourceControlMark(props.name.slice(MARK_PREFIX.length))
+    ? sourceControlMarks[props.name.slice(MARK_PREFIX.length)]
     : undefined;
-
   if (mark !== undefined && !mark.tinted) {
     return (
       <Image
@@ -150,14 +170,20 @@ function IconView(props: {
       />
     );
   }
-
-  const name = ALIASES.get(props.name) ?? props.name;
-
-  const customImage: ImageLoader | undefined =
-    mark?.image ??
-    glyphIcon(name) ??
-    (Platform.OS === "android" ? androidSymbolIcon(name) : undefined);
-
+  const name = ALIASES[props.name] ?? props.name;
+  const pierre =
+    Platform.OS === "android" && mark === undefined ? pierreSymbolIcons[name] : undefined;
+  if (pierre !== undefined) {
+    return (
+      <Image
+        image={pierre}
+        resizeMode="contain"
+        layout={pierreLayout(size, props.marginLeft)}
+        style={tintedImageStyle(props.color, props.opacity)}
+      />
+    );
+  }
+  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon
@@ -169,7 +195,6 @@ function IconView(props: {
       />
     );
   }
-
   return (
     <Image
       image={customImage}
@@ -181,3 +206,25 @@ function IconView(props: {
 }
 
 export const Icon = memo(IconView);
+
+/**
+ * Draws the SF Symbols among `icons` ahead of the rows that show them, off the main thread: the
+ * first draw of a symbol in a size and color takes milliseconds, which would land in a row's bind.
+ */
+export function preloadIcons(
+  icons: ReadonlyArray<{
+    readonly name: string;
+    readonly size: number;
+    readonly color: ColorValue;
+  }>,
+): void {
+  if (Platform.OS !== "ios") return;
+  const symbols = icons.flatMap((icon) => {
+    if (icon.name.startsWith(FILE_ICON_PREFIX) || icon.name.startsWith(MARK_PREFIX)) return [];
+    const name = ALIASES[icon.name] ?? icon.name;
+    return glyphIcons[name] === undefined
+      ? [{ name, size: icon.size, color: toCssColor(icon.color) }]
+      : [];
+  });
+  if (symbols.length > 0) preloadSymbols(symbols);
+}

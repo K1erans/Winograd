@@ -6,10 +6,14 @@ import {
   type PartialState,
   type StackActionType,
 } from "@react-navigation/native";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  getCloneDirectoryName,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
@@ -20,16 +24,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type {
-  LinkedPrompt,
-  PromptLinkPullRequest,
-  PromptLinkRepository,
+import {
+  type LinkedPrompt,
+  type PromptLinkPullRequest,
+  type PromptLinkRepository,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
-import { Atom, AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { Atom, type AsyncResult } from "effect/reactivity";
+import { getMessages, msg, type M } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -49,12 +52,10 @@ import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-l
 import {
   latestThreadEnvironmentIds,
   promptLinkNotice,
-  promptLinkRepositoryName,
   promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
   withoutPromptLinkParams,
-  type RouteParamRecord,
 } from "./prompt-link-model";
 
 // Found at any depth, both in the parsed link and on the live stack, so the two never disagree on
@@ -73,7 +74,6 @@ type LinkedDraftRequest = {
 // repository the user already has.
 const shellsSettledAtom = Atom.make((get) => {
   const workspace = get(workspaceStateAtom);
-
   return !(
     workspace.isLoadingConnections ||
     workspace.hasPendingShellSnapshot ||
@@ -98,35 +98,29 @@ export function takeNewTaskPromptLink(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
   const route = findLinkedRoute(state, NEW_TASK_ROUTES);
-
-  // SAFETY: React Navigation params are serializable route values.
-  const search = promptLinkSearchFromParams(route?.params as RouteParamRecord | undefined);
-
+  const search = promptLinkSearchFromParams(
+    route?.params as Readonly<Record<string, unknown>> | undefined,
+  );
   if (search === null) return state;
   pendingLink = search;
-
   return updateLinkedRoute(state, NEW_TASK_ROUTES, (linked) => ({
     ...linked,
-    // SAFETY: React Navigation params are serializable route values.
-    params: withoutPromptLinkParams(linked.params as RouteParamRecord | undefined),
+    params: withoutPromptLinkParams(linked.params),
   }));
 }
 
 /** Wired to the navigation container's state changes. */
 export function resolvePendingNewTaskPromptLink(state: NavigationState | undefined): void {
   if (pendingLink === null) return;
-
   const step = stepPendingPromptLink(pendingLink, {
     // A screen pushed above New task (such as Add project) drops the link, so it never lands
     // over the wrong screen.
     screenOnStack: findStackRoute(state, NEW_TASK_ROUTE)?.focused === true,
     ready: appAtomRegistry.get(shellsSettledAtom),
   });
-
   if (step.pending === null) dropPendingLink();
   else pendingLink = step.pending;
-
-  if (step.resolve !== null) resolveLink(step.resolve);
+  if (step.resolve !== null) void resolveLink(step.resolve);
   else if (step.pending !== null) {
     stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
       if (settled) resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState());
@@ -145,12 +139,11 @@ function dispatchFromNewTask(action: StackActionType): void {
   const root = rootNavigationRef.getRootState();
   const screen = findStackRoute(root, NEW_TASK_ROUTE);
   const target = screen?.navigatorKey ?? root?.key;
-  const dispatched: StackActionType = { ...action };
-
-  if (target) dispatched.target = target;
-
-  if (screen) dispatched.source = screen.routeKey;
-  rootNavigationRef.dispatch(dispatched);
+  rootNavigationRef.dispatch({
+    ...action,
+    ...(target ? { target } : {}),
+    ...(screen ? { source: screen.routeKey } : {}),
+  });
 }
 
 function runQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
@@ -166,16 +159,12 @@ function writeDraft(
   request: LinkedDraftRequest,
 ): boolean {
   if (request.prompt) setComposerDraftText(draftKey, request.prompt.text);
-
   if (request.provider === null) return false;
-
   const resolved = resolvePromptLinkModelSelection(
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.providers ?? [],
     { provider: request.provider, model: request.model },
   );
-
   if (resolved) updateComposerDraftSettings(draftKey, { modelSelection: resolved.selection });
-
   return resolved?.exact !== true;
 }
 
@@ -189,13 +178,8 @@ function openThread(
       threadId: String(thread.id),
     }),
   );
-
   if (prompt) {
-    void applyLinkedPromptToThreadDraft(
-      scopedThreadKey(thread.environmentId, thread.id),
-      prompt,
-      promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }),
-    );
+    void applyLinkedPromptToThreadDraft(scopedThreadKey(thread.environmentId, thread.id), prompt);
   }
 }
 
@@ -208,45 +192,38 @@ async function findServerPullRequestThread(
   const connected = new Set(
     appAtomRegistry
       .get(workspaceConnections.environmentsAtom)
-      .flatMap((environment) =>
-        environment.connectionState === "connected" ? [environment.environmentId] : [],
-      ),
+      .filter((environment) => environment.connectionState === "connected")
+      .map((environment) => environment.environmentId),
   );
-
-  const lookUp = async (project: EnvironmentProject) => {
-    const linked = await runQuery(
-      composerPullRequests.linkedThreadsUncached({
-        environmentId: project.environmentId,
-        input: {
-          projectId: project.id,
-          repository: promptLinkRepositoryName(pullRequest),
-          number: pullRequest.number,
-        },
-      }),
-    );
-
-    const thread = AsyncResult.isSuccess(linked)
-      ? linked.value.threads.find((candidate) => candidate.archivedAt === null)
-      : undefined;
-
-    return thread && { environmentId: project.environmentId, id: thread.id };
-  };
-
-  const lookups = projects.flatMap((project) =>
-    connected.has(project.environmentId) ? [lookUp(project)] : [],
-  );
-
+  const lookups = projects
+    .filter((project) => connected.has(project.environmentId))
+    .map(async (project) => {
+      const linked = await runQuery(
+        composerPullRequests.linkedThreadsUncached({
+          environmentId: project.environmentId,
+          input: {
+            projectId: project.id,
+            repository: pullRequest.repository.path,
+            number: pullRequest.number,
+          },
+        }),
+      );
+      const thread =
+        linked._tag === "Success"
+          ? linked.value.threads.find((candidate) => candidate.archivedAt === null)
+          : undefined;
+      return thread && { environmentId: project.environmentId, id: thread.id };
+    });
   // The most recent project wins without waiting for the lookups after it.
   for (const lookup of lookups) {
     const thread = await lookup;
-
     if (thread) return thread;
   }
-
   return undefined;
 }
 
 async function openProjectDraft(project: EnvironmentProject, request: LinkedDraftRequest) {
+  const m = await getMessages();
   try {
     await waitForComposerDraftsLoaded();
   } catch {
@@ -254,30 +231,30 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
-
     return;
   }
-
   const draftKey = createNewTaskDraft({
     environmentId: project.environmentId,
     projectId: project.id,
   });
-
   let pullRequestUnavailable: number | null = null;
-
   if (request.pullRequest) {
     const detail = await runQuery(
       composerPullRequests.detail({
         environmentId: project.environmentId,
         input: {
           projectId: project.id,
-          repository: promptLinkRepositoryName(request.pullRequest),
+          // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
+          // other hosts name theirs; Azure needs it to match a repository by its full path.
+          ...(request.pullRequest.repository.host === "github.com"
+            ? {}
+            : { host: request.pullRequest.repository.host }),
+          repository: request.pullRequest.repository.path,
           number: request.pullRequest.number,
         },
       }),
     );
-
-    if (AsyncResult.isSuccess(detail)) {
+    if (detail._tag === "Success") {
       updateComposerDraftSettings(draftKey, {
         workspaceSelection: {
           mode: "worktree",
@@ -291,7 +268,6 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       pullRequestUnavailable = request.pullRequest.number;
     }
   }
-
   const modelUnavailable = writeDraft(draftKey, project.environmentId, request);
   dispatchFromNewTask(
     StackActions.push("Thread", {
@@ -303,52 +279,51 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       },
     }),
   );
-
   if (request.prompt || pullRequestUnavailable !== null || modelUnavailable) {
     showPromptLinkNotice(
-      promptLinkNotice({
-        hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
-        modelUnavailable,
-        pullRequestUnavailable,
-      }),
+      m,
+      promptLinkNotice(
+        {
+          hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
+          modelUnavailable,
+          pullRequestUnavailable,
+        },
+        m,
+      ),
     );
   }
 }
 
 async function openScratchDraft(request: LinkedDraftRequest) {
+  const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
     appAtomRegistry
       .get(workspaceConnections.environmentsAtom)
-      .flatMap((environment) =>
-        availableScratchWorkspaceRoot(
-          environment.connectionState,
-          serverConfigs.get(environment.environmentId),
-        ) !== null
-          ? [environment.environmentId]
-          : [],
-      ),
+      .filter(
+        (environment) =>
+          availableScratchWorkspaceRoot(
+            environment.connectionState,
+            serverConfigs.get(environment.environmentId),
+          ) !== null,
+      )
+      .map((environment) => environment.environmentId),
   );
-
   if (environmentId === null) {
     Dialog.alert(
       m(msg("Could not start without a project")),
       m(msg("No connected environment offers threads without a project.")),
     );
-
     return;
   }
-
   const result = await runAtomCommand(
     appAtomRegistry,
     projectEnvironment.openScratch,
     { environmentId, input: {} },
     { reportFailure: false },
   );
-
-  if (AsyncResult.isFailure(result)) {
+  if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -358,55 +333,46 @@ async function openScratchDraft(request: LinkedDraftRequest) {
           : m(msg("The folder for threads without a project could not be created.")),
       );
     }
-
     return;
   }
-
   await openProjectDraft(result.value, { ...request, pullRequest: null });
 }
 
-function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest) {
+function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest, m: M) {
   // The clone screen lets the user pick another environment before cloning.
   const environmentId =
     appAtomRegistry.get(environmentProjects.projectsAtom)[0]?.environmentId ??
     appAtomRegistry.get(workspaceConnections.environmentsAtom)[0]?.environmentId ??
     null;
-
   if (environmentId === null) {
     Dialog.alert(m(msg("Could not clone")), m(msg("Connect an environment first.")));
-
     return;
   }
-
   const prompt =
     request.pullRequest === null &&
     appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId)
       ? request.prompt
       : null;
-
-  const name = promptLinkRepositoryName(repository);
-
-  const destination = {
-    environmentId,
-    remoteUrl: `https://github.com/${name}.git`,
-    repositoryTitle: name,
-    repositoryName: repository.name,
-  };
-
   dispatchFromNewTask(
-    StackActions.push(
-      "AddProjectDestination",
-      prompt ? { ...destination, prompt: prompt.text } : destination,
-    ),
+    StackActions.push("AddProjectDestination", {
+      environmentId,
+      remoteUrl: repository.url,
+      repositoryTitle: promptLinkRepositoryName(repository),
+      repositoryName: getCloneDirectoryName(repository.url),
+      ...(prompt ? { prompt: prompt.text } : {}),
+    }),
   );
-
   if (!request.prompt) return;
   showPromptLinkNotice(
+    m,
     [
-      promptLinkNotice({
-        hiddenCharacters: request.prompt.hiddenCharacters,
-        modelUnavailable: prompt !== null && request.provider !== null,
-      }),
+      promptLinkNotice(
+        {
+          hiddenCharacters: request.prompt.hiddenCharacters,
+          modelUnavailable: prompt !== null && request.provider !== null,
+        },
+        m,
+      ),
       prompt
         ? m(msg("The prompt opens in a new task once the clone starts."))
         : m(msg("Open the link again after the clone to get the prompt.")),
@@ -414,18 +380,20 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
   );
 }
 
-function resolveLink(linkSearch: string) {
+async function resolveLink(linkSearch: string) {
+  const m = await getMessages();
+  if (
+    pendingLink !== null ||
+    !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused
+  )
+    return;
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
-
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
-
     return;
   }
-
   const link = parsed.value;
-
   const request: LinkedDraftRequest =
     link.kind === "new"
       ? { prompt: link.prompt, provider: link.provider, model: link.model, pullRequest: null }
@@ -433,54 +401,40 @@ function resolveLink(linkSearch: string) {
 
   if (link.kind === "pull-request") {
     const thread = findPromptLinkPullRequestThread(threads, link.pullRequest);
-
     if (thread) {
       openThread(thread, link.prompt);
-
       return;
     }
   }
 
-  const repository = link.kind === "new" ? link.repository : link.pullRequest;
-
+  const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
   if (repository === null) {
     void openScratchDraft(request);
-
     return;
   }
-
   const lastActivity = new Map<string, string>();
-
   for (const thread of threads) {
     const key = `${thread.environmentId}:${thread.projectId}`;
-
     if (thread.updatedAt > (lastActivity.get(key) ?? "")) lastActivity.set(key, thread.updatedAt);
   }
-
   const activityOf = (project: EnvironmentProject) =>
     lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
-
   const projects = findPromptLinkProjects(
     [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
       activityOf(right).localeCompare(activityOf(left)),
     ),
     repository,
   );
-
   const project = projects[0];
-
   if (project) {
     const { pullRequest } = request;
     void (async () => {
       const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
-
       if (thread) openThread(thread, request.prompt);
       else await openProjectDraft(project, request);
     })();
-
     return;
   }
-
   Dialog.alert(
     m(msg`You don't have ${{ repository: promptLinkRepositoryName(repository) }}`),
     undefined,
@@ -491,7 +445,7 @@ function resolveLink(linkSearch: string) {
         : []),
       {
         text: m(msg({ context: "verb, clones the repository" })`Clone`),
-        onPress: () => cloneRepository(repository, request),
+        onPress: () => cloneRepository(repository, request, m),
       },
     ],
   );

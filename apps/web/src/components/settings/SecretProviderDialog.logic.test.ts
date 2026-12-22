@@ -25,7 +25,6 @@ describe("secretProviderFromDraft", () => {
       new Set(["1password"]),
       { mode: "add" },
     );
-
     expect(Result.isFailure(blocked) && Object.keys(blocked.failure).toSorted()).toEqual([
       "account",
       "name",

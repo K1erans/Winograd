@@ -40,7 +40,7 @@ function ChatsEmptyDetail() {
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const posture = useIOSChromePosture();
   const duoDetailCompose = Platform.OS === "ios" && isDuoUnfoldedPosture(posture);
-  // Matches apps/mobile's WorkspaceEmptyDetail: unfolded Duo provides compose in the detail bar;
+  // Matches apps/mobile's WorkspaceEmptyDetail: the unfolded Duo keeps compose in its sidebar;
   // iPad keeps the empty-state New thread action.
   const showAction = Platform.OS !== "android" && !duoDetailCompose && environments.length > 0;
 
@@ -50,7 +50,6 @@ function ChatsEmptyDetail() {
       icon="sidebar.left"
       title={m(msg("Select a thread"))}
       detail={m(msg("Choose a thread from the sidebar or start a new thread."))}
-      railCompose={duoDetailCompose && environments.length > 0}
       actionLabel={showAction ? m(msg("New thread")) : undefined}
       onAction={
         showAction
@@ -122,7 +121,6 @@ function EmptyDetailFrame(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail: string;
-  readonly railCompose?: boolean;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
 }) {
@@ -148,11 +146,7 @@ function EmptyDetailFrame(props: {
       }}
       style={{ background: theme.screen }}
     >
-      {Platform.OS === "android" ? (
-        <NavigationBar title={{ text: props.headerTitle }} />
-      ) : props.railCompose === true ? (
-        <NavigationBar railCompose />
-      ) : null}
+      {Platform.OS === "android" ? <NavigationBar title={{ text: props.headerTitle }} /> : null}
       <View layout={{ maxWidth: 360, alignItems: "center", gap: 12 }}>
         <Icon name={props.icon} size={34} color={theme.iconMuted} />
         <Text

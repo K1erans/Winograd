@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads fenced workspace files with O_NOFOLLOW/O_NONBLOCK for warm Zstd packs.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads fenced workspace files with O_NOFOLLOW/O_NONBLOCK for warm Zstd packs.
 import * as NodeFSP from "node:fs/promises";
 
 import * as C from "@t3tools/contracts";
@@ -551,9 +551,9 @@ const make = Effect.fnUntraced(function* (o?: LocalMirrorPackCacheOptions) {
         const targets = new Set<Enc>([...e.warmPacks.keys(), ...e.requestedEncs]);
 
         if (!targets.size) targets.add("zstd");
-        const packs: WarmPack[] = [];
-
-        for (const enc of targets) packs.push(yield* buildWarmPack(e, snap, enc, e.revision));
+        const packs = yield* Effect.forEach(targets, (enc) =>
+          buildWarmPack(e, snap, enc, e.revision),
+        );
         e.requestedEncs.clear();
         commit(e, packs, snap.gen, before);
 

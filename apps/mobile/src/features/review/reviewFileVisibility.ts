@@ -10,11 +10,9 @@ function getReviewFileExpansionKeys(
   files: ReadonlyArray<ReviewRenderableFile>,
 ): ReadonlyArray<string> {
   const seen = new Map<string, number>();
-
   return files.map((file) => {
     const occurrence = seen.get(file.path) ?? 0;
     seen.set(file.path, occurrence + 1);
-
     return `${occurrence}:${file.path}`;
   });
 }
@@ -25,7 +23,6 @@ function getExpandedReviewFileKeys(
 ): ReadonlyArray<string> {
   if (storedKeys === undefined) return keys;
   const stored = new Set(storedKeys);
-
   return keys.filter((key) => stored.has(key));
 }
 
@@ -38,7 +35,6 @@ function getValidReviewFileIds(
   }
 
   const fileIdSet = new Set(files.map((file) => file.id));
-
   return fileIds.filter((id) => fileIdSet.has(id));
 }
 
@@ -70,7 +66,6 @@ function withStoredOutsideView(
   if (stored === undefined) return next;
   const visible = new Set(inView);
   const outside = stored.filter((entry) => !visible.has(entry));
-
   return outside.length === 0 ? next : [...outside, ...next];
 }
 
@@ -87,34 +82,27 @@ export function useReviewFileVisibility(input: {
     input;
 
   const expansionKeys = useMemo(() => getReviewFileExpansionKeys(files), [files]);
-
   // Nothing stored means every file is expanded, which the first change has to write down.
   const sectionExpansionKeys = useMemo(
     () => getReviewFileExpansionKeys(sectionFiles),
     [sectionFiles],
   );
-
   const expandedFileIds = useMemo(() => {
     const expandedKeys = new Set(getExpandedReviewFileKeys(expansionKeys, cachedExpandedFileIds));
-
     return files
       .filter((_, index) => expandedKeys.has(expansionKeys[index]!))
       .map((file) => file.id);
   }, [cachedExpandedFileIds, expansionKeys, files]);
-
   const viewedFileIds = useMemo(
     () => getValidExplicitReviewFileIds(files, cachedViewedFileIds),
     [cachedViewedFileIds, files],
   );
-
   const collapsedFileIds = useMemo(() => {
     const expandedFileIdSet = new Set(expandedFileIds);
-
     return files.reduce<string[]>((fileIds, file) => {
       if (!expandedFileIdSet.has(file.id)) {
         fileIds.push(file.id);
       }
-
       return fileIds;
     }, []);
   }, [expandedFileIds, files]);
@@ -126,11 +114,9 @@ export function useReviewFileVisibility(input: {
       }
 
       const key = expansionKeys[files.findIndex((file) => file.id === fileId)];
-
       if (key === undefined) {
         return;
       }
-
       updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionExpansionKeys) =>
         withStoredOutsideView(
           expansionKeys,
@@ -158,7 +144,6 @@ export function useReviewFileVisibility(input: {
       );
 
       const key = expansionKeys[files.findIndex((file) => file.id === fileId)];
-
       if (shouldCollapse && key !== undefined) {
         updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionExpansionKeys) =>
           withStoredOutsideView(

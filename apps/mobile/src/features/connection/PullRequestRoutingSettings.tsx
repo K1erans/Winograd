@@ -16,7 +16,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { Predicate } from "effect";
 
 const options: ReadonlyArray<{
   value: PullRequestRoutingPermission;
@@ -50,7 +49,6 @@ export function PullRequestRoutingSettings() {
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
   if (catalog.entries.size === 0) return null;
 
   return (
@@ -59,10 +57,8 @@ export function PullRequestRoutingSettings() {
         {[...catalog.entries.values()].map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
-
           const disabled =
             !catalog.isReady || saving || pullRequestRoutingConnectionKey(entry) === null;
-
           return (
             <View key={environmentId}>
               <Pressable
@@ -101,8 +97,7 @@ export function PullRequestRoutingSettings() {
                         setSaving(true);
                         void update({ environmentId, permission: option.value }).then((result) => {
                           setSaving(false);
-
-                          if (Predicate.isTagged(result, "Failure"))
+                          if (result._tag === "Failure")
                             Dialog.alert(
                               gt`Could not save pull request routing permission`,
                               gt`Try again before leaving this screen.`,

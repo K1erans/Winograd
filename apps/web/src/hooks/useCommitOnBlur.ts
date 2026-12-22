@@ -21,17 +21,15 @@ export function useCommitOnBlur(
     onBlur: () => {
       const next = draft ?? value;
       setDraft(null);
-
       if (next !== valueOnFocus.current && next !== value) {
         onCommit(next);
       }
     },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-
       if (event.key === "Enter") {
         event.preventDefault();
-        event.currentTarget.blur();
+        (event.target as HTMLInputElement).blur();
       }
     },
   };

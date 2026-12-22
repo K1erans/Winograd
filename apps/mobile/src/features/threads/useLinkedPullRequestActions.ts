@@ -20,17 +20,17 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
-import { useGT, select } from "gt-react-native";
+import { useMessages, useGT, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+
+import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Predicate } from "effect";
 
 type MenuAction = MenuProps["actions"][number];
 
@@ -39,16 +39,15 @@ export function useLinkedPullRequestActions(input: {
   readonly project: EnvironmentProject | null;
   readonly runtime: EnvironmentRuntimeState | null;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { thread, project, runtime } = input;
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const capabilities = runtime?.serverConfig?.environment.capabilities;
-
   const canOperate = useEnvironmentScope(
     thread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
   const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
@@ -61,8 +60,7 @@ export function useLinkedPullRequestActions(input: {
     pending: Promise<AtomCommandResult<unknown, unknown>>,
   ) => {
     const result = await pending;
-
-    if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     Dialog.alert(failureTitle, errorDisplayMessage(cause, m) ?? gt`Try again.`);
   };
@@ -72,14 +70,12 @@ export function useLinkedPullRequestActions(input: {
     linked: boolean,
   ) => {
     if (thread === null) return;
-
     const mutation = planThreadPullRequestMutation({
       capabilities,
       threadId: thread.id,
       reference,
       linked,
     });
-
     if (mutation === null) return;
     const environmentId = thread.environmentId;
     void run(
@@ -144,7 +140,6 @@ export function useLinkedPullRequestActions(input: {
           },
           m,
         );
-
         if (resolved === null) {
           Dialog.alert(
             gt`${select(
@@ -164,10 +159,8 @@ export function useLinkedPullRequestActions(input: {
               },
             )}`,
           );
-
           return;
         }
-
         if ("error" in resolved) {
           Dialog.alert(
             gt`${select(
@@ -180,10 +173,8 @@ export function useLinkedPullRequestActions(input: {
             )}`,
             resolved.error,
           );
-
           return;
         }
-
         setLinked(resolved.link, true);
       },
     });
@@ -192,7 +183,6 @@ export function useLinkedPullRequestActions(input: {
   const menuActions = (link: ThreadPullRequestLink): MenuAction[] => {
     const open = link.snapshot === null || link.snapshot.state === "open";
     const watching = link.watch !== undefined;
-
     return [
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
@@ -219,8 +209,10 @@ export function useLinkedPullRequestActions(input: {
   };
 
   const onMenuAction = (link: ThreadPullRequestLink, action: string) => {
-    if (action === "copy") void Clipboard.setStringAsync(link.url);
-    else if (action === "browser")
+    if (action === "copy") {
+      notifyClipboardWriteStart();
+      void Clipboard.setStringAsync(link.url);
+    } else if (action === "browser")
       void tryOpenExternalUrl(link.url, "pull-request").then((opened) => {
         if (!opened) {
           const term = changeRequestTermKind(
@@ -229,7 +221,6 @@ export function useLinkedPullRequestActions(input: {
               sourceControlClients.get(undefined)
             ).changeRequest,
           );
-
           Dialog.alert(
             gt`${select(
               { term },

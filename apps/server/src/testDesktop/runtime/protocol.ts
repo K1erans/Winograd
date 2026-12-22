@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Virtual and device desktops drive local processes, sockets and files at the Node boundary. Desktop stream and device timers run outside the Effect runtime.
 // The bridge speaks an ordered binary protocol on a Node child stream.
 import type { DesktopInput, DesktopLaunch } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";

@@ -3,6 +3,7 @@ import {
   MessageId,
   OrchestrationMessageContext,
   ThreadId,
+  type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -12,12 +13,14 @@ import {
   buildMessageContext,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
+  previewAnnotationTargetText,
   resolveUserMessageContext,
   selectedMessageContextFragment,
   reviewCommentContextRecord,
   terminalContextRecord,
   uploadedAttachmentContextRecord,
 } from "./composerContextRecords";
+import { mSource } from "gt-react";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -56,7 +59,6 @@ const annotation: PreviewAnnotationPayload = {
 describe("composerContextRecords", () => {
   it("copies only ready or persisted server-side attachment IDs", () => {
     const environmentId = EnvironmentId.make("env");
-
     const image = {
       type: "image" as const,
       id: "local-image",
@@ -66,7 +68,6 @@ describe("composerContextRecords", () => {
       file: new File(["x"], "shot.png"),
       previewUrl: "blob:shot",
     };
-
     expect(uploadedAttachmentContextRecord(image, undefined)).toBeNull();
     expect(
       uploadedAttachmentContextRecord(image, { status: "uploading", environmentId, progress: 0.5 }),
@@ -86,7 +87,6 @@ describe("composerContextRecords", () => {
         attachmentId: "uploaded-image",
       }),
     ).toMatchObject({ attachmentId: "uploaded-image", contextId: "image_local-image" });
-
     const file = {
       type: "file" as const,
       id: "local-file",
@@ -95,7 +95,6 @@ describe("composerContextRecords", () => {
       sizeBytes: 1,
       file: null,
     };
-
     expect(uploadedAttachmentContextRecord(file, undefined)).toBeNull();
     expect(
       uploadedAttachmentContextRecord(
@@ -106,7 +105,6 @@ describe("composerContextRecords", () => {
   });
   it("scopes colliding producer ids and links the annotation to its screenshot record", () => {
     const id = "same.id:1";
-
     const context = buildMessageContext({
       terminalContexts: [
         {
@@ -160,7 +158,6 @@ describe("composerContextRecords", () => {
         },
       ],
     })!;
-
     expect(decodeMessageContext(context).records).toHaveLength(5);
     const preview = context.records.find((record) => record.kind === "preview-annotation");
     const image = context.records.find((record) => record.kind === "image");
@@ -179,20 +176,30 @@ describe("composerContextRecords", () => {
         value: "first\nsecond → third",
       },
     ];
-
     const restored = previewAnnotationFromRecord(
       previewAnnotationContextRecord({ ...annotation, styleChanges }),
     );
-
     expect(restored.styleChanges).toEqual(styleChanges);
     expect(restored.elements[0]?.id).toBe("el_1");
+  });
+
+  it.each([
+    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
+    ["combining marks", "e\u0301\u0302"],
+  ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
+    const prefix = "a".repeat(45);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${prefix}${cluster} and make the button bigger`,
+    });
+    expect(record.label).toBe(`${prefix}…`);
   });
 
   it("keeps an annotation whose element metadata exceeds the contract limits", () => {
     const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
     const longTagName = `custom-${"x".repeat(260)}`;
     const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
-
+    const longStyleValue = "8px ".repeat(2_100);
     const record = previewAnnotationContextRecord({
       ...annotation,
       elements: annotation.elements.map((target) => ({
@@ -213,6 +220,8 @@ describe("composerContextRecords", () => {
       styleChanges: annotation.styleChanges.map((change) => ({
         ...change,
         selector: longSelector,
+        previousValue: longStyleValue,
+        value: longStyleValue,
       })),
     });
 
@@ -229,6 +238,34 @@ describe("composerContextRecords", () => {
       },
     });
     expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
+    const clampedStyleValue = `${longStyleValue.slice(0, 7_999)}…`;
+    expect(record.styleChangeDetails?.[0]).toMatchObject({
+      previousValue: clampedStyleValue,
+      value: clampedStyleValue,
+    });
+    expect(record.styleChanges[0]).toBe(`font-size: ${longStyleValue.slice(0, 2_036)}…`);
+  });
+
+  it("keeps an annotation with more selected elements and style changes than a record holds", () => {
+    // Each Region drag adds up to 20 elements to the selection, so three drags pass 50.
+    const elements = Array.from({ length: 60 }, (_, index) => ({
+      ...annotation.elements[0]!,
+      id: `el_${index}`,
+    }));
+    const styleChanges = elements.flatMap((target) =>
+      ["font-size", "color", "padding", "margin"].map((property) => ({
+        targetId: target.id,
+        selector: "#pay",
+        property,
+        previousValue: "",
+        value: "1px",
+      })),
+    );
+    const record = previewAnnotationContextRecord({ ...annotation, elements, styleChanges });
+
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elementIds).toHaveLength(50);
+    expect(record.elementIds?.[49]).toBe("el_49");
   });
 
   it("clamps oversized review and terminal selections so the records still encode", () => {
@@ -263,11 +300,30 @@ describe("composerContextRecords", () => {
       lineEnd: 2_000,
       text: `${"t".repeat(63_985)}${"😀".repeat(8)}`,
     });
-
     expect(terminal.text).toBe(`${"t".repeat(63_985)}\n… truncated …`);
     expect(decodeMessageContext({ version: 1, records: [terminal] }).records).toMatchObject([
       { kind: "terminal", text: terminal.text },
     ]);
+  });
+
+  it("keeps marked regions and drawings that older messages list only in their summary", () => {
+    const targetText = (targetSummary: string) =>
+      previewAnnotationTargetText({ targetSummary }, mSource);
+    expect(targetText("1 selected element, 2 marked regions, 3 drawings.")).toBe(
+      "1 selected element, 2 marked regions, 3 drawings",
+    );
+    expect(targetText("1 marked region, 1 drawing.")).toBe("1 marked region, 1 drawing");
+
+    const { elements: _e, elementIds: _ids, ...older } = previewAnnotationContextRecord(annotation);
+    const pasted = (fields: Partial<PreviewAnnotationContextRecord>) =>
+      previewAnnotationContextRecord(previewAnnotationFromRecord({ ...older, ...fields }))
+        .targetSummary;
+    expect(pasted({ targetSummary: "1 selected element, 2 marked regions, 3 drawings." })).toBe(
+      "2 marked regions, 3 drawings",
+    );
+    expect(
+      pasted({ targetSummary: `${"9".repeat(400)} marked regions`, strokeCount: 2 ** 31 }),
+    ).toBe("500 marked regions, 500 drawings");
   });
 
   it("resolves structured context directly and upgrades legacy text otherwise", () => {
@@ -290,13 +346,10 @@ describe("composerContextRecords", () => {
         ],
       },
     });
-
     expect(structured.recordsById.get("review-comment_rc-1")?.kind).toBe("review-comment");
-
     const legacy = resolveUserMessageContext({
       text: "hi\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>",
     });
-
     expect(legacy.text).toBe("hi\n\n[T line 1](t3-context://v1/terminal/legacy_terminal_1)");
     expect(legacy.recordsById.get("legacy_terminal_1")?.kind).toBe("terminal");
   });
@@ -315,7 +368,6 @@ describe("producer ids that do not fit the grammar", () => {
       text: "",
       diff: "",
     });
-
     expect(record.contextId).toMatch(/^review-comment_pull-request-finding-42-[0-9a-f]{16}$/);
     expect(
       resolveUserMessageContext({
@@ -337,7 +389,6 @@ describe("selectedMessageContextFragment", () => {
     lineEnd: 1,
     text: "A",
   });
-
   const review = reviewCommentContextRecord({
     id: "rc-1",
     sectionId: "s",
@@ -349,7 +400,6 @@ describe("selectedMessageContextFragment", () => {
     text: "",
     diff: "",
   });
-
   const input = {
     records: [terminal, review],
     environmentId: EnvironmentId.make("env"),

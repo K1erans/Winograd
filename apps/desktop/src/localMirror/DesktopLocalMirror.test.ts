@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests DesktopLocalMirror graceful worker shutdown and Audit 3 L1 crash recovery.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests DesktopLocalMirror graceful worker shutdown and Audit 3 L1 crash recovery.
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

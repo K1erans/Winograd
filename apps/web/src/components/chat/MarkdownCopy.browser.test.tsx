@@ -10,13 +10,11 @@ function withoutAsyncClipboard() {
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
-
   return {
     execCommand,
     [Symbol.dispose]() {
       execCommand.mockRestore();
       Reflect.deleteProperty(navigator, "clipboard");
-
       if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
     },
   };
@@ -39,7 +37,6 @@ describe("markdown copy without the async clipboard", () => {
       // The block renders no links and reads no route.
       { router: false },
     );
-
     using clipboard = withoutAsyncClipboard();
 
     await userEvent.click(screen.getByRole("button", { name: "Copy code" }));

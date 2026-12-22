@@ -33,7 +33,6 @@ import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedTunnelBinding from "./ManagedTunnelBinding.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
-import { Predicate } from "effect";
 
 export class ManagedEndpointProvisioningNotConfigured extends Schema.TaggedError<ManagedEndpointProvisioningNotConfigured>()(
   "ManagedEndpointProvisioningNotConfigured",
@@ -151,6 +150,18 @@ export type ManagedEndpointOriginSyncResult = "ready" | "recovery_required";
 
 export type ManagedEndpointDeprovisionTarget = ManagedEndpointAllocations.ManagedEndpointAllocation;
 
+export interface ManagedEndpointReleaseInput {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly expectedTunnelId?: string;
+  readonly expectedInactiveBefore?: string;
+  readonly expectedStatus?: "inactive" | "down";
+  readonly markReleased?: boolean;
+}
+
+/** `kept` means concurrent provisioning or a live connector kept the tunnel. */
+export type ManagedEndpointReleaseOutcome = "deleted" | "gone" | "kept";
+
 export class ManagedEndpointProvider extends Context.Service<
   ManagedEndpointProvider,
   {
@@ -187,24 +198,23 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly forceDisconnect?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
-    readonly release: (input: {
-      readonly userId: string;
-      readonly environmentId: string;
-      readonly expectedTunnelId?: string;
-      readonly expectedInactiveBefore?: string;
-      readonly expectedStatus?: "inactive" | "down";
-      readonly markReleased?: boolean;
-    }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
+    readonly release: (
+      input: ManagedEndpointReleaseInput,
+    ) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
+    /** Like `release`, but tells a deletion apart from a tunnel that was already gone. */
+    readonly releaseWithOutcome: (
+      input: ManagedEndpointReleaseInput,
+    ) => Effect.Effect<ManagedEndpointReleaseOutcome, ManagedEndpointDeprovisioningFailed>;
   }
 >()("t3code-relay/environments/ManagedEndpointProvider") {}
 
 export interface ManagedEndpointTunnel {
-  readonly id?: string | null;
-  readonly name?: string | null;
-  readonly status?: string | null;
-  readonly createdAt?: string | null;
-  readonly connsInactiveAt?: string | null;
-  readonly deletedAt?: string | null;
+  readonly id?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly status?: string | null | undefined;
+  readonly createdAt?: string | null | undefined;
+  readonly connsInactiveAt?: string | null | undefined;
+  readonly deletedAt?: string | null | undefined;
 }
 
 export interface ManagedEndpointTunnelListRequest {
@@ -240,7 +250,6 @@ export class ManagedEndpointTunnelClientError extends Schema.TaggedError<Managed
 ) {
   override get message(): string {
     const target = this.tunnelId ?? this.tunnelName;
-
     return `Managed endpoint tunnel provider '${this.operation}' request failed${target === undefined ? "" : ` for '${target}'`}`;
   }
 }
@@ -257,11 +266,14 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     ) => Effect.Effect<
       {
         readonly result: ReadonlyArray<ManagedEndpointTunnel>;
-        readonly resultInfo?: {
-          readonly page?: number | null;
-          readonly perPage?: number | null;
-          readonly totalCount?: number | null;
-        } | null;
+        readonly resultInfo?:
+          | {
+              readonly page?: number | null | undefined;
+              readonly perPage?: number | null | undefined;
+              readonly totalCount?: number | null | undefined;
+            }
+          | null
+          | undefined;
       },
       ManagedEndpointTunnelClientError
     >;
@@ -281,8 +293,8 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     readonly getConfiguration: (tunnelId: string) => Effect.Effect<
       {
         readonly ingress: ReadonlyArray<{
-          readonly hostname?: string | null;
-          readonly path?: string | null;
+          readonly hostname?: string | null | undefined;
+          readonly path?: string | null | undefined;
           readonly service: string;
         }>;
       },
@@ -328,7 +340,6 @@ export class ManagedEndpointDnsClientError extends Schema.TaggedError<ManagedEnd
 ) {
   override get message(): string {
     const target = this.dnsRecordId ?? this.hostname;
-
     return `Managed endpoint DNS provider '${this.operation}' request failed${target === undefined ? "" : ` for '${target}'`}`;
   }
 }
@@ -362,22 +373,18 @@ const requireCloudflareSettings = Effect.fnUntraced(function* (
   const baseDomain = settings.managedEndpointBaseDomain;
   const namespace = settings.managedEndpointNamespace;
   const missingSettings: Array<"managedEndpointBaseDomain" | "managedEndpointNamespace"> = [];
-
   if (!baseDomain) {
     missingSettings.push("managedEndpointBaseDomain");
   }
-
   if (!namespace) {
     missingSettings.push("managedEndpointNamespace");
   }
-
   if (!baseDomain || !namespace) {
     return yield* new ManagedEndpointProvisioningNotConfigured({
       ...input,
       missingSettings,
     });
   }
-
   return {
     baseDomain,
     namespace,
@@ -388,7 +395,6 @@ function formatOriginService(origin: RelayManagedEndpointOrigin): string {
   const host = origin.localHttpHost.includes(":")
     ? `[${origin.localHttpHost.replace(/^\[(.*)\]$/u, "$1")}]`
     : origin.localHttpHost;
-
   return `http://${host}:${origin.localHttpPort}`;
 }
 
@@ -402,7 +408,6 @@ function normalizeHostname(hostname: string): string {
 
 function isLoopbackOrigin(origin: RelayManagedEndpointOrigin): boolean {
   const hostname = normalizeHostname(origin.localHttpHost);
-
   return (
     (hostname === "127.0.0.1" || hostname === "::1" || hostname === "localhost") &&
     Number.isInteger(origin.localHttpPort) &&
@@ -412,23 +417,20 @@ function isLoopbackOrigin(origin: RelayManagedEndpointOrigin): boolean {
 }
 
 function isManagedEndpointNotFound(cause: unknown): boolean {
-  if (!Predicate.isObjectOrArray(cause)) {
+  if (typeof cause !== "object" || cause === null) {
     return false;
   }
-
   if (
     "_tag" in cause &&
-    (Predicate.isTagged(cause, "NotFound") ||
-      Predicate.isTagged(cause, "TunnelNotFound") ||
-      Predicate.isTagged(cause, "RecordNotFound"))
+    (cause._tag === "NotFound" ||
+      cause._tag === "TunnelNotFound" ||
+      cause._tag === "RecordNotFound")
   ) {
     return true;
   }
-
   if ("status" in cause && cause.status === 404) {
     return true;
   }
-
   return "cause" in cause && isManagedEndpointNotFound(cause.cause);
 }
 
@@ -442,23 +444,20 @@ export class CloudflareApiPaused extends Schema.TaggedError<CloudflareApiPaused>
 }
 
 export function isCloudflareRateLimited(cause: unknown): boolean {
-  if (!Predicate.isObjectOrArray(cause)) {
+  if (typeof cause !== "object" || cause === null) {
     return false;
   }
-
   if (
     "_tag" in cause &&
-    (Predicate.isTagged(cause, "TooManyRequests") ||
-      Predicate.isTagged(cause, "CloudflareRateLimited") ||
-      Predicate.isTagged(cause, "CloudflareApiPaused"))
+    (cause._tag === "TooManyRequests" ||
+      cause._tag === "CloudflareRateLimited" ||
+      cause._tag === "CloudflareApiPaused")
   ) {
     return true;
   }
-
   if ("status" in cause && cause.status === 429) {
     return true;
   }
-
   return "cause" in cause && isCloudflareRateLimited(cause.cause);
 }
 
@@ -467,61 +466,11 @@ const CLOUDFLARE_MAX_RATE_LIMIT_PAUSE = Duration.minutes(2);
 
 function cloudflareRateLimitPauseMillis(cause: unknown): number {
   const retryAfter =
-    Predicate.isObjectOrArray(cause) && "retryAfter" in cause ? cause.retryAfter : undefined;
-
+    typeof cause === "object" && cause !== null && "retryAfter" in cause
+      ? cause.retryAfter
+      : undefined;
   const pause = Duration.isDuration(retryAfter) ? retryAfter : CLOUDFLARE_DEFAULT_RATE_LIMIT_PAUSE;
-
   return Duration.toMillis(Duration.min(pause, CLOUDFLARE_MAX_RATE_LIMIT_PAUSE));
-}
-
-const CloudflareApiPausedPayload = Schema.TaggedStruct("CloudflareApiPaused", {
-  retryAfterMillis: Schema.Number,
-});
-
-const decodeCloudflareApiPausedPayload = Schema.decodeUnknownOption(CloudflareApiPausedPayload);
-
-interface MutableDeprovisioningFailureFields<E> {
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly stage: typeof ManagedEndpointDeprovisioningStage.Type;
-  tunnelId?: string;
-  dnsRecordId?: string;
-  readonly cause: E;
-}
-
-function createDeprovisioningFailed<E>(
-  input: { readonly userId: string; readonly environmentId: string },
-  stage: typeof ManagedEndpointDeprovisioningStage.Type,
-  allocation: { readonly tunnelId: string | null; readonly dnsRecordId: string | null },
-  cause: E,
-) {
-  const fields: MutableDeprovisioningFailureFields<E> = {
-    userId: input.userId,
-    environmentId: input.environmentId,
-    stage,
-    cause,
-  };
-
-  if (allocation.tunnelId !== null) {
-    fields.tunnelId = allocation.tunnelId;
-  }
-
-  if (allocation.dnsRecordId !== null) {
-    fields.dnsRecordId = allocation.dnsRecordId;
-  }
-
-  return new ManagedEndpointDeprovisioningFailed(fields);
-}
-
-interface MutableInvalidTunnelResponseFields {
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly stage: "validate-tunnel-response";
-  readonly reason: "invalid-tunnel-response";
-  readonly hostname: string;
-  readonly tunnelName: string;
-  returnedTunnelId?: string;
-  returnedTunnelName?: string;
 }
 
 /**
@@ -530,28 +479,21 @@ interface MutableInvalidTunnelResponseFields {
  */
 export function cloudflareRetryAfterMillis(cause: unknown): number | undefined {
   for (let current = cause, depth = 0; depth < 8; depth++) {
-    if (!Predicate.isObjectOrArray(current)) return undefined;
-
-    if ("_tag" in current && Predicate.isTagged(current, "CloudflareApiPaused")) {
-      return Option.match(decodeCloudflareApiPausedPayload(current), {
-        onNone: () => undefined,
-        onSome: (paused) => paused.retryAfterMillis,
-      });
+    if (typeof current !== "object" || current === null) return undefined;
+    if ("_tag" in current && current._tag === "CloudflareApiPaused") {
+      const retryAfterMillis: unknown = Reflect.get(current, "retryAfterMillis");
+      return typeof retryAfterMillis === "number" ? retryAfterMillis : undefined;
     }
-
     if (
       ("_tag" in current &&
-        (Predicate.isTagged(current, "TooManyRequests") ||
-          Predicate.isTagged(current, "CloudflareRateLimited"))) ||
+        (current._tag === "TooManyRequests" || current._tag === "CloudflareRateLimited")) ||
       ("status" in current && current.status === 429)
     ) {
       return cloudflareRateLimitPauseMillis(current);
     }
-
     if (!("cause" in current)) return undefined;
     current = current.cause;
   }
-
   return undefined;
 }
 
@@ -560,7 +502,6 @@ export function cloudflareRetryAfterMillis(cause: unknown): number | undefined {
 // Rate limits surface at once instead; other transient failures still retry.
 const withoutRateLimitRetries: CloudflareRetry.Factory = (lastError) => {
   const defaults = CloudflareRetry.makeDefault(lastError);
-
   return {
     ...defaults,
     while: (error) => !isCloudflareRateLimited(error) && (defaults.while?.(error) ?? false),
@@ -579,7 +520,6 @@ const CLOUDFLARE_PAUSE_REFRESH_MILLIS = 5_000;
 const makeCloudflareApiGate = (alchemyRuntimeContext: Alchemy.BaseRuntimeContext) => {
   let pausedUntilMillis = 0;
   let checkedAtMillis = Number.NEGATIVE_INFINITY;
-
   return (pause: CloudflareApiPause.CloudflareApiPause["Service"]) => {
     const recordRateLimit = Effect.fn("relay.cloudflare_api_pause.rate_limited")(function* (
       cause: unknown,
@@ -590,21 +530,18 @@ const makeCloudflareApiGate = (alchemyRuntimeContext: Alchemy.BaseRuntimeContext
       yield* Effect.annotateCurrentSpan({ "relay.cloudflare.pause_ms": pauseMillis });
       yield* pause.pauseUntil(until);
     });
-
     return <A, E>(
       call: Effect.Effect<A, E, Alchemy.RuntimeContext>,
       timeout: Duration.Input = "8 seconds",
     ): Effect.Effect<A, E | CloudflareApiPaused | Cause.TimeoutError> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-
         if (now >= pausedUntilMillis && now - checkedAtMillis >= CLOUDFLARE_PAUSE_REFRESH_MILLIS) {
           checkedAtMillis = now;
           // Read first: a 429 recorded while the read is in flight must win.
           const shared = yield* pause.pausedUntilMillis;
           pausedUntilMillis = Math.max(pausedUntilMillis, shared);
         }
-
         // A paused call never reaches Cloudflare, so it leaves no 429 behind.
         // Its own span keeps a storm visible to the rate-limit monitors.
         if (now < pausedUntilMillis) {
@@ -612,7 +549,6 @@ const makeCloudflareApiGate = (alchemyRuntimeContext: Alchemy.BaseRuntimeContext
             Effect.withSpan("relay.cloudflare_api_pause.rejected"),
           );
         }
-
         return yield* call.pipe(
           Effect.provideService(CloudflareRetry.Retry, withoutRateLimitRetries),
           Effect.timeout(timeout),
@@ -631,18 +567,16 @@ const makeCloudflareApiGate = (alchemyRuntimeContext: Alchemy.BaseRuntimeContext
  * the tunnel.
  */
 function isManagedEndpointTunnelInUse(cause: unknown): boolean {
-  if (!Predicate.isObjectOrArray(cause)) {
+  if (typeof cause !== "object" || cause === null) {
     return false;
   }
-
   if (
     "message" in cause &&
-    Predicate.isString(cause.message) &&
+    typeof cause.message === "string" &&
     cause.message.includes("has active connections")
   ) {
     return true;
   }
-
   return "cause" in cause && isManagedEndpointTunnelInUse(cause.cause);
 }
 
@@ -675,18 +609,15 @@ const make = Effect.gen(function* () {
     dnsRecord: ManagedEndpointCnameRecordInput,
   ) {
     const keptRecord = records.find((record) => record.id === preferredDnsRecordId) ?? records[0];
-
     if (keptRecord === undefined) {
       return null;
     }
-
     yield* Effect.forEach(
       records,
       (record) => (record.id === keptRecord.id ? Effect.void : dns.deleteRecord(record.id)),
       { discard: true },
     );
     yield* dns.updateRecord(keptRecord.id, dnsRecord);
-
     return keptRecord.id;
   });
 
@@ -705,36 +636,29 @@ const make = Effect.gen(function* () {
               isManagedEndpointNotFound(error.cause) ? Effect.succeed(false) : Effect.fail(error),
           }),
         );
-
       if (checkpointedRecordUpdated) {
         return preferredDnsRecordId;
       }
     }
-
     const existingDnsRecords = yield* dns.listRecords(hostname);
-
     const existingDnsRecordId = yield* updateExistingDnsRecords(
       existingDnsRecords,
       preferredDnsRecordId,
       dnsRecord,
     );
-
     if (existingDnsRecordId !== null) {
       return existingDnsRecordId;
     }
-
     return yield* dns.createRecord(dnsRecord).pipe(
       Effect.map((record) => record.id),
       Effect.catchTags({
         ManagedEndpointDnsClientError: (createError) =>
           Effect.gen(function* () {
             let records = yield* dns.listRecords(hostname);
-
             for (let attempt = 0; records.length === 0 && attempt < 4; attempt++) {
               yield* Effect.sleep("200 millis");
               records = yield* dns.listRecords(hostname);
             }
-
             return records;
           }).pipe(
             Effect.flatMap((records) =>
@@ -760,7 +684,6 @@ const make = Effect.gen(function* () {
     origin: RelayManagedEndpointOrigin,
   ) {
     const { tunnelId } = allocation;
-
     if (
       tunnelId === null ||
       allocation.readyAt === null ||
@@ -771,7 +694,6 @@ const make = Effect.gen(function* () {
     ) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
-
     const failed = (
       stage: "verify-tunnel" | "get-tunnel-token",
       cause: ManagedEndpointTunnelClientError,
@@ -785,7 +707,6 @@ const make = Effect.gen(function* () {
         tunnelId,
         cause,
       });
-
     const recorded = yield* tunnels.get(tunnelId).pipe(
       Effect.asSome,
       Effect.catchTags({
@@ -795,17 +716,13 @@ const make = Effect.gen(function* () {
             : Effect.fail(failed("verify-tunnel", cause)),
       }),
     );
-
     if (Option.isNone(recorded) || recorded.value.deletedAt) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
-
     const connectorToken = yield* tunnels
       .getToken(tunnelId)
       .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
-
     yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
-
     return Option.some<ManagedEndpointProvisioningResult>({
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
@@ -848,7 +765,6 @@ const make = Effect.gen(function* () {
           port: input.origin.localHttpPort,
         });
       }
-
       const allocation = yield* allocations.get(input).pipe(
         Effect.mapError(
           (cause) =>
@@ -859,7 +775,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       if (
         allocation === null ||
         allocation.tunnelId !== input.tunnelId ||
@@ -868,14 +783,11 @@ const make = Effect.gen(function* () {
       ) {
         return "recovery_required";
       }
-
       const cf = yield* requireCloudflareSettings(config, input);
-
       const recordedEndpoint = ManagedEndpointAllocations.resolveReadyManagedEndpoint({
         allocation,
         baseDomain: cf.baseDomain,
       });
-
       if (
         recordedEndpoint === null ||
         recordedEndpoint.httpBaseUrl !== input.endpoint.httpBaseUrl ||
@@ -889,7 +801,6 @@ const make = Effect.gen(function* () {
           hostname: allocation.hostname,
         });
       }
-
       const verifyTunnel = <A>(read: Effect.Effect<A, ManagedEndpointTunnelClientError>) =>
         read.pipe(
           Effect.asSome,
@@ -908,40 +819,31 @@ const make = Effect.gen(function* () {
                   ),
           }),
         );
-
       // Released records retain tunnel ids; verify Cloudflare still has the tunnel before reconnecting.
       const recorded = yield* verifyTunnel(tunnels.get(input.tunnelId));
-
       if (Option.isNone(recorded) || recorded.value.deletedAt) {
         return "recovery_required";
       }
-
       const originService = formatOriginService(input.origin);
-
       if (
         allocation.origin?.localHttpHost === input.origin.localHttpHost &&
         allocation.origin.localHttpPort === input.origin.localHttpPort
       ) {
         // Live ingress can drift from the recorded origin; only a matching rule skips the rewrite.
         const configuration = yield* verifyTunnel(tunnels.getConfiguration(input.tunnelId));
-
         if (Option.isNone(configuration)) {
           return "recovery_required";
         }
-
         const hostname = normalizeHostname(allocation.hostname);
-
         // Cloudflare routes by the first matching rule, so an earlier wildcard or catch-all wins.
         const rule = configuration.value.ingress.find((entry) => {
           if (entry.hostname == null) return true;
           const candidate = normalizeHostname(entry.hostname);
-
           return (
             candidate === hostname ||
             (candidate.startsWith("*.") && hostname.endsWith(candidate.slice(1)))
           );
         });
-
         // A path-restricted rule leaves other paths to later rules, so it cannot prove routing.
         if (rule?.service === originService && !rule.path) {
           return "ready";
@@ -997,7 +899,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       if (Option.isNone(updated) || updated.value === "stale") {
         return yield* new ManagedEndpointProvisioningFailed({
           ...input,
@@ -1005,10 +906,206 @@ const make = Effect.gen(function* () {
           reason: "claim-lost",
         });
       }
-
       return updated.value === "configured" ? "ready" : "recovery_required";
     },
   );
+
+  const releaseWithOutcome = Effect.fn("relay.managed_endpoint_provider.release")(function* (
+    input: ManagedEndpointReleaseInput,
+  ): Effect.fn.Return<ManagedEndpointReleaseOutcome, ManagedEndpointDeprovisioningFailed> {
+    yield* Effect.annotateCurrentSpan({
+      "relay.user_id": input.userId,
+      "relay.environment_id": input.environmentId,
+    });
+    const allocation = yield* allocations.get(input).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ManagedEndpointDeprovisioningFailed({
+            ...input,
+            stage: "load-allocation",
+            cause,
+          }),
+      ),
+    );
+    const tunnelId = allocation?.tunnelId ?? null;
+    if (allocation === null || tunnelId === null) {
+      return "gone";
+    }
+    if (input.expectedTunnelId !== undefined && input.expectedTunnelId !== tunnelId) {
+      return "kept";
+    }
+    // Claim before deleting: concurrent provisioning can advance the generation and reuse the tunnel.
+    const claimedGeneration = yield* allocations
+      .claimRelease({
+        userId: input.userId,
+        environmentId: input.environmentId,
+        tunnelId,
+        generation: allocation.generation,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ManagedEndpointDeprovisioningFailed({
+              ...input,
+              stage: "claim-release",
+              tunnelId,
+              cause,
+            }),
+        ),
+      );
+    if (claimedGeneration === null) {
+      return "kept";
+    }
+    const confirmTunnelGone = (
+      failure: ManagedEndpointDeprovisioningFailed,
+    ): Effect.Effect<void, ManagedEndpointDeprovisioningFailed> =>
+      tunnels.get(tunnelId).pipe(
+        Effect.andThen(Effect.fail(failure)),
+        Effect.catchTags({
+          ManagedEndpointTunnelClientError: (lookupFailure) =>
+            isManagedEndpointNotFound(lookupFailure.cause) ? Effect.void : Effect.fail(failure),
+        }),
+      );
+    const deleteTunnel = ignoreNotFound(tunnels.delete(tunnelId)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ManagedEndpointDeprovisioningFailed({
+            ...input,
+            stage: "delete-tunnel",
+            tunnelId,
+            cause,
+          }),
+      ),
+    );
+    if (input.expectedInactiveBefore !== undefined && input.expectedStatus !== undefined) {
+      const expectedStatus = input.expectedStatus;
+      const inactiveBefore = input.expectedInactiveBefore;
+      const currentTunnel = yield* tunnels.get(tunnelId).pipe(
+        Effect.asSome,
+        Effect.catchTags({
+          ManagedEndpointTunnelClientError: (cause) =>
+            isManagedEndpointNotFound(cause.cause)
+              ? Effect.succeedNone
+              : Effect.fail(
+                  new ManagedEndpointDeprovisioningFailed({
+                    ...input,
+                    stage: "load-tunnel",
+                    tunnelId,
+                    cause,
+                  }),
+                ),
+        }),
+      );
+      if (Option.isNone(currentTunnel)) {
+        // A retry after the delete succeeded but its commit failed still owes the released marker.
+        if (input.markReleased === true) {
+          yield* allocations
+            .claimRelease({
+              userId: input.userId,
+              environmentId: input.environmentId,
+              tunnelId,
+              generation: claimedGeneration,
+              markReleased: true,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDeprovisioningFailed({
+                    ...input,
+                    stage: "claim-release",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            );
+        }
+        return "gone";
+      }
+      const inactiveAt =
+        expectedStatus === "down"
+          ? currentTunnel.value.connsInactiveAt
+          : currentTunnel.value.createdAt;
+      if (
+        currentTunnel.value.id !== tunnelId ||
+        currentTunnel.value.status !== expectedStatus ||
+        typeof inactiveAt !== "string"
+      ) {
+        return "kept";
+      }
+      const inactiveTime = DateTime.make(inactiveAt);
+      const cutoff = DateTime.make(inactiveBefore);
+      if (
+        Option.isNone(inactiveTime) ||
+        Option.isNone(cutoff) ||
+        inactiveTime.value.epochMilliseconds > cutoff.value.epochMilliseconds
+      ) {
+        return "kept";
+      }
+    }
+    const released = yield* allocations
+      .withClaimedTunnel(
+        {
+          userId: input.userId,
+          environmentId: input.environmentId,
+          tunnelId,
+          generation: claimedGeneration,
+        },
+        Effect.gen(function* () {
+          const finalGeneration = yield* allocations
+            .claimRelease({
+              userId: input.userId,
+              environmentId: input.environmentId,
+              tunnelId,
+              generation: claimedGeneration,
+              ...(input.markReleased === true ? { markReleased: true } : {}),
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDeprovisioningFailed({
+                    ...input,
+                    stage: "claim-release",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            );
+          if (finalGeneration === null) {
+            return false;
+          }
+          // A timed-out deletion may have succeeded; confirm Cloudflare state before rolling back the claim.
+          return yield* deleteTunnel.pipe(
+            Effect.as(true),
+            Effect.catchTags({
+              ManagedEndpointDeprovisioningFailed: (failure) =>
+                isManagedEndpointTunnelInUse(failure.cause)
+                  ? Effect.fail(failure)
+                  : confirmTunnelGone(failure).pipe(Effect.as(true)),
+            }),
+          );
+        }),
+      )
+      .pipe(
+        Effect.catchTags({
+          // Return false only after the refused deletion rolls back the release marker.
+          ManagedEndpointDeprovisioningFailed: (failure) =>
+            isManagedEndpointTunnelInUse(failure.cause)
+              ? Effect.succeedSome(false)
+              : Effect.fail(failure),
+          ManagedEndpointAllocationPersistenceError: (cause) =>
+            Effect.fail(
+              new ManagedEndpointDeprovisioningFailed({
+                ...input,
+                stage: "claim-release",
+                tunnelId,
+                cause,
+              }),
+            ),
+        }),
+      );
+    // Keep the allocation recorded so offline environments stay authorized and report offline, not unauthorized.
+    return Option.getOrElse(released, () => false) ? "deleted" : "kept";
+  });
 
   return ManagedEndpointProvider.of({
     prepareDeprovision,
@@ -1018,14 +1115,11 @@ const make = Effect.gen(function* () {
         "relay.user_id": input.userId,
         "relay.environment_id": input.environmentId,
       });
-
       const allocation =
         input.target === undefined ? yield* prepareDeprovision(input) : input.target;
-
       if (allocation === null) {
         return true;
       }
-
       const claimedGeneration = yield* allocations
         .claimDeprovision({
           userId: input.userId,
@@ -1033,21 +1127,24 @@ const make = Effect.gen(function* () {
           generation: allocation.generation,
         })
         .pipe(
-          Effect.mapError((cause) =>
-            createDeprovisioningFailed(input, "claim-deprovision", allocation, cause),
+          Effect.mapError(
+            (cause) =>
+              new ManagedEndpointDeprovisioningFailed({
+                ...input,
+                stage: "claim-deprovision",
+                ...(allocation.tunnelId === null ? {} : { tunnelId: allocation.tunnelId }),
+                ...(allocation.dnsRecordId === null ? {} : { dnsRecordId: allocation.dnsRecordId }),
+                cause,
+              }),
           ),
         );
-
       if (claimedGeneration === null) {
         return false;
       }
-
       const tunnelId = allocation.tunnelId;
       let tunnelDeleted = false;
-
       const deprovision = Effect.gen(function* () {
         const dnsRecordId = allocation.dnsRecordId;
-
         if (dnsRecordId !== null) {
           yield* ignoreNotFound(dns.deleteRecord(dnsRecordId)).pipe(
             Effect.mapError(
@@ -1061,7 +1158,6 @@ const make = Effect.gen(function* () {
             ),
           );
         }
-
         if (tunnelId !== null) {
           const deleteTunnel = Effect.suspend(() => ignoreNotFound(tunnels.delete(tunnelId))).pipe(
             Effect.mapError(
@@ -1074,7 +1170,6 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
-
           yield* deleteTunnel.pipe(
             Effect.catchTags({
               ManagedEndpointDeprovisioningFailed: (failure) =>
@@ -1096,7 +1191,6 @@ const make = Effect.gen(function* () {
           );
           tunnelDeleted = true;
         }
-
         return yield* allocations
           .removeClaimed({
             userId: input.userId,
@@ -1104,16 +1198,23 @@ const make = Effect.gen(function* () {
             generation: claimedGeneration,
           })
           .pipe(
-            Effect.mapError((cause) =>
-              createDeprovisioningFailed(input, "remove-allocation", allocation, cause),
+            Effect.mapError(
+              (cause) =>
+                new ManagedEndpointDeprovisioningFailed({
+                  ...input,
+                  stage: "remove-allocation",
+                  ...(allocation.tunnelId === null ? {} : { tunnelId: allocation.tunnelId }),
+                  ...(allocation.dnsRecordId === null
+                    ? {}
+                    : { dnsRecordId: allocation.dnsRecordId }),
+                  cause,
+                }),
             ),
           );
       });
-
       if (tunnelId === null) {
         return yield* deprovision;
       }
-
       const removed = yield* allocations
         .withClaimedTunnel(
           {
@@ -1161,209 +1262,12 @@ const make = Effect.gen(function* () {
               : Effect.void,
           ),
         );
-
       return Option.getOrElse(removed, () => false);
     }),
-    release: Effect.fn("relay.managed_endpoint_provider.release")(function* (input) {
-      yield* Effect.annotateCurrentSpan({
-        "relay.user_id": input.userId,
-        "relay.environment_id": input.environmentId,
-      });
-
-      const allocation = yield* allocations.get(input).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ManagedEndpointDeprovisioningFailed({
-              ...input,
-              stage: "load-allocation",
-              cause,
-            }),
-        ),
-      );
-
-      const tunnelId = allocation?.tunnelId ?? null;
-
-      if (allocation === null || tunnelId === null) {
-        return true;
-      }
-
-      if (input.expectedTunnelId !== undefined && input.expectedTunnelId !== tunnelId) {
-        return false;
-      }
-
-      // Claim before deleting: concurrent provisioning can advance the generation and reuse the tunnel.
-      const claimedGeneration = yield* allocations
-        .claimRelease({
-          userId: input.userId,
-          environmentId: input.environmentId,
-          tunnelId,
-          generation: allocation.generation,
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new ManagedEndpointDeprovisioningFailed({
-                ...input,
-                stage: "claim-release",
-                tunnelId,
-                cause,
-              }),
-          ),
-        );
-
-      if (claimedGeneration === null) {
-        return false;
-      }
-
-      const confirmTunnelGone = (
-        failure: ManagedEndpointDeprovisioningFailed,
-      ): Effect.Effect<void, ManagedEndpointDeprovisioningFailed> =>
-        tunnels.get(tunnelId).pipe(
-          Effect.andThen(Effect.fail(failure)),
-          Effect.catchTags({
-            ManagedEndpointTunnelClientError: (lookupFailure) =>
-              isManagedEndpointNotFound(lookupFailure.cause) ? Effect.void : Effect.fail(failure),
-          }),
-        );
-
-      const deleteTunnel = ignoreNotFound(tunnels.delete(tunnelId)).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ManagedEndpointDeprovisioningFailed({
-              ...input,
-              stage: "delete-tunnel",
-              tunnelId,
-              cause,
-            }),
-        ),
-      );
-
-      if (input.expectedInactiveBefore !== undefined && input.expectedStatus !== undefined) {
-        const expectedStatus = input.expectedStatus;
-        const inactiveBefore = input.expectedInactiveBefore;
-
-        const currentTunnel = yield* tunnels.get(tunnelId).pipe(
-          Effect.asSome,
-          Effect.catchTags({
-            ManagedEndpointTunnelClientError: (cause) =>
-              isManagedEndpointNotFound(cause.cause)
-                ? Effect.succeedNone
-                : Effect.fail(
-                    new ManagedEndpointDeprovisioningFailed({
-                      ...input,
-                      stage: "load-tunnel",
-                      tunnelId,
-                      cause,
-                    }),
-                  ),
-          }),
-        );
-
-        if (Option.isNone(currentTunnel)) {
-          return true;
-        }
-
-        const inactiveAt =
-          expectedStatus === "down"
-            ? currentTunnel.value.connsInactiveAt
-            : currentTunnel.value.createdAt;
-
-        if (
-          currentTunnel.value.id !== tunnelId ||
-          currentTunnel.value.status !== expectedStatus ||
-          !Predicate.isString(inactiveAt)
-        ) {
-          return false;
-        }
-
-        const inactiveTime = DateTime.make(inactiveAt);
-        const cutoff = DateTime.make(inactiveBefore);
-
-        if (
-          Option.isNone(inactiveTime) ||
-          Option.isNone(cutoff) ||
-          inactiveTime.value.epochMilliseconds > cutoff.value.epochMilliseconds
-        ) {
-          return false;
-        }
-      }
-
-      const released = yield* allocations
-        .withClaimedTunnel(
-          {
-            userId: input.userId,
-            environmentId: input.environmentId,
-            tunnelId,
-            generation: claimedGeneration,
-          },
-          Effect.gen(function* () {
-            const finalGeneration = yield* allocations
-              .claimRelease(
-                input.markReleased === true
-                  ? {
-                      userId: input.userId,
-                      environmentId: input.environmentId,
-                      tunnelId,
-                      generation: claimedGeneration,
-                      markReleased: true,
-                    }
-                  : {
-                      userId: input.userId,
-                      environmentId: input.environmentId,
-                      tunnelId,
-                      generation: claimedGeneration,
-                    },
-              )
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ManagedEndpointDeprovisioningFailed({
-                      ...input,
-                      stage: "claim-release",
-                      tunnelId,
-                      cause,
-                    }),
-                ),
-              );
-
-            if (finalGeneration === null) {
-              return false;
-            }
-
-            // A timed-out deletion may have succeeded; confirm Cloudflare state before rolling back the claim.
-            return yield* deleteTunnel.pipe(
-              Effect.as(true),
-              Effect.catchTags({
-                ManagedEndpointDeprovisioningFailed: (failure) =>
-                  isManagedEndpointTunnelInUse(failure.cause)
-                    ? Effect.fail(failure)
-                    : confirmTunnelGone(failure).pipe(Effect.as(true)),
-              }),
-            );
-          }),
-        )
-        .pipe(
-          Effect.catchTags({
-            // Return false only after the refused deletion rolls back the release marker.
-            ManagedEndpointDeprovisioningFailed: (failure) =>
-              isManagedEndpointTunnelInUse(failure.cause)
-                ? Effect.succeedSome(false)
-                : Effect.fail(failure),
-            ManagedEndpointAllocationPersistenceError: (cause) =>
-              Effect.fail(
-                new ManagedEndpointDeprovisioningFailed({
-                  ...input,
-                  stage: "claim-release",
-                  tunnelId,
-                  cause,
-                }),
-              ),
-          }),
-        );
-
-      // Keep the allocation recorded so offline environments stay authorized and report offline, not unauthorized.
-      return Option.getOrElse(released, () => false);
+    release: Effect.fnUntraced(function* (input) {
+      return (yield* releaseWithOutcome(input)) !== "kept";
     }),
+    releaseWithOutcome,
     provision: Effect.fn("relay.managed_endpoint_provider.provision")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.user_id": input.userId,
@@ -1371,7 +1275,6 @@ const make = Effect.gen(function* () {
         "relay.managed_endpoint.origin_host": input.origin.localHttpHost,
         "relay.managed_endpoint.origin_port": input.origin.localHttpPort,
       });
-
       if (!isLoopbackOrigin(input.origin)) {
         return yield* new ManagedEndpointOriginNotAllowed({
           userId: input.userId,
@@ -1380,9 +1283,7 @@ const make = Effect.gen(function* () {
           port: input.origin.localHttpPort,
         });
       }
-
       const cf = yield* requireCloudflareSettings(config, input);
-
       const environmentHash = yield* digest
         .digest(
           Digest.sha256,
@@ -1402,15 +1303,12 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       const requestedHostname = managedEndpointHostname(
         cf.namespace,
         cf.baseDomain,
         environmentHash,
       );
-
       const requestedTunnelName = managedEndpointTunnelName(cf.namespace, environmentHash);
-
       const reserveAllocation = allocations
         .reserve({
           userId: input.userId,
@@ -1431,7 +1329,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       const allocation = yield* tunnelLimits
         .withCapacity(
           { userId: input.userId, environmentId: input.environmentId },
@@ -1452,12 +1349,10 @@ const make = Effect.gen(function* () {
               ),
           }),
         );
-
       const { hostname, tunnelName } = allocation;
 
       if (input.reuseReadyTunnel === true) {
         const reused = yield* reuseReadyTunnel(allocation, input.origin);
-
         if (Option.isSome(reused)) {
           return reused.value;
         }
@@ -1484,30 +1379,19 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       if (!tunnelResponse.id || tunnelResponse.name !== tunnelName) {
-        const failureFields: MutableInvalidTunnelResponseFields = {
+        return yield* new ManagedEndpointProvisioningFailed({
           userId: input.userId,
           environmentId: input.environmentId,
           stage: "validate-tunnel-response",
           reason: "invalid-tunnel-response",
           hostname,
           tunnelName,
-        };
-
-        if (tunnelResponse.id) {
-          failureFields.returnedTunnelId = tunnelResponse.id;
-        }
-
-        if (tunnelResponse.name) {
-          failureFields.returnedTunnelName = tunnelResponse.name;
-        }
-
-        return yield* new ManagedEndpointProvisioningFailed(failureFields);
+          ...(tunnelResponse.id ? { returnedTunnelId: tunnelResponse.id } : {}),
+          ...(tunnelResponse.name ? { returnedTunnelName: tunnelResponse.name } : {}),
+        });
       }
-
       const tunnel = { id: tunnelResponse.id, name: tunnelResponse.name };
-
       const tunnelGeneration = yield* allocations
         .recordTunnel({
           userId: input.userId,
@@ -1529,7 +1413,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       if (tunnelGeneration === null) {
         // A newer provision can adopt this tunnel by name after our claim fails; leave it available.
         return yield* new ManagedEndpointProvisioningFailed({
@@ -1592,7 +1475,6 @@ const make = Effect.gen(function* () {
               ),
           }),
         );
-
       if (Option.isNone(configured)) {
         return yield* new ManagedEndpointProvisioningFailed({
           userId: input.userId,
@@ -1629,31 +1511,20 @@ const make = Effect.gen(function* () {
             ).pipe(
               Effect.mapError(
                 (cause) =>
-                  new ManagedEndpointProvisioningFailed(
-                    allocation.dnsRecordId === null
-                      ? {
-                          userId: input.userId,
-                          environmentId: input.environmentId,
-                          stage: "ensure-dns-record",
-                          hostname,
-                          tunnelName,
-                          tunnelId: tunnel.id,
-                          cause,
-                        }
-                      : {
-                          userId: input.userId,
-                          environmentId: input.environmentId,
-                          stage: "ensure-dns-record",
-                          hostname,
-                          tunnelName,
-                          tunnelId: tunnel.id,
-                          dnsRecordId: allocation.dnsRecordId,
-                          cause,
-                        },
-                  ),
+                  new ManagedEndpointProvisioningFailed({
+                    userId: input.userId,
+                    environmentId: input.environmentId,
+                    stage: "ensure-dns-record",
+                    hostname,
+                    tunnelName,
+                    tunnelId: tunnel.id,
+                    ...(allocation.dnsRecordId === null
+                      ? {}
+                      : { dnsRecordId: allocation.dnsRecordId }),
+                    cause,
+                  }),
               ),
             );
-
             const dnsGeneration = yield* allocations
               .recordDns({
                 userId: input.userId,
@@ -1677,7 +1548,6 @@ const make = Effect.gen(function* () {
                     }),
                 ),
               );
-
             if (dnsGeneration === null) {
               return yield* new ManagedEndpointProvisioningFailed({
                 userId: input.userId,
@@ -1690,7 +1560,6 @@ const make = Effect.gen(function* () {
                 dnsRecordId,
               });
             }
-
             return { dnsRecordId, dnsGeneration };
           }),
         )
@@ -1710,7 +1579,6 @@ const make = Effect.gen(function* () {
               ),
           }),
         );
-
       if (Option.isNone(recordedDns)) {
         return yield* new ManagedEndpointProvisioningFailed({
           userId: input.userId,
@@ -1722,7 +1590,6 @@ const make = Effect.gen(function* () {
           tunnelId: tunnel.id,
         });
       }
-
       const { dnsRecordId, dnsGeneration } = recordedDns.value;
 
       const connectorToken = yield* tunnels.getToken(tunnel.id).pipe(
@@ -1740,7 +1607,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       const ready = yield* allocations
         .markReady({
           userId: input.userId,
@@ -1764,7 +1630,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       if (!ready) {
         return yield* new ManagedEndpointProvisioningFailed({
           userId: input.userId,
@@ -1793,179 +1658,173 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ManagedEndpointProvider, make);
 
-export const layerCloudflareBindings = (
+export const layerCloudflareClients = (
   tunnelClient: ManagedTunnelBinding.ManagedTunnelClient,
   dnsClient: Cloudflare.DNS.ReadWriteDnsClient,
   alchemyRuntimeContext: Alchemy.BaseRuntimeContext,
 ) => {
   // Created once per isolate so its cached pause survives layer rebuilds.
   const cloudflare = makeCloudflareApiGate(alchemyRuntimeContext);
-
-  return layer.pipe(
-    Layer.provideMerge(
-      Layer.unwrap(
-        Effect.gen(function* () {
-          const pause = yield* CloudflareApiPause.CloudflareApiPause;
-          const random = yield* SecureRandom.SecureRandom;
-          const gate = cloudflare(pause);
-
-          return Layer.mergeAll(
-            layerTunnelClient({
-              get: (tunnelId) =>
-                gate(tunnelClient.get(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              list: (request, options) =>
-                gate(tunnelClient.list(request), options?.timeout).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError(
-                        request.name === undefined
-                          ? { operation: "list", cause }
-                          : { operation: "list", tunnelName: request.name, cause },
-                      ),
-                  ),
-                ),
-              create: (request) =>
-                gate(tunnelClient.create(request)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "create",
-                        tunnelName: request.name,
-                        cause,
-                      }),
-                  ),
-                ),
-              putConfiguration: (tunnelId, config) =>
-                gate(tunnelClient.putConfiguration(tunnelId, config)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "put-configuration",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              getConfiguration: (tunnelId) =>
-                gate(tunnelClient.getConfiguration(tunnelId)).pipe(
-                  Effect.map(({ config }) => ({ ingress: config?.ingress ?? [] })),
-                  // Cloudflare reports a tunnel without remote configuration as code 1055, not 404.
-                  Effect.catchTags({
-                    TunnelConfigurationNotFound: () => Effect.succeed({ ingress: [] }),
+  return Layer.unwrap(
+    Effect.gen(function* () {
+      const pause = yield* CloudflareApiPause.CloudflareApiPause;
+      const random = yield* SecureRandom.SecureRandom;
+      const gate = cloudflare(pause);
+      return Layer.mergeAll(
+        layerTunnelClient({
+          get: (tunnelId) =>
+            gate(tunnelClient.get(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get",
+                    tunnelId,
+                    cause,
                   }),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get-configuration",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              getToken: (tunnelId) =>
-                gate(tunnelClient.getToken(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get-token",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              delete: (tunnelId) =>
-                gate(tunnelClient.delete(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "delete",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              disconnect: (tunnelId) =>
-                random.randomBytes(32).pipe(
-                  Effect.flatMap((secret) =>
-                    gate(tunnelClient.disconnect(tunnelId, Base64.encode(secret))),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "disconnect",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-            }),
-            layerDnsClient({
-              listRecords: (hostname) =>
-                gate(dnsClient.listDnsRecords({ search: hostname })).pipe(
-                  Effect.map((response) =>
-                    response.result.filter(
-                      (record): record is typeof record & { readonly id: string } =>
-                        Predicate.isString(record.id) &&
-                        normalizeHostname(record.name) === normalizeHostname(hostname),
-                    ),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "list-records",
-                        hostname,
-                        cause,
-                      }),
-                  ),
-                ),
-              createRecord: (request) =>
-                gate(dnsClient.createDnsRecord(request)).pipe(
-                  Effect.map((response) => ({ id: response.id })),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "create-record",
-                        hostname: request.name,
-                        cause,
-                      }),
-                  ),
-                ),
-              updateRecord: (dnsRecordId, request) =>
-                gate(dnsClient.updateDnsRecord(dnsRecordId, request)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "update-record",
-                        hostname: request.name,
-                        dnsRecordId,
-                        cause,
-                      }),
-                  ),
-                ),
-              deleteRecord: (dnsRecordId) =>
-                gate(dnsClient.deleteDnsRecord(dnsRecordId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "delete-record",
-                        dnsRecordId,
-                        cause,
-                      }),
-                  ),
-                ),
-            }),
-          );
+              ),
+            ),
+          list: (request, options) =>
+            gate(tunnelClient.list(request), options?.timeout).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "list",
+                    ...(request.name === undefined ? {} : { tunnelName: request.name }),
+                    cause,
+                  }),
+              ),
+            ),
+          create: (request) =>
+            gate(tunnelClient.create(request)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "create",
+                    tunnelName: request.name,
+                    cause,
+                  }),
+              ),
+            ),
+          putConfiguration: (tunnelId, config) =>
+            gate(tunnelClient.putConfiguration(tunnelId, config)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "put-configuration",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          getConfiguration: (tunnelId) =>
+            gate(tunnelClient.getConfiguration(tunnelId)).pipe(
+              Effect.map(({ config }) => ({ ingress: config?.ingress ?? [] })),
+              // Cloudflare reports a tunnel without remote configuration as code 1055, not 404.
+              Effect.catchTags({
+                TunnelConfigurationNotFound: () => Effect.succeed({ ingress: [] }),
+              }),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get-configuration",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          getToken: (tunnelId) =>
+            gate(tunnelClient.getToken(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get-token",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          delete: (tunnelId) =>
+            gate(tunnelClient.delete(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "delete",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          disconnect: (tunnelId) =>
+            random.randomBytes(32).pipe(
+              Effect.flatMap((secret) =>
+                gate(tunnelClient.disconnect(tunnelId, Base64.encode(secret))),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "disconnect",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
         }),
-      ),
-    ),
+        layerDnsClient({
+          listRecords: (hostname) =>
+            gate(dnsClient.listDnsRecords({ search: hostname })).pipe(
+              Effect.map((response) =>
+                response.result.filter(
+                  (record): record is typeof record & { readonly id: string } =>
+                    typeof record.id === "string" &&
+                    normalizeHostname(record.name) === normalizeHostname(hostname),
+                ),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "list-records",
+                    hostname,
+                    cause,
+                  }),
+              ),
+            ),
+          createRecord: (request) =>
+            gate(dnsClient.createDnsRecord(request)).pipe(
+              Effect.map((response) => ({ id: response.id })),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "create-record",
+                    hostname: request.name,
+                    cause,
+                  }),
+              ),
+            ),
+          updateRecord: (dnsRecordId, request) =>
+            gate(dnsClient.updateDnsRecord(dnsRecordId, request)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "update-record",
+                    hostname: request.name,
+                    dnsRecordId,
+                    cause,
+                  }),
+              ),
+            ),
+          deleteRecord: (dnsRecordId) =>
+            gate(dnsClient.deleteDnsRecord(dnsRecordId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "delete-record",
+                    dnsRecordId,
+                    cause,
+                  }),
+              ),
+            ),
+        }),
+      );
+    }),
   );
 };

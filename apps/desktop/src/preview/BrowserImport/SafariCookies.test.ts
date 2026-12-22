@@ -21,12 +21,10 @@ function encodeCookie(cookie: FixtureCookie): Buffer {
   const headerSize = 56;
   const offsets: number[] = [];
   let cursor = headerSize;
-
   for (const value of strings) {
     offsets.push(cursor);
     cursor += Buffer.byteLength(value) + 1;
   }
-
   const size = cursor;
 
   const buffer = Buffer.alloc(size);
@@ -45,7 +43,6 @@ function encodeCookie(cookie: FixtureCookie): Buffer {
   strings.forEach((value, index) => {
     buffer.write(value, offsets[index]!, "utf8");
   });
-
   return buffer;
 }
 
@@ -54,7 +51,6 @@ function encodeBinaryCookies(cookies: ReadonlyArray<FixtureCookie>): Buffer {
   const headerSize = 12 + encoded.length * 4;
   const offsets: number[] = [];
   let cursor = headerSize;
-
   for (const cookie of encoded) {
     offsets.push(cursor);
     cursor += cookie.length;
@@ -70,7 +66,6 @@ function encodeBinaryCookies(cookies: ReadonlyArray<FixtureCookie>): Buffer {
   header.write("cook", 0, "latin1");
   header.writeUInt32BE(1, 4);
   header.writeUInt32BE(page.length, 8);
-
   return Buffer.concat([header, page]);
 }
 
@@ -125,11 +120,9 @@ describe("parseBinaryCookies", () => {
     const first = encodeBinaryCookies([
       { domain: "a.test", name: "one", path: "/", value: "1", flags: 0, expiry: 1 },
     ]);
-
     const second = encodeBinaryCookies([
       { domain: "b.test", name: "two", path: "/", value: "2", flags: 0, expiry: 1 },
     ]);
-
     const firstPage = first.subarray(12);
     const secondPage = second.subarray(12);
     const header = Buffer.alloc(16);
@@ -147,7 +140,6 @@ describe("parseBinaryCookies", () => {
     const file = encodeBinaryCookies([
       { domain: "a.test", name: "c", path: "/", value: "v", flags: 0, expiry: 0 },
     ]);
-
     const checksum = Buffer.alloc(8);
     const plist = Buffer.from("bplist00 stub");
     const plistLength = Buffer.alloc(4);
@@ -156,15 +148,33 @@ describe("parseBinaryCookies", () => {
     expect(parseBinaryCookies(Buffer.concat([file, checksum]))).toHaveLength(1);
     expect(parseBinaryCookies(Buffer.concat([file, checksum, plistLength, plist]))).toHaveLength(1);
   });
+
+  it("accepts records in any table order but rejects records that overlap", () => {
+    const file = encodeBinaryCookies([
+      { domain: "a.test", name: "one", path: "/", value: "1", flags: 0, expiry: 0 },
+      { domain: "a.test", name: "two", path: "/", value: "2", flags: 0, expiry: 0 },
+      { domain: "a.test", name: "three", path: "/", value: "3", flags: 0, expiry: 0 },
+    ]);
+    const offsetTable = 12 + 8;
+    const [first, second, third] = [0, 4, 8].map((at) => file.readUInt32LE(offsetTable + at));
+    const withOffsets = (offsets: ReadonlyArray<number>) => {
+      const copy = Buffer.from(file);
+      offsets.forEach((offset, index) => copy.writeUInt32LE(offset, offsetTable + index * 4));
+      return copy;
+    };
+
+    expect(
+      parseBinaryCookies(withOffsets([third!, first!, second!])).map((cookie) => cookie.name),
+    ).toEqual(["three", "one", "two"]);
+    expect(() => parseBinaryCookies(withOffsets([third!, first!, third!]))).toThrow();
+  });
 });
 
 describe("readSafariCookies", () => {
   it.effect("reports a TCC denial as a permission the user can grant", () =>
     Effect.gen(function* () {
-      const unknownTag: PlatformError.SystemErrorTag = "Unknown";
-
       const denied = PlatformError.systemError({
-        _tag: unknownTag,
+        _tag: "Unknown",
         module: "FileSystem",
         method: "readFile",
         pathOrDescriptor: "/protected/Cookies.binarycookies",

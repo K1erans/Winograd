@@ -1,15 +1,5 @@
 import type { AuthConnectDevice } from "@t3tools/contracts";
 
-interface UnseenConnectDevices {
-  readonly unseen: ReadonlyArray<AuthConnectDevice>;
-  readonly newest: number;
-}
-
-interface MergedConnectDevices<Host> {
-  readonly hosts: ReadonlyArray<Host>;
-  readonly devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint" | "client">>;
-}
-
 /**
  * T3 Connect device keys first seen on a host after `seenThrough`, a host-clock watermark each
  * client keeps for itself so a session the relay minted cannot mark its own arrival as read.
@@ -18,11 +8,9 @@ interface MergedConnectDevices<Host> {
 export function unseenConnectDevices(
   devices: ReadonlyArray<AuthConnectDevice>,
   seenThrough: number | undefined,
-): UnseenConnectDevices {
+): { readonly unseen: ReadonlyArray<AuthConnectDevice>; readonly newest: number } {
   const newest = Math.max(0, ...devices.map((device) => device.approvedAt.epochMilliseconds));
-
   if (seenThrough === undefined) return { unseen: [], newest };
-
   return {
     unseen: devices.filter((device) => device.approvedAt.epochMilliseconds > seenThrough),
     newest: Math.max(seenThrough, newest),
@@ -35,23 +23,22 @@ export function unseenConnectDevices(
  */
 export function mergeUnseenConnectDevices<
   Host extends { readonly unseen: ReadonlyArray<AuthConnectDevice> },
->(hosts: ReadonlyArray<Host>): MergedConnectDevices<Host> {
+>(
+  hosts: ReadonlyArray<Host>,
+): {
+  readonly hosts: ReadonlyArray<Host>;
+  readonly devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint" | "client">>;
+} {
   const reached = hosts.filter((host) => host.unseen.length > 0);
   const devices = new Map<string, Pick<AuthConnectDevice, "proofKeyThumbprint" | "client">>();
-
   for (const { proofKeyThumbprint, client } of reached.flatMap((host) => host.unseen)) {
     const known = devices.get(proofKeyThumbprint);
-
     if (known === undefined) {
-      devices.set(
-        proofKeyThumbprint,
-        client ? { proofKeyThumbprint, client } : { proofKeyThumbprint },
-      );
+      devices.set(proofKeyThumbprint, { proofKeyThumbprint, ...(client ? { client } : {}) });
     } else if (known.client && known.client.ipAddress !== client?.ipAddress) {
       const { ipAddress: _, ...rest } = known.client;
       devices.set(proofKeyThumbprint, { proofKeyThumbprint, client: rest });
     }
   }
-
   return { hosts: reached, devices: [...devices.values()] };
 }

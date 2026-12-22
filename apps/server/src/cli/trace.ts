@@ -8,44 +8,66 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
 import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceDiagnostics.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
-import { Predicate } from "effect";
 
-const decodeTraceSpanLine = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      name: Schema.String,
-      durationMs: Schema.Finite,
-      endTimeUnixNano: Schema.Union([Schema.BigIntFromString, Schema.FiniteFromString]),
-      exit: Schema.optional(Schema.Struct({ _tag: Schema.String })),
-      // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
-      status: Schema.optional(
-        Schema.Struct({
-          code: Schema.optional(Schema.String),
-          message: Schema.optional(Schema.String),
-        }),
-      ),
-      attributes: Schema.optional(
-        Schema.Struct({ "effect.fiber.interrupted": Schema.optional(Schema.Unknown) }),
-      ),
-    }),
-  ),
-);
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isOptString = (v: unknown) => v === undefined || typeof v === "string";
+const optRecord = (v: unknown) => (v === undefined ? undefined : isRecord(v) ? v : null);
+
+function parseTraceSpanLine(line: string) {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(raw)) return undefined;
+  const { name, durationMs, endTimeUnixNano: rawEnd } = raw;
+  const exit = optRecord(raw.exit);
+  const status = optRecord(raw.status);
+  const attributes = optRecord(raw.attributes);
+  if (
+    typeof name !== "string" ||
+    typeof rawEnd !== "string" ||
+    typeof durationMs !== "number" ||
+    !Number.isFinite(durationMs) ||
+    exit === null ||
+    (exit !== undefined && typeof exit._tag !== "string") ||
+    status === null ||
+    (status !== undefined && (!isOptString(status.code) || !isOptString(status.message))) ||
+    attributes === null
+  )
+    return undefined;
+  if (rawEnd.trim().length === 0) return undefined;
+  const isInt = /^-?\d+$/.test(rawEnd);
+  const endFloat = Number(rawEnd);
+  // The report prints end times as dates, so skip ones outside the Date range.
+  if (!(Math.abs(endFloat / 1_000_000) <= 8_640_000_000_000_000)) return undefined;
+  return {
+    name,
+    durationMs,
+    endTimeUnixNano: isInt ? BigInt(rawEnd) : endFloat,
+    exit,
+    status,
+    attributes,
+  };
+}
 
 export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
   const sinceMs = window ? window.nowMs - Duration.toMillis(window.duration) : -Infinity;
-
   const sinceNanos =
     window && Duration.isFinite(window.duration)
       ? BigInt(window.nowMs) * 1_000_000n - Duration.toNanosUnsafe(window.duration)
       : undefined;
-
+  // The CLI clock has millisecond precision; keep the current millisecond intact.
+  const untilMs = window ? window.nowMs + 1 : Infinity;
+  const untilNanos = window ? BigInt(untilMs) * 1_000_000n : undefined;
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
   let spanCount = 0;
   let skippedLineCount = 0;
@@ -56,50 +78,37 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
 
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
-    const span = Option.getOrUndefined(decodeTraceSpanLine(line));
-
+    const span = parseTraceSpanLine(line);
     if (span === undefined) {
       skippedLineCount += 1;
-
       return;
     }
-
     const endMs = Number(span.endTimeUnixNano) / 1_000_000;
-
-    // The report prints end times as dates, so skip ones outside the Date range.
-    if (Option.isNone(DateTime.make(endMs))) {
-      skippedLineCount += 1;
-
-      return;
-    }
-
     const beforeWindow =
-      sinceNanos !== undefined && Predicate.isBigInt(span.endTimeUnixNano)
+      sinceNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
         ? span.endTimeUnixNano < sinceNanos
         : endMs < sinceMs;
-
-    if (beforeWindow) return;
+    const afterWindow =
+      untilNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano >= untilNanos
+        : endMs >= untilMs;
+    if (beforeWindow || afterWindow) return;
 
     spanCount += 1;
-
     // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
-    const endNanos = Predicate.isBigInt(span.endTimeUnixNano)
-      ? span.endTimeUnixNano
-      : BigInt(Math.round(span.endTimeUnixNano));
-
+    const endNanos =
+      typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano
+        : BigInt(Math.round(span.endTimeUnixNano));
     if (firstEndNanos === undefined || endNanos < firstEndNanos) firstEndNanos = endNanos;
-
     if (lastEndNanos === undefined || endNanos > lastEndNanos) lastEndNanos = endNanos;
-
-    const printedMs = Predicate.isBigInt(span.endTimeUnixNano)
-      ? Number(span.endTimeUnixNano / 1_000_000n)
-      : endMs;
-
+    const printedMs =
+      typeof span.endTimeUnixNano === "bigint" ? Number(span.endTimeUnixNano / 1_000_000n) : endMs;
     firstPrintedMs = Math.min(firstPrintedMs, printedMs);
     lastPrintedMs = Math.max(lastPrintedMs, printedMs);
     const stats = byName.get(span.name) ?? { durations: [], interrupted: 0, failures: 0 };
     stats.durations.push(span.durationMs);
-
+    // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
     if (
       span.exit?._tag === "Interrupted" ||
       span.attributes?.["effect.fiber.interrupted"] === true ||
@@ -107,19 +116,16 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     ) {
       stats.interrupted += 1;
     }
-
     if (span.exit?._tag === "Failure" || span.status?.code === "2") stats.failures += 1;
     byName.set(span.name, stats);
   };
 
   const finish = () => {
     const minutes = Number((lastEndNanos ?? 0n) - (firstEndNanos ?? 0n)) / 60_000_000_000;
-
     const spans = [...byName]
       .map(([name, { durations, interrupted, failures }]) => {
         const sorted = durations.toSorted((left, right) => left - right);
         const percentile = (p: number) => sorted[Math.ceil(p * sorted.length) - 1]!;
-
         return {
           name,
           count: sorted.length,
@@ -157,7 +163,6 @@ function formatTraceSummary(
   limit: number,
 ) {
   const header = ["span", "count", "/min", "p50", "p90", "max", "interrupted", "failed"];
-
   const rows = summary.spans
     .slice(0, limit)
     .map((span) => [
@@ -174,16 +179,12 @@ function formatTraceSummary(
       String(span.interrupted),
       String(span.failures),
     ]);
-
   const table = [header, ...rows];
-
   const widths = header.map((_, column) =>
     table.reduce((max, row) => Math.max(max, row[column]!.length), 0),
   );
-
   const formatIso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
   const hiddenCount = summary.spans.length - limit;
-
   return [
     `${summary.spanCount} ${summary.spanCount === 1 ? "span" : "spans"} ended from ${formatIso(summary.firstEndMs)} to ${formatIso(summary.lastEndMs)} (${summary.minutes.toFixed(1).replace(/\.0+$/, "")} min).`,
     ...(summary.skippedLineCount > 0 ? [formatSkippedLines(summary.skippedLineCount)] : []),
@@ -222,30 +223,23 @@ const traceSummaryCommand = Command.make("summary", {
     Effect.fn("cli.trace.summary")(function* (flags) {
       const fs = yield* FileSystem.FileSystem;
       const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-
       const baseDir = yield* resolveBaseDir(
         Option.getOrUndefined(Option.orElse(flags.baseDir, () => envHome)),
       );
-
       const traceFilePath =
         (yield* traceFileConfig) ??
         (yield* ServerConfig.deriveServerPaths(baseDir, undefined)).serverTracePath;
-
       const window = Option.isSome(flags.since)
         ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
         : undefined;
-
       const summarizer = makeTraceSpanSummary(window);
-
       const reads = yield* Effect.forEach(
         toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig),
         (path) => streamTraceFileLines(fs, path, summarizer.addLine).pipe(Effect.result),
       );
-
       const summary = summarizer.finish();
       const failures = reads.filter(Result.isFailure);
       const firstFailure = failures[0];
-
       if (
         firstFailure &&
         summary.spanCount === 0 &&
@@ -253,7 +247,6 @@ const traceSummaryCommand = Command.make("summary", {
       ) {
         return yield* firstFailure.failure;
       }
-
       for (const { failure } of failures) {
         yield* Console.error(failure.message);
       }

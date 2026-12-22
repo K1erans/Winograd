@@ -76,7 +76,6 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
   }
 
   const bootstrapProject = input.projects[0];
-
   if (bootstrapProject !== undefined) {
     if (
       input.bootstrapProjectCreated !== true ||
@@ -91,7 +90,6 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
   }
 
   const bootstrapThread = input.threads[0];
-
   if (bootstrapThread === undefined) {
     return true;
   }
@@ -108,12 +106,10 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
   );
 }
 
-interface FirstRunResolution {
+export function resolveFirstRunDecision(input: FirstRunDecisionInput): {
   readonly decision: FirstRunDecision;
   readonly persistCompletion: boolean;
-}
-
-export function resolveFirstRunDecision(input: FirstRunDecisionInput): FirstRunResolution {
+} {
   if (!input.enabled || (input.hydrated && input.completed)) {
     return { decision: "app", persistCompletion: false };
   }
@@ -149,6 +145,9 @@ export function resolveFirstRunDecision(input: FirstRunDecisionInput): FirstRunR
     : { decision: "app", persistCompletion: input.workspaceAuthoritative };
 }
 
-export function resolveHostedFirstRunDecision(hydrated: boolean): FirstRunResolution {
+export function resolveHostedFirstRunDecision(hydrated: boolean): {
+  readonly decision: FirstRunDecision;
+  readonly persistCompletion: boolean;
+} {
   return { decision: hydrated ? "app" : "pending", persistCompletion: false };
 }

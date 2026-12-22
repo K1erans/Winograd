@@ -6,7 +6,6 @@ import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
 const hold = (snapshot: WorktreeSetupSnapshot) => ({ snapshot, released: false });
-
 const running: WorktreeSetupSnapshot = {
   threadId,
   sequence: 1,
@@ -32,7 +31,6 @@ const run = (
   requestedAt: DateTime.makeUnsafe(requestedAt),
   startedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
 });
-
 const firstMessage = { id: "first", createdAt: running.startedAt };
 const firstRun = run("first", running.startedAt, running.startedAt);
 
@@ -57,14 +55,12 @@ describe("mobile worktree setup handoff", () => {
         userMessages: [firstMessage],
       }),
     ).toBeNull();
-
     const afterFirstMessageEdit = {
       live: done,
       recorded: null,
       userMessages: [firstMessage],
       runs: [firstRun, run("first", running.startedAt, null)],
     };
-
     expect(resolveVisibleWorktreeSetup(afterFirstMessageEdit)).toBeNull();
     expect(resolveWorktreeSetupSnapshot(threadId, undefined, held)).toBe(held);
   });

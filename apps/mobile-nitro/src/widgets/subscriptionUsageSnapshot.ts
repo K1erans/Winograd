@@ -69,20 +69,17 @@ const PROVIDER_WIDGET_COLORS = {
   codex: { light: "#3c3c43", dark: "#e6e6e6" },
 } as const;
 
-export function createWidgetRefresher<Id, Result>(refresh: (id: Id) => Promise<Result>) {
+export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
-
-  return async (connected: ReadonlyArray<Id>, now: number) => {
+  const run = async (connected: ReadonlyArray<Id>, now: number) => {
     await Promise.allSettled(
       connected.map(async (id) => {
         if (pending.has(id) || now - (attempted.get(id) ?? -Infinity) < WIDGET_REFRESH_INTERVAL) {
           return;
         }
-
         attempted.set(id, now);
         pending.add(id);
-
         try {
           await refresh(id);
         } finally {
@@ -91,87 +88,101 @@ export function createWidgetRefresher<Id, Result>(refresh: (id: Id) => Promise<R
       }),
     );
   };
+  return Object.assign(run, {
+    /** Lets the next run refresh every environment, for a widget the user just added. */
+    resetCooldown: () => attempted.clear(),
+  });
 }
 
 // Widget snapshots must not persist account emails.
 function accountName(account: LimitAccount, resolve: MessageResolver): string {
   if (account.displayName && !account.displayName.includes("@")) return account.displayName;
   const email = account.email ?? account.displayName;
-
   if (!email?.includes("@")) {
     return resolve(msg({ context: "an unnamed provider account" })`Account`);
   }
-
   const [local = "", domain = ""] = email.split("@");
-
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
+// toLocaleString builds a new ICU NSDateFormatter per call, which costs milliseconds on Hermes.
+let timeFormatter: Intl.DateTimeFormat | undefined;
+let weekdayTimeFormatter: Intl.DateTimeFormat | undefined;
+let monthDayFormatter: Intl.DateTimeFormat | undefined;
+let resetTimeFormatter: Intl.DateTimeFormat | undefined;
+
 function clockLabel(at: number, from: number): string {
-  const time = { hour: "numeric", minute: "2-digit" } as const;
-
-  if (new Date(at).toDateString() === new Date(from).toDateString()) {
-    return new Date(at).toLocaleTimeString(undefined, time);
+  const atDate = new Date(at);
+  const fromDate = new Date(from);
+  if (
+    atDate.getFullYear() === fromDate.getFullYear() &&
+    atDate.getMonth() === fromDate.getMonth() &&
+    atDate.getDate() === fromDate.getDate()
+  ) {
+    timeFormatter ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    return timeFormatter.format(atDate);
   }
-
-  return new Date(at).toLocaleString(
-    undefined,
-    at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
-  );
+  if (at - from < 6 * 86_400_000) {
+    weekdayTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return weekdayTimeFormatter.format(atDate);
+  }
+  monthDayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  return monthDayFormatter.format(atDate);
 }
 
 function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   const taken = new Set(bases);
   const used = new Set<string>();
-
   return window.columns.map((column, index) => {
     const base = bases[index] ?? "";
     let name = base;
-
     if (used.has(name)) {
       let count = 2;
-
       while (taken.has(`${base}${count}`)) count += 1;
       name = `${base}${count}`;
       taken.add(name);
     }
-
     used.add(name);
     const color = normalizeProviderAccentColor(column.account.accentColor);
-    const account = color ? { name, color } : { name };
-
+    const account = { name, ...(color ? { color } : {}) };
     if (column.window === null) return account;
     const checkedAt = Date.parse(column.account.limits.checkedAt);
     const resetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
     const reset = resetsAt > checkedAt;
-
-    const remaining = {
+    return {
       ...account,
       remaining: remainingPercent(column.window),
       refill: reset ? column.refillPercent : 0,
+      ...(reset
+        ? {
+            resetsAt,
+            reset: clockLabel(resetsAt, checkedAt),
+          }
+        : {}),
+      ...(column.window.windowDurationMins
+        ? { durationMs: column.window.windowDurationMins * 60_000 }
+        : {}),
     };
-
-    const withReset = reset
-      ? { ...remaining, resetsAt, reset: clockLabel(resetsAt, checkedAt) }
-      : remaining;
-
-    return column.window.windowDurationMins
-      ? { ...withReset, durationMs: column.window.windowDurationMins * 60_000 }
-      : withReset;
   });
 }
 
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
+const resetTime = (at: number) => {
+  resetTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+  return resetTimeFormatter.format(new Date(at));
+};
 
 function subscriptionUsageText(
   resolve: MessageResolver,
@@ -225,70 +236,53 @@ function subscriptionUsageProps(
   resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
-
-  const checked = accounts.flatMap((account) =>
-    account.driver === "codex" || account.driver === "claudeAgent"
-      ? [Date.parse(account.limits.checkedAt)]
-      : [],
-  );
-
+  const checked = accounts
+    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const).flatMap((driver) => {
-      if (
-        !configuredDrivers.has(driver) &&
-        !accounts.some((account) => account.driver === driver)
-      ) {
-        return [];
-      }
-
-      const pool = pools.find((candidate) => candidate.driver === driver);
-      const name = driver === "codex" ? "Codex" : "Claude";
-
-      const colors =
-        driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
-
-      if (!pool) {
-        return [
-          {
+    providers: (["codex", "claudeAgent"] as const)
+      .filter(
+        (driver) =>
+          configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
+      )
+      .map((driver) => {
+        const pool = pools.find((candidate) => candidate.driver === driver);
+        const name = driver === "codex" ? "Codex" : "Claude";
+        const colors =
+          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+        if (!pool) {
+          return {
             name,
             colors,
             detail: resolve(msg("No limits available")),
             windows: [],
             expiresAt: 0,
             totalWindows: 0,
-          },
-        ];
-      }
-
-      const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
-
-      const expiresAt = Math.min(
-        checkedAt + SNAPSHOT_MAX_AGE,
-        ...pool.windows.flatMap((window) =>
-          window.resets.filter(isUpcoming).map((reset) => reset.at),
-        ),
-      );
-
-      const fresh = Number.isFinite(expiresAt) && expiresAt > now;
-
-      const sortedWindows = [...pool.windows].sort(
-        (a, b) => a.remainingPercent - b.remainingPercent,
-      );
-
-      const selectedWindows = [
-        ...new Set([
-          sortedWindows.find((window) => window.kind === "session"),
-          sortedWindows.find((window) => window.kind === "weekly"),
-          ...sortedWindows,
-        ]),
-      ]
-        .filter((window) => window !== undefined)
-        .slice(0, maxWindowsPerProvider)
-        .sort((a, b) => a.remainingPercent - b.remainingPercent);
-
-      return [
-        {
+          };
+        }
+        const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
+        const expiresAt = Math.min(
+          checkedAt + SNAPSHOT_MAX_AGE,
+          ...pool.windows.flatMap((window) =>
+            window.resets.filter(isUpcoming).map((reset) => reset.at),
+          ),
+        );
+        const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+        const sortedWindows = [...pool.windows].sort(
+          (a, b) => a.remainingPercent - b.remainingPercent,
+        );
+        const selectedWindows = [
+          ...new Set([
+            sortedWindows.find((window) => window.kind === "session"),
+            sortedWindows.find((window) => window.kind === "weekly"),
+            ...sortedWindows,
+          ]),
+        ]
+          .filter((window) => window !== undefined)
+          .slice(0, maxWindowsPerProvider)
+          .sort((a, b) => a.remainingPercent - b.remainingPercent);
+        return {
           name,
           colors,
           detail: !fresh
@@ -319,9 +313,8 @@ function subscriptionUsageProps(
                 accounts: widgetAccounts(window, resolve),
               }))
             : [],
-        },
-      ];
-    }),
+        };
+      }),
   };
 }
 
@@ -343,7 +336,6 @@ export function buildSubscriptionUsageSnapshot(
         .map((provider) => provider.driver),
     ),
   );
-
   const props = subscriptionUsageProps(
     collectLimitAccounts(presentations),
     0,
@@ -351,7 +343,6 @@ export function buildSubscriptionUsageSnapshot(
     maxWindowsPerProvider,
     resolve,
   );
-
   return {
     ...props,
     url,

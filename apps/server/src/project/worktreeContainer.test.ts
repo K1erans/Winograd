@@ -6,14 +6,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
-import * as WorktreeContainer from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 
 const git = Effect.fn("worktreeContainerTest.git")(function* (
   cwd: string,
   ...args: ReadonlyArray<string>
 ) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
-
   return yield* processRunner.run({
     command: "git",
     args: ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args],
@@ -27,7 +26,7 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { isWorktreeContainer } = yield* WorktreeContainer.make;
+        const isWorktreeContainer = yield* makeIsWorktreeContainer;
         const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-container-test-" });
 
         const source = path.join(fixture, "source");
@@ -48,15 +47,12 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           yield* fileSystem.writeFileString(path.join(root, ".git"), `gitdir: ./${metadata}\n`);
           yield* git(root, "worktree", "add", "develop", "develop");
           yield* git(root, "config", "core.bare", String(coreBare));
-
           return root;
         });
-
         const makeSeparateGitDirCheckout = Effect.fn(function* (name: string) {
           const root = path.join(fixture, name);
           yield* fileSystem.makeDirectory(root);
           yield* git(root, "init", "-b", "develop", "--separate-git-dir", ".metadata", ".");
-
           return root;
         });
 

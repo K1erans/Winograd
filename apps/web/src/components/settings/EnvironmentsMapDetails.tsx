@@ -14,6 +14,7 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import type { EnvironmentPresentation } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
@@ -38,7 +39,7 @@ import {
   isLinkEdge,
   linkNeedsAttention,
   linkTroubleRank,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
@@ -50,9 +51,7 @@ export const accessLevel = (access: AuthMcpClientAccess) => ACCESS_LEVELS.indexO
 /** Colour says how a link is doing; a healthy one stays neutral so trouble stands out. */
 export function healthTone(health: PeerLinkHealth): string {
   if (health.kind === "expired" || health.kind === "failing") return "text-destructive";
-
   if (health.kind === "unreachable") return "text-muted-foreground";
-
   return health.expiresInDays === null ? "text-foreground/70" : "text-warning";
 }
 
@@ -86,7 +85,6 @@ export function AccessMeter({
   className?: string;
 }) {
   const level = accessLevel(access);
-
   return (
     <svg aria-hidden viewBox="0 0 19 12" className={cn("h-3 w-[19px] shrink-0", className)}>
       {ACCESS_LEVELS.map((step, index) => (
@@ -107,17 +105,13 @@ export function AccessMeter({
 
 export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   const tone = healthTone(health);
-
   if (health.kind === "expired") return <XIcon aria-hidden className={cn("size-3", tone)} />;
-
   if (health.kind === "failing") {
     return <TriangleAlertIcon aria-hidden className={cn("size-3", tone)} />;
   }
-
   if (health.kind === "unreachable") {
     return <span aria-hidden className="size-2 rounded-full border border-muted-foreground" />;
   }
-
   return health.expiresInDays === null ? (
     <span aria-hidden className="size-2 rounded-full bg-success forced-colors:border-4" />
   ) : (
@@ -155,25 +149,19 @@ export function FleetDetails(props: FleetDetailsProps) {
   const gt = useGT();
   const panel = useRef<HTMLDivElement>(null);
   const links = graph.edges.filter(isLinkEdge);
-
   const node =
     selection?.kind === "node" ? graph.nodes.find((entry) => entry.id === selection.id) : undefined;
-
   const edge =
     selection?.kind === "edge" ? links.find((entry) => entry.id === selection.id) : undefined;
-
   const stack =
     selection?.kind === "stack" ? stacks.find((entry) => entry.id === selection.id) : undefined;
-
   const labelOf = (id: string) => graph.nodes.find((entry) => entry.id === id)?.label ?? "";
   const pair = edge === undefined ? undefined : fleetTwoWayLinks(graph).get(edge.id);
-
   // Choosing inside the panel replaces the control that was pressed, so focus stays on the panel.
   const selectWithin = (focus: FleetFocus) => {
     onSelect(focus);
     panel.current?.focus();
   };
-
   return (
     <div
       ref={panel}
@@ -273,7 +261,6 @@ function FleetSummary({
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
-
   return (
     <div className={SECTION}>
       <Heading
@@ -334,7 +321,6 @@ function LinkButton({
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const attention = linkNeedsAttention(edge.health);
-
   return (
     <li>
       <button
@@ -343,7 +329,9 @@ function LinkButton({
         onClick={() => onSelect({ kind: "edge", id: edge.id })}
       >
         <AccessMeter access={edge.link.access} className="text-foreground/80" />
-        <span className="truncate font-medium text-foreground">{label}</span>
+        <span className="truncate font-medium text-foreground" dir={textDirection(label)}>
+          {label}
+        </span>
         <span className="truncate text-foreground/80">
           {m(accessConfig[edge.link.access].label)}
         </span>
@@ -412,31 +400,23 @@ function StackDetails({
   const [query, setQuery] = useState(found === null ? "" : (nodeById.get(found)?.label ?? ""));
   const memberIds = new Set(stack.memberIds);
   const incoming = new Map<string, FleetLinkEdge[]>();
-
   for (const edge of links) {
     if (!memberIds.has(edge.to)) continue;
     const into = incoming.get(edge.to);
-
     if (into === undefined) incoming.set(edge.to, [edge]);
     else into.push(edge);
   }
-
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-
   const members = stack.memberIds.flatMap((id): StackMember[] => {
     const node = nodeById.get(id);
-
     if (node === undefined || node.kind === "client") return [];
-
     if (node.kind === "target") {
       const into = incoming.get(id) ?? [];
-
       const worst = into.toSorted(
         (left, right) => linkTroubleRank(left.health) - linkTroubleRank(right.health),
       )[0];
-
       return [
         {
           id,
@@ -456,9 +436,7 @@ function StackDetails({
         },
       ];
     }
-
     const environment = environmentById.get(node.environmentId);
-
     return [
       {
         id,
@@ -469,21 +447,16 @@ function StackDetails({
       },
     ];
   });
-
   const filtering = query.trim() !== "";
-
   const shown = filtering
     ? members.filter((member) => fleetNameMatches(member.label, query))
     : members;
-
   const range =
     stack.firstLabel === stack.lastLabel
       ? stack.firstLabel
       : `${stack.firstLabel} … ${stack.lastLabel}`;
-
   const sources = stack.sources.map((source) => nodeById.get(source.sourceId)?.label ?? "");
   const [only] = stack.sources;
-
   return (
     <div className={SECTION}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -546,13 +519,10 @@ function StackDetails({
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.defaultPrevented) return;
-
                 if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-
                 if (!composing && !query && !event.repeat) return;
                 event.stopPropagation();
-
                 if (composing) return;
                 event.preventDefault();
                 setQuery("");
@@ -594,7 +564,6 @@ function MemberButton({
   const gt = useGT();
   const { worst } = member;
   const attention = worst !== null && linkNeedsAttention(worst.health);
-
   return (
     <button
       type="button"
@@ -602,7 +571,9 @@ function MemberButton({
       className="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:grid-cols-[minmax(0,12rem)_minmax(0,10rem)_minmax(0,1fr)_auto]"
       onClick={() => onSelect({ kind: "node", id: member.id })}
     >
-      <span className="truncate font-medium text-foreground">{member.label}</span>
+      <span className="truncate font-medium text-foreground" dir={textDirection(member.label)}>
+        {member.label}
+      </span>
       <span className="truncate text-foreground/80">{member.detail}</span>
       <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
         {member.address}
@@ -634,9 +605,7 @@ function LinkAnother({
   const gt = useGT();
   // The command's own permission, which follows the session as the node's snapshot cannot.
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(node.environmentId));
-
   if (!canLink || node.linking !== "ready") return null;
-
   return (
     <Button size="xs" onClick={() => onLinkFrom(node.id)}>
       <PlusIcon className="size-3" />
@@ -650,9 +619,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   const m = useMessages();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const { phase } = environment.connection;
-
   if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
-
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
@@ -672,7 +639,6 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
-
   switch (node.outgoing) {
     case "off":
       return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
@@ -735,10 +701,8 @@ function NodeDetails({
   const gt = useGT();
   const m = useMessages();
   const labelOf = (id: string) => graph.nodes.find((entry) => entry.id === id)?.label ?? "";
-
   if (node.kind === "client") {
     const hosts = graph.nodes.filter((entry) => entry.kind === "environment");
-
     return (
       <div className={SECTION}>
         <Heading
@@ -752,10 +716,8 @@ function NodeDetails({
       </div>
     );
   }
-
   const out = links.filter((edge) => edge.from === node.id);
   const incoming = links.filter((edge) => edge.to === node.id);
-
   const linkedFrom = (
     <LinkList
       title={gt`${plural(
@@ -771,7 +733,6 @@ function NodeDetails({
       onSelect={onSelect}
     />
   );
-
   if (node.kind === "connect") {
     return (
       <>
@@ -785,12 +746,13 @@ function NodeDetails({
       </>
     );
   }
-
   if (node.kind === "target") {
     return (
       <div className={SECTION}>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <Heading detail={gt`Known only through a link`}>{node.label}</Heading>
+          <Heading detail={gt`Known only through a link`}>
+            <span dir={textDirection(node.label)}>{node.label}</span>
+          </Heading>
           <Button
             size="xs"
             variant="outline"
@@ -824,12 +786,10 @@ function NodeDetails({
       </div>
     );
   }
-
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
   const saved = environment ? renderSavedEnvironment(environment) : null;
   const note = linksNote(node, gt);
   const loaded = node.outgoing === "loaded";
-
   return (
     <>
       {saved ??
@@ -894,22 +854,16 @@ function LinkDetails({
   const m = useMessages();
   const { link, health } = edge;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-
   const canUnlink = useAtomValue(
     peerLinkEnvironment.unlink.permissionAtom(edge.sourceEnvironmentId),
   );
-
   const { busy, forget } = useForgetPeerLink(edge.sourceEnvironmentId, link);
   const access = accessConfig[link.access];
-
   const when = (value: DateTime.Utc) =>
     formatAccessTimestamp(DateTime.formatIso(value), timestampFormat);
-
   const term = "text-muted-foreground";
-
   const endpoint =
     "cursor-pointer rounded-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
-
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -49,7 +49,6 @@ export const ClaudeModelAdapterSchema = Schema.Struct({
 });
 
 export type ClaudeCodeProfile = typeof ClaudeCodeProfileSchema.Type;
-
 export type ClaudeCodeCompatibility = NonNullable<typeof ClaudeModelAdapterSchema.Type.claudeCode>;
 
 export const decodeClaudeProfileAdapter = Schema.decodeUnknownOption(ClaudeProfileAdapterSchema);
@@ -72,7 +71,6 @@ interface ClaudeManifestAdapterInput {
 
 export function hasValidClaudeManifestAdapters(manifest: ClaudeManifestAdapterInput): boolean {
   const catalog = manifest.providers?.claudeAgent;
-
   if (!catalog) return true;
 
   return (

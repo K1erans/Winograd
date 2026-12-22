@@ -12,7 +12,6 @@ export function previewPositionKey(
 /** Reading positions outlive the preview, which unmounts when the file or thread changes. */
 export function createPositionMemory<T>(limit = 100) {
   const positions = new Map<string, T>();
-
   return {
     get: (key: string | null) => (key === null ? undefined : positions.get(key)),
     set(key: string | null, position: T) {
@@ -20,7 +19,6 @@ export function createPositionMemory<T>(limit = 100) {
       positions.delete(key);
       positions.set(key, position);
       const oldest = positions.keys().next();
-
       if (positions.size > limit && !oldest.done) positions.delete(oldest.value);
     },
   };

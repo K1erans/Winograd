@@ -14,12 +14,11 @@ function makeConfig(
     readonly accentColor?: string;
   }>,
 ): ServerConfig {
-  // SAFETY: provider resolution only reads providers, environment capabilities/platform and settings.
   return {
     providers: providers.map((provider) => ({ enabled: true, ...provider })),
     environment: { capabilities: {}, platform: { machine: "laptop" } },
     settings: {},
-  } as never;
+  } as unknown as ServerConfig;
 }
 
 describe("thread list reorder availability", () => {
@@ -29,19 +28,16 @@ describe("thread list reorder availability", () => {
       const onlineId = EnvironmentId.make("online");
       const offlineId = EnvironmentId.make("offline");
       const config = makeConfig([{ instanceId: "codex", driver: "codex" }]);
-
       const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
         new Map([
           [onlineId, config],
           [offlineId, config],
         ]),
       );
-
       const connected = Atom.make<ReadonlyArray<EnvironmentId>>([onlineId, offlineId]);
       const environments = createThreadListEnvironmentsAtom(configs, connected);
       const registry = AtomRegistry.make();
       registry.mount(environments);
-
       try {
         const ordered = [onlineId, offlineId].map((environmentId, index) =>
           makeThreadShellFixture({
@@ -50,12 +46,9 @@ describe("thread list reorder availability", () => {
             pinnedAt: section === "pinned" ? "2026-09-02T00:00:00.000Z" : null,
           }),
         );
-
         const movedId = `${onlineId}:thread-0`;
-
         const plannerInput = () => {
           const current = registry.get(environments);
-
           return {
             ordered,
             section,
@@ -65,7 +58,6 @@ describe("thread list reorder availability", () => {
                 : current.activeReorderEnvironmentIds,
           };
         };
-
         // Active rows sort by an implied key, so moving past an unarranged row writes only the mover.
         const expectMoveDown = (neighborWritable: boolean) => {
           const movable = section === "active" || neighborWritable;
@@ -76,7 +68,6 @@ describe("thread list reorder availability", () => {
             movable,
           );
         };
-
         expectMoveDown(true);
         const before = registry.get(environments);
 
@@ -97,7 +88,6 @@ describe("thread list reorder availability", () => {
             activeOrderKey: section === "active" ? (index === 0 ? "bb" : "dd") : null,
           })),
         };
-
         expect(createThreadMovePlanner(keyedInput)(movedId, "down")).toEqual([
           expect.objectContaining({ id: movedId }),
         ]);
@@ -115,7 +105,6 @@ describe("thread list reorder availability", () => {
             snoozePresets: [{ kind: "after" as const, minutes: 90 }],
           },
         };
-
         registry.set(
           configs,
           new Map([

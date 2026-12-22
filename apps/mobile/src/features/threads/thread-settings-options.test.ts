@@ -18,13 +18,16 @@ import {
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
+  compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
-const policy = (organization: string, maxRuntimeMode?: RuntimeMode): ManagedPolicySummary =>
-  maxRuntimeMode === undefined
-    ? { organization, lockedSettings: [] }
-    : { organization, lockedSettings: [], limits: { maxRuntimeMode } };
+const policy = (organization: string, maxRuntimeMode?: RuntimeMode): ManagedPolicySummary => ({
+  organization,
+  lockedSettings: [],
+  ...(maxRuntimeMode === undefined ? {} : { limits: { maxRuntimeMode } }),
+});
 
 describe("managed runtime mode limits", () => {
   it("disables modes above the strictest target's ceiling with that target's reason", () => {
@@ -68,6 +71,18 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   promptInjectedValues: ["ultrathink"],
 };
 
+describe("runtime choices when switching models", () => {
+  it("keeps supported modes and falls back to supervised when auto is unavailable", () => {
+    const choices = runtimeModeChoicesForSupportedModes([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
+    ]);
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
+  });
+});
+
 describe("fast mode switch", () => {
   // regression: #29729 Cursor reports Fast on by default, but its picker shows an unset fastMode as off
   it("shows an unset fast mode as off, saves it as off and turns it on when toggled", () => {
@@ -76,7 +91,6 @@ describe("fast mode switch", () => {
         { id: "fastMode", label: "Fast", type: "boolean", currentValue: true } as const,
       ],
     };
-
     const selection = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
     const descriptors = resolveProviderOptionDescriptors({ capabilities, selections: undefined });
     const shown = descriptors.find((descriptor) => descriptor.id === "fastMode")?.currentValue;

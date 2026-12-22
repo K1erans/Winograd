@@ -22,7 +22,6 @@ describe("bottom controls around reserved regions", () => {
       ...innerDisplay,
       reservedRegions: [{ kind: "division", x: 456, y: 0, width: 48, height: 560 }],
     });
-
     expect(insets).toEqual({ left: 8, right: 504, bottom: 0 });
     expect(innerDisplay.width - insets.left - insets.right).toBeGreaterThan(320);
   });
@@ -51,6 +50,7 @@ describe("a bar sharing the top band with the system status", () => {
   const foldedDuo: NativeLayoutMetrics = {
     width: 466,
     height: 678,
+    hasHinge: true,
     horizontalSizeClass: "compact",
     verticalBarEdge: "none",
     safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
@@ -63,6 +63,7 @@ describe("a bar sharing the top band with the system status", () => {
   it.each([
     ["status block on the right", foldedDuo, { height: 82, left: 0, right: 200 }],
     ["no status block (a notch or island)", { ...foldedDuo, reservedRegions: [] }, null],
+    ["the same status block on a device without a hinge", { ...foldedDuo, hasHinge: false }, null],
   ])("%s", (_, metrics, expected) => {
     expect(deriveSharedTopBand(metrics)).toEqual(expected);
   });
@@ -80,7 +81,6 @@ describe("Duo workspace sizing", () => {
       safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
       reservedRegions: [{ kind: "occlusion", x: 535, y: 0, width: 134, height: 82 }],
     };
-
     expect(deriveLayout({ ...portrait, nativeMetrics: portrait }).usesSplitView).toBe(true);
     const withoutHinge = { ...portrait, hasHinge: false };
     expect(deriveLayout({ ...withoutHinge, nativeMetrics: withoutHinge }).usesSplitView).toBe(
@@ -93,18 +93,15 @@ describe("Duo workspace sizing", () => {
       ...innerDisplay,
       reservedRegions: [{ kind: "division" as const, x: 456, y: 0, width: 48, height: 560 }],
     };
-
     const layout = deriveLayout({ ...metrics, nativeMetrics: metrics });
     expect(layout.listPaneWidth).toBe(456);
     expect(layout.listPaneGap).toBe(48);
-
     const panes = deriveWorkspacePaneLayout({
       layout,
       viewportWidth: 960,
       primarySidebarPreferredVisible: true,
       auxiliaryPanePreferredVisible: false,
     });
-
     expect(panes.contentPaneWidth).toBe(456);
     expect(
       deriveWorkspacePaneLayout({

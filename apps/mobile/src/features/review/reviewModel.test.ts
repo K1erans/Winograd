@@ -6,6 +6,7 @@ import {
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -29,13 +30,22 @@ describe("resolveReviewSelectedSectionId", () => {
     expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
   });
+
+  it("opens on the kind picked last, falling back to Changes while it is missing", () => {
+    const olderTurn = makeSection("turn:1");
+    const sections = [turn, olderTurn, changes];
+    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
+    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
+    expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
+    expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
+    expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
+    expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
+  });
 });
 
 describe("filterReviewParsedDiffToFolder", () => {
   it("keeps the files of one folder, giving a nested repository its own", () => {
-    // SAFETY: folder filtering reads only path and counts; the fixture omits the other file fields.
     const file = (path: string) => ({ path, additions: 2, deletions: 1 }) as ReviewRenderableFile;
-
     const parsed = {
       kind: "files" as const,
       files: ["README.md", "api/src/a.ts", "api/vendor/lib/a.ts", "apiary/a.ts"].map(file),
@@ -44,12 +54,9 @@ describe("filterReviewParsedDiffToFolder", () => {
       deletions: 4,
       notice: null,
     };
-
     const folders = ["", "api", "api/vendor/lib"];
-
     const paths = (folder: string) => {
       const filtered = filterReviewParsedDiffToFolder(parsed, folder, folders);
-
       return filtered.kind === "files" ? filtered.files.map((entry) => entry.path) : null;
     };
 
@@ -68,13 +75,11 @@ describe("buildReviewParsedDiff", () => {
   it("keeps UI identities compact, stable, and isolated from parser cache keys", () => {
     const patch =
       "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n";
-
     const scope = JSON.stringify({ target: 'remote\\"scope'.repeat(100) });
     const parsed = buildReviewParsedDiff(patch + patch, scope);
     const repeated = buildReviewParsedDiff(patch + patch, scope);
     const otherSection = buildReviewParsedDiff(patch + patch, `${scope}:other`);
     const changed = buildReviewParsedDiff((patch + patch).replaceAll("after", "changed"), scope);
-
     if (
       parsed.kind !== "files" ||
       repeated.kind !== "files" ||
@@ -90,18 +95,14 @@ describe("buildReviewParsedDiff", () => {
     );
     const ids = parsed.files.flatMap((file) => [file.id, ...file.rows.map((row) => row.id)]);
     expect(new Set(ids).size).toBe(ids.length);
-
     for (const id of ids) expect(id.length).toBeLessThan(48);
-
     for (const variant of [otherSection, changed]) {
       const otherIds = variant.files.flatMap((file) => [
         file.id,
         ...file.rows.map((row) => row.id),
       ]);
-
       expect(otherIds.some((id) => ids.includes(id))).toBe(false);
     }
-
     expect(parsed.files[0]!.cacheKey.length).toBeGreaterThan(scope.length);
     expect(parsed.files[0]!.id).not.toBe(parsed.files[0]!.cacheKey);
     expect(repeated.files[0]!.rows.map((row) => row.id)).toEqual(
@@ -126,9 +127,7 @@ describe("buildReviewParsedDiff", () => {
         ].join("\n"),
         "eof",
       );
-
       expect(parsed.kind).toBe("files");
-
       if (parsed.kind !== "files") return;
       expect(parsed.files[0]).toMatchObject({
         noEOFCRDeletions: oldMissing,
@@ -156,9 +155,7 @@ describe("buildReviewParsedDiff", () => {
         ].join("\n"),
         "repository-paths",
       );
-
       expect(parsed.kind).toBe("files");
-
       if (parsed.kind !== "files") return;
       expect(parsed.files[0]).toMatchObject({
         path,
@@ -186,7 +183,6 @@ describe("buildReviewParsedDiff", () => {
     );
 
     expect(parsed.kind).toBe("files");
-
     if (parsed.kind !== "files") {
       return;
     }
@@ -253,7 +249,6 @@ describe("buildReviewParsedDiff", () => {
     );
 
     expect(parsed.kind).toBe("files");
-
     if (parsed.kind !== "files") {
       return;
     }
@@ -279,7 +274,6 @@ describe("buildReviewSectionItems", () => {
       diffHash: "hash",
       truncated: false,
     });
-
     const build = (
       gitSections: ReadonlyArray<ReturnType<typeof source>>,
       gitSectionStates: Parameters<typeof buildReviewSectionItems>[0]["gitSectionStates"],
@@ -319,7 +313,6 @@ describe("applyReviewDiffMetadata", () => {
       ].join("\n"),
       "partial",
     );
-
     const result = applyReviewDiffMetadata(parsed, {
       truncated: true,
       files: [
@@ -327,9 +320,7 @@ describe("applyReviewDiffMetadata", () => {
         { path: "unseen.txt", previousPath: null, additions: 100, deletions: 20 },
       ],
     });
-
     expect(result.kind).toBe("files");
-
     if (result.kind !== "files") return;
     expect(result.fileCount).toBe(2);
     expect(result.additions).toBe(4100);

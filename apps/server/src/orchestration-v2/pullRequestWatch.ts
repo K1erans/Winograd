@@ -9,7 +9,6 @@ import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
-
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 const LISTED_ITEMS = 10;
@@ -93,7 +92,6 @@ export function evaluatePullRequestWatch(
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
-
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
@@ -103,37 +101,30 @@ export function evaluatePullRequestWatch(
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
-
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
-
     if (!approvalAnnounced && awaiting.length > 0) {
       if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
       approvalAnnounced = true;
     }
-
     failedChecks = failed.map((check) => check.name);
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
-
     const nameUnfinished = (name: string) => {
       const matching = checks.filter((check) => check.name === name);
-
       return (
         matching.length === 0 ||
         matching.some((check) => check.status === "pending" || check.status === "action-required")
       );
     };
-
     // GitHub deduplicates jobs across runs, so a visible pending job may hide one in an awaited run.
     // A pending check without a URL could be such a job; one with another host's URL cannot.
     const jobsPending = checks.some(
       (check) =>
         check.status === "pending" && (check.url === null || workflowRunOf(check.url) !== null),
     );
-
     const finished = new Set(
       jobsPending
         ? []
@@ -141,7 +132,6 @@ export function evaluatePullRequestWatch(
             .filter((check) => check.status !== "action-required" && check.status !== "pending")
             .map((check) => workflowRunOf(check.url)),
     );
-
     awaitingApproval = [
       ...awaitingNow,
       ...awaitingApproval.filter(
@@ -151,14 +141,11 @@ export function evaluatePullRequestWatch(
       ),
     ];
   }
-
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
-
   const passedNow =
     awaitingApproval.length === 0 &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
-
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -166,7 +153,6 @@ export function evaluatePullRequestWatch(
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
-
     // Other checks still pending when required ones passed are owed one wake when all settle.
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
     const owed =
@@ -175,21 +161,17 @@ export function evaluatePullRequestWatch(
             .filter((check) => check.required !== true && owedChecks.includes(check.name))
             .map((check) => check.name)
         : [];
-
     const settled =
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
-
     owedChecks = owed;
-
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
       if (!checksBaseline || (watch.checksPending === true && settled)) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
       }
-
       owedChecks =
         required.length > 0
           ? checks
@@ -205,12 +187,10 @@ export function evaluatePullRequestWatch(
       // it now. When every check failed, the failed wake lists all of CI. Only emptiness of the
       // owed list matters, and the failed checks are never empty.
       const rerun = failedBefore.some((name) => !failedChecks.includes(name));
-
       const running =
         unread ||
         awaitingApproval.length > 0 ||
         checks.some((check) => check.status === "pending" || check.status === "action-required");
-
       if (running) {
         if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
       } else if (owedBefore.length > 0 || rerun || (toldFailed && failed.length < checks.length)) {
@@ -221,7 +201,6 @@ export function evaluatePullRequestWatch(
         });
       }
     }
-
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
     passedChecks = gateFailed
@@ -240,15 +219,12 @@ export function evaluatePullRequestWatch(
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ?? null);
-
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
     if (detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
-
     checksAwaitedSince = null;
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
@@ -258,24 +234,19 @@ export function evaluatePullRequestWatch(
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
-
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
-
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
-
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
-
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
     ...atLatest.map((remark) => remark.id),
@@ -283,19 +254,14 @@ export function evaluatePullRequestWatch(
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
-
   if (watch.awaitingBaseline !== "all" && detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
-
   const toldRebase = !headMoved && watch.rebaseRequired === true;
-
   if (watch.awaitingBaseline !== "all" && detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
   }
-
-  const rebaseRequired = detail.rebaseRequired ?? watch.rebaseRequired;
-
+  const rebaseRequired = detail.rebaseRequired ?? (headMoved ? undefined : watch.rebaseRequired);
   // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
   const conflicting =
     detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
@@ -304,7 +270,6 @@ export function evaluatePullRequestWatch(
   // drops it. After the first read, IDs avoid comparing the server clock with the host clock.
   // The initial read uses whole seconds to exclude historical removals.
   const removal = detail.mergeQueueRemoval;
-
   if (
     removal !== undefined &&
     // Merging also records a removal, up to a second before the pull request reads as merged.
@@ -315,14 +280,12 @@ export function evaluatePullRequestWatch(
   ) {
     changes.push({ kind: "merge-queue-removed", reason: removal.reason });
   }
-
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
-
   return {
     changes,
     next: {
@@ -357,7 +320,6 @@ export function evaluatePullRequestWatch(
 // Lowercase only: `Promise<T>` is a type argument.
 const TAG_NAMES =
   "a|abbr|b|blockquote|br|caption|cite|code|dd|del|details|div|dl|dt|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var";
-
 // A code span comes first so its tags stay literal; it cannot cross a blank line. A tag stops at
 // the next `<`, which keeps unclosed openers from rescanning the rest of the body.
 const PROSE_MARKUP = new RegExp(
@@ -371,13 +333,10 @@ function withoutTags(prose: string): string {
   const kept = new Map<string, number>();
   let text = "";
   let from = 0;
-
   for (const match of prose.matchAll(PROSE_MARKUP)) {
     const name = match.groups?.name;
-
     if (name === undefined) continue;
     const held = kept.get(name) ?? 0;
-
     if (match.groups?.closing === "/") {
       if (held > 0) {
         kept.set(name, held - 1);
@@ -387,11 +346,9 @@ function withoutTags(prose: string): string {
       kept.set(name, held + 1);
       continue;
     }
-
     text += `${prose.slice(from, match.index)} `;
     from = match.index + match[0].length;
   }
-
   return text + prose.slice(from);
 }
 
@@ -401,18 +358,15 @@ function withoutMarkup(body: string): string {
   let prose: Array<string> = [];
   let fence: string | undefined;
   let afterText = false;
-
   const code = (line: string) => {
     if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
     prose = [];
     parts.push(line);
     afterText = false;
   };
-
   for (const line of body.split("\n")) {
     if (fence !== undefined) {
       const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
-
       if (
         closer !== undefined &&
         closer.charAt(0) === fence.charAt(0) &&
@@ -420,13 +374,10 @@ function withoutMarkup(body: string): string {
       ) {
         fence = undefined;
       }
-
       code(line);
       continue;
     }
-
     const opener = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
-
     if (opener?.[1] !== undefined && !(opener[1].startsWith("`") && opener[2]?.includes("`"))) {
       fence = opener[1];
       code(line);
@@ -438,9 +389,7 @@ function withoutMarkup(body: string): string {
       afterText = line.trim() !== "";
     }
   }
-
   if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
-
   return parts.join("\n");
 }
 
@@ -448,20 +397,16 @@ function snippet(body: string): string {
   const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
     .replaceAll(/\s+/g, " ")
     .trim();
-
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(SNIPPET_LENGTH - 4);
   const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-
   return `${text.slice(0, end)}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
   const lines = items.slice(0, LISTED_ITEMS).map(line);
-
   if (items.length > LISTED_ITEMS) lines.push(`  - and ${items.length - LISTED_ITEMS} more`);
-
   return lines;
 }
 
@@ -496,7 +441,6 @@ function changeLines(
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
           const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
-
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];
@@ -529,7 +473,6 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
 
 const WATCHING_CLOSING =
   "Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and Winograd wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.";
-
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR Winograd still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and Winograd wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
 
@@ -546,7 +489,6 @@ export function combinePullRequestWatchWakes(
   const closing = `\n\n${WATCHING_CLOSING}`;
   const watching = wakes.some((wake) => wake.text.endsWith(closing));
   const outcomes = wakes.map((wake) => wake.notification.outcome);
-
   return {
     text: [
       ...wakes.map((wake) =>
@@ -566,19 +508,13 @@ export function combinePullRequestWatchWakes(
   };
 }
 
-export interface PullRequestWatchMessage {
-  readonly text: string;
-  readonly notification: OrchestrationV2Notification;
-}
-
 export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
-}): PullRequestWatchMessage {
+}): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
   const merged = detail.state === "merged";
-
   const how = merged
     ? [
         `was merged into ${detail.baseBranch}`,
@@ -586,7 +522,6 @@ export function pullRequestWatchEndMessage(input: {
         detail.mergeCommitSha ? ` as ${detail.mergeCommitSha.slice(0, 7)}` : "",
       ].join("")
     : "was closed without merging";
-
   return {
     text: [
       `Pull request #${input.number} (${input.url}) ${how}, so Winograd stopped watching it.`,
@@ -606,14 +541,12 @@ export function pullRequestWatchMessage(input: {
   readonly baseBranch: string;
   readonly headSha: string | null;
   readonly report: PullRequestWatchReport;
-}): PullRequestWatchMessage {
+}): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { changes, exhausted } = input.report;
-
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
   };
-
   const text = [
     `Update on pull request #${input.number} (${input.url}), which Winograd is watching for you:`,
     ...changes.flatMap((change) => changeLines(change, context)),
@@ -622,7 +555,6 @@ export function pullRequestWatchMessage(input: {
       ? `Winograd stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
       : WATCHING_CLOSING,
   ].join("\n");
-
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||
@@ -631,11 +563,8 @@ export function pullRequestWatchMessage(input: {
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
   );
-
   const summary = changes.map((change) => SUMMARY[change.kind]);
-
   if (exhausted) summary.push("stopped watching");
-
   return {
     text,
     notification: {
@@ -649,3 +578,11 @@ export function pullRequestWatchMessage(input: {
     },
   };
 }
+
+/**
+ * A cheap superset of active threads whose payload may hold a pull request `watch` key: in
+ * canonical JSON the key is the token `"watch"` or escapes one of its ASCII letters as `\u00XX`.
+ * Partial indexes reject json_each, so readers recheck links exactly and must spell this the same.
+ */
+export const PULL_REQUEST_WATCH_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
+  AND (instr(payload_json, '"watch"') > 0 OR instr(payload_json, char(92) || 'u00') > 0)`;

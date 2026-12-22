@@ -1,6 +1,5 @@
 import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
@@ -30,6 +29,7 @@ const EXAMPLE_HOST_NAME = "Mac mini";
 export function DeviceHostEditor({
   host,
   isNew,
+  removed,
   targets,
   busy,
   onSave,
@@ -37,6 +37,8 @@ export function DeviceHostEditor({
 }: {
   host: SshDeviceHostConfig;
   isNew: boolean;
+  /** Another client or an agent removed the host being edited, and saving would add it back. */
+  removed: boolean;
   targets: ReadonlyArray<DeviceHostCheckTarget>;
   busy: boolean;
   onSave: (host: SshDeviceHostConfig) => void;
@@ -54,6 +56,7 @@ export function DeviceHostEditor({
         <DeviceHostEditorForm
           host={host}
           isNew={isNew}
+          removed={removed}
           targets={targets}
           busy={busy}
           onSave={onSave}
@@ -67,6 +70,7 @@ export function DeviceHostEditor({
 function DeviceHostEditorForm({
   host,
   isNew,
+  removed,
   targets,
   busy,
   onSave,
@@ -74,6 +78,7 @@ function DeviceHostEditorForm({
 }: {
   host: SshDeviceHostConfig;
   isNew: boolean;
+  removed: boolean;
   targets: ReadonlyArray<DeviceHostCheckTarget>;
   busy: boolean;
   onSave: (host: SshDeviceHostConfig) => void;
@@ -89,11 +94,9 @@ function DeviceHostEditorForm({
   const input = parseDeviceHostDraft({ ...draft, label: draft.label.trim() || draft.target });
   const valid = Option.isSome(input);
   const failed = Object.values(results ?? {}).filter((check) => check.status === "failed").length;
-
   const checksOpen =
     targets.length === 1 ||
     (expandedChecks?.key === connectionKey ? expandedChecks.open : failed > 0);
-
   const checkSummary = checking
     ? gt`Checking environments…`
     : results
@@ -101,14 +104,13 @@ function DeviceHostEditorForm({
         ? gt`${{ failed }} of ${{ total: targets.length }} failed`
         : gt`Connection checks passed`
       : gt`Check access before saving`;
-
   return (
     <form
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-
-        if (Option.isSome(input) && draft.label.trim() && !busy && !checking) onSave(input.value);
+        if (Option.isSome(input) && draft.label.trim() && !busy && !checking && !removed)
+          onSave(input.value);
       }}
     >
       <DialogHeader>
@@ -176,7 +178,6 @@ function DeviceHostEditorForm({
                   const identityFile = event.target.value;
                   setDraft((current) => {
                     const { identityFile: _, ...rest } = current;
-
                     return identityFile ? { ...rest, identityFile } : rest;
                   });
                 }}
@@ -197,7 +198,6 @@ function DeviceHostEditorForm({
                   const port = event.target.value;
                   setDraft((current) => {
                     const { port: _, ...rest } = current;
-
                     return port ? { ...rest, port: Number(port) } : rest;
                   });
                 }}
@@ -255,9 +255,7 @@ function DeviceHostEditorForm({
             >
               {targets.map((target) => {
                 const result = results[target.environmentId];
-
                 if (!result) return null;
-
                 return (
                   <li key={target.environmentId} className="px-3 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-3">
@@ -265,29 +263,23 @@ function DeviceHostEditorForm({
                       <span
                         className={`flex shrink-0 items-center gap-1.5 ${result.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                       >
-                        {Match.value(result).pipe(
-                          Match.when({ status: "pending" }, () => (
-                            <>
-                              <Spinner size="xs" /> <T>Checking…</T>
-                            </>
-                          )),
-                          Match.when({ status: "local" }, () => (
-                            <>
-                              <MonitorIcon className="size-3" /> <T>Already available locally</T>
-                            </>
-                          )),
-                          Match.when({ status: "failed" }, () => (
-                            <>
-                              <XIcon className="size-3" />{" "}
-                              {gt({ context: "connection check status" })`Failed`}
-                            </>
-                          )),
-                          Match.when({ status: "connected" }, () => (
-                            <>
-                              <CheckIcon className="size-3" /> <T>Connected</T>
-                            </>
-                          )),
-                          Match.exhaustive,
+                        {result.status === "pending" ? (
+                          <>
+                            <Spinner size="xs" /> <T>Checking…</T>
+                          </>
+                        ) : result.status === "local" ? (
+                          <>
+                            <MonitorIcon className="size-3" /> <T>Already available locally</T>
+                          </>
+                        ) : result.status === "failed" ? (
+                          <>
+                            <XIcon className="size-3" />{" "}
+                            {gt({ context: "connection check status" })`Failed`}
+                          </>
+                        ) : (
+                          <>
+                            <CheckIcon className="size-3" /> <T>Connected</T>
+                          </>
                         )}
                       </span>
                     </div>
@@ -312,12 +304,20 @@ function DeviceHostEditorForm({
             </CollapsiblePanel>
           ) : null}
         </Collapsible>
+        {removed ? (
+          <p className="text-xs text-destructive" role="alert">
+            <T>This device host no longer exists.</T>
+          </p>
+        ) : null}
       </DialogPanel>
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" disabled={busy || checking || !valid || !draft.label.trim()}>
+        <Button
+          type="submit"
+          disabled={busy || checking || !valid || !draft.label.trim() || removed}
+        >
           {busy ? <Spinner size="xs" /> : null} <T>Save host</T>
         </Button>
       </DialogFooter>

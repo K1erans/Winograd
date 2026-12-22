@@ -1,4 +1,3 @@
-import { Predicate, type Types } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ProviderDriverKind,
@@ -18,30 +17,28 @@ function selectDescriptor(
   promptInjectedValues?: ReadonlyArray<string>,
 ): Extract<ProviderOptionDescriptor, { type: "select" }> {
   const defaultId = options.find((option) => option.isDefault)?.id;
-
-  const descriptor: Types.Mutable<Extract<ProviderOptionDescriptor, { type: "select" }>> = {
+  return {
     id,
     label: id,
     type: "select",
     options: [...options],
+    ...(defaultId ? { currentValue: defaultId } : {}),
+    ...(promptInjectedValues && promptInjectedValues.length > 0
+      ? { promptInjectedValues: [...promptInjectedValues] }
+      : {}),
   };
-
-  if (defaultId) descriptor.currentValue = defaultId;
-
-  if (promptInjectedValues && promptInjectedValues.length > 0) {
-    descriptor.promptInjectedValues = [...promptInjectedValues];
-  }
-
-  return descriptor;
 }
 
 function booleanDescriptor(
   id: string,
   currentValue?: boolean,
 ): Extract<ProviderOptionDescriptor, { type: "boolean" }> {
-  return Predicate.isBoolean(currentValue)
-    ? { id, label: id, type: "boolean", currentValue }
-    : { id, label: id, type: "boolean" };
+  return {
+    id,
+    label: id,
+    type: "boolean",
+    ...(typeof currentValue === "boolean" ? { currentValue } : {}),
+  };
 }
 
 function modelWith(
@@ -148,8 +145,8 @@ describe("getComposerReasoningStep", () => {
     { id: "low", label: "Low" },
     { id: "medium", label: "Medium", isDefault: true },
     { id: "high", label: "High" },
+    { id: "persistent", label: "Persistent" },
   ];
-
   const INSTANCE = ProviderInstanceId.make("codex");
 
   function step(input: Partial<Parameters<typeof getComposerReasoningStep>[0]>) {
@@ -174,11 +171,11 @@ describe("getComposerReasoningStep", () => {
       ]),
       selectDescriptor("reasoningEffort", LEVELS),
     ]);
-
     for (const [from, direction, to] of [
-      ["low", -1, "high"],
+      ["low", -1, "persistent"],
       ["low", 1, "medium"],
-      ["high", 1, "low"],
+      ["high", 1, "persistent"],
+      ["persistent", 1, "low"],
       ["high", -1, "medium"],
     ] as const) {
       expect(

@@ -147,7 +147,7 @@ export function useFileContextMenu(
     options?.transport !== undefined ? { transport: options.transport } : undefined,
   );
 
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
 
   const kind = openIn.mode.kind;
@@ -155,28 +155,33 @@ export function useFileContextMenu(
   const isLocalMirror = kind === "local-mirror";
   const isDesktopLocal = kind === "desktop-local";
 
+  const serverEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const availableEditors = resolveOpenInAvailableEditors({
     mode: openIn.mode,
-    serverAvailableEditors: serverConfig?.availableEditors ?? [],
+    serverAvailableEditors: serverEditors ?? [],
     remoteCapableEditors: openIn.remoteCapableEditors,
     desktopLocalEditors: options?.desktopLocalEditors ?? openIn.desktopLocalEditors,
   });
+  // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
+  const serverRevealLabel = useAtomValue(configAtom, (config) =>
+    isLocalExec &&
+    config?.shellRevealInFileManager === true &&
+    config.availableEditors.includes("file-manager")
+      ? config.shellRevealInFileManagerKind === undefined
+        ? revealInFileExplorerLabelForOs(config.environment.platform.os, resolve)
+        : revealInFileExplorerLabelForKind(config.shellRevealInFileManagerKind, resolve)
+      : undefined,
+  );
 
   const capabilities: FileContextMenuCapabilities = {
-    // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
     revealLabel:
-      isLocalExec &&
-      serverConfig?.shellRevealInFileManager === true &&
-      serverConfig.availableEditors.includes("file-manager")
-        ? serverConfig.shellRevealInFileManagerKind === undefined
-          ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
-          : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
-        : isLocalMirror || (isDesktopLocal && availableEditors.includes("file-manager"))
-          ? revealInFileExplorerLabel(
-              typeof navigator !== "undefined" ? navigator.platform : "",
-              resolve,
-            )
-          : undefined,
+      serverRevealLabel ??
+      (isLocalMirror || (isDesktopLocal && availableEditors.includes("file-manager"))
+        ? revealInFileExplorerLabel(
+            typeof navigator !== "undefined" ? navigator.platform : "",
+            resolve,
+          )
+        : undefined),
     canOpenDefault:
       (isLocalExec || isLocalMirror || isDesktopLocal) && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
@@ -199,6 +204,7 @@ export function useFileContextMenu(
     const base = {
       targetPath: absolutePath,
       isFile: target.isDirectory !== true,
+      exactPath: true,
       ...(target.workspaceRoot !== undefined && { workspaceRoot: target.workspaceRoot }),
     };
 

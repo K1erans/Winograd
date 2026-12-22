@@ -124,7 +124,6 @@ export function TerminalSurface(
   useEffect(() => {
     events.current = props;
   });
-
   // Stable, so a re-render does not detach and re-attach the view's listeners.
   const [attach] = useState(() => (native: T3TerminalView | null) => {
     if (native === null) return;
@@ -134,7 +133,6 @@ export function TerminalSurface(
     native.setOnResize((cols, rows) => events.current.onResize({ cols, rows }));
     native.setOnCapture((text) => events.current.onCapture(text));
     native.setOnAccessoryAction((key) => events.current.onAccessoryAction(key));
-
     return () => {
       setView(null);
       native.setOnInput(undefined);
@@ -149,7 +147,6 @@ export function TerminalSurface(
     if (view === null) return;
     const next = createTerminalOutputWriter(async (data, reset) => view.writeOutput(data, reset));
     writer.current = next;
-
     return () => {
       writer.current = null;
       next.dispose();
@@ -159,7 +156,7 @@ export function TerminalSurface(
   // Output goes through the view's method; as a prop it would resend the whole history.
   useEffect(() => {
     if (view === null || props.output === null) return;
-    void writer.current?.write(props.output).catch((error) => {
+    void writer.current?.write(props.output).catch((error: unknown) => {
       console.error("Terminal output delivery failed", error);
     });
   }, [view, props.output]);

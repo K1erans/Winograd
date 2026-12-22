@@ -1,8 +1,8 @@
-import {
-  type ModelInfo as ClaudeModelInfo,
-  resolveSettings as resolveClaudeSettings,
-  type SettingSource,
-  type Settings as ClaudeSdkSettings,
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
+import type {
+  ModelInfo as ClaudeModelInfo,
+  SettingSource,
+  Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,6 @@ const MODEL_SETTINGS_ENV_PREFIXES = [
 function claudeModelSettingsKey(settings: ClaudeSdkSettings): string {
   const sortedEntries = (record: Readonly<Record<string, string | undefined>> | undefined) =>
     Object.entries(record ?? {}).toSorted(([a], [b]) => a.localeCompare(b));
-
   return JSON.stringify([
     settings.availableModels ?? null,
     sortedEntries(settings.modelOverrides),
@@ -49,26 +48,26 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
-
+  const sdk = yield* loadProviderModule(() => import("@anthropic-ai/claude-agent-sdk")).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!sdk) return undefined;
   if (localDirectory !== null && localDirectory !== cwd) {
     const rootLocal = yield* Effect.tryPromise({
-      try: () => resolveClaudeSettings({ cwd: localDirectory, settingSources: ["local"] }),
+      try: () => sdk.resolveSettings({ cwd: localDirectory, settingSources: ["local"] }),
       catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
     }).pipe(
       Effect.map(({ sources }) => sources.find(({ source }) => source === "local")?.settings),
       Effect.orElseSucceed(() => undefined),
     );
-
     if (claudeModelSettingsKey(rootLocal ?? {}) !== NO_MODEL_SETTINGS_KEY) return undefined;
   }
-
   return yield* Effect.tryPromise({
     try: () =>
-      resolveClaudeSettings(
-        cwd === null
-          ? { settingSources: [...settingSources] }
-          : { cwd, settingSources: [...settingSources] },
-      ),
+      sdk.resolveSettings({
+        ...(cwd === null ? {} : { cwd }),
+        settingSources: [...settingSources],
+      }),
     catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
   }).pipe(
     Effect.map(({ effective }) => claudeModelSettingsKey(effective)),
@@ -82,17 +81,15 @@ type ReportedModel = Pick<ClaudeModelInfo, "value" | "resolvedModel">;
  * Claude Code's reported model ids, applied to a turn only where its cwd resolves model settings
  * as the probe's cwd did. `settle` releases turns waiting for the first probe, whatever its outcome.
  */
-export const createClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(function* (
+export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(function* (
   settingsKey: (cwd: string | null) => Effect.Effect<string | undefined>,
   probeCwd: string,
 ) {
   const firstProbeSettled = yield* Deferred.make<void>();
-
   const reported = yield* Ref.make<{
     readonly models: ReadonlyArray<ReportedModel>;
     readonly settingsKey: string | undefined;
   }>({ models: [], settingsKey: undefined });
-
   return {
     record: Effect.fn("ClaudeCodeModelRoutes.record")(function* (
       models: ReadonlyArray<ReportedModel>,
@@ -111,15 +108,12 @@ export const createClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes"
         Effect.timeoutOption("2 minutes"),
         Effect.andThen(Deferred.succeed(firstProbeSettled, undefined)),
       );
-
       if (claudeModelSettingsKey(launchSettings ?? {}) !== NO_MODEL_SETTINGS_KEY) return base;
       const { models, settingsKey: probeKey } = yield* Ref.get(reported);
       const routed = withClaudeCodeModelRoutes(base, models);
-
       // Project settings can point an alias at another model, so routes hold only where the
       // cwd resolves the same model settings as the probe's.
       if (routed === base || probeKey === undefined) return base;
-
       return (yield* settingsKey(cwd)) === probeKey ? routed : base;
     }),
   };

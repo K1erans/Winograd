@@ -44,7 +44,6 @@ export function pullRequestAgentActions(
   resolve: MessageResolver,
 ) {
   const term = changeRequestTermKind(changeRequestTerm(pr.provider));
-
   return [
     {
       task: "ask",
@@ -96,27 +95,20 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const capabilities = config?.environment.capabilities;
   const supported = threadPullRequestLinkMode(capabilities) === "multiple";
   const parsed = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
-
   const relations = useAtomValue(
     pr && supported
       ? pullRequests.linkedThreads({
           ...target,
-          input: parsed
-            ? { ...target.input, ...normalizeThreadPullRequestKey(parsed) }
-            : target.input,
+          input: { ...target.input, ...(parsed ? normalizeThreadPullRequestKey(parsed) : {}) },
         })
       : NO_THREADS,
   );
-
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
-
   const loadedThreadRefs = useAtomValue(
     environmentThreadShells.environmentThreadRefsAtom(params.environmentId),
   );
-
   const projects = useAtomValue(environmentProjects.projectsAtom);
-
   const threads = visibleLinkedThreads(
     AsyncResult.getOrElse(relations, () => null)?.threads ?? [],
     params.environmentId,
@@ -124,7 +116,6 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
     hiddenKeys,
     hidingAnywhere,
   );
-
   const connected = usePullRequestConnected(params.environmentId);
   const canOperate = useEnvironmentScope(params.environmentId, AuthOrchestrationOperateScope);
   const canCheckout = useEnvironmentScope(params.environmentId, AuthSourceControlWriteScope);
@@ -149,7 +140,6 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const ask = (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
     if (pr === null || !canAsk) return;
     const terminology = sourceControlClients.get(pr.provider).changeRequest;
-
     if (connected && thread === undefined && !canCheckout) {
       alert(
         mNow(msg("Couldn't open a thread")),
@@ -157,10 +147,8 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
           msg`Starting work from this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "MR", cr: "change request", other: "PR" })} requires source control write access.`,
         ),
       );
-
       return;
     }
-
     const ref =
       thread === undefined
         ? {
@@ -172,7 +160,6 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             }).threadId,
           }
         : { environmentId: params.environmentId, threadId: thread.id };
-
     const context = pullRequestComposerContext(
       {
         number: pr.number,
@@ -185,20 +172,15 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       },
       randomUUID(),
     );
-
     if (!addPullRequestContext(ref, context)) {
       alert(
         mNow(msg("Couldn't open a thread")),
         mNow(msg("Remove some context from this thread's draft, then try again.")),
       );
-
       return;
     }
-
     const prompt = appendPullRequestAgentPrompt("", task, terminology);
-
     if (prompt !== "") queueComposerDraft(ref, prompt);
-
     if (thread === undefined) navigation.push("NewChat");
     else openThread(thread);
   };
@@ -207,15 +189,11 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const start = (task: PullRequestAgentTask, threadId?: string) => {
     if (disabled) return;
     const thread = pullRequestAgentThread(threads, threadId);
-
     if (threadId && threadId !== "new" && !thread) return;
-
     if (task === "ask" && thread && (!canAsk || thread.archivedAt)) {
       openThread(thread);
-
       return;
     }
-
     if (!canAsk || actions.find((action) => action.task === task)?.disabled) return;
     ask(thread?.archivedAt ? undefined : thread, task);
   };
@@ -226,22 +204,18 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   /** Asks which thread to run `task` in when there is a choice, as apps/mobile's submenu does. */
   const choose = async (task: PullRequestAgentTask) => {
     if (disabled) return;
-
     if (!chooseThread) {
       start(task);
-
       return;
     }
-
     const options = [
       ...(canAsk ? [{ id: "new", title: mNow(msg("Start a new thread")) }] : []),
       ...threads
         .filter((thread) => task === "ask" || !thread.archivedAt)
         .map((thread) => {
           const title = thread.title || mNow(msg("Untitled thread"));
-
           return {
-            id: thread.id,
+            id: thread.id as string,
             title: thread.archivedAt
               ? mNow(msg`${{ title }} · Archived`)
               : thread.settled
@@ -250,14 +224,11 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
           };
         }),
     ];
-
     const index = await chooseOption(
       mNow(msg("Open thread")),
       options.map((option) => ({ title: option.title, selected: false })),
     );
-
     const picked = options[index];
-
     if (picked) start(task, picked.id);
   };
 

@@ -23,20 +23,16 @@ const commands = vi.hoisted(() => ({
   disableProvider: vi.fn(),
   logout: vi.fn(),
 }));
-
 const grants = vi.hoisted(() => ({ scopes: new Set<string>() }));
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn() }));
 
-// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: ((_id: EnvironmentId, scope: string) => grants.scopes.has(scope)) as never,
-  readEnvironmentScope: ((_id: EnvironmentId, scope: string) => grants.scopes.has(scope)) as never,
+  useEnvironmentScope: ((_id: unknown, scope: string) => grants.scopes.has(scope)) as never,
+  readEnvironmentScope: ((_id: unknown, scope: string) => grants.scopes.has(scope)) as never,
 }));
-
 vi.mock(import("../../state/use-atom-command"), async (original) => {
   const { serverEnvironment } = await import("../../state/server");
-
   const byAtom = new Map<unknown, unknown>([
     [serverEnvironment.listAcpRegistrySessions, commands.list],
     [serverEnvironment.importAcpRegistrySession, commands.import],
@@ -46,15 +42,11 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
     [serverEnvironment.disableAcpRegistryProvider, commands.disableProvider],
     [serverEnvironment.logoutAcpRegistry, commands.logout],
   ]);
-
-  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...(await original()),
-    useAtomCommand: (<Command,>(atom: Command) => byAtom.get(atom)) as never,
+    useAtomCommand: ((atom: unknown) => byAtom.get(atom)) as never,
   };
 });
-
-// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
   ensureLocalApi: () => ({ dialogs }) as never,
@@ -65,7 +57,6 @@ import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 const environmentId = EnvironmentId.make("remote-device");
 const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
 const projectId = ProjectId.make("project-antigravity");
-
 const session = {
   sessionId: "native-session-1",
   cwd: "/workspace/antigravity",
@@ -74,7 +65,6 @@ const session = {
   updatedAt: "2026-08-23T00:00:00Z",
   importedThreadId: null,
 } as const;
-
 const provider = {
   instanceId,
   driver: ProviderDriverKind.make("acpRegistry"),
@@ -92,13 +82,11 @@ const provider = {
 } satisfies ServerProvider;
 
 const project = { id: projectId, title: "Antigravity", workspaceRoot: session.cwd };
-
 const replacement = {
   id: ProjectId.make("replacement"),
   title: "Replacement",
   workspaceRoot: "/replacement",
 };
-
 type Projects = ComponentProps<typeof AcpSessionManagementSection>["projects"];
 
 async function renderSection(options: { canList?: boolean; projects?: Projects } = {}) {
@@ -114,19 +102,14 @@ async function renderSection(options: { canList?: boolean; projects?: Projects }
       readOnly={false}
     />
   );
-
   const screen = await render(section());
-
   const button = (label: string) => {
     const found = [...screen.container.querySelectorAll("button")].find(
       (element) => element.textContent === label,
     );
-
     expect(found, `button ${label}`).toBeDefined();
-
     return found!;
   };
-
   return Object.assign(screen, {
     button,
     click: (label: string) => act(async () => button(label).click()),
@@ -136,23 +119,27 @@ async function renderSection(options: { canList?: boolean; projects?: Projects }
 
 function setup() {
   grants.scopes = new Set(["orchestration:read", "orchestration:operate", "providers:manage"]);
-  commands.list.mockReset().mockResolvedValue(
-    AsyncResult.success({
+  commands.list.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: {
       sessions: [session],
       nextCursor: null,
       canLoad: true,
       canResume: true,
       canDelete: true,
-    }),
-  );
-  commands.import
-    .mockReset()
-    .mockResolvedValue(
-      AsyncResult.success({ threadId: ThreadId.make("thread-imported"), imported: true }),
-    );
-  commands.delete.mockReset().mockResolvedValue(AsyncResult.success({ deleted: true }));
-  commands.listProviders.mockReset().mockResolvedValue(
-    AsyncResult.success({
+    },
+  });
+  commands.import.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { threadId: ThreadId.make("thread-imported"), imported: true },
+  });
+  commands.delete.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { deleted: true },
+  });
+  commands.listProviders.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: {
       providers: [
         {
           providerId: "google",
@@ -161,11 +148,20 @@ function setup() {
           current: { apiType: "openai", baseUrl: "https://api.example.test/v1" },
         },
       ],
-    }),
-  );
-  commands.setProvider.mockReset().mockResolvedValue(AsyncResult.success({ configured: true }));
-  commands.disableProvider.mockReset().mockResolvedValue(AsyncResult.success({ disabled: true }));
-  commands.logout.mockReset().mockResolvedValue(AsyncResult.success({ loggedOut: true }));
+    },
+  });
+  commands.setProvider.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { configured: true },
+  });
+  commands.disableProvider.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { disabled: true },
+  });
+  commands.logout.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { loggedOut: true },
+  });
   dialogs.confirm.mockReset().mockResolvedValue(true);
 }
 
@@ -193,19 +189,14 @@ it.each([true, false])(
     setup();
     await using screen = await renderSection({ canList, projects: [] });
     await screen.setProjects([project]);
-
     const action = screen.getByRole("button", {
       name: canList ? "List sessions" : "List providers",
     });
-
     await expect.element(action).toBeEnabled();
-
     if (!canList) {
       await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
     }
-
     await action.click();
-
     if (canList) {
       await expect.element(screen.getByText(session.title)).toBeVisible();
       expect(commands.list).toHaveBeenCalledWith({
@@ -229,12 +220,12 @@ it.each([true])(
   async (canList) => {
     setup();
     const second = { id: ProjectId.make("second"), title: "Second", workspaceRoot: "/second" };
-    commands.list.mockResolvedValue(
-      AsyncResult.success({ sessions: [session], nextCursor: "page-2" }),
-    );
+    commands.list.mockResolvedValue({
+      _tag: "Success",
+      value: { sessions: [session], nextCursor: "page-2" },
+    });
     await using screen = await renderSection({ canList, projects: [project, second] });
     await screen.getByRole("combobox").click();
-
     if (canList) {
       // Keys sent before the popup takes focus only move focus onto the selected option.
       await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
@@ -247,7 +238,6 @@ it.each([true])(
         }),
       )
       .toHaveFocus();
-
     if (canList) await screen.getByRole("button", { name: "List sessions" }).click();
     await screen.getByRole("button", { name: "List providers" }).click();
     await userEvent.fill(

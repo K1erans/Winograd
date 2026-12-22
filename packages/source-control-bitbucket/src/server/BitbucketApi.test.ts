@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
@@ -79,7 +78,7 @@ function makeLayer(input: {
   readonly env?: Record<string, string>;
   readonly remoteUrl?: string;
 }) {
-  const execute = vi.fn((request: HttpClientRequest.HttpClientRequest) =>
+  const execute = vi.fn((request: HttpClientRequest.HttpClientRequest, _signal: AbortSignal) =>
     input.stall
       ? Effect.never
       : input.requestFailure
@@ -88,7 +87,6 @@ function makeLayer(input: {
             Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
           ),
   );
-
   const gitMock = {
     execute: vi.fn<HostGit["execute"]>(() =>
       Effect.succeed(gitOutput("git@bitbucket.org:pingdotgg/t3code.git\n")),
@@ -108,7 +106,6 @@ function makeLayer(input: {
     ),
     listLocalBranchNames: vi.fn<HostGit["listLocalBranchNames"]>(() => Effect.succeed([])),
   };
-
   const git = {
     ...gitMock,
     ...input.git,
@@ -131,7 +128,6 @@ function makeLayer(input: {
       },
     }),
   );
-
   // The outer effect resolves the repository; the inner one lists its remotes.
   const resolve = vi.fn((_cwd: string) => Effect.succeed(Effect.suspend(listRemotes)));
 
@@ -140,7 +136,7 @@ function makeLayer(input: {
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
-        HttpClient.make((request) => execute(request)),
+        HttpClient.make((request, _url, signal) => execute(request, signal)),
       ),
     ),
     Layer.provide(
@@ -172,7 +168,6 @@ it.effect("parses pull request responses from the Bitbucket REST API", () => {
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const result = yield* bitbucket.getPullRequest({
       cwd: "/repo",
       reference: "#42",
@@ -217,29 +212,25 @@ it.effect.each([false, true])("honors PR URL repositories, context=%s", (withCon
             },
       ),
   });
-
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
-    const input = withContext
-      ? {
-          cwd: "/repo",
-          reference: "https://bitbucket.org/another/app/pull-requests/42",
-          context: {
-            provider: {
-              kind: SourceControlProviderKind.make("bitbucket"),
-              name: "Bitbucket",
-              baseUrl: "https://bitbucket.org",
+    const input = {
+      cwd: "/repo",
+      reference: "https://bitbucket.org/another/app/pull-requests/42",
+      ...(withContext
+        ? {
+            context: {
+              provider: {
+                kind: SourceControlProviderKind.make("bitbucket"),
+                name: "Bitbucket",
+                baseUrl: "https://bitbucket.org",
+              },
+              remoteName: "origin",
+              remoteUrl: "git@bitbucket.org:pingdotgg/t3code.git",
             },
-            remoteName: "origin",
-            remoteUrl: "git@bitbucket.org:pingdotgg/t3code.git",
-          },
-        }
-      : {
-          cwd: "/repo",
-          reference: "https://bitbucket.org/another/app/pull-requests/42",
-        };
-
+          }
+        : {}),
+    };
     yield* bitbucket.getPullRequest(input);
     yield* bitbucket.checkoutPullRequest(input);
     assert.deepStrictEqual(
@@ -296,7 +287,6 @@ it.effect("adds a fork remote with the protocol of the URL origin fetches from",
             },
       ),
   });
-
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
     yield* bitbucket.checkoutPullRequest({ cwd: "/repo", reference: "#42" });
@@ -318,14 +308,13 @@ it.effect.each([false, true])(
           source: { ...bitbucketPullRequest.source, repository: { full_name: "pingdotgg/t3code" } },
         }),
     });
-
     return Effect.gen(function* () {
       const bitbucket = yield* BitbucketApi.BitbucketApi;
-      yield* bitbucket.checkoutPullRequest(
-        withContext
+      yield* bitbucket.checkoutPullRequest({
+        cwd: "/repo",
+        reference: "#42",
+        ...(withContext
           ? {
-              cwd: "/repo",
-              reference: "#42",
               context: {
                 provider: {
                   kind: SourceControlProviderKind.make("bitbucket"),
@@ -336,11 +325,8 @@ it.effect.each([false, true])(
                 remoteUrl: "git@bitbucket.org:PingDotGG/T3Code.git",
               },
             }
-          : {
-              cwd: "/repo",
-              reference: "#42",
-            },
-      );
+          : {}),
+      });
       assert.strictEqual(git.ensureRemote.mock.calls.length, 0);
       assert.deepStrictEqual(git.fetchRemoteBranch.mock.calls[0]?.[0], {
         cwd: "/repo",
@@ -372,7 +358,6 @@ it.effect("lists pull requests with Bitbucket state and source branch query para
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const result = yield* bitbucket.listPullRequests({
       cwd: "/repo",
       headSelector: "origin:feature/merged",
@@ -413,12 +398,10 @@ it.effect("reads repository clone URLs and default branch", () => {
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const cloneUrls = yield* bitbucket.getRepositoryCloneUrls({
       cwd: "/repo",
       repository: "pingdotgg/t3code",
     });
-
     const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
 
     assert.deepStrictEqual(cloneUrls, {
@@ -438,7 +421,6 @@ it.effect("prefers an explicit repository and uses context when the repository i
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const context = {
       provider: {
         kind: SourceControlProviderKind.make("bitbucket"),
@@ -448,11 +430,9 @@ it.effect("prefers an explicit repository and uses context when the repository i
       remoteName: "origin",
       remoteUrl: "alice+ci@bitbucket.org:another/context.git",
     };
-
     for (const repository of ["pingdotgg/t3code", "https://bitbucket.org/pingdotgg/t3code.git"]) {
       yield* bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository });
     }
-
     yield* bitbucket.getDefaultBranch({ cwd: "/repo", context });
 
     assert.deepStrictEqual(
@@ -472,7 +452,6 @@ it.effect("prefers an explicit repository and uses context when the repository i
 it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url is configured", () =>
   Effect.gen(function* () {
     const remoteUrl = "https://bitbucket.example.com/scm/proj/repo.git";
-
     const context = {
       provider: {
         kind: SourceControlProviderKind.make("bitbucket"),
@@ -482,23 +461,19 @@ it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url i
       remoteName: "origin",
       remoteUrl,
     };
-
     const cloudEnv = {
       T3CODE_BITBUCKET_EMAIL: "user@example.com",
       T3CODE_BITBUCKET_API_TOKEN: "t",
     };
-
     const response = (request: HttpClientRequest.HttpClientRequest) =>
       Response.json(request.url.endsWith("/branching-model") ? {} : repositoryJson);
-
     const defaultBranch = (setup: ReturnType<typeof makeLayer>, withContext: boolean) =>
       BitbucketApi.BitbucketApi.pipe(
         Effect.flatMap((bitbucket) =>
-          bitbucket.getDefaultBranch(withContext ? { cwd: "/repo", context } : { cwd: "/repo" }),
+          bitbucket.getDefaultBranch({ cwd: "/repo", ...(withContext ? { context } : {}) }),
         ),
         Effect.provide(setup.layer),
       );
-
     const requestedUrls = (setup: ReturnType<typeof makeLayer>) =>
       setup.execute.mock.calls.map(([request]) => request.url).toSorted();
 
@@ -517,7 +492,6 @@ it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url i
 
     // An explicit repository does not let a self-hosted context reach the Cloud API.
     const explicit = makeLayer({ response, env: cloudEnv });
-
     const cloneUrls = yield* BitbucketApi.BitbucketApi.pipe(
       Effect.flatMap((bitbucket) =>
         bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository: "proj/repo" }),
@@ -525,7 +499,6 @@ it.effect("sends a self-hosted Bitbucket remote nowhere unless an API base url i
       Effect.provide(explicit.layer),
       Effect.result,
     );
-
     assert.deepStrictEqual(requestedUrls(explicit), []);
     assert.strictEqual(
       Result.isFailure(cloneUrls) && cloneUrls.failure._tag,
@@ -582,6 +555,49 @@ it.effect(
   },
 );
 
+it.effect("targets a confirmed Bitbucket development branch literally named null", () => {
+  const { layer } = makeLayer({
+    response: (request) =>
+      Response.json(
+        request.url.endsWith("/branching-model")
+          ? {
+              development: {
+                branch: { name: "null" },
+                name: "null",
+                use_mainbranch: false,
+                is_valid: true,
+              },
+            }
+          : { ...repositoryJson, mainbranch: { name: "main" } },
+      ),
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
+
+    assert.strictEqual(defaultBranch, "null");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("ignores a legacy null development name without a concrete branch", () => {
+  const { layer } = makeLayer({
+    response: (request) =>
+      Response.json(
+        request.url.endsWith("/branching-model")
+          ? { development: { name: "null", use_mainbranch: false } }
+          : { ...repositoryJson, mainbranch: { name: "main" } },
+      ),
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
+
+    assert.strictEqual(defaultBranch, "main");
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("creates pull requests using the official REST payload shape", () => {
   const { execute, layer } = makeLayer({
     response: () => Response.json(bitbucketPullRequest),
@@ -608,12 +624,7 @@ it.effect("creates pull requests using the official REST payload shape", () => {
     );
     assert.strictEqual(request?.method, "POST");
     assert.ok(request);
-
-    if (!Predicate.isTagged(request.body, "Uint8Array")) {
-      assert.fail("expected Uint8Array body");
-    }
-
-    const rawBody = request.body.body;
+    const rawBody = (request.body as { readonly body?: Uint8Array }).body;
     assert.ok(rawBody);
     assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(rawBody)), {
       title: "Provider PR",
@@ -647,7 +658,6 @@ it.effect("prefers credentials saved in settings over the environment, without a
   const { execute, layer } = makeLayer({
     response: () => Response.json({ username: "bitbucket-user" }),
   });
-
   const lastAuthorization = () => execute.mock.calls.at(-1)?.[0].headers.authorization;
   const basic = (user: string, password: string) => `Basic ${btoa(`${user}:${password}`)}`;
 
@@ -690,11 +700,9 @@ it.effect("prefers credentials saved in settings over the environment, without a
     const auth = yield* bitbucket.probeAuth;
     assert.strictEqual(auth.status, "unauthenticated");
     assert.include(Option.getOrThrow(auth.detail), '"vault"');
-
     const error = yield* Effect.flip(
       bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
     );
-
     assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
     assert.strictEqual(execute.mock.calls.length, requests);
   }).pipe(Effect.provide(layer));
@@ -724,26 +732,24 @@ it.effect("never puts a saved token that is unsafe for an HTTP header on the wir
 
 it.effect("keeps Bitbucket response bodies out of checkout diagnostics", () => {
   const responseBody = '{"error":{"message":"credential=secret-value"}}';
-
   const { layer } = makeLayer({
-    response: () => new Response(responseBody, { status: 403 }),
+    response: () => new Response(responseBody, { status: 500 }),
   });
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const error = yield* bitbucket
       .checkoutPullRequest({ cwd: "/repo", reference: "42" })
       .pipe(Effect.flip);
 
     assert.instanceOf(error, BitbucketApi.BitbucketResponseError);
     assert.strictEqual(error.operation, "getPullRequest");
-    assert.strictEqual(error.status, 403);
+    assert.strictEqual(error.status, 500);
     assert.strictEqual(error.responseBodyLength, responseBody.length);
     assert.notProperty(error, "responseBody");
     assert.strictEqual(
       error.message,
-      "Bitbucket API failed in getPullRequest: Bitbucket returned HTTP 403.",
+      "Bitbucket API failed in getPullRequest: Bitbucket returned HTTP 500.",
     );
     assert.notInclude(error.message, "secret-value");
   }).pipe(Effect.provide(layer));
@@ -765,7 +771,6 @@ it.effect("checks out fork pull requests through an ensured fork remote", () => 
           },
         });
       }
-
       return Response.json({
         ...bitbucketPullRequest,
         source: {
@@ -813,7 +818,6 @@ it.effect("checks out fork pull requests through an ensured fork remote", () => 
 
 it.effect("refuses a url that points away from the configured Bitbucket", () => {
   const { layer, execute } = makeLayer({ response: () => new Response("{}", { status: 200 }) });
-
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
 
@@ -893,13 +897,169 @@ it.effect("cuts a response short rather than reading an unbounded diff into memo
   ),
 );
 
-it.effect("pauses background reads after a 429 until Bitbucket's retry-after passes", () => {
-  let answered = 0;
+it.effect.each([401, 403] as const)(
+  "reports anonymous HTTP %s as authentication required without pausing public reads",
+  (status) => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.url.endsWith("/public")
+          ? Response.json({ id: 42 })
+          : new Response(new ReadableStream(), { status, headers: { "retry-after": "60" } }),
+    });
 
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
+      assert.deepInclude(error, {
+        _tag: "BitbucketAuthenticationError",
+        status,
+        credentialed: false,
+        detail:
+          "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+      });
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.isTrue(execute.mock.calls[0]?.[1].aborted);
+      assert.deepStrictEqual(yield* bitbucket.request({ method: "GET", url: "/public" }), {
+        body: '{"id":42}',
+        truncated: false,
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect.each([
+  [
+    401,
+    'Bitbucket rejected the configured credentials. Check Settings → Source control & issues (an access token there takes precedence over an API token); API tokens require "Create API token with scopes" for Bitbucket, not classic Atlassian API tokens.',
+  ],
+  [403, "Your Bitbucket token can't access this repository or action."],
+] as const)("reports distinct failures for HTTP %s when a token was sent", ([status, detail]) =>
+  Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
+    assert.deepInclude(error, {
+      _tag: "BitbucketAuthenticationError",
+      status,
+      credentialed: true,
+      detail,
+    });
+  }).pipe(Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer)),
+);
+
+it.effect(
+  "pauses background reads after an anonymous 429 and keeps the authentication error",
+  () => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.url.endsWith("/public")
+          ? Response.json({ id: 42 })
+          : new Response(new ReadableStream(), {
+              status: 429,
+              headers: { "retry-after": "60" },
+            }),
+    });
+
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const privateRead = bitbucket.request({ method: "GET", url: "/private" });
+      const publicRead = bitbucket.request({ method: "GET", url: "/public" });
+      const authFailure: Partial<BitbucketApi.BitbucketAuthenticationError> = {
+        _tag: "BitbucketAuthenticationError",
+        status: 429,
+        credentialed: false,
+        retryAt: 60_000,
+        detail:
+          "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+      };
+
+      assert.deepInclude(yield* Effect.flip(privateRead), authFailure);
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.isTrue(execute.mock.calls[0]?.[1].aborted);
+      assert.deepInclude(yield* Effect.flip(publicRead), authFailure);
+      assert.strictEqual(execute.mock.calls.length, 1);
+
+      assert.deepInclude(
+        yield* Effect.flip(
+          privateRead.pipe(Effect.provideService(SourceControlRateLimit.Interactive, true)),
+        ),
+        authFailure,
+      );
+      assert.strictEqual(execute.mock.calls.length, 2);
+
+      yield* TestClock.adjust("59 seconds");
+      assert.deepInclude(yield* Effect.flip(publicRead), authFailure);
+      assert.strictEqual(execute.mock.calls.length, 2);
+
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* publicRead, { body: '{"id":42}', truncated: false });
+      assert.strictEqual(execute.mock.calls.length, 3);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect.each([false, true])(
+  "uses the saved token during an anonymous pause (credentialed rate limit: %s)",
+  (credentialedRateLimit) => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.headers.authorization === undefined
+          ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+          : credentialedRateLimit
+            ? new Response("Rate limit exceeded", { status: 429, headers: { "retry-after": "30" } })
+            : Response.json({ id: 42 }),
+    });
+
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+      const read = bitbucket.request({ method: "GET", url: "/pullrequests/42" });
+
+      const anonymous = yield* Effect.flip(read);
+      assert.deepInclude(anonymous, {
+        _tag: "BitbucketAuthenticationError",
+        status: 429,
+        credentialed: false,
+        retryAt: 60_000,
+      });
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+
+      yield* settings.update({
+        sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+      });
+
+      if (credentialedRateLimit) {
+        const failure = yield* Effect.flip(read);
+        assert.deepInclude(failure, {
+          _tag: "BitbucketResponseError",
+          status: 429,
+          retryAt: 30_000,
+        });
+        const paused = yield* Effect.flip(read);
+        assert.deepInclude(paused, {
+          _tag: "SourceControlRateLimitPausedError",
+          retryAt: 30_000,
+        });
+      } else {
+        assert.deepStrictEqual(yield* read, { body: '{"id":42}', truncated: false });
+      }
+
+      assert.strictEqual(execute.mock.calls.length, 2);
+      assert.strictEqual(
+        execute.mock.calls[1]?.[0].headers.authorization,
+        "Bearer saved-access-token",
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect("pauses background reads after an authenticated 429 until retry-after passes", () => {
+  let answered = 0;
   const { execute, layer } = makeLayer({
     response: () => {
       answered += 1;
-
       return answered === 1
         ? new Response("Rate limit exceeded", { status: 429, headers: { "retry-after": "60" } })
         : Response.json({ values: [] });
@@ -908,18 +1068,23 @@ it.effect("pauses background reads after a 429 until Bitbucket's retry-after pas
 
   return Effect.gen(function* () {
     const bitbucket = yield* BitbucketApi.BitbucketApi;
-
     const lookup = bitbucket.listPullRequests({
       cwd: "/repo",
       headSelector: "feature/a",
       state: "all",
     });
 
-    yield* Effect.flip(lookup);
+    assert.deepInclude(yield* Effect.flip(lookup), {
+      _tag: "BitbucketResponseError",
+      status: 429,
+      retryAt: 60_000,
+      detail: "Bitbucket's rate limit was reached. Try again later.",
+    });
+    assert.isString(execute.mock.calls[0]?.[0].headers.authorization);
     const paused = yield* Effect.flip(lookup);
     // Keyed by the repository host, where PullRequestService records its own backoff.
-    assert.isTrue(Predicate.isTagged(paused, "SourceControlRateLimitPausedError"));
     assert.deepInclude(paused, {
+      _tag: "SourceControlRateLimitPausedError",
       host: "bitbucket.org",
       retryAt: 60_000,
     });

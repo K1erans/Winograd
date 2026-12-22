@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
 import {
@@ -34,7 +34,6 @@ describe("projectPendingUserInputAnswer", () => {
       diff: "@@ -0,0 +2,1 @@\n+line two changed",
       fenceLanguage: "diff",
     };
-
     const annotation = {
       id: "annotation-1",
       pageUrl: "http://localhost:3000/",
@@ -47,12 +46,10 @@ describe("projectPendingUserInputAnswer", () => {
       screenshot: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-
     const records = answerContextRecords(undefined, {
       reviewComments: [reviewComment],
       previewAnnotations: [annotation],
     });
-
     const answer = `See my notes: ${records
       .map((record) =>
         formatInlineContextReference({
@@ -62,7 +59,6 @@ describe("projectPendingUserInputAnswer", () => {
         }),
       )
       .join(" ")}`;
-
     const projected = projectPendingUserInputAnswer(answer, records);
     expect(projected).toContain("Rename this to line two updated");
     expect(projected).toContain("+line two changed");
@@ -143,7 +139,6 @@ describe("pending user input question progress", () => {
       allowCustomAnswer: false,
       required: false,
     } as const;
-
     const mixed = [optionalChoice, singleSelectQuestion] as const;
 
     expect(derivePendingUserInputProgress(mixed, {}, 0)).toMatchObject({

@@ -11,9 +11,8 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { run } from "./shell.ts";
-import { environmentId, createState, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "An earlier pull request lookup leaves the newer link selected",
@@ -27,16 +26,9 @@ test(
     );
     const origin = app.baseUrl!;
     const environment = await runPromise(environmentId(origin));
-
     const project = await runPromise(
       Effect.gen(function* () {
-        const issued = yield* createState(T3_HOME).cli([
-          "auth",
-          "session",
-          "issue",
-          "--token-only",
-        ]);
-
+        const issued = yield* makeState(T3_HOME).cli(["auth", "session", "issue", "--token-only"]);
         const { projects } = yield* HttpClient.execute(
           HttpClientRequest.get(`${origin}/api/projects`).pipe(
             HttpClientRequest.bearerToken(issued.stdout.trim()),
@@ -45,11 +37,9 @@ test(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
           Effect.flatMap(HttpClientResponse.schemaBodyJson(ProjectSnapshot)),
         );
-
         return projects.find((candidate) => candidate.workspaceRoot === workspace)!;
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-
     const detail = {
       provider: SourceControlProviderKind.make("github"),
       projectId: project.id,
@@ -95,89 +85,71 @@ test(
         requestReviewers: false,
       },
     } satisfies PullRequestDetail;
-
-    await browser.addInitScript(
-      ({ detail, exitFrame, successExit }) => {
-        const firstLookup = Promise.withResolvers<void>();
-        document.addEventListener("release-first-pull-request-lookup", () => firstLookup.resolve());
-        const send = WebSocket.prototype.send;
-        WebSocket.prototype.send = function (data) {
-          const request: {
-            _tag: string;
-            tag: string;
-            id: string;
-            payload?: { number?: number };
-          } | null = typeof data === "string" ? JSON.parse(data) : null;
-
-          const number = request?.payload?.number;
-
-          if (request?._tag !== "Request" || (number !== 40 && number !== 41 && number !== 42)) {
-            return send.call(this, data);
-          }
-
-          const title = number === 41 ? "First release review" : "Second release review";
-          const url = "https://github.com/" + detail.repository + "/pull/" + number;
-
-          const reply = (
-            value: PullRequestDetail | PullRequestPreview | PullRequestActivity | null,
-          ) =>
-            queueMicrotask(() =>
-              this.dispatchEvent(
-                new MessageEvent("message", {
-                  data: JSON.stringify({
-                    ...exitFrame,
-                    requestId: request.id,
-                    exit: { ...successExit, value },
-                  }),
-                }),
-              ),
-            );
-
-          if (request.tag === "pullRequests.preview") {
-            const preview: PullRequestPreview = {
-              number,
-              title,
-              url,
-              projectId: detail.projectId,
-              repository: detail.repository,
-              author: null,
-              isDraft: false,
-              state: "open",
-              createdAt: detail.createdAt,
-            };
-
-            if (number === 41) {
-              document.documentElement.dataset.firstPullRequestLookup = "pending";
-              void firstLookup.promise.then(() => reply(preview));
-            } else {
-              reply(preview);
-            }
-
-            return;
-          }
-
-          if (request.tag === "pullRequests.detail") {
-            return reply(number === detail.number ? detail : { ...detail, number, title, url });
-          }
-
-          if (request.tag === "pullRequests.checks") return reply(null);
-
-          if (request.tag === "pullRequests.activity") {
-            return reply({
-              comments: [],
-              commentCount: 0,
-              commentsTruncated: false,
-              reviewThreads: [],
-              commits: [],
-            } satisfies PullRequestActivity);
-          }
-
+    await browser.addInitScript((detail) => {
+      const firstLookup = Promise.withResolvers<void>();
+      document.addEventListener("release-first-pull-request-lookup", () => firstLookup.resolve());
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        const request: {
+          _tag: string;
+          tag: string;
+          id: string;
+          payload?: { number?: number };
+        } | null = typeof data === "string" ? JSON.parse(data) : null;
+        const number = request?.payload?.number;
+        if (request?._tag !== "Request" || (number !== 40 && number !== 41 && number !== 42)) {
           return send.call(this, data);
-        };
-      },
-      { detail, exitFrame: rpcExitFrame(), successExit: rpcSuccessExit() },
-    );
-
+        }
+        const title = number === 41 ? "First release review" : "Second release review";
+        const url = "https://github.com/" + detail.repository + "/pull/" + number;
+        const reply = (value: unknown) =>
+          queueMicrotask(() =>
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: JSON.stringify({
+                  _tag: "Exit",
+                  requestId: request.id,
+                  exit: { _tag: "Success", value },
+                }),
+              }),
+            ),
+          );
+        if (request.tag === "pullRequests.preview") {
+          const preview: PullRequestPreview = {
+            number,
+            title,
+            url,
+            projectId: detail.projectId,
+            repository: detail.repository,
+            author: null,
+            isDraft: false,
+            state: "open",
+            createdAt: detail.createdAt,
+          };
+          if (number === 41) {
+            document.documentElement.dataset.firstPullRequestLookup = "pending";
+            void firstLookup.promise.then(() => reply(preview));
+          } else {
+            reply(preview);
+          }
+          return;
+        }
+        if (request.tag === "pullRequests.detail") {
+          return reply(number === detail.number ? detail : { ...detail, number, title, url });
+        }
+        if (request.tag === "pullRequests.checks") return reply(null);
+        if (request.tag === "pullRequests.activity") {
+          return reply({
+            comments: [],
+            commentCount: 0,
+            commentsTruncated: false,
+            reviewThreads: [],
+            commits: [],
+          } satisfies PullRequestActivity);
+        }
+        return send.call(this, data);
+      };
+    }, detail);
     const query = new URLSearchParams({
       repository: detail.repository,
       number: String(detail.number),
@@ -185,7 +157,6 @@ test(
       selectedEnvironmentId: environment,
       selectedHost: new URL(detail.url).host,
     });
-
     await t3.open(`/pull-requests?${query}`);
     await screen.getByRole("link", "#41", { exact: true }).tap();
     await browser.locator('html[data-first-pull-request-lookup="pending"]').waitFor();
@@ -194,7 +165,6 @@ test(
     await second.waitFor();
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("release-first-pull-request-lookup"));
-
       return null;
     });
     await app.screenshot("pull-request-panel-after-both-lookups");

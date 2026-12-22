@@ -45,7 +45,6 @@ const layerServerReplying = (reply: {
 
 describe("OpenCode2Server error details", () => {
   const serverUrl = "http://user:url-secret@127.0.0.1:1/?token=query-secret";
-
   const detailFor = (httpClient: Layer.Layer<HttpClient.HttpClient>) =>
     Effect.gen(function* () {
       const server = yield* OpenCode2Server.make({
@@ -55,9 +54,7 @@ describe("OpenCode2Server error details", () => {
         directory: "/project",
         environment: {},
       });
-
       const error = yield* server.withConnection(() => Effect.void).pipe(Effect.flip);
-
       return error.detail;
     }).pipe(
       Effect.provide(
@@ -74,10 +71,8 @@ describe("OpenCode2Server error details", () => {
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.never),
       );
-
       const timedOut = yield* detailFor(layerHanging).pipe(Effect.forkChild);
       yield* TestClock.adjust("10 seconds");
-
       const details = [
         yield* detailFor(FetchHttpClient.layer),
         yield* detailFor(layerServerReplying({ status: 401, body: "" })),
@@ -87,7 +82,6 @@ describe("OpenCode2Server error details", () => {
         ),
         yield* Fiber.join(timedOut),
       ];
-
       assert.deepStrictEqual(details, [
         "Could not reach the OpenCode server.",
         "The OpenCode server rejected the server password.",
@@ -95,7 +89,6 @@ describe("OpenCode2Server error details", () => {
         "The server is not an OpenCode 2 server.",
         "Timed out waiting for the OpenCode server.",
       ]);
-
       for (const detail of details) {
         assert.notInclude(detail, "url-secret");
         assert.notInclude(detail, "query-secret");
@@ -139,7 +132,6 @@ describe("OpenCode2Server spawned server", () => {
           ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
           : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
       );
-
       if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
 
       const server = yield* OpenCode2Server.make({
@@ -149,16 +141,13 @@ describe("OpenCode2Server spawned server", () => {
         directory,
         environment: { ...(yield* HostProcess.Environment), OPENCODE_SERVER_PASSWORD: "ambient" },
       });
-
       const first = yield* server.withConnection((connection) => Effect.succeed(connection));
       const second = yield* server.withConnection((connection) => Effect.succeed(connection));
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
-
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
-
       return first.processExit;
     }).pipe(
       Effect.scoped,

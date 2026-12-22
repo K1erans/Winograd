@@ -6,10 +6,10 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { EnvironmentId, ProjectId, type PullRequestFilterOptionsInput } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import type * as Types from "effect/Types";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -30,10 +30,8 @@ const optionsFamily = Atom.family((key: string) => {
     readonly environmentId: EnvironmentId;
     readonly input: PullRequestFilterOptionsInput;
   }[] = JSON.parse(key);
-
   return Atom.make((get) => {
     const results = targets.map((target) => get(pullRequests.filterOptions(target)));
-
     return {
       values: results.flatMap((result) => Option.toArray(AsyncResult.value(result))),
       waiting: results.some((result) => result.waiting),
@@ -49,7 +47,6 @@ function ChoiceRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable onPress={props.onPress}>
       <View
@@ -68,10 +65,22 @@ function ChoiceRow(props: {
             style={{ background: props.dot ?? theme.tertiary, cornerRadius: 5 }}
           />
         )}
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+        <Text
+          fontSize={17}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flex: 1 }}
+        >
           {props.title}
         </Text>
-        {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}
+        {props.selected ? (
+          <Icon
+            name="checkmark"
+            size={17}
+            color={Platform.OS === "android" ? theme.variables["--color-focus"] : theme.icon}
+          />
+        ) : null}
       </View>
     </Pressable>
   );
@@ -82,31 +91,26 @@ export function PullRequestFilterSearchScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestFilterSearch detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestFilterSearch"];
   const { kind, environmentId, environmentIds, suggestions, labelColors } = params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
   const [query, setQuery] = useState("");
   const sent = query.trim().slice(0, 100);
-
   const key = JSON.stringify(
-    environmentIds.map((id) => {
-      const input: Types.Mutable<PullRequestFilterOptionsInput> = { kind };
-
-      if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
-
-      if (sent) input.query = sent;
-
-      return { environmentId: EnvironmentId.make(id), input };
-    }),
+    environmentIds.map((id) => ({
+      environmentId: EnvironmentId.make(id),
+      input: {
+        kind,
+        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+        ...(sent ? { query: sent } : {}),
+      },
+    })),
   );
-
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = controls.filters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
-
   const rows = pullRequestFilterChoices({
     selected,
     suggestions,
@@ -117,20 +121,15 @@ export function PullRequestFilterSearchScreen() {
     ),
     query,
   });
-
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
-
   if (Object.entries(hostedColors).some(([name, color]) => seenColors[name] !== color)) {
     setSeenColors((previous) => ({ ...previous, ...hostedColors }));
   }
-
-  const colors = { ...seenColors, ...labelColors };
-
+  const colors: Readonly<Record<string, string>> = { ...seenColors, ...labelColors };
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
-
   const choose = (value: string) => {
     if (kind === "authors") {
       void listControls.setControls(environmentId, {
@@ -138,10 +137,8 @@ export function PullRequestFilterSearchScreen() {
         filters: { ...controls.filters, author: isSelected(value) ? undefined : value },
       });
       navigation.goBack();
-
       return;
     }
-
     const labels = toggledPullRequestLabels(selectedLabels, value);
     void listControls.setControls(environmentId, {
       ...controls,
@@ -151,7 +148,6 @@ export function PullRequestFilterSearchScreen() {
       },
     });
   };
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar

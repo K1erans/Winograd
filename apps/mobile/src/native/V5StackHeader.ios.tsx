@@ -1,7 +1,6 @@
 import type {
   NativeStackHeaderItem,
   NativeStackHeaderItemMenu,
-  NativeStackNavigationOptions,
 } from "@react-navigation/native-stack";
 import { useGT } from "gt-react-native";
 import { isValidElement, useEffect, useRef } from "react";
@@ -10,6 +9,7 @@ import { KeyboardController, useKeyboardState } from "react-native-keyboard-cont
 import { isDuoDevice } from "../lib/device-type";
 import { useMobileNavigationTheme } from "../lib/useMobileNavigationTheme";
 import { useDeviceType, useNativeLayoutMetrics } from "./native-layout-metrics";
+import type { ScreenOptions } from "./StackHeader";
 import { HeaderItemsWidthContext } from "./header-items-width";
 import {
   SearchBar,
@@ -23,23 +23,21 @@ import {
   type HeaderBarButtonItemWithMenu,
   type HeaderBarButtonSearchBarPlacementItem,
 } from "react-native-screens";
-import { Predicate } from "effect";
 
 // UIKit's bar margins, and the width of a glass bar button.
 const BAR_MARGINS = 32;
 const BAR_BUTTON_WIDTH = 44;
 
 type HeaderItem = NonNullable<NonNullable<StackHeaderConfigProps["ios"]>["leadingItems"]>[number];
-
 type ToolbarItem =
   | NativeStackHeaderItem
   | HeaderBarButtonMailSearchToolbarItem
   | HeaderBarButtonSearchBarPlacementItem;
-
-type Options = NativeStackNavigationOptions & {
+type Options = ScreenOptions & {
   readonly unstable_navigationItemStyle?: "editor" | "navigator";
   readonly unstable_headerMinimizationBehavior?: StackHeaderMinimizationBehaviorIOS;
   readonly headerSubtitle?: string;
+  readonly headerTitleMenu?: StackHeaderMenuIOS;
   readonly unstable_headerSubtitle?: string;
   readonly headerSubtitleStyle?: { color?: string; fontSize?: number; fontFamily?: string };
   readonly unstable_headerCenterItems?: () => NativeStackHeaderItem[];
@@ -49,7 +47,6 @@ type Options = NativeStackNavigationOptions & {
 type MenuElementInput =
   | NativeStackHeaderItemMenu["menu"]["items"][number]
   | HeaderBarButtonItemWithMenu["menu"]["items"][number];
-
 type MenuInput = { readonly title?: string; readonly items: readonly MenuElementInput[] };
 
 function convertIcon(
@@ -58,12 +55,10 @@ function convertIcon(
     | HeaderBarButtonItemWithMenu["icon"],
 ) {
   if (!icon) return undefined;
-
   if (icon.type === "image")
     return icon.tinted === false
       ? { type: "imageSource" as const, imageSource: icon.source }
       : { type: "templateSource" as const, templateSource: icon.source };
-
   return icon;
 }
 
@@ -71,7 +66,6 @@ function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
   const children = menu.items.flatMap<StackHeaderMenuElementIOS>((item, index) => {
     if ("hidden" in item && item.hidden) return [];
     const childId = `${id}:${index}`;
-
     if (item.type === "submenu") {
       return [
         {
@@ -86,7 +80,6 @@ function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
         },
       ];
     }
-
     return [
       {
         id: childId,
@@ -105,7 +98,6 @@ function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
       },
     ];
   });
-
   return { id, type: "menu", title: menu.title, children };
 }
 
@@ -113,7 +105,6 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
   return items.map((item, index): HeaderItem => {
     const id =
       item.type === "spacing" ? `${prefix}:${index}` : (item.identifier ?? `${prefix}:${index}`);
-
     switch (item.type) {
       case "spacing":
         return "flexible" in item && item.flexible === true
@@ -165,8 +156,6 @@ export function V5StackHeader(props: {
   readonly canGoBack: boolean;
   /** Workspace split columns share the vertical bar with the workspace tab bar. */
   readonly column?: "primary" | "detail";
-  /** The workspace's compose action, shown as its own group in this column's bar. */
-  readonly onCompose?: () => void;
   /** UIKit morphs search items that share an identifier between bars as columns change. */
   readonly searchIdentifier?: string;
 }) {
@@ -179,7 +168,6 @@ export function V5StackHeader(props: {
   const searchRef = useRef<SearchBarCommands>(null);
   const itemProps = { tintColor: options.headerTintColor, canGoBack: props.canGoBack };
   const leading = convertItems(options.unstable_headerLeftItems?.(itemProps) ?? [], "leading");
-
   const trailing = convertItems(
     [
       ...(options.unstable_headerCenterItems?.() ?? []),
@@ -187,35 +175,26 @@ export function V5StackHeader(props: {
     ],
     "trailing",
   );
-
   const toolbar = options.unstable_headerToolbarItems?.() ?? [];
-
   const mailSearch = toolbar.find(
     (item): item is HeaderBarButtonMailSearchToolbarItem => item.type === "mailSearchToolbar",
   );
-
   const bottomSearch = Boolean(mailSearch) && deviceType !== "pad";
   // A vertical bar keeps fixed spaces at full length and separates items itself.
   const spacesSearch = bottomSearch && (nativeMetrics?.verticalBarEdge ?? "none") === "none";
-
   const bottom = toolbar.flatMap<HeaderItem>((item, index) => {
     if (item.type === "mailSearchToolbar") return [];
-
     if (item.type === "searchBarPlacement")
       return [
-        props.searchIdentifier
-          ? {
-              type: "item",
-              id: `toolbar-search:${index}`,
-              searchBarPlacement: true,
-              identifier: props.searchIdentifier,
-            }
-          : { type: "item", id: `toolbar-search:${index}`, searchBarPlacement: true },
+        {
+          type: "item",
+          id: `toolbar-search:${index}`,
+          searchBarPlacement: true,
+          ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
+        },
       ];
-
     return convertItems([item], `toolbar:${index}`);
   });
-
   if (mailSearch) {
     if (mailSearch.filterMenu)
       bottom.push({
@@ -227,25 +206,18 @@ export function V5StackHeader(props: {
         },
         menu: convertMenu(mailSearch.filterMenu, "filter-menu"),
       });
-
     if (bottomSearch) {
       if (spacesSearch && bottom.length)
         bottom.push({ type: "spacer", id: "before-search", sizing: "fixed", width: 8 });
-      bottom.push(
-        props.searchIdentifier
-          ? {
-              type: "item",
-              id: "home-search",
-              searchBarPlacement: true,
-              identifier: props.searchIdentifier,
-            }
-          : { type: "item", id: "home-search", searchBarPlacement: true },
-      );
-
+      bottom.push({
+        type: "item",
+        id: "home-search",
+        searchBarPlacement: true,
+        ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
+      });
       if (spacesSearch && mailSearch.onComposePress)
         bottom.push({ type: "spacer", id: "after-search", sizing: "fixed", width: 8 });
     }
-
     if (mailSearch.onComposePress)
       bottom.push({
         type: "item",
@@ -255,7 +227,6 @@ export function V5StackHeader(props: {
         onPress: mailSearch.onComposePress,
       });
   }
-
   // UIKit doesn't stack a column's toolbar against the workspace tab bar, which owns the
   // bottom of the vertical bar and draws over it. Those columns keep the group in their
   // navigation items. Integrated search stays in the column's horizontal bottom toolbar.
@@ -272,21 +243,6 @@ export function V5StackHeader(props: {
     trailing.push(...bottom);
     bottom.length = 0;
   }
-
-  if (props.onCompose) {
-    const compose: HeaderItem = {
-      type: "item",
-      id: "workspace-compose",
-      title: gt`New task`,
-      icon: { type: "sfSymbol", name: "square.and.pencil" },
-      onPress: props.onCompose,
-    };
-
-    if (trailing.length)
-      trailing.push({ type: "spacer", id: "compose-group", sizing: "fixed", width: 8 });
-    trailing.push(compose);
-  }
-
   // The vertical bar has no keyboard accessory row, so it carries its own dismiss. A regular-width
   // primary column draws a horizontal bar beside the detail column's vertical one. The first
   // trailing item sits at the bar's far end; the flexible space keeps it next to the keyboard.
@@ -309,21 +265,17 @@ export function V5StackHeader(props: {
       { type: "spacer", id: "dismiss-keyboard-space", sizing: "flexible" },
     );
   }
-
   const left = options.headerLeft?.(itemProps);
   const right = options.headerRight?.(itemProps);
-
   if (!options.unstable_headerLeftItems && isValidElement(left))
     leading.push({ type: "item", id: "custom-left", render: () => left });
-
   if (!options.unstable_headerRightItems && isValidElement(right))
     trailing.push({ type: "item", id: "custom-right", render: () => right });
-  const title = Predicate.isString(options.headerTitle) ? options.headerTitle : options.title;
-
-  const titleElement = Predicate.isFunction(options.headerTitle)
-    ? options.headerTitle({ children: title ?? "", tintColor: options.headerTintColor })
-    : undefined;
-
+  const title = typeof options.headerTitle === "string" ? options.headerTitle : options.title;
+  const titleElement =
+    typeof options.headerTitle === "function"
+      ? options.headerTitle({ children: title ?? "", tintColor: options.headerTintColor })
+      : undefined;
   const searchOptions = options.headerSearchBarOptions;
   const autofocusRef = searchOptions?.ref ?? searchRef;
   // iOS ignores the native autoFocus prop, and SearchBar's imperative handle changes every
@@ -332,11 +284,9 @@ export function V5StackHeader(props: {
   useEffect(() => {
     if (!searchOptions?.autoFocus) return;
     const frame = requestAnimationFrame(() => autofocusRef.current?.focus());
-
     return () => cancelAnimationFrame(frame);
   }, [searchOptions?.autoFocus, autofocusRef]);
   const searchButton = !bottomSearch && searchOptions?.placement === "integratedButton";
-
   const itemsWidth =
     BAR_MARGINS +
     (props.canGoBack && options.headerBackVisible !== false ? BAR_BUTTON_WIDTH : 0) +
@@ -354,10 +304,8 @@ export function V5StackHeader(props: {
             : BAR_BUTTON_WIDTH),
       0,
     );
-
   const titleStyle = StyleSheet.flatten(options.headerTitleStyle);
   const headerStyle = StyleSheet.flatten(options.headerStyle);
-
   const appearance = {
     // Clear colors remove UIKit material; let translucent bars supply their own blur background.
     backgroundColor: options.headerTransparent
@@ -371,7 +319,6 @@ export function V5StackHeader(props: {
     subtitleFontSize: options.headerSubtitleStyle?.fontSize,
     subtitleFontColor: options.headerSubtitleStyle?.color,
   };
-
   return (
     <HeaderItemsWidthContext value={itemsWidth}>
       <Stack.HeaderConfig
@@ -381,14 +328,16 @@ export function V5StackHeader(props: {
         subtitle={options.unstable_headerSubtitle ?? options.headerSubtitle}
         backButtonHidden={options.headerBackVisible === false}
         ios={{
+          titleMenu: options.headerTitleMenu,
           navigationItemStyle: options.unstable_navigationItemStyle,
           // Opt-ins apply only where the Duo is short: folded, or held landscape. The Duo
           // resolves `automatic` to minimize on scroll, so the tall unfolded display opts out.
           minimizationBehavior: !isDuoDevice(deviceType)
             ? undefined
-            : deviceType === "duo-unfolded" &&
-                nativeMetrics &&
-                nativeMetrics.height > nativeMetrics.width
+            : options.headerMinimizationDisabled ||
+                (deviceType === "duo-unfolded" &&
+                  nativeMetrics &&
+                  nativeMetrics.height > nativeMetrics.width)
               ? "never"
               : options.unstable_headerMinimizationBehavior,
           tintColor: options.headerTintColor,

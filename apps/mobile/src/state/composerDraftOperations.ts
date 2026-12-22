@@ -9,22 +9,18 @@ export function hasComposerDraftOperations(draftKey: string): boolean {
  * here. Whoever discards that draft or moves the composer off it aborts the
  * work, so a late result never lands in a draft the user has left.
  */
-interface ComposerDraftOperation {
+export function startComposerDraftOperation(draftKey: string): {
   readonly signal: AbortSignal;
   readonly finish: () => void;
-}
-
-export function startComposerDraftOperation(draftKey: string): ComposerDraftOperation {
+} {
   const controller = new AbortController();
   const operations = operationsByDraftKey.get(draftKey) ?? new Set();
   operations.add(controller);
   operationsByDraftKey.set(draftKey, operations);
-
   return {
     signal: controller.signal,
     finish: () => {
       operations.delete(controller);
-
       if (operations.size === 0 && operationsByDraftKey.get(draftKey) === operations) {
         operationsByDraftKey.delete(draftKey);
       }
@@ -34,10 +30,8 @@ export function startComposerDraftOperation(draftKey: string): ComposerDraftOper
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
-
   if (!operations) return;
   operationsByDraftKey.delete(draftKey);
-
   for (const controller of operations) controller.abort();
 }
 

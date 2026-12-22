@@ -1,3 +1,5 @@
+import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
+import { ReadAloudSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -5,7 +7,6 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as Types from "effect/Types";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
@@ -21,6 +22,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  ProjectId,
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
@@ -30,19 +32,19 @@ import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
+import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
-import { Predicate } from "effect";
 
 const PREFERENCES_KEY = "t3code.preferences";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export { PullRequestListControls, PullRequestSavedView };
-
+const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
 
 export const IssueSavedView = Schema.Struct({
@@ -55,10 +57,10 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
-
 export type IssueSavedView = typeof IssueSavedView.Type;
-
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 
@@ -66,14 +68,12 @@ const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   projectKey: Schema.NullOr(Schema.String),
 });
-
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 
 const PullRequestListPreferences = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   controls: Schema.Record(Schema.String, PullRequestListControls),
 });
-
 export type PullRequestListPreferences = typeof PullRequestListPreferences.Type;
 
 /**
@@ -114,29 +114,26 @@ const WorkspaceSelections = Schema.Struct({
   /** A draft the threads tab showed after its last chat; only meaningful in its session. */
   threadsDraft: Schema.optional(Schema.Struct({ key: Schema.String, params: Schema.Unknown })),
 });
-
 export type WorkspaceSelections = typeof WorkspaceSelections.Type;
 
 const PullRequestActivityVisibility = Schema.Struct({
   bots: Schema.Boolean,
   resolved: Schema.Boolean,
 });
-
 export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility.Type;
 
 const isThreadListFilters = Schema.is(ThreadListFilters);
 const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
 const isWorkspaceSelections = Schema.is(WorkspaceSelections);
 const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
-
 const ThreadProject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
   projectId: Schema.NonEmptyString,
 });
-
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
+  readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -147,6 +144,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -159,6 +158,7 @@ export interface Preferences {
   readonly markdownFontSize?: number;
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
+  readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
@@ -173,15 +173,31 @@ export interface Preferences {
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
+  readonly reviewDefaultSection?: ReviewDefaultSection;
+  /** Unset means off: haptic ticks stay silent until opted in. */
+  readonly streamingHapticsEnabled?: boolean;
+  /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
+  readonly resizeImageAttachments?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
+  readonly dictationEnabled?: boolean;
+  readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
+  /** Unset means off; on, a thread opens at its last user message instead of its end. */
+  readonly openThreadsAtLastUserMessage?: boolean;
+  readonly threadSwipes?: ThreadSwipePreferences;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
+  readonly threadRowLayoutSetAt?: string;
+  readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
+  readonly boringSidebarEnabled?: boolean;
+  /** Set once the Labs page's unstable-features warning is accepted. */
+  readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -193,6 +209,9 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  readonly threadListCollapsedProjectFolders?: readonly string[];
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  readonly threadListToggledGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -240,21 +259,91 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
+const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
-  const preferences: Types.Mutable<Preferences> = {};
+  const preferences: {
+    readAloud?: ReadAloudSettings;
+    navigationTabOrder?: readonly string[];
+    hiddenNavigationTabs?: readonly string[];
+    sharedSlotTab?: "pullRequests" | "issues";
+    pullRequestHideTestFiles?: boolean;
+    pullRequestHideViewedFiles?: boolean;
+    pullRequestActivityVisibility?: PullRequestActivityVisibility;
+    pullRequestMergeMethod?: PullRequestMergeMethod;
+    liveActivitiesEnabled?: boolean;
+    notificationsOnlyWhenNeeded?: boolean;
+    themeId?: MobileThemeId;
+    lightThemeId?: MobileThemeId;
+    darkThemeId?: MobileThemeId;
+    themeMode?: MobileThemeMode;
+    androidNavigationStyle?: AndroidNavigationStyle;
+    baseFontSize?: number;
+    fontId?: MobileFontId;
+    monoFontId?: MobileMonoFontId;
+    terminalFontSize?: number | null;
+    markdownFontSize?: number;
+    codeFontSize?: number | null;
+    codeWordBreak?: boolean;
+    usageLimitsShowUsed?: boolean;
+    mathRenderingEnabled?: boolean;
+    crashReportsEnabled?: boolean;
+    connectionTracesEnabled?: boolean;
+    connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
+    collapsedProjectGroups?: readonly string[];
+    dismissedDatabaseStorageNotices?: readonly string[];
+    connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+    hostPressureDismissals?: HostPressureDismissals;
+    composerEnterBehavior?: ComposerEnterBehavior;
+    followUpBehavior?: FollowUpBehavior;
+    reviewDefaultSection?: ReviewDefaultSection;
+    streamingHapticsEnabled?: boolean;
+    resizeImageAttachments?: boolean;
+    language?: string;
+    microphones?: ReadonlyArray<MicrophoneEntry>;
+    dictationEnabled?: boolean;
+    rawAudioEnabled?: boolean;
+    projectGroupingEnabled?: boolean;
+    projectGroupingMode?: SidebarProjectGroupingMode;
+    toolCallVisibility?: ToolCallVisibility;
+    openThreadsAtLastUserMessage?: boolean;
+    threadSwipes?: ThreadSwipePreferences;
+    threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    threadRowLayoutSetAt?: string;
+    sidebarThreadGroupTint?: boolean;
+    workingShelfEnabled?: boolean;
+    boringSidebarEnabled?: boolean;
+    labsWarningAccepted?: boolean;
+    workflowQuestionKind?: string;
+    useLastProjectForNewThreads?: boolean;
+    lastThreadProject?: typeof ThreadProject.Type;
+    modelFavorites?: Preferences["modelFavorites"];
+    threadListSettledShelfExpanded?: boolean;
+    threadListSnoozedShelfExpanded?: boolean;
+    threadListWorkingShelfExpanded?: boolean;
+    threadListCollapsedProjectFolders?: readonly string[];
+    threadListToggledGroups?: readonly string[];
+    threadListFilters?: ThreadListFilters;
+    threadSearchHistory?: ReadonlyArray<string>;
+    pullRequestListFilters?: PullRequestListPreferences;
+    workspaceSelections?: WorkspaceSelections;
+    pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
+    issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  } = {};
+
+  if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
-    preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter((tab): tab is string =>
-      Predicate.isString(tab),
+    preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(
+      (tab): tab is string => typeof tab === "string",
     );
   }
 
   if (Array.isArray(parsed.navigationTabOrder)) {
-    preferences.navigationTabOrder = parsed.navigationTabOrder.filter((tab): tab is string =>
-      Predicate.isString(tab),
+    preferences.navigationTabOrder = parsed.navigationTabOrder.filter(
+      (tab): tab is string => typeof tab === "string",
     );
   }
 
@@ -262,11 +351,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.sharedSlotTab = parsed.sharedSlotTab;
   }
 
-  if (Predicate.isBoolean(parsed.pullRequestHideTestFiles)) {
+  if (typeof parsed.pullRequestHideTestFiles === "boolean") {
     preferences.pullRequestHideTestFiles = parsed.pullRequestHideTestFiles;
   }
 
-  if (Predicate.isBoolean(parsed.pullRequestHideViewedFiles)) {
+  if (typeof parsed.pullRequestHideViewedFiles === "boolean") {
     preferences.pullRequestHideViewedFiles = parsed.pullRequestHideViewedFiles;
   }
 
@@ -278,22 +367,30 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
-  if (Predicate.isBoolean(parsed.liveActivitiesEnabled)) {
+  if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }
-
-  if (Predicate.isString(parsed.themeId) && MOBILE_THEME_IDS.includes(parsed.themeId)) {
-    preferences.themeId = parsed.themeId;
+  if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
+    preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
-
-  if (Predicate.isString(parsed.lightThemeId) && MOBILE_THEME_IDS.includes(parsed.lightThemeId)) {
-    preferences.lightThemeId = parsed.lightThemeId;
+  if (
+    typeof parsed.themeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.themeId)
+  ) {
+    preferences.themeId = parsed.themeId as MobileThemeId;
   }
-
-  if (Predicate.isString(parsed.darkThemeId) && MOBILE_THEME_IDS.includes(parsed.darkThemeId)) {
-    preferences.darkThemeId = parsed.darkThemeId;
+  if (
+    typeof parsed.lightThemeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.lightThemeId)
+  ) {
+    preferences.lightThemeId = parsed.lightThemeId as MobileThemeId;
   }
-
+  if (
+    typeof parsed.darkThemeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
+  ) {
+    preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
+  }
   if (
     parsed.themeMode === "system" ||
     parsed.themeMode === "light" ||
@@ -301,103 +398,101 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.themeMode = parsed.themeMode;
   }
-
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
   }
-
-  if (Predicate.isNumber(parsed.baseFontSize)) preferences.baseFontSize = parsed.baseFontSize;
-
+  if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
   if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
-
   if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
     preferences.monoFontId = parsed.monoFontId;
   }
-
-  if (Predicate.isNumber(parsed.terminalFontSize) || parsed.terminalFontSize === null) {
+  if (typeof parsed.terminalFontSize === "number" || parsed.terminalFontSize === null) {
     preferences.terminalFontSize = parsed.terminalFontSize;
   }
-
-  if (Predicate.isNumber(parsed.markdownFontSize)) {
+  if (typeof parsed.markdownFontSize === "number") {
     preferences.markdownFontSize = parsed.markdownFontSize;
   }
-
-  if (Predicate.isNumber(parsed.codeFontSize) || parsed.codeFontSize === null) {
+  if (typeof parsed.codeFontSize === "number" || parsed.codeFontSize === null) {
     preferences.codeFontSize = parsed.codeFontSize;
   }
-
-  if (Predicate.isBoolean(parsed.codeWordBreak)) preferences.codeWordBreak = parsed.codeWordBreak;
-
-  if (Predicate.isBoolean(parsed.mathRenderingEnabled))
+  if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
+  if (typeof parsed.usageLimitsShowUsed === "boolean")
+    preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
+  if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
-
-  if (Predicate.isBoolean(parsed.crashReportsEnabled)) {
+  if (typeof parsed.crashReportsEnabled === "boolean") {
     preferences.crashReportsEnabled = parsed.crashReportsEnabled;
   }
-
-  if (Predicate.isBoolean(parsed.connectionTracesEnabled)) {
+  if (typeof parsed.connectionTracesEnabled === "boolean") {
     preferences.connectionTracesEnabled = parsed.connectionTracesEnabled;
   }
-
   if (Array.isArray(parsed.connectOnboardingOptOutAccounts)) {
     preferences.connectOnboardingOptOutAccounts = parsed.connectOnboardingOptOutAccounts.filter(
-      (account): account is string => Predicate.isString(account),
+      (account): account is string => typeof account === "string",
     );
   }
-
   if (Array.isArray(parsed.collapsedProjectGroups)) {
     preferences.collapsedProjectGroups = parsed.collapsedProjectGroups.filter(
-      (key): key is string => Predicate.isString(key),
+      (key): key is string => typeof key === "string",
     );
   }
-
   if (Array.isArray(parsed.dismissedDatabaseStorageNotices)) {
     preferences.dismissedDatabaseStorageNotices = parsed.dismissedDatabaseStorageNotices.filter(
-      (value): value is string => Predicate.isString(value),
+      (value): value is string => typeof value === "string",
     );
   }
-
-  if (Predicate.isObjectOrArray(parsed.connectDevicesSeenThrough)) {
+  if (
+    typeof parsed.connectDevicesSeenThrough === "object" &&
+    parsed.connectDevicesSeenThrough !== null
+  ) {
     preferences.connectDevicesSeenThrough = Object.fromEntries(
-      Object.entries(parsed.connectDevicesSeenThrough).filter((entry): entry is [string, number] =>
-        Predicate.isNumber(entry[1]),
+      Object.entries(parsed.connectDevicesSeenThrough).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number",
       ),
     );
   }
-
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =
       parsed.hostPressureDismissals.filter(isHostPressureDismissal);
   }
-
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
   }
-
   if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
     preferences.followUpBehavior = parsed.followUpBehavior;
   }
-
-  if (Predicate.isString(parsed.language)) preferences.language = parsed.language;
-
+  if (
+    parsed.reviewDefaultSection === "branch-range" ||
+    parsed.reviewDefaultSection === "working-tree" ||
+    parsed.reviewDefaultSection === "latest-turn"
+  ) {
+    preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
+  if (typeof parsed.streamingHapticsEnabled === "boolean") {
+    preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
+  }
+  if (typeof parsed.resizeImageAttachments === "boolean") {
+    preferences.resizeImageAttachments = parsed.resizeImageAttachments;
+  }
+  if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (typeof parsed.dictationEnabled === "boolean") {
+    preferences.dictationEnabled = parsed.dictationEnabled;
+  }
+  if (typeof parsed.rawAudioEnabled === "boolean") {
+    preferences.rawAudioEnabled = parsed.rawAudioEnabled;
+  }
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
-      if (!Predicate.hasProperty(entry, "kind") || !isMicrophoneKind(entry.kind)) return [];
-
+      if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
       if (!("uid" in entry)) return [{ kind: entry.kind }];
-
-      return Predicate.isString(entry.uid) &&
-        Predicate.hasProperty(entry, "name") &&
-        Predicate.isString(entry.name)
+      return typeof entry.uid === "string" && typeof entry.name === "string"
         ? [{ kind: entry.kind, uid: entry.uid, name: entry.name }]
         : [];
     });
   }
-
-  if (Predicate.isBoolean(parsed.projectGroupingEnabled)) {
+  if (typeof parsed.projectGroupingEnabled === "boolean") {
     preferences.projectGroupingEnabled = parsed.projectGroupingEnabled;
   }
-
   if (
     parsed.projectGroupingMode === "repository" ||
     parsed.projectGroupingMode === "repository_path" ||
@@ -405,83 +500,95 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
   }
-
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
-
-  if (Predicate.isObject(parsed.threadRowLayout)) {
+  if (typeof parsed.openThreadsAtLastUserMessage === "boolean") {
+    preferences.openThreadsAtLastUserMessage = parsed.openThreadsAtLastUserMessage;
+  }
+  if (isThreadSwipePreferences(parsed.threadSwipes)) {
+    preferences.threadSwipes = parsed.threadSwipes;
+  }
+  if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
     preferences.threadRowLayout = Object.fromEntries(
       Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
-        Array.isArray(ids) ? [[line, ids.filter(Predicate.isString)]] : [],
+        Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );
   }
-
-  if (Predicate.isBoolean(parsed.workingShelfEnabled)) {
+  if (typeof parsed.threadRowLayoutSetAt === "string") {
+    preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
+  }
+  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
+    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
+  }
+  if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }
-
-  if (Predicate.isString(parsed.workflowQuestionKind)) {
+  if (typeof parsed.boringSidebarEnabled === "boolean") {
+    preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
+  }
+  if (typeof parsed.labsWarningAccepted === "boolean") {
+    preferences.labsWarningAccepted = parsed.labsWarningAccepted;
+  }
+  if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
   }
-
-  if (Predicate.isBoolean(parsed.useLastProjectForNewThreads)) {
+  if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
   }
-
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
   }
-
   if (Array.isArray(parsed.modelFavorites)) {
     preferences.modelFavorites = parsed.modelFavorites.filter(
       (favorite) =>
-        Predicate.hasProperty(favorite, "provider") &&
-        Predicate.isString(favorite.provider) &&
+        typeof favorite === "object" &&
+        favorite !== null &&
+        typeof favorite.provider === "string" &&
         favorite.provider.length > 0 &&
-        Predicate.hasProperty(favorite, "model") &&
-        Predicate.isString(favorite.model) &&
+        typeof favorite.model === "string" &&
         favorite.model.trim().length > 0,
     );
   }
-
-  if (Predicate.isBoolean(parsed.threadListSettledShelfExpanded)) {
+  if (typeof parsed.threadListSettledShelfExpanded === "boolean") {
     preferences.threadListSettledShelfExpanded = parsed.threadListSettledShelfExpanded;
   }
-
-  if (Predicate.isBoolean(parsed.threadListSnoozedShelfExpanded)) {
+  if (typeof parsed.threadListSnoozedShelfExpanded === "boolean") {
     preferences.threadListSnoozedShelfExpanded = parsed.threadListSnoozedShelfExpanded;
   }
-
-  if (Predicate.isBoolean(parsed.threadListWorkingShelfExpanded)) {
+  if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
   }
-
+  const uniqueKeys = (keys: readonly unknown[]) => [
+    ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
+  if (Array.isArray(parsed.threadListCollapsedProjectFolders)) {
+    preferences.threadListCollapsedProjectFolders = uniqueKeys(
+      parsed.threadListCollapsedProjectFolders,
+    );
+  }
+  if (Array.isArray(parsed.threadListToggledGroups)) {
+    preferences.threadListToggledGroups = uniqueKeys(parsed.threadListToggledGroups);
+  }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
   }
-
   if (Array.isArray(parsed.threadSearchHistory)) {
     preferences.threadSearchHistory = readSearchQueryHistory(parsed.threadSearchHistory);
   }
-
   if (isPullRequestListPreferences(parsed.pullRequestListFilters)) {
     preferences.pullRequestListFilters = parsed.pullRequestListFilters;
   }
-
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
   }
-
   if (Array.isArray(parsed.pullRequestSavedViews)) {
     preferences.pullRequestSavedViews = parsed.pullRequestSavedViews.filter(isPullRequestSavedView);
   }
-
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
   }
-
   return preferences;
 }
 
@@ -490,11 +597,14 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  // Last committed preferences, kept only after a clean read (a valid SQLite row, or no row and
+  // no legacy key, with no fallback) or a SQLite write on top of one. Only this store writes
+  // these keys.
+  let clean: Preferences | null = null;
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
     let parsed: unknown;
-
     try {
       parsed = JSON.parse(raw);
     } catch (cause) {
@@ -502,19 +612,16 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         "[mobile-storage] ignored invalid JSON",
         new MobileStorageDecodeError({ key: PREFERENCES_KEY, cause }),
       );
-
       return null;
     }
-
-    // SAFETY: only the object shape is checked here; `load` runs every field through
-    // `sanitizePreferences` before any preference value is returned.
-    return Predicate.isObject(parsed) ? (parsed as Preferences) : null;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Preferences)
+      : null;
   };
 
   const parseFallback = (raw: string | null): PreferencesFallback | null => {
     if (raw === null || !raw.trim()) return null;
     let parsed: unknown;
-
     try {
       parsed = JSON.parse(raw);
     } catch (cause) {
@@ -522,21 +629,19 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         "[mobile-storage] ignored invalid JSON",
         new MobileStorageDecodeError({ key: PREFERENCES_FALLBACK_KEY, cause }),
       );
-
       return null;
     }
-
     if (
-      !Predicate.hasProperty(parsed, "payload") ||
-      !Predicate.isString(parsed.payload) ||
-      !Predicate.hasProperty(parsed, "updatedAt") ||
-      !Predicate.isNumber(parsed.updatedAt)
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("payload" in parsed) ||
+      typeof parsed.payload !== "string" ||
+      !("updatedAt" in parsed) ||
+      typeof parsed.updatedAt !== "number"
     ) {
       return null;
     }
-
     const preferences = parsePayload(parsed.payload);
-
     return preferences === null
       ? null
       : { payload: parsed.payload, updatedAt: parsed.updatedAt, preferences };
@@ -544,7 +649,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
 
   const encode = Effect.fn("MobilePreferencesStore.encode")(function* (
     key: string,
-    value: Preferences | { readonly payload: string; readonly updatedAt: number },
+    value: unknown,
   ) {
     return yield* encodeJson(value).pipe(
       Effect.mapError((cause) => new MobileStorageEncodeError({ key, cause })),
@@ -553,28 +658,26 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
 
   const nextUpdatedAt = Ref.modify(lastUpdatedAt, (last) => {
     const next = Math.max(Date.now(), last + 1);
-
     return [next, next] as const;
   });
 
   const saveJson = Effect.fn("MobilePreferencesStore.saveJson")(function* (
     payload: string,
     updatedAt?: number,
+    fallbackAbsent = false,
   ) {
     const timestamp = updatedAt ?? (yield* nextUpdatedAt);
     yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, timestamp));
     const databaseResult = yield* Effect.result(database.savePreferencesJson(payload, timestamp));
-
-    if (Predicate.isTagged(databaseResult, "Failure")) {
+    if (databaseResult._tag === "Failure") {
       yield* Effect.logWarning("Database unavailable; saving preferences to secure storage.").pipe(
         Effect.annotateLogs({ cause: databaseResult.failure }),
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-
-      return;
+      return false;
     }
-
+    if (fallbackAbsent) return true;
     yield* secureStorage
       .removeItem(PREFERENCES_FALLBACK_KEY)
       .pipe(
@@ -584,17 +687,16 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
           ),
         ),
       );
+    return true;
   });
 
-  const loadUnlocked = Effect.gen(function* () {
+  const readUnlocked = Effect.gen(function* () {
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
-    const databaseAvailable = Predicate.isTagged(databaseResult, "Success");
-
+    const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
       ? databaseResult.success
       : Option.none<MobileDatabase.StoredPreferencesJson>();
-
-    if (Predicate.isTagged(databaseResult, "Failure")) {
+    if (databaseResult._tag === "Failure") {
       yield* Effect.logWarning("Database unavailable; loading fallback preferences.").pipe(
         Effect.annotateLogs({ cause: databaseResult.failure }),
       );
@@ -602,8 +704,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
 
     const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
-
-    if (Predicate.isTagged(fallbackResult, "Success")) {
+    if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;
     } else if (Option.isNone(storedJson)) {
       return yield* fallbackResult.failure;
@@ -614,27 +715,22 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     }
 
     const fallback = parseFallback(fallbackJson);
-
     const storedPreferences = Option.isSome(storedJson)
       ? parsePayload(storedJson.value.payload)
       : null;
-
     const fallbackIsNewer =
       fallback !== null &&
       (storedPreferences === null ||
         (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
 
     let parsed: Preferences | null = null;
-
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-
       if (databaseAvailable) yield* saveJson(fallback.payload, fallback.updatedAt);
     } else if (storedPreferences !== null && Option.isSome(storedJson)) {
       parsed = storedPreferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-
       if (fallbackJson !== null) {
         yield* secureStorage
           .removeItem(PREFERENCES_FALLBACK_KEY)
@@ -648,11 +744,12 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
+    let legacyAbsent = false;
     if (parsed === null) {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
+      legacyAbsent = legacyJson === null;
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
-
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
         yield* saveJson(legacyJson);
         yield* secureStorage
@@ -667,8 +764,18 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    const fallbackAbsent = fallbackResult._tag === "Success" && fallbackJson === null;
+    const freshInstall = databaseAvailable && Option.isNone(storedJson) && legacyAbsent;
+    if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
+      clean = preferences;
+    }
+    return preferences;
   });
+
+  const loadUnlocked = Effect.suspend(() =>
+    clean === null ? readUnlocked : Effect.succeed(clean),
+  );
 
   const load = lock
     .withPermits(1)(loadUnlocked)
@@ -680,16 +787,19 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         .withPermits(1)(
           Effect.gen(function* () {
             const current = yield* loadUnlocked;
-
+            const wasClean = clean !== null;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
-            yield* saveJson(payload);
-
+            clean = null;
+            const savedToDatabase = yield* saveJson(payload, undefined, wasClean);
+            if (wasClean && savedToDatabase) {
+              const stored = parsePayload(payload);
+              clean = stored === null ? null : sanitizePreferences(stored);
+            }
             return next;
           }),
         )

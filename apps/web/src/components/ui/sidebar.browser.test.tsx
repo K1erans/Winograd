@@ -10,13 +10,11 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
   await page.viewport(1280, 800);
   const storageKey = "sidebar_persistence_test";
   localStorage.removeItem(storageKey);
-
   const layout = () => (
     <SidebarProvider storageKey={storageKey}>
       <SidebarTrigger />
     </SidebarProvider>
   );
-
   {
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
@@ -24,14 +22,12 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
     await userEvent.click(trigger);
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
   }
-
   {
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(trigger);
   }
-
   await using screen = await render(layout(), { router: false /* no routes involved */ });
   await expect
     .element(screen.getByRole("button", { name: "Toggle Sidebar" }))

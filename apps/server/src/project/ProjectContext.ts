@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lstat, symlinks and cross-device moves are filesystem boundaries missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- lstat, symlinks and cross-device moves are filesystem boundaries missing from Effect's API.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {

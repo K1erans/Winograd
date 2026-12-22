@@ -1,4 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts";
+import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -10,16 +11,9 @@ import {
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
 
-const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 6_000;
-
-type ThreadHistoryPageQuery = {
-  cursor: string;
-  compactIds: string;
-  deferWork?: string;
-  detach?: string;
-  view?: "conversation" | "activity" | "work";
-  throughEntryId?: string;
-};
+// The deadline covers the body download, and a page of a long thread over a slow
+// Tailscale or relay link can take far longer than the server needs to build it.
+const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 60_000;
 
 export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   "clientRuntime.state.fetchEnvironmentThreadHistoryPage",
@@ -28,23 +22,30 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly threadId: ThreadId;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
+  readonly throughStart?: boolean | undefined;
   readonly view?: "work" | undefined;
   readonly detach?: boolean | undefined;
+  readonly deferTurns?: boolean | undefined;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
-  const query: ThreadHistoryPageQuery = { cursor: input.cursor, compactIds: "1" };
-
-  if (input.view === undefined) query.deferWork = "1";
-
-  if (input.detach === true) query.detach = "1";
-
-  if (input.view !== undefined) query.view = input.view;
-
-  if (input.throughEntryId !== undefined) query.throughEntryId = input.throughEntryId;
-  const endpoint = { params: { threadId: input.threadId }, query };
-
+  const endpoint = {
+    params: { threadId: input.threadId },
+    query: {
+      cursor: input.cursor,
+      dedupeBodies: "1",
+      compactIds: "1",
+      compactItemBodies: "1",
+      ...(input.view === undefined
+        ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
+        : {}),
+      ...(input.detach === true ? { detach: "1" } : {}),
+      ...(input.view === undefined ? {} : { view: input.view }),
+      ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
+      ...(input.throughStart === true ? { throughStart: "1" as const } : {}),
+    },
+  };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -53,5 +54,5 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
     timeoutMs: input.timeoutMs ?? DEFAULT_THREAD_HISTORY_TIMEOUT_MS,
     request: ({ client, headers }) =>
       client.threadHistoryPage({ ...endpoint, headers: withOrchestrationProtocolHeader(headers) }),
-  });
+  }).pipe(Effect.map(restoreHistoryPageBodies));
 });

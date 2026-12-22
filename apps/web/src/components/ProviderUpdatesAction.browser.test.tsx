@@ -14,7 +14,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
-// SAFETY: the empty fixtures are valid values of the types tests fill in later.
 const state = vi.hoisted(() => ({
   environments: [] as {
     environmentId: EnvironmentId;
@@ -22,22 +21,29 @@ const state = vi.hoisted(() => ({
     connection: { phase: "connected" | "disconnected" };
   }[],
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+  pending: new Map<EnvironmentId, Promise<void>>(),
   requests: [] as EnvironmentId[],
   checks: [] as { environmentId: EnvironmentId; input: unknown }[],
   checkResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-vi.mock(import("~/state/environments"), () => ({
-  // SAFETY: the hooks under test read only these environment fields.
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  useEnvironmentProviders: () => state.providers,
-}));
-
+vi.mock(import("~/state/environments"), async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("./ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: (() => ({ environments: state.environments })) as never,
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+  };
+});
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
-
-  // SAFETY: every test registers a session atom for each environment it renders.
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -48,24 +54,18 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
-
 vi.mock(import("~/state/server"), () => ({
-  // SAFETY: the useAtomCommand fake below dispatches on these command names.
   serverEnvironment: { updateProvider: "update", refreshProviders: "refresh" } as never,
 }));
-
-// SAFETY: the fake runner returns the AsyncResult values the real command resolves to.
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: string) =>
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {
       if (command !== "refresh") {
         state.requests.push(environmentId);
-
+        await state.pending.get(environmentId);
         return AsyncResult.success(undefined);
       }
-
       state.checks.push({ environmentId, input });
-
       return state.checkResult ?? AsyncResult.success(undefined);
     }) as never,
 }));
@@ -113,6 +113,7 @@ function session(
 }
 
 function setup() {
+  state.pending.clear();
   state.environments = [
     { environmentId: EnvironmentId.make("read-only"), label: "Read only" },
     { environmentId: EnvironmentId.make("writable"), label: "Writable" },
@@ -124,7 +125,6 @@ function setup() {
   state.requests = [];
   state.checks = [];
   state.checkResult = null;
-
   const sessions = new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(
     [
       [state.environments[0]!.environmentId, Atom.make(session(["orchestration:read"]))],
@@ -137,9 +137,7 @@ function setup() {
       ],
     ],
   );
-
   state.sessions = sessions;
-
   return { sessions };
 }
 
@@ -147,7 +145,6 @@ it("provider updates and checks exclude connections without a confirmed manageme
   const fixture = setup();
   let updates!: ReturnType<typeof useProviderUpdates>;
   let check!: ReturnType<typeof useCheckProviderUpdates>;
-
   function Probe() {
     const nextUpdates = useProviderUpdates();
     const nextCheck = useCheckProviderUpdates();
@@ -155,10 +152,8 @@ it("provider updates and checks exclude connections without a confirmed manageme
       updates = nextUpdates;
       check = nextCheck;
     }, [nextUpdates, nextCheck]);
-
     return null;
   }
-
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <Probe />
@@ -204,4 +199,43 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await updates.updateAll({ quiet: true });
   });
   expect(state.requests).toEqual([]);
+});
+
+it("reports a finished machine while another machine is still updating", async () => {
+  const { sessions } = setup();
+  const slow = state.environments[0]!.environmentId;
+  const fast = state.environments[1]!.environmentId;
+  sessions.set(slow, Atom.make(session([AuthProvidersManageScope])));
+  const gate = Promise.withResolvers<void>();
+  state.pending.set(slow, gate.promise);
+  let updates!: ReturnType<typeof useProviderUpdates>;
+  function Probe() {
+    const next = useProviderUpdates();
+    useEffect(() => {
+      updates = next;
+    }, [next]);
+    return null;
+  }
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Probe />
+    </RegistryContext.Provider>,
+  );
+  const finished: EnvironmentId[] = [];
+  const first = Promise.withResolvers<void>();
+  const all = updates.updateAll({
+    quiet: true,
+    onMachineFinished(id) {
+      finished.push(id);
+      first.resolve();
+    },
+  });
+  try {
+    await first.promise;
+    expect(finished).toEqual([fast]);
+  } finally {
+    gate.resolve();
+  }
+  expect((await all).map((run) => run.environmentId)).toEqual([slow, fast]);
+  expect(finished).toEqual([fast, slow]);
 });

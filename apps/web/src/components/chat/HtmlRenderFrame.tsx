@@ -19,7 +19,6 @@ import { toastManager } from "../ui/toast";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Predicate } from "effect";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
@@ -30,10 +29,8 @@ const measuredContentHeights = new Map<string, number>();
 function rememberContentHeight(attachmentId: string, height: number) {
   measuredContentHeights.delete(attachmentId);
   measuredContentHeights.set(attachmentId, height);
-
   if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
     const oldest = measuredContentHeights.keys().next().value;
-
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
   }
 }
@@ -47,23 +44,18 @@ export function HtmlRenderFrame(props: {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
-
   const observeBox = (box: HTMLDivElement) => {
     setWidth(box.clientWidth);
-
     return observeResize(box, ([entry]) => {
       if (entry) setWidth(entry.contentRect.width);
     });
   };
-
   // Client fonts can exceed the server-measured height and cause nested scrolling.
   const [contentHeight, setContentHeight] = useState(() =>
     measuredContentHeights.get(attachmentId),
   );
-
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
-
   const resource = {
     _tag: "attachment" as const,
     attachmentId,
@@ -71,17 +63,14 @@ export function HtmlRenderFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-
   // The frame keeps the first URL it loads, so later mints do not reload the page.
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
-
-  if (loaded === null && Predicate.isTagged(assetUrl, "Success")) {
+  if (loaded === null && assetUrl._tag === "Success") {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
-
   const src = loaded?.src ?? null;
-  const failed = loaded === null && Predicate.isTagged(assetUrl, "Failure");
+  const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const { onFullscreenChange } = props;
@@ -92,7 +81,6 @@ export function HtmlRenderFrame(props: {
   useEffect(() => {
     if (!expanded) return;
     onFullscreenChange?.(true);
-
     return () => onFullscreenChange?.(false);
   }, [expanded, onFullscreenChange]);
 
@@ -124,7 +112,6 @@ export function HtmlRenderFrame(props: {
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
                         : await refresh().catch(() => null);
-
                     if (url !== null) {
                       const fullscreenUrl = new URL(url, window.location.href);
                       fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");

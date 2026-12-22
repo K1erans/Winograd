@@ -10,15 +10,15 @@ import type {
   ThreadTopicJoinInput,
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** Resolves true once the server grouped the threads; a failure shows a toast and resolves false. */
 export function useGroupThreadsIntoTopic() {
+  const m = useMessages();
   const createTopic = useOrchestrationCommand(threadEnvironment.createTopic, {
     reportFailure: false,
   });

@@ -22,7 +22,6 @@ describe("mergeServers", () => {
       scanner: [scannerServer({ port: 5173, processName: "node", pid: 9999 })],
       configuredUrls: ["http://localhost:5173"],
     });
-
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
       port: 5173,
@@ -41,7 +40,6 @@ describe("mergeServers", () => {
         ],
         configuredUrls: [`http://${host}:5173/dashboard?mode=test#results`],
       });
-
       expect(result).toHaveLength(1);
       expect(result[0]?.source).toBe("configured");
       expect(result[0]?.requestedUrl).toBe("http://localhost:5173/dashboard?mode=test#results");

@@ -13,7 +13,6 @@ import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 
 function command(input: string): OrchestrationV2TurnItem {
   const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
-
   return {
     id: TurnItemId.make("item-command"),
     threadId: ThreadId.make("thread-1"),
@@ -40,14 +39,12 @@ function preparationFailure(
   status: OrchestrationV2TurnItem["status"],
   code: string | null = ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
 ): OrchestrationV2TurnItem {
-  // SAFETY: command() builds a command_execution item.
   const {
     input: _input,
     output: _output,
     exitCode: _exitCode,
     ...base
   } = command("") as Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
-
   return {
     ...base,
     id: TurnItemId.make("item-error"),
@@ -59,14 +56,16 @@ function preparationFailure(
 }
 
 const worktree = { type: "worktree", baseRef: "main" } as const;
-
 function run(
   status: OrchestrationV2Run["status"],
   workspacePreparation?: typeof worktree,
 ): Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation"> {
-  return workspacePreparation === undefined
-    ? { id: RunId.make("run-1"), status, startedAt: null }
-    : { id: RunId.make("run-1"), status, startedAt: null, workspacePreparation };
+  return {
+    id: RunId.make("run-1"),
+    status,
+    startedAt: null,
+    ...(workspacePreparation === undefined ? {} : { workspacePreparation }),
+  };
 }
 
 describe("workspacePreparationRetryRunIds", () => {

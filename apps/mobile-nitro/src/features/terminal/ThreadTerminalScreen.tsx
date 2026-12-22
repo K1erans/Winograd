@@ -1,4 +1,11 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import {
@@ -7,13 +14,10 @@ import {
   DEFAULT_TERMINAL_ID,
   type EnvironmentId,
   sessionGrantsScope,
-  type TerminalAttachInput,
   type TerminalWriteInput,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -50,12 +54,6 @@ import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
-  hostPlatformFromOs,
-  type HostPlatform,
-  type PendingModifier,
-  resolveModifiedTerminalInput,
-} from "./terminalInput.ts";
-import {
   type PendingTerminalLaunch,
   takePendingTerminalLaunch,
   useInitialTerminalLaunchLocation,
@@ -69,7 +67,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu.ts";
-import { createTerminalPasteSession } from "./terminalPaste.ts";
 import { getMobileTerminalTheme } from "./terminalTheme.ts";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
 import {
@@ -94,15 +91,11 @@ type ToolbarAction =
 
 function inferHostPlatform(environmentLabel: string | null): HostPlatform {
   const value = environmentLabel?.toLowerCase() ?? "";
-
   if (value.includes("mac") || value.includes("imac") || value.includes("darwin")) return "mac";
-
   if (value.includes("windows") || value.includes("win")) return "windows";
-
   if (value.includes("linux") || value.includes("ubuntu") || value.includes("debian")) {
     return "linux";
   }
-
   return "unknown";
 }
 
@@ -112,7 +105,6 @@ function pickRunningTerminalSessionForBootstrap(
   const running = sessions.filter(
     (session) => session.state.status === "running" || session.state.status === "starting",
   );
-
   return (
     running.find((session) => session.target.terminalId === DEFAULT_TERMINAL_ID) ??
     running[0] ??
@@ -123,9 +115,8 @@ function pickRunningTerminalSessionForBootstrap(
 function useTerminalAccess(environmentId: EnvironmentId) {
   const result = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const session = AsyncResult.getOrElse(result, () => null);
-  const failed = Predicate.isTagged(result, "Failure");
+  const failed = result._tag === "Failure";
   const isAuthenticated = !failed && session?.authenticated === true;
-
   return {
     checked: session !== null || failed,
     failed,
@@ -147,7 +138,6 @@ function useTerminalThread(threadRef: {
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
-
   return {
     project,
     threadShellWorktreePath: shell?.worktreePath ?? null,
@@ -168,7 +158,6 @@ export interface ThreadTerminalInspectorProps {
 export function ThreadTerminalScreen(props?: {
   readonly inspector?: ThreadTerminalInspectorProps;
 }) {
-  // SAFETY: detailScreens registers this component as the ThreadTerminal screen, so its route params are that route's; when rendered as an inspector the params are never read because every access is guarded by `inspector`.
   const routeParams = useRoute().params as DetailRoutes["ThreadTerminal"];
   const inspector = props?.inspector;
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
@@ -180,12 +169,10 @@ export function ThreadTerminalScreen(props?: {
   // A route without a terminal shows the thread's running one. The choice is made once, from the
   // first session list that has one, so the terminal shown does not change under the user.
   const [bootstrapTerminalId, setBootstrapTerminalId] = useState<string | null>(null);
-
   const runningSession = knownSessions.sessions
     ? (pickRunningTerminalSessionForBootstrap(knownSessions.sessions) ??
       (access.canOperate ? null : (knownSessions.sessions[0] ?? null)))
     : null;
-
   if (
     requestedTerminalId === null &&
     bootstrapTerminalId === null &&
@@ -194,10 +181,8 @@ export function ThreadTerminalScreen(props?: {
   ) {
     setBootstrapTerminalId(runningSession.target.terminalId);
   }
-
   const explicitTerminalId = requestedTerminalId ?? bootstrapTerminalId;
   const terminalId = explicitTerminalId ?? DEFAULT_TERMINAL_ID;
-
   return (
     <ThreadTerminal
       key={`${environmentId}:${threadId}:${terminalId}`}
@@ -219,7 +204,6 @@ function readLiveTerminalSessions(
 ): ReadonlyArray<TerminalMenuSession> {
   if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
   const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
-
   return AsyncResult.getOrElse(result, () => [])
     .filter((summary) => summary.threadId === threadId)
     .map((summary) => ({
@@ -243,47 +227,37 @@ function ThreadTerminal(props: {
 }) {
   const { environmentId, threadId, terminalId, access } = props;
   const { canOperate, canRead } = access;
-
   const {
     sessions: knownSessions,
     isPending: sessionsPending,
     error: sessionsError,
   } = props.knownSessions;
-
   const m = useMessages();
   const locale = useFormattingLocale();
-
   const fontSizeFormat = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const appearance = theme.appearance;
   const typography = useAppearanceTypography();
-
   const activeThemeId = useAtomValue(preferencesAtom, (p) =>
     appearance === "dark" ? p.darkThemeId : p.lightThemeId,
   );
-
   const fontSize = typography.appearance.terminalFontSize;
   const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
-
   const { project, threadShellWorktreePath, threadDetailWorktreePath } = useTerminalThread({
     environmentId,
     threadId,
   });
-
   const workspaceRoot = project?.workspaceRoot ?? null;
   const terminalKey = `${environmentId}:${threadId}:${terminalId}`;
-
   const activeKnownSession =
     knownSessions?.find((session) => session.target.terminalId === terminalId) ?? null;
-
   const hasTerminalTarget = props.hasExplicitTerminalId || activeKnownSession !== null;
 
   // Any new positive value triggers a capture; it only ever increases.
@@ -295,7 +269,6 @@ function ThreadTerminal(props: {
   const [pendingLaunch] = useState<PendingTerminalLaunch | null>(() =>
     takePendingTerminalLaunch({ environmentId, threadId, terminalId }),
   );
-
   const [initialAttachGridSize] = useState(
     () =>
       getCachedTerminalGridSize({ environmentId, threadId, terminalId }) ?? {
@@ -303,9 +276,7 @@ function ThreadTerminal(props: {
         rows: DEFAULT_TERMINAL_ROWS,
       },
   );
-
   const [pasteSession] = useState(createTerminalPasteSession);
-
   const exitNavigation = useTerminalExitNavigation({
     environmentId,
     threadId,
@@ -317,7 +288,6 @@ function ThreadTerminal(props: {
     onSwitchTerminal: props.inspector?.onSelectTerminalId,
     onClose: props.inspector?.onClose,
   });
-
   const [terminalSessionDriver] = useState(() =>
     terminalEnvironment.createSession({
       target: { environmentId, threadId, terminalId },
@@ -331,7 +301,6 @@ function ThreadTerminal(props: {
       },
     }),
   );
-
   const launchLocation = useInitialTerminalLaunchLocation({
     targetKey: terminalKey,
     pendingLaunch,
@@ -350,43 +319,35 @@ function ThreadTerminal(props: {
           }
         : null,
   });
-
-  const terminalAttachInput = useMemo(() => {
-    if (launchLocation === null || !isEnvironmentReady) return null;
-
-    const input: Types.Mutable<TerminalAttachInput> = {
+  const terminalAttachInput = useMemo(
+    () =>
+      launchLocation !== null && isEnvironmentReady
+        ? {
+            threadId,
+            terminalId,
+            cwd: launchLocation.cwd,
+            worktreePath: launchLocation.worktreePath,
+            cols: initialAttachGridSize.cols,
+            rows: initialAttachGridSize.rows,
+            ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
+            ...(pendingLaunch ? { stopOnSettle: pendingLaunch.stopOnSettle ?? false } : {}),
+            ...(pendingLaunch ? { restartIfNotRunning: true } : {}),
+          }
+        : null,
+    [
+      initialAttachGridSize,
+      isEnvironmentReady,
+      launchLocation,
+      pendingLaunch,
       threadId,
       terminalId,
-      cwd: launchLocation.cwd,
-      worktreePath: launchLocation.worktreePath,
-      cols: initialAttachGridSize.cols,
-      rows: initialAttachGridSize.rows,
-    };
-
-    if (pendingLaunch?.env) input.env = pendingLaunch.env;
-
-    if (pendingLaunch) {
-      input.stopOnSettle = pendingLaunch.stopOnSettle ?? false;
-      input.restartIfNotRunning = true;
-    }
-
-    return input;
-  }, [
-    initialAttachGridSize,
-    isEnvironmentReady,
-    launchLocation,
-    pendingLaunch,
-    threadId,
-    terminalId,
-  ]);
-
+    ],
+  );
   const observing = !canOperate && canRead && hasTerminalTarget;
-
   const terminal = useAttachedTerminalSession({
     environmentId,
     terminal: canOperate ? terminalAttachInput : observing ? { threadId, terminalId } : null,
   });
-
   useAtomMount(
     terminalSessionDriver.driver(
       canOperate
@@ -401,10 +362,8 @@ function ThreadTerminal(props: {
   const isRunning = terminal.status === "running" || terminal.status === "starting";
   const cwd = terminal.summary?.cwd ?? workspaceRoot;
   const hostOs = presentation?.serverConfig?.environment.platform.os ?? null;
-
   const hostPlatform =
     hostPlatformFromOs(hostOs) ?? inferHostPlatform(presentation?.entry.target.label ?? null);
-
   const terminalLabel = resolveTerminalSessionLabel(terminalId, terminal.summary, m);
 
   const toolbarActions = useMemo<ReadonlyArray<ToolbarAction>>(() => {
@@ -418,7 +377,6 @@ function ThreadTerminal(props: {
             { kind: "modifier", key: "ctrl", label: "CTRL", modifier: "ctrl" },
             { kind: "modifier", key: "alt", label: "ALT", modifier: "meta" },
           ];
-
     return [
       { kind: "send", key: "up", label: "↑", data: "\u001b[A" },
       { kind: "send", key: "down", label: "↓", data: "\u001b[B" },
@@ -434,7 +392,6 @@ function ThreadTerminal(props: {
       { kind: "send", key: "dash", label: "-", data: "-" },
     ];
   }, [hostPlatform]);
-
   const accessory: ReadonlyArray<TerminalAccessoryItem> = canOperate
     ? [
         ...toolbarActions.map((action) => ({
@@ -478,17 +435,11 @@ function ThreadTerminal(props: {
     plainWrite?: TerminalWriteInput["plainWrite"],
   ): Promise<boolean> => {
     if (!isRunning || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return false;
-
-    const input: Types.Mutable<TerminalWriteInput> = { threadId, terminalId, data };
-
-    if (plainWrite) input.plainWrite = plainWrite;
-
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.write, {
       environmentId,
-      input,
+      input: { threadId, terminalId, data, ...(plainWrite ? { plainWrite } : {}) },
     });
-
-    return Predicate.isTagged(result, "Success");
+    return result._tag === "Success";
   };
 
   const pasteText = (readText: () => Promise<string>) =>
@@ -502,30 +453,23 @@ function ThreadTerminal(props: {
         );
       },
     });
-
   const readClipboard = async () => (await t3Platform().pastedText()) ?? "";
 
   const writeModifiedInput = (data: string) => {
     if (pendingModifier === null) {
       void pasteSession.write(data, writeInput);
-
       return;
     }
-
     setPendingModifier(null);
-
     const resolved = resolveModifiedTerminalInput({
       data,
       modifier: pendingModifier,
       hostPlatform,
     });
-
     if (resolved.kind === "paste") {
       void pasteText(readClipboard);
-
       return;
     }
-
     void pasteSession.write(resolved.data, writeInput);
   };
 
@@ -536,28 +480,23 @@ function ThreadTerminal(props: {
 
   const replaceTerminal = (nextTerminalId: string) => {
     if (nextTerminalId === terminalId) return;
-
     if (props.inspector !== undefined) {
       props.inspector.onSelectTerminalId(nextTerminalId);
-
       return;
     }
-
     navigation.replace("ThreadTerminal", { environmentId, threadId, terminalId: nextTerminalId });
   };
 
   const openNewTerminal = () => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
-    const listedTerminalIds = menuSessions.map((session) => session.terminalId);
-
     replaceTerminal(
-      knownSessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? nextOpenTerminalId({
-            listedTerminalIds,
-            activeRouteTerminalId: terminalId,
-            uniqueSuffix: randomUUID(),
-          })
-        : nextOpenTerminalId({ listedTerminalIds, activeRouteTerminalId: terminalId }),
+      nextOpenTerminalId({
+        listedTerminalIds: menuSessions.map((session) => session.terminalId),
+        activeRouteTerminalId: terminalId,
+        ...(knownSessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
+          ? { uniqueSuffix: randomUUID() }
+          : {}),
+      }),
     );
   };
 
@@ -568,15 +507,12 @@ function ThreadTerminal(props: {
       confirmText: m(msg("Confirm")),
       destructive: true,
     });
-
     if (!confirmed || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
-
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.close, {
       environmentId,
       input: { threadId, terminalId, deleteHistory: true },
     });
-
-    if (Predicate.isTagged(result, "Success")) exitNavigation.exited();
+    if (result._tag === "Success") exitNavigation.exited();
     else alert(m(msg("Couldn't close terminal")), m(msg("Check the connection and try again.")));
   };
 
@@ -588,30 +524,21 @@ function ThreadTerminal(props: {
   const handleAccessoryAction = (key: string) => {
     if (key === "dismiss") {
       surface.current?.dismissKeyboard();
-
       return;
     }
-
     // Input from the bar bypasses the native field, so a syllable it holds must not be recomposed.
     surface.current?.resetInput();
-
     if (key === "paste") {
       setPendingModifier(null);
       void pasteText(readClipboard);
-
       return;
     }
-
     const action = toolbarActions.find((candidate) => candidate.key === key);
-
     if (action === undefined) return;
-
     if (action.kind === "modifier") {
       setPendingModifier((current) => (current === action.modifier ? null : action.modifier));
-
       return;
     }
-
     if (action.kind === "clear") {
       if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
       setPendingModifier(null);
@@ -619,10 +546,8 @@ function ThreadTerminal(props: {
         environmentId,
         input: { threadId, terminalId },
       });
-
       return;
     }
-
     writeModifiedInput(action.data);
   };
 
@@ -714,7 +639,6 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (!isEnvironmentReady) {
       return presentation === null ? (
         <TerminalSpinner />
@@ -727,7 +651,6 @@ function ThreadTerminal(props: {
             const enabled = appAtomRegistry
               .get(environmentCatalog.catalogValueAtom)
               .entries.get(environmentId)?.enabled;
-
             // A retry does nothing while the environment is switched off.
             void (enabled === false
               ? runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, {
@@ -739,7 +662,6 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (!access.checked) {
       return (
         <TerminalMessage
@@ -748,7 +670,6 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (!canRead && !canOperate) {
       return (
         <TerminalMessage
@@ -761,7 +682,6 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (canOperate && launchLocation === null) {
       return sessionsError !== null ? (
         <TerminalMessage title={m(msg("Could not load terminals"))} detail={sessionsError} />
@@ -772,7 +692,6 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (!canOperate && !hasTerminalTarget) {
       return sessionsPending ? (
         <TerminalMessage
@@ -788,11 +707,9 @@ function ThreadTerminal(props: {
         />
       );
     }
-
     if (terminal.error !== null && (!canOperate || terminal.status === "error")) {
       return <TerminalMessage title={m(msg("Terminal unavailable"))} detail={terminal.error} />;
     }
-
     return (
       <TerminalSurface
         handle={surface}
@@ -821,10 +738,8 @@ function ThreadTerminal(props: {
         onCapture={(text) => {
           if (!text.trim()) {
             alert(m(msg("No terminal output")), m(msg("There is no visible output to attach.")));
-
             return;
           }
-
           surface.current?.dismissKeyboard();
           navigation.push("ThreadTerminalOutput", {
             environmentId,
@@ -889,7 +804,6 @@ function ThreadTerminal(props: {
 
 function TerminalSpinner() {
   const insets = useSafeArea("left", "right");
-
   return (
     <View
       layout={{
@@ -908,7 +822,6 @@ function TerminalSpinner() {
 function TerminalMessage(props: { readonly title: string; readonly detail: string }) {
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
-
   return (
     <View
       layout={{

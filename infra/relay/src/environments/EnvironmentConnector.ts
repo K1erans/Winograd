@@ -48,7 +48,6 @@ import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
-import { Predicate } from "effect";
 
 function environmentConnectNotAuthorizedReasonMessage(
   reason: RelayEnvironmentConnectNotAuthorizedReason,
@@ -178,15 +177,12 @@ function environmentHealthRequestFailureReason(cause: unknown): string {
   if (isEnvironmentHealthError(cause)) {
     return cause._tag;
   }
-
   if (HttpClientError.isHttpClientError(cause)) {
     return cause.reason._tag;
   }
-
   if (Schema.isSchemaError(cause)) {
     return "SchemaError";
   }
-
   return cause instanceof Error && cause.name ? cause.name : "Unknown";
 }
 
@@ -207,16 +203,13 @@ const verifyWithEnvironmentKeys = Effect.fnUntraced(function* <A>(input: {
   readonly schema: Schema.ConstraintDecoder<A>;
 }) {
   const { schema, environmentPublicKeys: _keys, ...rest } = input;
-
   for (const publicKey of input.environmentPublicKeys) {
     const proof = yield* verifyRelayJwt(schema, { ...rest, publicKey }).pipe(Effect.option);
-
     if (Option.isSome(proof)) {
       return proof.value;
     }
     // A linked environment can have rotated keys; try the remaining active keys.
   }
-
   return null;
 });
 
@@ -280,13 +273,10 @@ function verifyEnvironmentHealthResponse(input: {
       ) {
         return false;
       }
-
       const checkedAt = DateTime.make(input.response.checkedAt);
-
       if (Option.isNone(checkedAt)) {
         return false;
       }
-
       return (
         checkedAt.value.epochMilliseconds >=
           input.requestIssuedAt.epochMilliseconds - ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS &&
@@ -311,32 +301,27 @@ export function validateManagedEndpoint(input: {
   readonly baseDomain: string | undefined;
 }): Result.Result<RelayManagedEndpoint, ManagedEndpointValidationFailure> {
   const { link, allocation, baseDomain } = input;
-
   if (link.endpoint.providerKind !== "cloudflare_tunnel") {
     return Result.fail({
       reason: "endpoint_provider_not_managed",
       attributes: { "relay.authorization.endpoint_provider_kind": link.endpoint.providerKind },
     });
   }
-
   if (!allocation) {
     return Result.fail({ reason: "managed_endpoint_allocation_not_found" });
   }
-
   const allocationAttributes = {
     "relay.authorization.allocation_hostname": allocation.hostname,
     "relay.authorization.allocation_has_ready_at": allocation.readyAt !== null,
     "relay.authorization.allocation_has_tunnel_id": allocation.tunnelId !== null,
     "relay.authorization.allocation_has_dns_record_id": allocation.dnsRecordId !== null,
   };
-
   if (!baseDomain) {
     return Result.fail({
       reason: "managed_endpoint_base_domain_not_configured",
       attributes: allocationAttributes,
     });
   }
-
   if (
     allocation.readyAt === null ||
     allocation.tunnelId === null ||
@@ -347,7 +332,6 @@ export function validateManagedEndpoint(input: {
       attributes: allocationAttributes,
     });
   }
-
   if (!isManagedEndpointHostname(allocation.hostname, baseDomain)) {
     return Result.fail({
       reason: "managed_endpoint_hostname_invalid",
@@ -357,12 +341,10 @@ export function validateManagedEndpoint(input: {
       },
     });
   }
-
   const endpoint = ManagedEndpointAllocations.resolveReadyManagedEndpoint({
     allocation,
     baseDomain,
   });
-
   if (
     endpoint === null ||
     endpoint.httpBaseUrl !== link.endpoint.httpBaseUrl ||
@@ -370,22 +352,19 @@ export function validateManagedEndpoint(input: {
   ) {
     return Result.fail({
       reason: "managed_endpoint_mismatch",
-      attributes: endpoint
-        ? {
-            ...allocationAttributes,
-            "relay.authorization.linked_http_base_url": link.endpoint.httpBaseUrl,
-            "relay.authorization.linked_ws_base_url": link.endpoint.wsBaseUrl,
-            "relay.authorization.resolved_http_base_url": endpoint.httpBaseUrl,
-            "relay.authorization.resolved_ws_base_url": endpoint.wsBaseUrl,
-          }
-        : {
-            ...allocationAttributes,
-            "relay.authorization.linked_http_base_url": link.endpoint.httpBaseUrl,
-            "relay.authorization.linked_ws_base_url": link.endpoint.wsBaseUrl,
-          },
+      attributes: {
+        ...allocationAttributes,
+        "relay.authorization.linked_http_base_url": link.endpoint.httpBaseUrl,
+        "relay.authorization.linked_ws_base_url": link.endpoint.wsBaseUrl,
+        ...(endpoint
+          ? {
+              "relay.authorization.resolved_http_base_url": endpoint.httpBaseUrl,
+              "relay.authorization.resolved_ws_base_url": endpoint.wsBaseUrl,
+            }
+          : {}),
+      },
     });
   }
-
   return Result.succeed(endpoint);
 }
 
@@ -398,12 +377,10 @@ const make = Effect.gen(function* () {
   const signature = yield* Signature.Signature;
   const mint = yield* CloudMintSigner.CloudMintSigner;
   const relayIssuer = normalizeRelayIssuer(settings.relayIssuer);
-
   const makeEnvironmentClient = (httpBaseUrl: string) =>
     makeEnvironmentHttpApiClient(httpBaseUrl).pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-
   const resolveManagedEndpoint = Effect.fn("relay.environment_connector.resolve_managed_endpoint")(
     function* (input: {
       readonly operation: "connect" | "status";
@@ -415,15 +392,12 @@ const make = Effect.gen(function* () {
         allocation: input.allocation,
         baseDomain: settings.managedEndpointBaseDomain,
       });
-
       if (Result.isSuccess(result)) {
         return result.success;
       }
-
       if (result.failure.attributes) {
         yield* Effect.annotateCurrentSpan(result.failure.attributes);
       }
-
       return yield* new EnvironmentConnectNotAuthorized({
         environmentId: input.link.environmentId,
         operation: input.operation,
@@ -438,7 +412,6 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
         "relay.operation": "status",
       });
-
       const { link, allocation } = yield* Effect.all(
         {
           link: links.getForUser(input),
@@ -446,7 +419,6 @@ const make = Effect.gen(function* () {
         },
         { concurrency: 2 },
       );
-
       if (!link) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
@@ -454,16 +426,13 @@ const make = Effect.gen(function* () {
           reason: "environment_link_not_found",
         });
       }
-
       const endpoint = yield* resolveManagedEndpoint({
         operation: "status",
         link,
         allocation,
       });
-
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
-
       const nonce = yield* random.uuidV4().pipe(
         Effect.mapError(
           (cause) =>
@@ -474,7 +443,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
       const payload = {
         iss: relayIssuer,
         aud: `t3-env:${link.environmentId}`,
@@ -495,7 +463,6 @@ const make = Effect.gen(function* () {
         nonce,
         scope: ["environment:status"],
       } satisfies RelayCloudEnvironmentHealthProofPayload;
-
       const proof = yield* mint
         .sign({
           typ: RELAY_HEALTH_REQUEST_TYP,
@@ -511,11 +478,9 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       const checkedAt = DateTime.formatIso(now);
       const traceId = yield* currentTraceId;
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
-
       const responseOption = yield* environmentClient.connect.health({ payload: { proof } }).pipe(
         withoutRedirects,
         Effect.match({
@@ -524,7 +489,6 @@ const make = Effect.gen(function* () {
         }),
         Effect.timeoutOption(Duration.millis(ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS)),
       );
-
       if (Option.isNone(responseOption)) {
         yield* Effect.annotateCurrentSpan({
           "relay.environment_health.outcome": "timeout",
@@ -535,7 +499,6 @@ const make = Effect.gen(function* () {
           endpoint: endpoint.httpBaseUrl,
           traceId,
         });
-
         return {
           environmentId: link.environmentId,
           endpoint,
@@ -547,8 +510,7 @@ const make = Effect.gen(function* () {
           traceId,
         };
       }
-
-      if (Predicate.isTagged(responseOption.value, "Failure")) {
+      if (responseOption.value._tag === "Failure") {
         const failureReason = environmentHealthRequestFailureReason(responseOption.value.cause);
         const diagnosis = yield* diagnoseEndpointFailure(responseOption.value.cause);
         yield* Effect.annotateCurrentSpan({
@@ -564,7 +526,6 @@ const make = Effect.gen(function* () {
           endpointFailure: diagnosis.endpointFailure,
           traceId,
         });
-
         return {
           environmentId: link.environmentId,
           endpoint,
@@ -576,9 +537,7 @@ const make = Effect.gen(function* () {
           traceId,
         };
       }
-
       const decoded = responseOption.value.response;
-
       const verified = yield* verifyEnvironmentHealthResponse({
         response: decoded,
         environmentId: input.environmentId,
@@ -588,14 +547,12 @@ const make = Effect.gen(function* () {
         relayIssuer,
         now: yield* DateTime.now,
       }).pipe(Effect.provideService(Signature.Signature, signature));
-
       if (!verified) {
         return yield* new EnvironmentMintResponseInvalid({
           environmentId: input.environmentId,
           operation: "status",
         });
       }
-
       return {
         environmentId: link.environmentId,
         endpoint,
@@ -605,21 +562,12 @@ const make = Effect.gen(function* () {
       };
     }),
     connect: Effect.fn("relay.environment_connector.connect")(function* (input) {
-      yield* Effect.annotateCurrentSpan(
-        input.deviceId
-          ? {
-              "relay.environment_id": input.environmentId,
-              "relay.operation": "connect",
-              "relay.connect.has_device_id": input.deviceId !== undefined,
-              "relay.mobile.device_id": input.deviceId,
-            }
-          : {
-              "relay.environment_id": input.environmentId,
-              "relay.operation": "connect",
-              "relay.connect.has_device_id": input.deviceId !== undefined,
-            },
-      );
-
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_id": input.environmentId,
+        "relay.operation": "connect",
+        "relay.connect.has_device_id": input.deviceId !== undefined,
+        ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
+      });
       if (input.clientProofKeyThumbprint.trim().length === 0) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
@@ -627,7 +575,6 @@ const make = Effect.gen(function* () {
           reason: "client_proof_key_thumbprint_missing",
         });
       }
-
       const { link, allocation } = yield* Effect.all(
         {
           link: links.getForUser(input),
@@ -635,7 +582,6 @@ const make = Effect.gen(function* () {
         },
         { concurrency: 2 },
       );
-
       if (!link) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
@@ -643,16 +589,13 @@ const make = Effect.gen(function* () {
           reason: "environment_link_not_found",
         });
       }
-
       const endpoint = yield* resolveManagedEndpoint({
         operation: "connect",
         link,
         allocation,
       });
-
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
-
       const nonce = yield* random.uuidV4().pipe(
         Effect.mapError(
           (cause) =>
@@ -663,56 +606,29 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-
-      const payload = (
-        input.deviceId
-          ? {
-              iss: relayIssuer,
-              aud: `t3-env:${link.environmentId}`,
-              sub: input.userId,
-              jti: yield* random.uuidV4().pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new EnvironmentMintRequestFailed({
-                      environmentId: input.environmentId,
-                      operation: "connect",
-                      cause,
-                    }),
-                ),
-              ),
-              iat: Math.floor(now.epochMilliseconds / 1_000),
-              exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-              environmentId: link.environmentId,
-              clientProofKeyThumbprint: input.clientProofKeyThumbprint,
-              cnf: { jkt: input.clientProofKeyThumbprint },
-              deviceId: input.deviceId,
-              nonce,
-              scope: ["environment:connect"],
-            }
-          : {
-              iss: relayIssuer,
-              aud: `t3-env:${link.environmentId}`,
-              sub: input.userId,
-              jti: yield* random.uuidV4().pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new EnvironmentMintRequestFailed({
-                      environmentId: input.environmentId,
-                      operation: "connect",
-                      cause,
-                    }),
-                ),
-              ),
-              iat: Math.floor(now.epochMilliseconds / 1_000),
-              exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-              environmentId: link.environmentId,
-              clientProofKeyThumbprint: input.clientProofKeyThumbprint,
-              cnf: { jkt: input.clientProofKeyThumbprint },
-              nonce,
-              scope: ["environment:connect"],
-            }
-      ) satisfies RelayCloudMintCredentialProofPayload;
-
+      const payload = {
+        iss: relayIssuer,
+        aud: `t3-env:${link.environmentId}`,
+        sub: input.userId,
+        jti: yield* random.uuidV4().pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentMintRequestFailed({
+                environmentId: input.environmentId,
+                operation: "connect",
+                cause,
+              }),
+          ),
+        ),
+        iat: Math.floor(now.epochMilliseconds / 1_000),
+        exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
+        environmentId: link.environmentId,
+        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+        cnf: { jkt: input.clientProofKeyThumbprint },
+        ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+        nonce,
+        scope: ["environment:connect"],
+      } satisfies RelayCloudMintCredentialProofPayload;
       const proof = yield* mint
         .sign({
           typ: RELAY_MINT_REQUEST_TYP,
@@ -728,9 +644,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
-
       const decoded = yield* environmentClient.connect
         .t3MintCredential({ payload: { proof } })
         .pipe(
@@ -763,7 +677,6 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-
       const verified = yield* verifyEnvironmentResponse({
         response: decoded,
         environmentId: input.environmentId,
@@ -772,14 +685,12 @@ const make = Effect.gen(function* () {
         environmentPublicKeys: [link.environmentPublicKey],
         relayIssuer,
       }).pipe(Effect.provideService(Signature.Signature, signature));
-
       if (!verified) {
         return yield* new EnvironmentMintResponseInvalid({
           environmentId: input.environmentId,
           operation: "connect",
         });
       }
-
       return {
         environmentId: link.environmentId,
         endpoint,

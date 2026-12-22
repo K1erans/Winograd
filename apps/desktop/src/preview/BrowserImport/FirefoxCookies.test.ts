@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds a Firefox-shaped
 // `cookies.sqlite` fixture with the same native bindings Firefox itself uses.
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -15,7 +14,6 @@ import { parseFirefoxProfiles } from "./Sources.ts";
 const parsePosixFirefoxProfiles = (ini: string, root = "/home/user/.mozilla/firefox") =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-
     return parseFirefoxProfiles(ini, path, root);
   }).pipe(Effect.provide(NodePath.layerPosix));
 
@@ -48,14 +46,12 @@ const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
        originAttributes text not null default ''
      )`,
   );
-
   const insert = database.prepare(
     `insert into moz_cookies
        (host, name, value, path, expiry, isSecure, isHttpOnly, sameSite,
         ${hasRawSameSite ? "rawSameSite," : ""} originAttributes)
      values (?, ?, ?, ?, ?, ?, ?, ?, ${hasRawSameSite ? "?," : ""} ?)`,
   );
-
   for (const row of rows) {
     insert.run(
       row.host,
@@ -70,9 +66,7 @@ const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
       row.originAttributes ?? "",
     );
   }
-
   database.close();
-
   return file;
 });
 
@@ -93,14 +87,12 @@ describe("readFirefoxCookies", () => {
           isHttpOnly: 0,
           sameSite: 0,
         };
-
         const modern = yield* readFirefoxCookies(yield* writeFirefoxCookieDatabase([row], 16));
         expect(modern[0]?.expirationDate).toBe(1_800_000_000);
 
         const legacy = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase([{ ...row, expiry: 1_800_000_000 }], 15),
         );
-
         expect(legacy[0]?.expirationDate).toBe(1_800_000_000);
       }),
     ),
@@ -174,14 +166,12 @@ describe("readFirefoxCookies", () => {
           isSecure: 0,
           isHttpOnly: 0,
         };
-
         const cookies = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase([
             { ...row, name: "unset", sameSite: 256 },
             { ...row, name: "none", sameSite: 0 },
           ]),
         );
-
         expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
           { name: "unset", sameSite: "unspecified" },
           { name: "none", sameSite: "no_restriction" },

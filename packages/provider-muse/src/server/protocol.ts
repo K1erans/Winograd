@@ -1,6 +1,5 @@
 import type { ProviderApprovalDecision } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Match } from "effect";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 
@@ -60,7 +59,6 @@ export const MuseItem = Schema.Struct({
   trigger: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
 });
-
 export type MuseItem = typeof MuseItem.Type;
 
 export const MuseSessionResult = Schema.Struct({
@@ -84,7 +82,6 @@ export const MuseSessionResult = Schema.Struct({
     }),
   ),
 });
-
 export const MuseTurnStartResult = Schema.Struct({ turnId: NonEmptyString });
 
 export const MuseApproval = Schema.Struct({
@@ -116,7 +113,6 @@ export const MuseApproval = Schema.Struct({
     target: Schema.optional(Schema.String),
   }),
 });
-
 export type MuseApproval = typeof MuseApproval.Type;
 
 export const MuseUserInput = Schema.Struct({
@@ -139,7 +135,6 @@ export const MuseUserInput = Schema.Struct({
     }),
   ),
 });
-
 export type MuseUserInput = typeof MuseUserInput.Type;
 
 export const MuseTokenUsageEvent = Schema.Struct({
@@ -147,16 +142,13 @@ export const MuseTokenUsageEvent = Schema.Struct({
   promptTokens: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   usage: MuseUsage,
 });
-
 export const MuseContextUsage = Schema.Struct({
   usedTokens: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   windowTokens: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
 });
-
 export const MuseTodoList = Schema.Struct({
   items: Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String })),
 });
-
 export const MuseTurnCompleted = Schema.Struct({
   turnId: NonEmptyString,
   terminal: NonEmptyString,
@@ -169,15 +161,12 @@ export const MuseTurnCompleted = Schema.Struct({
   ),
   usage: Schema.optional(MuseUsage),
 });
-
 /** The latest instant a JavaScript Date holds; formatting a later one throws. */
 export const LATEST_DATE_MS = 8.64e15;
-
 const DateMillis = Schema.Finite.check(
   Schema.isGreaterThan(0),
   Schema.isLessThanOrEqualTo(LATEST_DATE_MS),
 );
-
 /** Latest response subscription windows; verbatim Meta percentages may exceed 100. */
 export const MuseSubscriptionUsage = Schema.Struct({
   observedAtMs: DateMillis,
@@ -192,9 +181,7 @@ export const MuseSubscriptionUsage = Schema.Struct({
     resetsAtMs: DateMillis,
   }),
 });
-
 export type MuseSubscriptionUsage = typeof MuseSubscriptionUsage.Type;
-
 /** `turn/retryScheduled` carries `reason`; `turn/modelRetryScheduled` carries the HTTP failure. */
 export const MuseRetryScheduled = Schema.Struct({
   turnId: NonEmptyString,
@@ -207,14 +194,12 @@ export const MuseRetryScheduled = Schema.Struct({
   retryDelayMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   sourceRange: Schema.Struct({ first: Schema.Struct({ id: NonEmptyString }) }),
 });
-
 export const MuseCompactResult = Schema.Struct({
   status: Schema.String,
   reason: Schema.optional(Schema.String),
 });
 
 export const MuseItemEvent = Schema.Struct({ item: MuseItem });
-
 export const MuseDelta = Schema.Struct({
   itemId: NonEmptyString,
   delta: Schema.String,
@@ -230,11 +215,11 @@ export function museApprovalDecision(
     case "approvedForSession":
       return "acceptForSession";
     case "approvedPolicyAmendment":
-      return Match.value(choice.scope).pipe(
-        Match.when("session", () => "acceptForSession" as const),
-        Match.when("localPersistent", () => "acceptAlways" as const),
-        Match.orElse(() => undefined),
-      );
+      return choice.scope === "session"
+        ? "acceptForSession"
+        : choice.scope === "localPersistent"
+          ? "acceptAlways"
+          : undefined;
     case "denied":
     case "deniedPolicyAmendment":
       return "decline";
@@ -248,37 +233,24 @@ export function museApprovalDecision(
 /** Shell approvals offer abort instead of denied; decline falls back to abort. */
 export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoices">) {
   const choices = new Map<ProviderApprovalDecision, MuseApproval["availableChoices"][number]>();
-
   const rank = (choice: MuseApproval["availableChoices"][number]) =>
-    Match.value(choice.scope).pipe(
-      Match.when("once", () => 0 as const),
-      Match.when("session", () => 2 as const),
-      Match.orElse(() => 4 as const),
-    ) + (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);
-
+    (choice.scope === "once" ? 0 : choice.scope === "session" ? 2 : 4) +
+    (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);
   for (const choice of approval.availableChoices) {
     const decision = museApprovalDecision(choice);
-
     if (!decision) continue;
     const previous = choices.get(decision);
-
     if (!previous || rank(choice) < rank(previous)) choices.set(decision, choice);
   }
-
   const abort = choices.get("cancel");
-
   if (!choices.has("decline") && abort) choices.set("decline", abort);
-
   return choices;
 }
 
 export function museApprovalOptions(approval: Pick<MuseApproval, "availableChoices">) {
   const choices = museApprovalChoices(approval);
   const declineChoiceId = choices.get("decline")?.choiceId;
-
-  return [...choices].flatMap(([decision, choice]) =>
-    decision !== "cancel" || choice.choiceId !== declineChoiceId
-      ? [{ decision, label: choice.label }]
-      : [],
-  );
+  return [...choices]
+    .filter(([decision, choice]) => decision !== "cancel" || choice.choiceId !== declineChoiceId)
+    .map(([decision, choice]) => ({ decision, label: choice.label }));
 }

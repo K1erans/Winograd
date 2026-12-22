@@ -32,7 +32,6 @@ export function AddProviderInstanceWizardSteps({
   disabled = false,
 }: AddProviderInstanceWizardStepsProps) {
   const m = useMessages();
-
   return (
     <WizardSteps
       steps={steps.map((step) => m(step))}
@@ -43,8 +42,8 @@ export function AddProviderInstanceWizardSteps({
         onNavigation(
           resolveWizardNavigation(currentStep, requestedStep, steps.length, {
             instanceIdError,
-            identityStep,
-            prerequisite,
+            ...(identityStep === undefined ? {} : { identityStep }),
+            ...(prerequisite === undefined ? {} : { prerequisite }),
           }),
         )
       }

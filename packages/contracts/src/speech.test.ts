@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import { EnvironmentSpeechModel } from "./speech.ts";
-
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
 
@@ -25,7 +24,6 @@ it.each([
     active: true,
     state: "installed",
   };
-
   const decoded = decodeModel(model);
   expect(decoded.benchmark).toEqual({
     accuracy: model.benchmark.accuracy,
@@ -37,7 +35,6 @@ it.each([
     secondsPer30s: expected.accelerated,
   });
   expect(decodeModel(encoded)).toEqual(decoded);
-
   for (const secondsPer30s of ["2.1", { cpu: 5 }, Number.NaN]) {
     expect(() =>
       decodeModel({

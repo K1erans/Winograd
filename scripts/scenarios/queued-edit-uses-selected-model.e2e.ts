@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -16,7 +16,6 @@ const threadRuntimeSettings = Effect.gen(function* () {
   const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
-
   return {
     supervise: fs.writeFileString(
       settingsPath,
@@ -31,19 +30,16 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     const settings = await runPromise(threadRuntimeSettings);
-
     try {
       await runPromise(settings.supervise);
       const project = await t3.project("demo");
-
       const thread = await t3.thread({
         project,
         title: "Queued model",
         messages: ["Change the file"],
         model: "approval",
       });
-
-      const { cli } = createState(T3_HOME);
+      const { cli } = makeState(T3_HOME);
       await runPromise(cli(["thread", "send", thread.threadId, "Queued message"]));
       await t3.open(thread);
       await screen.getByRole("button", "Edit queued message").tap();
@@ -56,13 +52,10 @@ test(
       await expect
         .poll(async () => {
           const shown = await runPromise(cli(["thread", "show", thread.threadId, "--json"]));
-
-          // SAFETY: `thread show --json` prints the thread with its model and its messages.
           const result = JSON.parse(shown.stdout) as {
             thread: { model: string };
             messages: Array<{ text: string }>;
           };
-
           return result.messages.some((message) => message.text === "Queued message")
             ? result.thread.model
             : null;

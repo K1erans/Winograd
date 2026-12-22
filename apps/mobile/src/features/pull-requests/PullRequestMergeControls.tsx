@@ -18,8 +18,10 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
-  allowedMergeMethods,
+  allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
+import {
   mergeUnavailableReason,
   MERGE_METHODS,
   mergeMethodKind,
@@ -38,8 +40,6 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { PullRequestStackState } from "./usePullRequestStack";
-import { m as resolveMessage } from "../../i18n/messages";
-import { Match, type Types } from "effect";
 
 export function PullRequestMergeControls(props: {
   readonly pr: PullRequestDetail;
@@ -62,8 +62,7 @@ export function PullRequestMergeControls(props: {
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const methods = allowedMergeMethods(pr);
-
+  const methods = allowedPullRequestMergeMethods(pr);
   const method = resolveMergeMethod(
     pr,
     selectedMethod,
@@ -73,18 +72,14 @@ export function PullRequestMergeControls(props: {
       : null,
     AsyncResult.isSuccess(preferences) ? preferences.value.pullRequestMergeMethod : undefined,
   );
-
   const scope = stack.stack ? pullRequestStackMerge(stack.stack, pr.number, terminology, m) : null;
-
   const canMergeSingle = singlePullRequestMergeAllowed({
     supportsStackActions: stack.supportsStackActions,
     hasStack: stack.stack !== null,
     isFresh: stack.isFresh,
   });
-
   const checkingStack =
     permissions.connected && stack.supportsStackActions && !stack.isFresh && !stack.error;
-
   const reason =
     (!permissions.connected
       ? gt`Reconnect to merge.`
@@ -100,9 +95,7 @@ export function PullRequestMergeControls(props: {
           ? gt`Couldn't check stack membership. Refresh before merging.`
           : gt`Checking stack membership…`
         : null);
-
-  const canMerge = !busy && method !== undefined && !reason;
-
+  const canMerge = !pr.mergeQueue && !busy && method !== undefined && !reason;
   const label = method
     ? scope && scope.layers.length > 1
       ? gt`${select(
@@ -116,10 +109,8 @@ export function PullRequestMergeControls(props: {
         )}`
       : m(MERGE_METHODS[method].title)
     : gt`Merge unavailable`;
-
   const nextAction =
     pr.state === "closed" ? "reopen" : pr.state === "open" && pr.isDraft ? "ready" : null;
-
   // States the button itself names, instead of a reason line under it. Draft and
   // closed offer their way forward when the viewer can take it.
   const status: {
@@ -152,37 +143,40 @@ export function PullRequestMergeControls(props: {
                 label: gt({ context: "pull request state" })`Draft`,
                 icon: PullRequestGlyph.draft,
               }
-            : pr.mergeability === "conflicting"
-              ? { label: gt`Resolve conflicts to merge`, icon: PullRequestGlyph.conflicting }
-              : pr.autoMergeEnabled
-                ? {
-                    label: pr.autoMergeMethod
-                      ? gt`Auto-merge pending (${select(
-                          { kind: mergeMethodKind(pr.autoMergeMethod) },
-                          {
-                            squash: "squash",
-                            merge: "merge",
-                            rebase: "rebase",
-                            fastForward: "fast-forward",
-                            other: part`${{ method: pr.autoMergeMethod }}`,
-                          },
-                        )})`
-                      : gt`Auto-merge pending`,
-                    icon: "clock",
-                  }
-                : checkingStack && !busy
-                  ? { label: gt`Checking stack…`, icon: PullRequestGlyph.merged }
-                  : null;
-
+            : pr.mergeQueue
+              ? {
+                  label: gt`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                  icon: "clock",
+                }
+              : pr.mergeability === "conflicting"
+                ? { label: gt`Resolve conflicts to merge`, icon: PullRequestGlyph.conflicting }
+                : pr.autoMergeEnabled
+                  ? {
+                      label: pr.autoMergeMethod
+                        ? gt`Auto-merge pending (${select(
+                            { kind: mergeMethodKind(pr.autoMergeMethod) },
+                            {
+                              squash: "squash",
+                              merge: "merge",
+                              rebase: "rebase",
+                              fastForward: "fast-forward",
+                              other: part`${{ method: pr.autoMergeMethod }}`,
+                            },
+                          )})`
+                        : gt`Auto-merge pending`,
+                      icon: "clock",
+                    }
+                  : checkingStack && !busy
+                    ? { label: gt`Checking stack…`, icon: PullRequestGlyph.merged }
+                    : null;
+  const cancelLabel = pr.mergeQueue ? gt`Remove from queue` : gt`Disable auto-merge`;
   const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
-
   // A stack auto-merge request on this layer also covers the open layers below it.
   const stackAutoMerge =
     stack.stack !== null &&
     stack.supportsStackActions &&
     stack.isFresh &&
     pr.capabilities.stackAutoMerge === true;
-
   const canAutoMerge =
     !busy &&
     (autoAction === "disable-auto-merge" ||
@@ -202,85 +196,77 @@ export function PullRequestMergeControls(props: {
       return;
     pending.current = true;
     setBusy(true);
-
-    const input: Types.Mutable<Parameters<typeof runAction>[0]["input"]> = {
-      ...target.input,
-      action,
-      ...(action === "enable-auto-merge" && method && stackAutoMerge && scope
-        ? { expectedStackHeads: scope.heads, mergeMethod: method }
-        : action === "merge" && method && stack.stack && scope
-          ? {
-              stackNumber: stack.stack.number,
-              expectedStackHeads: scope.heads,
-              mergeMethod: method,
-            }
-          : action === "merge" && method
+    const response = await runAction({
+      ...target,
+      input: {
+        ...target.input,
+        action,
+        // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
+        ...(action !== "disable-auto-merge" && shownHeadSha
+          ? { expectedHeadSha: shownHeadSha }
+          : {}),
+        // A cancel needs no pinned heads, so it keeps the stack scope even while the stack refreshes.
+        ...(stack.stack &&
+        ((action === "enable-auto-merge" && stackAutoMerge) ||
+          (action === "disable-auto-merge" &&
+            !pr.mergeQueue &&
+            stack.supportsStackActions &&
+            pr.capabilities.stackAutoMerge === true))
+          ? { stackNumber: stack.stack.number }
+          : {}),
+        ...(action === "enable-auto-merge" && method && stackAutoMerge && scope
+          ? { expectedStackHeads: scope.heads, mergeMethod: method }
+          : action === "merge" && method && stack.stack && scope
             ? {
-                resolveMergeMethod: (fresh) => {
-                  if (
-                    !canPerformPullRequestAction(fresh, "merge") ||
-                    !allowedMergeMethods(fresh).includes(method)
-                  )
-                    throw new Error(
-                      gt`The ${select(
-                        { term: changeRequestTermKind(terminology) },
-                        {
-                          mr: "merge request",
-                          cr: "change request",
-                          other: "pull request",
-                        },
-                      )} changed. Refresh before merging.`,
-                    );
-
-                  return method;
-                },
+                stackNumber: stack.stack.number,
+                expectedStackHeads: scope.heads,
+                mergeMethod: method,
               }
-            : action === "enable-auto-merge" && method
-              ? { mergeMethod: method }
-              : {}),
-    };
-
-    // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
-    if (action !== "disable-auto-merge" && shownHeadSha) input.expectedHeadSha = shownHeadSha;
-
-    // A cancel needs no pinned heads, so it keeps the stack scope even while the stack refreshes.
-    if (
-      stack.stack &&
-      ((action === "enable-auto-merge" && stackAutoMerge) ||
-        (action === "disable-auto-merge" &&
-          stack.supportsStackActions &&
-          pr.capabilities.stackAutoMerge === true))
-    ) {
-      input.stackNumber = stack.stack.number;
-    }
-
-    const response = await runAction({ ...target, input });
-
+            : action === "merge" && method
+              ? {
+                  resolveMergeMethod: (fresh) => {
+                    if (
+                      !canPerformPullRequestAction(fresh, "merge") ||
+                      !allowedPullRequestMergeMethods(fresh).includes(method)
+                    )
+                      throw new Error(
+                        gt`The ${select(
+                          { term: changeRequestTermKind(terminology) },
+                          {
+                            mr: "merge request",
+                            cr: "change request",
+                            other: "pull request",
+                          },
+                        )} changed. Refresh before merging.`,
+                      );
+                    return method;
+                  },
+                }
+              : action === "enable-auto-merge" && method
+                ? { mergeMethod: method }
+                : {}),
+      },
+    });
     // A stack can partly merge before the provider reports a failure.
     if (!AsyncResult.isSuccess(response)) refreshDetail();
     refreshActivity();
     stack.refresh();
     pending.current = false;
     setBusy(false);
-
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
         gt`Couldn't complete the merge action`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
   };
-
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     // The overview refreshes on focus, so the alert merges the head it was opened on.
     const shownHeadSha = pr.headSha;
-
-    const title = Match.value(action).pipe(
-      Match.when("merge", () =>
-        scope && scope.layers.length > 1
+    const title =
+      action === "merge"
+        ? scope && scope.layers.length > 1
           ? gt`${plural(
               { count: scope.layers.length },
               {
@@ -295,12 +281,12 @@ export function PullRequestMergeControls(props: {
                 cr: "change request",
                 other: "pull request",
               },
-            )}?`,
-      ),
-      Match.when("enable-auto-merge", () => gt`Enable auto-merge?`),
-      Match.orElse(() => gt`Disable auto-merge?`),
-    );
-
+            )}?`
+        : action === "enable-auto-merge"
+          ? gt`Enable auto-merge?`
+          : pr.mergeQueue
+            ? gt`Remove from queue?`
+            : gt`Disable auto-merge?`;
     const message =
       action === "merge" && scope
         ? gt`Merge ${{ layers: scope.layers.map((layer) => `#${layer.number}`).join(" → ") }} into ${{ base: stack.stack?.base ?? "" }} using ${select(
@@ -354,20 +340,19 @@ export function PullRequestMergeControls(props: {
                     other: part`${{ method: method ?? "" }}`,
                   },
                 )}.`;
-
     Dialog.alert(title, message, [
       { text: gt`Cancel`, style: "cancel" },
       {
-        text: Match.value(action).pipe(
-          Match.when("merge", () => label),
-          Match.when("enable-auto-merge", () => gt`Enable auto-merge`),
-          Match.orElse(() => gt`Disable auto-merge`),
-        ),
+        text:
+          action === "merge"
+            ? label
+            : action === "enable-auto-merge"
+              ? gt`Enable auto-merge`
+              : cancelLabel,
         onPress: () => void perform(action, shownHeadSha),
       },
     ]);
   };
-
   return (
     <View className="gap-2 border-t border-border-subtle p-3">
       <SplitButton
@@ -396,7 +381,7 @@ export function PullRequestMergeControls(props: {
           status?.final
             ? []
             : [
-                ...methods.map((id) => ({
+                ...(pr.mergeQueue ? [] : methods).map((id) => ({
                   id,
                   title: m(MERGE_METHODS[id].title),
                   state: id === method ? ("on" as const) : ("off" as const),
@@ -406,7 +391,7 @@ export function PullRequestMergeControls(props: {
                   ? [
                       {
                         id: autoAction,
-                        title: pr.autoMergeEnabled ? gt`Disable auto-merge` : gt`Enable auto-merge`,
+                        title: pr.autoMergeEnabled ? cancelLabel : gt`Enable auto-merge`,
                         image: "clock",
                       },
                     ]
@@ -415,7 +400,6 @@ export function PullRequestMergeControls(props: {
         }
         onPressAction={(id) => {
           const selected = methods.find((method) => method === id);
-
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });

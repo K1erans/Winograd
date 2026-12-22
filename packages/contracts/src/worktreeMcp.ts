@@ -23,11 +23,11 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
   ),
   continuationPrompt: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description: "Work to resume in the worktree next turn. Omitted: thread waits.",
+      description:
+        "Instructions for the next turn. Omit to continue the current task in the worktree.",
     }),
   ),
 });
-
 export type WorktreeMcpHandoffInput = typeof WorktreeMcpHandoffInput.Type;
 
 export const WorktreeMcpSetupScriptStatus = Schema.Union([
@@ -47,7 +47,6 @@ export const WorktreeMcpSetupScriptStatus = Schema.Union([
     detail: Schema.String,
   }),
 ]);
-
 export type WorktreeMcpSetupScriptStatus = typeof WorktreeMcpSetupScriptStatus.Type;
 
 export const WorktreeMcpContinuationStatus = Schema.Union([
@@ -63,7 +62,6 @@ export const WorktreeMcpContinuationStatus = Schema.Union([
     detail: Schema.String,
   }),
 ]);
-
 export type WorktreeMcpContinuationStatus = typeof WorktreeMcpContinuationStatus.Type;
 
 export const WorktreeMcpHandoffResult = Schema.Struct({
@@ -75,7 +73,6 @@ export const WorktreeMcpHandoffResult = Schema.Struct({
   continuation: WorktreeMcpContinuationStatus,
   note: Schema.String,
 });
-
 export type WorktreeMcpHandoffResult = typeof WorktreeMcpHandoffResult.Type;
 
 export const WorktreeMcpStatusResult = Schema.Struct({
@@ -87,7 +84,6 @@ export const WorktreeMcpStatusResult = Schema.Struct({
     description: "`startFromOrigin` default for `t3_worktree_handoff`.",
   }),
 });
-
 export type WorktreeMcpStatusResult = typeof WorktreeMcpStatusResult.Type;
 
 export class WorktreeMcpFailure extends Schema.TaggedError<WorktreeMcpFailure>()(

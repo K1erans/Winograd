@@ -9,13 +9,13 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
-import { createWidgetRefresher, WIDGET_REFRESH_INTERVAL } from "./subscriptionUsageSnapshot";
+import { installGatedSubscriptionUsageRefresh } from "./subscriptionUsageWidgetGate";
+import { subscriptionUsageWidgetPresence } from "./subscriptionUsageWidgetPresence";
 
 // A shell that failed never goes live, and its environment still needs fresh quotas.
 const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const shell = get(environmentShell.stateValueAtom(environmentId));
-
     return shell.status === "live" || Option.isSome(shell.error);
   }),
 );
@@ -25,46 +25,36 @@ const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
  * the host, so on a cold start it waits until it cannot compete with the thread list.
  */
 const refreshableEnvironmentsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)].flatMap(([environmentId, presentation]) =>
-    presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId))
-      ? [environmentId]
-      : [],
-  ),
+  [...get(environmentPresentations.presentationsAtom)]
+    .filter(
+      ([environmentId, presentation]) =>
+        presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId)),
+    )
+    .map(([environmentId]) => environmentId),
 );
 
 /**
  * App-lifetime worker that keeps provider quotas fresh for the usage widget:
- * on resume, on every connection change, and on a fixed interval while active.
- * Each environment is refreshed at most once per interval.
+ * on resume, on every connection change, and on a fixed interval while active
+ * and a SubscriptionUsage home-screen widget is installed.
  */
 export function installSubscriptionUsageRefresh(): () => void {
-  const refresh = createWidgetRefresher((environmentId: EnvironmentId) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.refreshProviders,
-      { environmentId, input: { limitsOnly: true } },
-      { label: serverEnvironment.refreshProviders.label, reportFailure: false },
-    ),
-  );
-
-  const update = () => {
-    if (!isAppActive() || !appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady) return;
-    void refresh(appAtomRegistry.get(refreshableEnvironmentsAtom), Date.now());
-  };
-
-  const unsubscribeCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, update);
-
-  const unsubscribeEnvironments = appAtomRegistry.subscribe(refreshableEnvironmentsAtom, update, {
-    immediate: true,
+  return installGatedSubscriptionUsageRefresh({
+    isAppActive,
+    isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
+    getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
+    refreshEnvironment: (environmentId: EnvironmentId) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.refreshProviders,
+        { environmentId, input: { limitsOnly: true } },
+        { label: serverEnvironment.refreshProviders.label, reportFailure: false },
+      ),
+    subscribeCatalog: (onChange) =>
+      appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onChange),
+    subscribeEnvironments: (onChange) =>
+      appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange, { immediate: true }),
+    subscribeAppState,
+    widgetPresence: subscriptionUsageWidgetPresence,
   });
-
-  const unsubscribeAppState = subscribeAppState(update);
-  const timer = setInterval(update, WIDGET_REFRESH_INTERVAL);
-
-  return () => {
-    unsubscribeCatalog();
-    unsubscribeEnvironments();
-    unsubscribeAppState();
-    clearInterval(timer);
-  };
 }

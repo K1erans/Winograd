@@ -21,6 +21,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
   url: string;
@@ -87,7 +88,6 @@ export function PreviewChromeRow({
   const submit = (event?: FormEvent | KeyboardEvent) => {
     event?.preventDefault();
     const next = draft.trim();
-
     if (next.length === 0) return;
     onSubmit(next);
     inputRef.current?.blur();
@@ -178,12 +178,9 @@ export function PreviewChromeRow({
                     if (event.nativeEvent.isComposing || event.keyCode === 229) {
                       // A trusted Enter would still submit the form implicitly.
                       if (event.key === "Enter") event.preventDefault();
-
                       return;
                     }
-
                     if (event.key === "Enter") submit(event);
-
                     if (event.key === "Escape") {
                       event.preventDefault();
                       setDraft(url);
@@ -234,8 +231,11 @@ export function PreviewChromeRow({
               <Button
                 variant={pickActive ? "secondary" : "ghost"}
                 size="icon-xs"
-                onClick={onPickElement}
-                disabled={pickDisabled}
+                onClick={pickDisabled ? undefined : onPickElement}
+                aria-disabled={pickDisabled || undefined}
+                aria-description={
+                  pickDisabled && pickDisabledReason ? pickDisabledReason : undefined
+                }
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"
@@ -279,6 +279,10 @@ export function PreviewChromeRow({
               <Button
                 variant={pictureInPicture ? "secondary" : "ghost"}
                 size="icon-xs"
+                onPointerEnter={
+                  pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer
+                }
+                onFocus={pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer}
                 onClick={onPictureInPicture}
                 aria-label={
                   pictureInPicture ? gt`Close floating preview` : gt`Float preview over chat`

@@ -13,7 +13,6 @@ import {
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -33,15 +32,11 @@ const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
 
 function guestShareAtom(ref: ScopedThreadRef) {
   let previous: ThreadGuestShare | null = null;
-
   return Atom.make((get) => {
     const next =
-      get(environmentThreadDetails.threadAtom(ref))?.projection.thread.guestShare ?? null;
-
+      get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.guestShare ?? null;
     if (next === previous) return previous;
-
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
-
     return previous;
   });
 }
@@ -51,12 +46,11 @@ export function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGu
     () => (threadRef === null ? NO_GUEST_SHARE_ATOM : guestShareAtom(threadRef)),
     [threadRef],
   );
-
   return useAtomValue(shareAtom);
 }
 
 function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown, unknown>) {
-  if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     alert(failureTitle, errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")));
   }
@@ -79,12 +73,10 @@ export function ThreadGuestShareBar(props: {
 
   useEffect(() => {
     if (expiresAt === undefined) return;
-
     const timer = setTimeout(
       () => setExpiredAt(expiresAt),
       Math.max(0, Date.parse(expiresAt) - Date.now()),
     );
-
     return () => clearTimeout(timer);
   }, [expiresAt]);
 
@@ -93,24 +85,20 @@ export function ThreadGuestShareBar(props: {
 
   const stopSharing = async () => {
     if (disabled) return;
-
     const confirmed = await confirm({
       title: m(msg("Stop sharing?")),
       message: m(msg("The guest loses access and the link stops working.")),
       confirmText: m(msg("Stop sharing")),
       destructive: true,
     });
-
     if (!confirmed) return;
     setBusy(true);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.closeGuestShare,
       { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
       { reportFailure: false },
     );
-
     setBusy(false);
     alertOnFailure(mNow(msg("Could not stop sharing")), result);
   };
@@ -127,7 +115,13 @@ export function ThreadGuestShareBar(props: {
       }}
     >
       <Icon name="person.2" size={12} color={theme.muted} />
-      <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>
+      <Text
+        fontSize={12}
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flex: 1, minWidth: 0 }}
+      >
         {expiredAt === share.expiresAt
           ? m(msg("Guest link expired"))
           : share.guestName === null
@@ -164,7 +158,6 @@ export function ThreadGuestPendingMessage(props: {
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.resolveGuestMessage,
@@ -179,7 +172,6 @@ export function ThreadGuestPendingMessage(props: {
       },
       { reportFailure: false },
     );
-
     setBusy(false);
     alertOnFailure(
       decision === "send"

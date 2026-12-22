@@ -21,9 +21,7 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       const prepared = Option.getOrNull(
         get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
-
       if (prepared === null) return Effect.never;
-
       return resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
@@ -35,12 +33,10 @@ const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentI
   Atom.make((get) => {
     const access = previewStreamAccessAtom(environmentId);
     const result = get(access);
-
     if (AsyncResult.isFailure(result)) {
       const timer = setTimeout(() => get.refresh(access), ACCESS_RETRY_INTERVAL_MS);
       get.addFinalizer(() => clearTimeout(timer));
     }
-
     return result;
   }),
 );
@@ -54,7 +50,6 @@ export function usePreviewStreamAccess(
       ? retryingPreviewStreamAccessAtom(environmentId)
       : previewStreamAccessAtom(environmentId),
   );
-
   return AsyncResult.isSuccess(result) ? result.value : null;
 }
 
@@ -67,9 +62,7 @@ export function readPreviewStreamAccess(
   refresh: boolean,
 ): Promise<DeviceHubAccess | null> {
   const atom = previewStreamAccessAtom(environmentId);
-
   if (refresh) appAtomRegistry.refresh(atom);
-
   return Effect.runPromise(
     AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
       Effect.timeout("10 seconds"),

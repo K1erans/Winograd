@@ -11,7 +11,6 @@ export function ProjectEnvironmentBadge(props: {
   readonly machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
 }) {
   const gt = useGT();
-
   const remoteMembers = props.group.memberProjects
     .filter((member) => member.environmentId !== props.primaryEnvironmentId)
     .map((member) => ({
@@ -19,19 +18,14 @@ export function ProjectEnvironmentBadge(props: {
       environmentLabel: member.environmentLabel ?? gt({ context: "machine location" })`Remote`,
     }))
     .sort((a, b) => a.environmentLabel.localeCompare(b.environmentLabel));
-
   const first = remoteMembers[0];
-
   if (!first) return null;
-
   const labels = remoteMembers
     .map((member) => member.environmentLabel)
     .filter((label, index, all) => all.indexOf(label) === index)
     .join(", ");
-
   const alsoHere = remoteMembers.length < props.group.memberProjects.length;
   const description = alsoHere ? gt`Also on ${{ labels }}` : gt`On ${{ labels }}`;
-
   return (
     <SharedTooltipTrigger
       render={

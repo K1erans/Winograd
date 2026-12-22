@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Reopen Closed Tab restores a closed workflow run",
@@ -41,7 +41,7 @@ test(
         const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
         previous = (yield* client["server.getSettings"]({})).workflowsEnabled;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
-        yield* createState(T3_HOME).cli(["workflow", "start", "closed-tab-report", "--key", "one"]);
+        yield* makeState(T3_HOME).cli(["workflow", "start", "closed-tab-report", "--key", "one"]);
       }).pipe(Effect.scoped),
     );
 

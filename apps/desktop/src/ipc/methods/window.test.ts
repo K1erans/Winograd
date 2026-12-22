@@ -16,7 +16,6 @@ const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
 }));
-
 vi.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
@@ -165,15 +164,14 @@ describe("pickFolder", () => {
   const pick = (
     targetEnvironmentId: string,
     selectedFolder: string,
-    { wslOnly = false, instances = [defaultWslInstance] } = {},
+    { wslOnly = false, instances = [defaultWslInstance], wslInstalled = true } = {},
   ) =>
     pickFolder.handler({ targetEnvironmentId }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          // SAFETY: every pick here targets a wsl: environment, whose default-path resolution never reads the environment service beyond the stubbed platform.
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform: "win32",
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
           Layer.mock(ElectronDialog.ElectronDialog)({
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),
@@ -188,6 +186,7 @@ describe("pickFolder", () => {
           // Debian became the Windows default after wsl:default started on Ubuntu.
           DesktopWslEnvironment.layerTest({
             isAvailable: true,
+            recheckAvailability: () => wslInstalled,
             distros: [
               { name: "Ubuntu", isDefault: false, version: 2 },
               { name: "Debian", isDefault: true, version: 2 },
@@ -209,7 +208,6 @@ describe("pickFolder", () => {
       );
       // An unpooled target has no known distro, so the renderer routes the folder.
       assert.strictEqual(yield* pick("wsl:Arch", debian), debian);
-
       // WSL-only mode runs the WSL backend as the primary instance.
       const primaryOnly = {
         wslOnly: true,
@@ -217,12 +215,13 @@ describe("pickFolder", () => {
           { ...defaultWslInstance, id: DesktopBackendManager.BackendInstanceId("primary") },
         ],
       };
-
       assert.strictEqual(yield* pick("wsl:Ubuntu", debian, primaryOnly), debian);
       assert.strictEqual(
         yield* pick("wsl:Ubuntu", "\\\\wsl$\\Ubuntu\\tmp\\demo", primaryOnly),
         "/tmp/demo",
       );
+      // WSL uninstalled while the picker still targets it: no dialog, and no wsl.exe behind it.
+      assert.isNull(yield* pick("wsl:default", debian, { wslInstalled: false }));
     }),
   );
 });
@@ -233,7 +232,6 @@ describe("toLocalBackendPath", () => {
     Effect.gen(function* () {
       const convert = (backendId: string, path = "C:\\Users\\me\\project") =>
         toLocalBackendPath.handler({ backendId, path });
-
       assert.strictEqual(yield* convert("primary"), "C:\\Users\\me\\project");
       assert.strictEqual(yield* convert("wsl:default"), "/drives/c/Users/me/project");
       assert.strictEqual(yield* convert("wsl:missing"), null);
@@ -278,27 +276,18 @@ describe("installRelayTelemetryEnabled", () => {
   ) =>
     Effect.gen(function* () {
       const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
-
       const ipcMain: DesktopIpc.DesktopIpcMain = {
         removeHandler: () => undefined,
         handle: () => undefined,
         removeAllListeners: (channel) => void listeners.delete(channel),
         on: (channel, listener) => void listeners.set(channel, listener),
       };
-
       let discoveryFinished = false;
-
       const ask = () => {
-        const event: DesktopIpc.DesktopIpcSyncEvent = {
-          sender: { id: 1 },
-          returnValue: undefined,
-        };
-
-        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event);
-
+        const event = { returnValue: undefined as unknown };
+        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
         return event.returnValue;
       };
-
       yield* installRelayTelemetryEnabled().pipe(
         Effect.provideService(HostProcess.Environment, env),
         Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
@@ -316,7 +305,6 @@ describe("installRelayTelemetryEnabled", () => {
       // The login shell's values land in the process env after startup has installed handlers.
       Object.assign(env, loginShellEnv);
       discoveryFinished = true;
-
       return { beforeDiscovery, afterDiscovery: ask() };
     }).pipe(Effect.scoped);
 
@@ -345,11 +333,9 @@ describe("installRelayTelemetryEnabled", () => {
         organization: "Example Corp",
         limits,
       });
-
       const after = function* (...args: Parameters<typeof relayTelemetryEnabled>) {
         return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
       };
-
       assert.isFalse(yield* after({}, policy({ telemetry: false })));
       assert.isTrue(yield* after({}, policy({ webhookTasks: false })));
       // A policy that cannot be read fails closed.
@@ -364,37 +350,19 @@ describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>
     Effect.gen(function* () {
       const mib = new Uint8Array(1024 * 1024);
-
       const fetch = vi.fn(async (url: string) => {
         if (url.endsWith("/missing.png")) return new Response("Not Found", { status: 404 });
-
         if (url.endsWith("/small.png")) return new Response(new Uint8Array([1, 2]));
         let sent = 0;
-
         // 257 MiB from one reused chunk: over the cap without allocating it.
         const huge = new ReadableStream<Uint8Array>({
           pull: (controller) => (sent++ < 257 ? controller.enqueue(mib) : controller.close()),
         });
-
         return new Response(huge);
       });
-
-      const session: Partial<Electron.Session> = { fetch };
-
-      const webContents: Partial<Electron.WebContents> = {
-        id: 1,
-        // SAFETY: readMedia only calls webContents.session.fetch.
-        session: session as Electron.Session,
-      };
-
-      const mainWindow: Partial<Electron.BrowserWindow> = {
-        // SAFETY: readMedia only reads webContents.id and webContents.session.fetch.
-        webContents: webContents as Electron.WebContents,
-      };
-
-      // SAFETY: readMedia only inspects main.webContents.
-      const main = mainWindow as Electron.BrowserWindow;
-
+      const main = {
+        webContents: { id: 1, session: { fetch } },
+      } as unknown as Electron.BrowserWindow;
       const read = (url: string, senderId: number) =>
         readMedia
           .handler(url, { sender: { id: senderId } })
@@ -424,6 +392,41 @@ describe("readMedia", () => {
       });
     }),
   );
+  it.effect("rejects a declared oversized Content-Length without reading the body", () =>
+    Effect.gen(function* () {
+      let pulls = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          pulls++;
+          controller.enqueue(new Uint8Array(1024 * 1024));
+        },
+        cancel: () => {
+          cancelled = true;
+        },
+      });
+      const fetch = vi.fn(
+        async () =>
+          new Response(body, { headers: { "content-length": String(1024 * 1024 * 1024) } }),
+      );
+      const main = {
+        webContents: { id: 1, session: { fetch } },
+      } as unknown as Electron.BrowserWindow;
+
+      const result = yield* readMedia
+        .handler("https://example.com/huge.mp4", { sender: { id: 1 } })
+        .pipe(
+          Effect.provide(
+            Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+          ),
+        );
+
+      assert.deepEqual(result, { status: 413, mimeType: "", data: new Uint8Array() });
+      assert.isTrue(cancelled);
+      // The stream pulls once to fill its queue before anyone reads.
+      assert.isAtMost(pulls, 1);
+    }),
+  );
 });
 
 describe("syncHtmlFullscreen", () => {
@@ -432,13 +435,10 @@ describe("syncHtmlFullscreen", () => {
     let exiting = false;
     const queued: boolean[] = [];
     const leaveListeners: Array<() => void> = [];
-
     const leave = () => {
       current = false;
-
       for (const listener of leaveListeners) listener();
     };
-
     // Like macOS, an animated exit keeps reporting fullscreen and queues requests until it ends.
     const setFullScreen = vi.fn((next: boolean) => {
       if (exiting) queued.push(next);
@@ -447,43 +447,27 @@ describe("syncHtmlFullscreen", () => {
       else if (animatedExit) exiting = true;
       else leave();
     });
-
     const finishExit = () => {
       exiting = false;
       leave();
-
       for (const next of queued.splice(0)) setFullScreen(next);
     };
-
-    const webContents: Partial<Electron.WebContents> = { id: 1 };
-
-    const partialWindow: Partial<Electron.BrowserWindow> = {
-      // SAFETY: syncHtmlFullscreen only reads webContents.id.
-      webContents: webContents as Electron.WebContents,
+    const window = {
+      webContents: { id: 1 },
       isDestroyed: () => false,
       isFullScreen: () => current,
       setFullScreen,
-      // SAFETY: syncHtmlFullscreen only subscribes to "leave-full-screen" via window.on.
-      on: ((event: string, listener: () => void) => {
+      on: (event: string, listener: () => void) => {
         if (event === "leave-full-screen") leaveListeners.push(listener);
-
-        return window;
-      }) as Electron.BrowserWindow["on"],
-    };
-
-    // SAFETY: syncHtmlFullscreen only uses webContents.id, fullscreen methods, and on("leave-full-screen").
-    const window = partialWindow as Electron.BrowserWindow;
-
+      },
+    } as unknown as Electron.BrowserWindow;
     const layer = Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(window) });
-
     return { window, setFullScreen, finishExit, layer };
   };
-
   const fromMainRenderer = { sender: { id: 1 } };
 
   it.effect("takes the screen for the app's own fullscreen element and gives it back", () => {
     const { window, layer } = fullscreenWindow(false);
-
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       assert.isTrue(window.isFullScreen());
@@ -495,7 +479,6 @@ describe("syncHtmlFullscreen", () => {
 
   it.effect("keeps a window the user had already made fullscreen", () => {
     const { window, setFullScreen, layer } = fullscreenWindow(true);
-
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
@@ -513,7 +496,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-editors-" });
-
       for (const app of ["Cursor", "Visual Studio Code", "WebStorm"]) {
         const executable = path.join(
           home,
@@ -521,12 +503,10 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           `${app}.app`,
           app === "WebStorm" ? "Contents/MacOS/webstorm" : "Contents/Resources/app/bin/code",
         );
-
         yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
         yield* fs.writeFileString(executable, "#!/bin/sh\n");
         yield* fs.chmod(executable, 0o755);
       }
-
       const editors = yield* probeRemoteEditors.handler(undefined).pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: home,
@@ -534,7 +514,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
-
       assert.include(editors, "cursor");
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");

@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -10,6 +11,7 @@ import {
 
 import type { SnapShotSource } from "@t3tools/contracts";
 import { hydrateImagesFromPersisted } from "../composerDraftStore";
+import { readImageColorSpace } from "./imageCanvas";
 import { resizeSnapShotSource } from "./snapShotSource";
 
 const mocks = vi.hoisted(() => ({
@@ -28,14 +30,14 @@ beforeEach(() => {
     "FileReader",
     class extends EventTarget {
       result: string | null = null;
-      error: Error | null = null;
+      error: unknown = null;
       async readAsDataURL(blob: Blob) {
         try {
           const bytes = await blob.arrayBuffer();
           this.result = `data:${blob.type || "application/octet-stream"};base64,${Buffer.from(bytes).toString("base64")}`;
           this.dispatchEvent(new Event("load"));
-        } catch (cause) {
-          this.error = cause instanceof Error ? cause : new Error(String(cause));
+        } catch (error) {
+          this.error = error;
           this.dispatchEvent(new Event("error"));
         }
       }
@@ -56,18 +58,15 @@ function makeHeicFile(options?: {
   paddingBytes?: number;
 }): File {
   const encoder = new TextEncoder();
-
   const makeBox = (name: string, ...contents: Uint8Array[]) => {
     const bytes = new Uint8Array(8 + contents.reduce((size, content) => size + content.length, 0));
     new DataView(bytes.buffer).setUint32(0, bytes.length);
     bytes.set(encoder.encode(name), 4);
     let offset = 8;
-
     for (const content of contents) {
       bytes.set(content, offset);
       offset += content.length;
     }
-
     return bytes;
   };
 
@@ -84,9 +83,10 @@ function makeHeicFile(options?: {
       makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
-    options?.lastModified !== undefined
-      ? { type: options?.type ?? "image/heic", lastModified: options.lastModified }
-      : { type: options?.type ?? "image/heic" },
+    {
+      type: options?.type ?? "image/heic",
+      ...(options?.lastModified !== undefined ? { lastModified: options.lastModified } : {}),
+    },
   );
 }
 
@@ -120,26 +120,21 @@ function stubCanvasPipeline(
       }
       async convertToBlob({ type, quality }: { type: string; quality: number }) {
         const resolvedType = type === "image/webp" && !supportsWebp ? "image/png" : type;
-
         return new Blob([new Uint8Array(sizeForQuality(quality))], { type: resolvedType });
       }
     },
   );
-
   if (options?.htmlCanvas) {
     const Canvas = globalThis.OffscreenCanvas;
-
     class HtmlCanvas extends Canvas {
       toBlob(callback: BlobCallback, type: string, quality: number) {
         void this.convertToBlob({ type, quality }).then(callback);
       }
     }
-
     vi.stubGlobal("OffscreenCanvas", undefined);
     vi.stubGlobal("HTMLCanvasElement", HtmlCanvas);
     vi.stubGlobal("document", { createElement: () => new HtmlCanvas(0, 0) });
   }
-
   return { close, fillRect, canvasSizes };
 }
 
@@ -229,7 +224,6 @@ describe("HEIC attachment preparation", () => {
       type: "",
       lastModified: 123,
     });
-
     const { close } = stubCanvasPipeline(() => 4);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
     mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
@@ -251,7 +245,6 @@ describe("HEIC attachment preparation", () => {
 describe("attachment max edge", () => {
   const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
   const u16 = (n: number) => [(n >>> 8) & 0xff, n & 0xff];
-
   const pngHeader = (width: number, height: number) => [
     0x89,
     0x50,
@@ -274,7 +267,6 @@ describe("attachment max edge", () => {
     0,
     0,
   ];
-
   const jpegHeader = (width: number, height: number) => [
     0xff,
     0xd8,
@@ -285,11 +277,10 @@ describe("attachment max edge", () => {
     ...u16(height),
     ...u16(width),
   ];
-
   const image = (header: number[], name: string, type: string) =>
     new File([new Uint8Array([...header, ...new Uint8Array(2048).fill(7)])], name, { type });
 
-  function stubDecoder(bitmapSize: { width: number; height: number }) {
+  function stubDecoder(bitmapSize: { width: number; height: number }, maxEncodableEdge = Infinity) {
     const decode = vi.fn(async () => ({ ...bitmapSize, close: vi.fn() }));
     const canvases: Array<{ width: number; height: number }> = [];
     const encodes: Array<{ type: string; quality: number }> = [];
@@ -298,7 +289,10 @@ describe("attachment max edge", () => {
     vi.stubGlobal(
       "OffscreenCanvas",
       class {
-        constructor(width: number, height: number) {
+        constructor(
+          public width: number,
+          public height: number,
+        ) {
           canvases.push({ width, height });
         }
         getContext() {
@@ -306,12 +300,12 @@ describe("attachment max edge", () => {
         }
         async convertToBlob(options: { type: string; quality: number }) {
           encodes.push(options);
-
-          return new Blob([new Uint8Array(500_000)], { type: options.type });
+          const bytes =
+            Math.max(this.width, this.height) > maxEncodableEdge ? 12 * 1024 * 1024 : 500_000;
+          return new Blob([new Uint8Array(bytes)], { type: options.type });
         }
       },
     );
-
     return { decode, canvases, encodes, fillRect };
   }
 
@@ -344,18 +338,72 @@ describe("attachment max edge", () => {
   });
 
   it.each([{ label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" }])(
-    "passes $label through without decoding it",
+    "passes $label through unchanged",
     async ({ header, type }) => {
-      const { decode } = stubDecoder({ width: 3000, height: 1040 });
+      stubDecoder({ width: 2000, height: 1200 });
       const original = image(header, "image", type);
 
       const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
       expect(result.ok && result.file).toBe(original);
       expect(result.ok && result.recompressed).toBe(false);
-      expect(decode).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps images over 2000px untouched when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3024, height: 4032 });
+    const original = image(pngHeader(3024, 4032), "tall.png", "image/png");
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024, { resize: false });
+
+    expect(result.ok && result.file).toBe(original);
+    expect(result.ok && result.recompressed).toBe(false);
+    expect(canvases).toEqual([]);
+  });
+
+  it("reencodes oversized files starting at original dimensions when resizing is disabled", async () => {
+    const { canvases } = stubDecoder({ width: 3200, height: 2400 });
+    const original = makeFile(12 * 1024 * 1024);
+
+    const result = await compressImageToByteLimit(original, 10 * 1024 * 1024, { resize: false });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 3200, height: 2400 });
+    expect(canvases).toEqual([{ width: 3200, height: 2400 }]);
+  });
+
+  it("keeps shrinking down to 2000px fallback dimensions when resize is disabled and larger encodings exceed budget", async () => {
+    const { canvases } = stubDecoder({ width: 8000, height: 6000 }, 2000);
+
+    const result = await compressImageToByteLimit(makeFile(15 * 1024 * 1024), 10 * 1024 * 1024, {
+      resize: false,
+    });
+
+    expect(result.ok && result.recompressed).toBe(true);
+    expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1500 });
+    expect(canvases).toEqual([
+      { width: 8000, height: 6000 },
+      { width: 6000, height: 4500 },
+      { width: 4400, height: 3300 },
+      { width: 2000, height: 1500 },
+    ]);
+  });
+
+  it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
+    const { decode } = stubDecoder({ width: 800, height: 600 });
+    if (!decodes) decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
+    const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
+      type: "image/png",
+    });
+
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+    expect(result).toEqual(
+      decodes
+        ? { ok: true, file: original, recompressed: false }
+        : { ok: false, reason: "unreadable" },
+    );
+  });
 });
 
 describe("snapshot coordinates after compression", () => {
@@ -394,16 +442,12 @@ describe("snapshot coordinates after compression", () => {
         vi.fn(async () => ({ width: 2560, height: 1600, close: vi.fn() })),
       );
       const original = makeFile(2000);
-
       const compressed =
         path === "stash"
           ? await compressImageForStash(original, 1000)
           : await compressImageToByteLimit(original, 1000);
-
       expect(compressed.ok).toBe(true);
-
       if (!compressed.ok) throw new Error("Compression failed");
-
       const image =
         "image" in compressed
           ? compressed.image
@@ -413,10 +457,8 @@ describe("snapshot coordinates after compression", () => {
               sizeBytes: compressed.file.size,
               dataUrl: `data:${compressed.file.type};base64,${Buffer.from(await compressed.file.arrayBuffer()).toString("base64")}`,
             };
-
       expect(image.imageSize).toEqual({ width: 2000, height: 1250 });
       const resized = resizeSnapShotSource(source, image.imageSize);
-
       const [restored] = hydrateImagesFromPersisted([
         {
           id: "capture",
@@ -427,7 +469,6 @@ describe("snapshot coordinates after compression", () => {
           source: resized,
         },
       ]);
-
       expect(restored?.source?.accessibility).toMatchObject({
         imageSize: { width: 2000, height: 1250 },
         root: {
@@ -438,4 +479,80 @@ describe("snapshot coordinates after compression", () => {
       expect(source.accessibility).toMatchObject({ imageSize: { width: 2560, height: 1600 } });
     },
   );
+});
+
+describe("readImageColorSpace", () => {
+  const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const encoder = new TextEncoder();
+
+  function iccProfile(
+    primaries: ReadonlyArray<readonly [number, number, number, number]>,
+  ): Uint8Array<ArrayBuffer> {
+    const profile = new DataView(new ArrayBuffer(132 + primaries.length * 32));
+    profile.setUint32(128, primaries.length);
+    primaries.forEach(([signature, ...xyz], index) => {
+      const tag = 132 + primaries.length * 12 + index * 20;
+      profile.setUint32(132 + index * 12, signature);
+      profile.setUint32(136 + index * 12, tag);
+      profile.setUint32(140 + index * 12, 20);
+      profile.setUint32(tag, 0x58595a20);
+      xyz.forEach((value, axis) => profile.setInt32(tag + 8 + axis * 4, Math.round(value * 65536)));
+    });
+    return new Uint8Array(profile.buffer);
+  }
+
+  const displayP3Profile = iccProfile([
+    [0x7258595a, 0.5151, 0.2412, -0.0011],
+    [0x6758595a, 0.292, 0.6922, 0.0419],
+    [0x6258595a, 0.1571, 0.0666, 0.7841],
+  ]);
+  const srgbProfile = iccProfile([
+    [0x7258595a, 0.4361, 0.2225, 0.0139],
+    [0x6758595a, 0.3851, 0.7169, 0.0971],
+    [0x6258595a, 0.1431, 0.0606, 0.7141],
+  ]);
+
+  function pngChunk(type: string, data: Uint8Array): Uint8Array<ArrayBuffer> {
+    const chunk = new Uint8Array(12 + data.length);
+    new DataView(chunk.buffer).setUint32(0, data.length);
+    chunk.set(encoder.encode(type), 4);
+    chunk.set(data, 8);
+    return chunk;
+  }
+
+  function iccpChunk(name: string, profile: Uint8Array): Uint8Array<ArrayBuffer> {
+    const nameBytes = encoder.encode(name);
+    const compressed = NodeZlib.deflateSync(profile);
+    const data = new Uint8Array(nameBytes.length + 2 + compressed.length);
+    data.set(nameBytes, 0);
+    data[nameBytes.length] = 0;
+    data[nameBytes.length + 1] = 0;
+    data.set(compressed, nameBytes.length + 2);
+    return pngChunk("iCCP", data);
+  }
+
+  const cicp = (...bytes: number[]) => pngChunk("cICP", new Uint8Array(bytes));
+  const idat = () => pngChunk("IDAT", new Uint8Array([0]));
+  const pngFrom = (...chunks: Uint8Array<ArrayBuffer>[]) =>
+    new Blob([new Uint8Array(pngSignature), ...chunks, idat()]);
+
+  it.each([
+    [
+      "Display P3 cICP after sRGB iCCP",
+      "display-p3",
+      [iccpChunk("sRGB", srgbProfile), cicp(12, 13, 0, 1)],
+    ],
+    [
+      "sRGB cICP after Display P3 iCCP",
+      "srgb",
+      [iccpChunk("Display P3", displayP3Profile), cicp(1, 13, 0, 1)],
+    ],
+    [
+      "narrow-range cICP before Display P3 iCCP",
+      "display-p3",
+      [cicp(1, 13, 0, 0), iccpChunk("Display P3", displayP3Profile)],
+    ],
+  ] as const)("resolves PNG %s as %s", async (_, expected, chunks) => {
+    await expect(readImageColorSpace(pngFrom(...chunks))).resolves.toBe(expected);
+  });
 });

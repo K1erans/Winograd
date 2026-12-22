@@ -3,21 +3,19 @@ import { ProviderSetupError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { createCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 export function subscribeChatGptHandoff(
   input: ChatGptHandoffInput,
   owner: string,
-  endpoints: { discoveryUrl: string; resource: string } | undefined = undefined,
+  endpoints?: { discoveryUrl: string; resource: string },
 ) {
   return Stream.unwrap(
     Effect.gen(function* () {
       const bytes = new Map<string, Uint8Array>();
       yield* Effect.addFinalizer(() => Effect.sync(() => bytes.clear()));
-
       const store = ServerSecretStore.ServerSecretStore.of({
         get: Effect.fn("ServerSecretStore.get")(function (key) {
           return Effect.sync(() => Option.fromUndefinedOr(bytes.get(key)));
@@ -39,8 +37,7 @@ export function subscribeChatGptHandoff(
           return Effect.die("Handoff uses the destination environment identity.");
         }),
       });
-
-      const auth = yield* createCodexChatGptAuth({
+      const auth = yield* makeCodexChatGptAuth({
         ...endpoints,
         instanceId: input.instanceId,
         reconnectProfile: input.profile,
@@ -53,11 +50,8 @@ export function subscribeChatGptHandoff(
             getEnvironmentId: Effect.succeed(input.environmentId),
           }),
         ),
-        Effect.provide(FetchHttpClient.layer),
       );
-
       yield* auth.controller.start(owner, Effect.void, "chatgpt", input.returnUrl, "server");
-
       return auth.controller.subscribe(owner).pipe(
         Stream.takeUntil((state) => ["succeeded", "failed", "cancelled"].includes(state.phase)),
         Stream.mapEffect((state): Effect.Effect<ChatGptHandoffState, ProviderSetupError> =>

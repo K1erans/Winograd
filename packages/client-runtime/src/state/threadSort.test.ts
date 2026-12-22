@@ -2,6 +2,7 @@ import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeSortKeys,
   activeThreadSortKey,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -86,7 +87,6 @@ describe("sortThreads", () => {
         makeThread({ id: "invalid-a", createdAt: "invalid", updatedAt: "invalid" }),
         makeThread({ id: "invalid-z", createdAt: "invalid", updatedAt: "invalid" }),
       ]);
-
       const sorted = sortThreads(threads, sortOrder);
       expect(sorted).toEqual([threads[1], threads[0], threads[3], threads[2]]);
       expect(sorted[0]).toBe(threads[1]);
@@ -118,14 +118,12 @@ describe("sortThreads", () => {
 describe("planPinnedReorder with hidden rows", () => {
   it("materializes keyless rows without overwriting hidden slots", () => {
     const reserved = generateSpreadPinOrderKeys(6);
-
     const keysById = new Map<string, string | null>([
       ["a", null],
       ["b", null],
       ["c", null],
       ...reserved.map((key, i) => [`hidden-${i}`, key] as const),
     ]);
-
     const assignments = planPinnedReorder({ orderedIds: ["c", "a", "b"], keysById, movedId: "c" });
     expect(assignments.map(({ id }) => id)).toEqual(["c", "a", "b"]);
     const keys = assignments.map(({ orderKey }) => orderKey);
@@ -141,7 +139,6 @@ describe("generateSpreadPinOrderKeys", () => {
     expect(keys).toHaveLength(count);
     expect(new Set(keys).size).toBe(count);
     expect([...keys].sort()).toEqual(keys);
-
     for (let index = 0; index < keys.length; index += 1) {
       const before = keys[index - 1] ?? null;
       const after = keys[index]!;
@@ -149,7 +146,6 @@ describe("generateSpreadPinOrderKeys", () => {
       const between = pinOrderKeyBetween(before, after);
       expect(between).not.toBeNull();
       expect(between! < after).toBe(true);
-
       if (before !== null) expect(between! > before).toBe(true);
     }
   });
@@ -180,7 +176,6 @@ describe("sortActiveThreadsByOrderKey", () => {
         unsettledAt: "2026-03-09T12:00:00.000Z",
       },
     ]);
-
     expect(sorted.map((thread) => thread.id)).toEqual([
       "reopened",
       "new",
@@ -192,13 +187,11 @@ describe("sortActiveThreadsByOrderKey", () => {
   it("places an arranged thread between unarranged ones without arranging them", () => {
     const newer = { id: "newer", createdAt: "2026-03-09T12:00:00.000Z" };
     const older = { id: "older", createdAt: "2026-03-09T10:00:00.000Z", unsettledAt: null };
-
     const arranged = {
       id: "arranged",
       createdAt: "2026-03-01T09:00:00.000Z",
       activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
     };
-
     const brandNew = { id: "brand-new", createdAt: "2026-03-10T09:00:00.000Z" };
     const saved = { id: "saved", createdAt: "2026-03-11T09:00:00.000Z", activeOrderKey: "b" };
     expect(
@@ -206,5 +199,41 @@ describe("sortActiveThreadsByOrderKey", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["brand-new", "newer", "arranged", "older", "saved"]);
+  });
+
+  it("keeps moves inside a group when the group's first member settles", () => {
+    const group = { id: "g", name: "G" };
+    const at = (day: number) => `2026-06-0${day}T09:00:00.000Z`;
+    const a = { id: "a", createdAt: at(1), group };
+    const b = { id: "b", createdAt: at(2), group };
+    const c = { id: "c", createdAt: at(3), group };
+    const d = { id: "d", createdAt: at(4), group };
+    const listed = activeSortKeys([a, b, c, d]);
+    const movedB = {
+      ...b,
+      activeOrderKey: pinOrderKeyBetween(null, listed.get(a)!)!,
+      activeOrderAt: at(8),
+    };
+    const movedD = {
+      ...d,
+      activeOrderKey: pinOrderKeyBetween(movedB.activeOrderKey, listed.get(a)!)!,
+      activeOrderAt: at(8),
+    };
+    expect(sortActiveThreadsByOrderKey([a, movedB, c, movedD]).map((thread) => thread.id)).toEqual([
+      "b",
+      "d",
+      "a",
+      "c",
+    ]);
+
+    const settledA = { ...a, settledOverride: "settled" as const };
+    expect(
+      sortActiveThreadsByOrderKey([movedB, c, movedD], undefined, [
+        settledA,
+        movedB,
+        c,
+        movedD,
+      ]).map((thread) => thread.id),
+    ).toEqual(["b", "d", "c"]);
   });
 });

@@ -1,4 +1,3 @@
-import { EnvironmentId } from "@t3tools/contracts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentLinkProofPayload,
@@ -10,10 +9,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -101,6 +101,20 @@ export class EnvironmentLinkRevokePersistenceError extends Schema.TaggedError<En
   }
 }
 
+export class EnvironmentLinkPrunePersistenceError extends Schema.TaggedError<EnvironmentLinkPrunePersistenceError>()(
+  "EnvironmentLinkPrunePersistenceError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to prune revoked environment links";
+  }
+}
+
+export const REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS = 30;
+const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
+
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
@@ -156,14 +170,12 @@ export class EnvironmentLinks extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
+    /** Deletes links revoked before the retention period; returns how many were removed. */
+    readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
-function toEndpointProviderKind(value: string): RelayManagedEndpoint["providerKind"] {
-  return value === "cloudflare_tunnel" ? "cloudflare_tunnel" : "manual";
-}
-
-function agentAwarenessDeliveryUserKeyCondition(input: {
+export function agentAwarenessDeliveryUserKeyCondition(input: {
   readonly environmentId: string;
   readonly environmentPublicKey: string;
 }) {
@@ -189,7 +201,6 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const { request, proof } = input;
       const environmentId = proof.environmentId;
-
       // Inherit opt-in only from links proven by the same key; anyone can claim the public environment id.
       const inheritedHoldWebhooks = sql<boolean>`EXISTS (
         SELECT 1 FROM ${relayEnvironmentLinks} AS other
@@ -198,7 +209,6 @@ const make = Effect.gen(function* () {
           AND other.revoked_at IS NULL
           AND other.hold_webhooks_while_offline
       )`;
-
       const { endpoint } = input;
       yield* db.$client
         .withTransaction(
@@ -259,11 +269,12 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(
             (cause) =>
-              new EnvironmentLinkUpsertPersistenceError(
-                request.deviceId === undefined
-                  ? { userId: input.userId, environmentId, cause }
-                  : { userId: input.userId, environmentId, deviceId: request.deviceId, cause },
-              ),
+              new EnvironmentLinkUpsertPersistenceError({
+                userId: input.userId,
+                environmentId,
+                ...(request.deviceId === undefined ? {} : { deviceId: request.deviceId }),
+                cause,
+              }),
           ),
         );
     }),
@@ -272,7 +283,6 @@ const make = Effect.gen(function* () {
       "relay.environment_links.list_delivery_users_for_environment",
     )(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
-
       return yield* db
         .select({
           userId: relayEnvironmentLinks.userId,
@@ -319,13 +329,14 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.map((rows) =>
             rows.map((row) => ({
-              environmentId: EnvironmentId.make(row.environmentId),
+              environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
               label:
                 row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
               endpoint: {
                 httpBaseUrl: row.endpointHttpBaseUrl,
                 wsBaseUrl: row.endpointWsBaseUrl,
-                providerKind: toEndpointProviderKind(row.endpointProviderKind),
+                providerKind:
+                  row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               linkedAt: row.createdAt,
             })),
@@ -344,7 +355,6 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
       });
-
       return yield* db
         .select({
           environmentId: relayEnvironmentLinks.environmentId,
@@ -367,10 +377,9 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.map((rows) => {
             const row = rows[0];
-
             return row
               ? {
-                  environmentId: EnvironmentId.make(row.environmentId),
+                  environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
                   label:
                     row.environmentLabel.trim().length > 0
                       ? row.environmentLabel
@@ -378,7 +387,8 @@ const make = Effect.gen(function* () {
                   endpoint: {
                     httpBaseUrl: row.endpointHttpBaseUrl,
                     wsBaseUrl: row.endpointWsBaseUrl,
-                    providerKind: toEndpointProviderKind(row.endpointProviderKind),
+                    providerKind:
+                      row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
                   },
                   environmentPublicKey: row.environmentPublicKey,
                   linkedAt: row.createdAt,
@@ -400,7 +410,6 @@ const make = Effect.gen(function* () {
       "relay.environment_links.find_active_managed_for_environment",
     )(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
-
       return yield* db
         .select({
           userId: relayEnvironmentLinks.userId,
@@ -430,13 +439,14 @@ const make = Effect.gen(function* () {
           Effect.map((rows) =>
             rows.map((row) => ({
               userId: row.userId,
-              environmentId: EnvironmentId.make(row.environmentId),
+              environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
               label:
                 row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
               endpoint: {
                 httpBaseUrl: row.endpointHttpBaseUrl,
                 wsBaseUrl: row.endpointWsBaseUrl,
-                providerKind: toEndpointProviderKind(row.endpointProviderKind),
+                providerKind:
+                  row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               environmentPublicKey: row.environmentPublicKey,
               linkedAt: row.createdAt,
@@ -505,7 +515,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       return rows.length > 0;
     }),
 
@@ -514,7 +523,6 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
-
       const rows = yield* db
         .update(relayEnvironmentLinks)
         .set({
@@ -539,9 +547,65 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-
       return rows.length > 0;
     }),
+
+    pruneRevoked: Effect.gen(function* () {
+      const before = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { days: REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS }),
+      );
+      yield* Effect.annotateCurrentSpan({ "relay.environment_links_prune.before": before });
+      // Tunnel limits read a revoked link to skip an allocation whose teardown is still owed.
+      const prunable = and(
+        lt(relayEnvironmentLinks.revokedAt, before),
+        notExists(
+          new QueryBuilder()
+            .select({ userId: relayManagedEndpointAllocations.userId })
+            .from(relayManagedEndpointAllocations)
+            .where(
+              and(
+                eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+                eq(
+                  relayManagedEndpointAllocations.environmentId,
+                  relayEnvironmentLinks.environmentId,
+                ),
+              ),
+            ),
+        ),
+      );
+      const keys = yield* db
+        .select({
+          userId: relayEnvironmentLinks.userId,
+          environmentId: relayEnvironmentLinks.environmentId,
+        })
+        .from(relayEnvironmentLinks)
+        .where(prunable)
+        .limit(ENVIRONMENT_LINK_PRUNE_BATCH_SIZE);
+      if (keys.length === 0) return 0;
+      const deleted = yield* db
+        .delete(relayEnvironmentLinks)
+        .where(
+          and(
+            prunable,
+            or(
+              ...keys.map((key) =>
+                and(
+                  eq(relayEnvironmentLinks.userId, key.userId),
+                  eq(relayEnvironmentLinks.environmentId, key.environmentId),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId });
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_links_prune.deleted": deleted.length,
+      });
+      return deleted.length;
+    }).pipe(
+      Effect.mapError((cause) => new EnvironmentLinkPrunePersistenceError({ cause })),
+      Effect.withSpan("relay.environment_links.prune_revoked"),
+    ),
   });
 });
 

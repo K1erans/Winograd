@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A separate Node process proves filesystem exclusion.
+// oxlint-disable effecttsgo/node-builtin-import -- A separate Node process proves filesystem exclusion.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -13,7 +13,6 @@ import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const lockModule = NodeModule.createRequire(import.meta.url).resolve("proper-lockfile");
 const instanceId = ProviderInstanceId.make("cross-process-test");
-
 const probe = (directory: string) =>
   Effect.promise(async () => {
     const { stdout } = await execFile(process.execPath, [
@@ -30,7 +29,6 @@ const probe = (directory: string) =>
       lockModule,
       NodePath.join(directory, "session.bin"),
     ]);
-
     return stdout;
   });
 
@@ -39,14 +37,12 @@ it.live("excludes another process and releases after the credential update", () 
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
-
       const blocked = yield* withChatGptSessionLock(
         directory,
         "session",
         instanceId,
         probe(directory),
       );
-
       assert.strictEqual(blocked, "blocked");
       assert.strictEqual(yield* probe(directory), "acquired");
     }),

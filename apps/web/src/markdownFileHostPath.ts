@@ -14,12 +14,10 @@ export async function resolveMarkdownFileHostPath(input: {
   findWorkspaceMatch: (workspaceRelativePath: string) => Promise<string | null>;
 }) {
   const { meta, cwd } = input;
-
   const match =
     meta.workspaceLookupPath && cwd
       ? await input.findWorkspaceMatch(meta.workspaceLookupPath)
       : null;
-
   return match && cwd
     ? { absolutePath: resolvePathLinkTarget(match, cwd), matched: true }
     : { absolutePath: meta.filePath, matched: false };
@@ -40,7 +38,6 @@ export function markdownFileCopyPaths(
   cwd: string | undefined,
 ) {
   const fullPath = markdownFileEditorTarget(meta, hostPath);
-
   return {
     fullPath,
     relativePath: formatFilePathPosition({

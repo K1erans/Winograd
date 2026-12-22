@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Pace the final picture even when capture goes idle.
+// oxlint-disable effecttsgo/global-timers -- Pace the final picture even when capture goes idle.
 import {
   DesktopMedia,
   type DesktopCodec,

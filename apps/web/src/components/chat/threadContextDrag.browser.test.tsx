@@ -1,12 +1,11 @@
 import { memo, useRef } from "react";
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 import { act, render } from "../../../test/render";
 import { THREAD_CONTEXT_DROP_EVENT, useThreadContextDrop } from "./threadContextDrag";
 
-const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
+const ENVIRONMENT_ID = "environment-local" as EnvironmentId;
 
 // ChatComposer is memoized and reused across thread navigation; each render's
 // drop callback must write into the draft of the thread it last rendered.
@@ -22,7 +21,6 @@ const ComposerDropTarget = memo(function ComposerDropTarget({
     if (!isActive()) return;
     drafts.get(draftKey)?.push(...refs.map((ref) => ref.threadId));
   });
-
   return <div data-drop-target ref={targetRef} />;
 });
 
@@ -38,9 +36,8 @@ describe("useThreadContextDrop", () => {
 
     const dropped: ScopedThreadRef = {
       environmentId: ENVIRONMENT_ID,
-      threadId: ThreadId.make("thread-dropped"),
+      threadId: "thread-dropped" as ThreadId,
     };
-
     const target = screen.container.querySelector("[data-drop-target]");
     expect(target).not.toBeNull();
     await act(() => {

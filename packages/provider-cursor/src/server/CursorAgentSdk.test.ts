@@ -1,4 +1,4 @@
-import type { AgentOptions, ListRunsOptions, SDKAgent, SDKUserMessage } from "@cursor/sdk";
+import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
@@ -7,69 +7,18 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { Predicate } from "effect";
-
-interface FakeSqliteStore {
-  persistRunEvents: boolean;
-  readonly agents: { readonly get: ReturnType<typeof vi.fn> };
-  readonly runs: { readonly list: ReturnType<typeof vi.fn> };
-  readonly checkpoints: { readonly save: ReturnType<typeof vi.fn> };
-  readonly runEvents: {
-    readonly append: ReturnType<typeof vi.fn>;
-    readonly list: ReturnType<typeof vi.fn>;
-    readonly delete: ReturnType<typeof vi.fn>;
-  };
-  readonly retainAgent: ReturnType<typeof vi.fn>;
-  readonly dispose: () => Promise<void>;
-}
-
-interface MockShellCompletion {
-  readonly code: number | null;
-  readonly aborted: boolean;
-  readonly outputPath?: string;
-}
-
-const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
-
-const decodeProtocolCloseEvent = Schema.decodeUnknownOption(
-  Schema.Struct({
-    event: Schema.Struct({
-      payload: Schema.Struct({
-        type: Schema.Literal("agent.close"),
-      }),
-    }),
-  }),
-);
-
-interface MockSdkRun {
-  readonly id: string;
-  readonly agentId: string;
-  readonly wait: () => Promise<{
-    readonly id: string;
-    readonly requestId: string;
-    readonly status: string;
-    readonly result: string;
-    readonly model: { readonly id: string };
-    readonly durationMs: number;
-  }>;
-  readonly cancel: () => Promise<void>;
-  readonly steer: (() => Promise<"complete_delivered">) | undefined;
-}
 
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
   const runOperations: Array<string> = [];
-  let agentCloseFailure: Error | undefined;
+  let agentCloseFailure: unknown;
   // The local store lists runs oldest first, like the real SDK.
   let storedRuns: Array<{ readonly id: string; readonly status: string }> = [];
-
   const runWait = vi.fn(async () => ({
     id: "run-cursor-agent-sdk-test",
     requestId: "request-cursor-agent-sdk-test",
@@ -78,72 +27,60 @@ const cursorSdkMock = vi.hoisted(() => {
     model: { id: "default" },
     durationMs: 1,
   }));
-
   const runCancel = vi.fn(async () => {});
   const runSteer = vi.fn(async () => "complete_delivered" as const);
-
   const agentClose = vi.fn(() => {
     closeExecutionOrder.push("sdk:agent.close");
-
     if (agentCloseFailure !== undefined) {
       throw agentCloseFailure;
     }
   });
-
   const send = vi.fn(
     async (
-      _message: string | SDKUserMessage,
+      _message: unknown,
       options: { readonly onDelta?: (input: { readonly update: unknown }) => Promise<void> },
-    ): Promise<MockSdkRun> => {
+    ) => {
       runOperations.push("run.start");
-
       if (storedRuns.some((run) => run.status === "running")) {
         throw new Error("Agent agent-cursor-agent-sdk-test already has active run");
       }
-
       await options.onDelta?.({
         update: {
           type: "assistant-message-chunk",
           text: "hello",
         },
       });
-
       return {
         id: "run-cursor-agent-sdk-test",
         agentId: "agent-cursor-agent-sdk-test",
         wait: runWait,
         cancel: runCancel,
-        steer: runSteer,
+        steer: runSteer as typeof runSteer | undefined,
       };
     },
   );
-
-  const create = vi.fn(async (_options?: AgentOptions) => ({
+  const create = vi.fn(async (_options?: unknown) => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
     close: agentClose,
   }));
-
   const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
-
   const resume = vi.fn(async () => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
     resumeTurn,
     close: agentClose,
   }));
-
   const listRuns = vi.fn(async (_agentId: string, options?: ListRunsOptions) => {
     runOperations.push("agent.listRuns");
     // Mirrors the SDK's opaque cursor pagination with its default page size of 50.
     const offset = options?.cursor === undefined ? 0 : Number(options.cursor);
     const end = offset + (options?.limit ?? 50);
-
-    return end < storedRuns.length
-      ? { items: storedRuns.slice(offset, end), nextCursor: String(end) }
-      : { items: storedRuns.slice(offset, end) };
+    return {
+      items: storedRuns.slice(offset, end),
+      ...(end < storedRuns.length ? { nextCursor: String(end) } : {}),
+    };
   });
-
   const cancelRun = vi.fn(async (runId: string) => {
     runOperations.push("agent.cancelRun");
     storedRuns = storedRuns.map((run) =>
@@ -151,7 +88,7 @@ const cursorSdkMock = vi.hoisted(() => {
     );
   });
 
-  const sqliteOpen = vi.fn<() => Promise<FakeSqliteStore | undefined>>(async () => undefined);
+  const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
 
   return {
     agentClose,
@@ -167,7 +104,7 @@ const cursorSdkMock = vi.hoisted(() => {
     runWait,
     send,
     sqliteOpen,
-    setAgentCloseFailure: (failure: Error | undefined) => {
+    setAgentCloseFailure: (failure: unknown) => {
       agentCloseFailure = failure;
     },
     setStoredRuns: (runs: Array<{ readonly id: string; readonly status: string }>) => {
@@ -197,9 +134,13 @@ const layerTest = CursorAgentSdk.layer.pipe(
     Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
       native: {
         filePath: "cursor-agent-sdk-test.log",
-        write: (event) =>
+        write: (event: unknown) =>
           Effect.sync(() => {
-            if (Option.isSome(decodeProtocolCloseEvent(event))) {
+            if (
+              typeof event === "object" &&
+              event !== null &&
+              Reflect.get(Reflect.get(event, "event"), "payload")?.type === "agent.close"
+            ) {
               cursorSdkMock.closeExecutionOrder.push("protocol:agent.close");
             }
           }),
@@ -217,31 +158,25 @@ describe("CursorAgentSdkRunner", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-resume-" });
-
       const loaders = yield* Effect.promise(() =>
         vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
       );
-
       const sdk = loaders.loadCursorSdk();
       const store = new sdk.JsonlLocalAgentStore(workspace);
       const storeCwd = `${workspace}/checkout`;
       const cwd = `${workspace}/worktree`;
-
       const platform = yield* Effect.promise(() =>
         sdk.createAgentPlatform({ localStore: store, workspaceRef: storeCwd }),
       );
-
       const { agent, run } = yield* Effect.promise(() =>
         platform.store.createAgent({ agentId: "agent-moved", workspaceRef: storeCwd }),
       );
-
       const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
         Effect.provideService(CursorSdk.CursorSdk, {
           load: loaders.loadCursorSdk,
           loadSqlite: loaders.loadCursorSqlite,
         }),
       );
-
       const session = yield* runner.open({
         operation: "resume",
         agentId: agent.agentId,
@@ -250,7 +185,6 @@ describe("CursorAgentSdkRunner", () => {
         threadId: ThreadId.make("moved-workspace"),
         providerSessionId: ProviderSessionId.make("moved-workspace"),
       });
-
       assert.equal(session.agentId, agent.agentId);
       assert.deepStrictEqual(yield* session.listMessages, []);
       assert.strictEqual(yield* session.readContextUsage!, undefined);
@@ -271,11 +205,9 @@ describe("CursorAgentSdkRunner", () => {
       // This run predates resume metadata. Reaching model validation needs no Cursor account.
       const resumeFailure = yield* session.send({ message: "", resume: true }).pipe(Effect.flip);
       assert.match(String(resumeFailure.cause), /local SDK agents require an explicit `model`/i);
-
       const followUp = yield* Effect.promise(() =>
         platform.store.createFollowUpRun(agent.agentId, {}),
       );
-
       assert.isFalse(yield* session.runCheckpointed!(), "the follow-up has no checkpoint yet");
       assert.isTrue(yield* session.runCheckpointed!(run.runId));
       assert.isFalse(yield* session.runCheckpointed!(followUp.runId));
@@ -287,36 +219,27 @@ describe("CursorAgentSdkRunner", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-rewind-" });
-
       const loaders = yield* Effect.promise(() =>
         vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
       );
-
       const sdk = loaders.loadCursorSdk();
       const store = new sdk.JsonlLocalAgentStore(workspace);
-
       const platform = yield* Effect.promise(() =>
         sdk.createAgentPlatform({ localStore: store, workspaceRef: workspace }),
       );
-
       const { agent, run: first } = yield* Effect.promise(() =>
         platform.store.createAgent({ agentId: "agent-rewind", workspaceRef: workspace }),
       );
-
       const finishRun = (runId: string, state: string) =>
         Effect.promise(async () => {
           const checkpoint = await platform.checkpointStore.saveCheckpoint(agent.agentId, {
             toBinary: () => new TextEncoder().encode(state),
           });
-
           await platform.store.patchCheckpoint(agent.agentId, runId, checkpoint);
           await platform.store.markRunTerminal(agent.agentId, runId, { status: "FINISHED" });
-
           return checkpoint.blobId;
         });
-
       const followUp = Effect.promise(() => platform.store.createFollowUpRun(agent.agentId, {}));
-
       const head = Effect.promise(
         async () => (await platform.store.getAgent(agent.agentId))?.latestCheckpointRef?.blobId,
       );
@@ -333,7 +256,6 @@ describe("CursorAgentSdkRunner", () => {
           loadSqlite: loaders.loadCursorSqlite,
         }),
       );
-
       const session = yield* runner.open({
         operation: "resume",
         agentId: agent.agentId,
@@ -365,7 +287,6 @@ describe("CursorAgentSdkRunner", () => {
       ]);
 
       const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-
       const session = yield* runner.open({
         operation: "resume",
         agentId: "agent-cursor-agent-sdk-test",
@@ -375,7 +296,6 @@ describe("CursorAgentSdkRunner", () => {
           "provider-session-cursor-agent-sdk-stale-run-test",
         ),
       });
-
       assert.deepStrictEqual(cursorSdkMock.runOperations, []);
       const busy = new Error("Agent agent-cursor-agent-sdk-test already has active run");
       cursorSdkMock.resumeTurn.mockRejectedValueOnce(busy);
@@ -415,44 +335,32 @@ describe("CursorAgentSdkRunner", () => {
   it.effect("keeps an agent's background shells and reports each start and end in order", () =>
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
-        let complete: (completion: MockShellCompletion) => void = () => {};
+        let complete: (completion: object) => void = () => {};
         const abort = vi.fn();
-
-        const hook: unknown = Object.getOwnPropertyDescriptor(
-          globalThis,
-          BACKGROUND_SHELL_HOOK,
-        )?.value;
-
-        const kept: unknown = Predicate.isFunction(hook)
-          ? hook({
-              conversationId,
-              command: "sleep 60",
-              shell: {
-                id,
-                pid: id + 1,
-                abort,
-                onComplete: (listener: (completion: MockShellCompletion) => void) => {
-                  complete = listener;
-                },
-              },
-            })
-          : undefined;
-
-        return { kept, abort, complete: (completion: MockShellCompletion) => complete(completion) };
+        const kept: unknown = (
+          Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function
+        )({
+          conversationId,
+          command: "sleep 60",
+          shell: {
+            id,
+            pid: id + 1,
+            abort,
+            onComplete: (listener: typeof complete) => (complete = listener),
+          },
+        });
+        return { kept, abort, complete: (completion: object) => complete(completion) };
       };
-
       const events: Array<object> = [];
       const stops: Array<() => void> = [];
       const reported = yield* Deferred.make<void>();
       const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-
       const session = yield* runner.open({
         operation: "create",
         options: {},
         threadId: ThreadId.make("thread-cursor-agent-sdk-background"),
         providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-background"),
       });
-
       const run = yield* session.send({
         message: "watch it",
         onBackgroundShell: (event) =>
@@ -461,16 +369,12 @@ describe("CursorAgentSdkRunner", () => {
               const { stop, ...started } = event;
               stops.push(stop);
               events.push(started);
-
               return;
             }
-
             events.push(event);
-
             if (!event.stopped) yield* Deferred.succeed(reported, undefined);
           }),
       });
-
       yield* run.wait;
 
       const killed = start("agent-cursor-agent-sdk-test", 10);
@@ -509,14 +413,12 @@ describe("CursorAgentSdkRunner", () => {
     Effect.gen(function* () {
       cursorSdkMock.runSteer.mockClear();
       const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-
       const session = yield* runner.open({
         operation: "create",
         options: {},
         threadId: ThreadId.make("thread-cursor-agent-sdk-steer"),
         providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-steer"),
       });
-
       const run = yield* session.send({ message: "continue" });
       assert.equal(yield* run.steer!("keep going"), "complete_delivered");
       assert.deepStrictEqual(cursorSdkMock.runSteer.mock.calls, [["keep going"]]);
@@ -544,7 +446,6 @@ describe("CursorAgentSdkRunner", () => {
     () =>
       Effect.gen(function* () {
         const dispose = vi.fn(async () => {});
-
         const fakeStore = {
           persistRunEvents: true,
           agents: { get: vi.fn() },
@@ -554,20 +455,17 @@ describe("CursorAgentSdkRunner", () => {
           retainAgent: vi.fn(),
           dispose,
         };
-
         cursorSdkMock.sqliteOpen.mockClear();
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
 
         const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-
         const session = yield* runner.open({
           operation: "create",
           options: { local: { cwd: "/workspace/cursor-store-test" } },
           threadId: ThreadId.make("thread-cursor-agent-sdk-store"),
           providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store"),
         });
-
         const peer = yield* runner.open({
           operation: "create",
           options: { local: { cwd: "/workspace/cursor-store-test" } },
@@ -578,13 +476,14 @@ describe("CursorAgentSdkRunner", () => {
         assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
           [{ workspaceRef: "/workspace/cursor-store-test" }],
         ]);
-
-        const passedOptions = cursorSdkMock.create.mock.calls[0]?.[0];
-        const peerOptions = cursorSdkMock.create.mock.calls[1]?.[0];
+        const passedOptions = cursorSdkMock.create.mock.calls[0]?.[0] as
+          | { readonly local?: { readonly store?: { readonly persistRunEvents?: boolean } } }
+          | undefined;
+        const peerOptions = cursorSdkMock.create.mock.calls[1]?.[0] as typeof passedOptions;
         const passedStore = passedOptions?.local?.store;
-        assert.strictEqual<object | undefined>(passedStore, fakeStore);
+        assert.strictEqual(passedStore, fakeStore);
         assert.strictEqual(peerOptions?.local?.store, passedStore);
-        assert.strictEqual(fakeStore.persistRunEvents, false);
+        assert.strictEqual(passedStore?.persistRunEvents, false);
         assert.equal(dispose.mock.calls.length, 0);
 
         // Closing one session keeps the shared workspace store alive; repeated close does not double-release.
@@ -599,7 +498,6 @@ describe("CursorAgentSdkRunner", () => {
         const failingDispose = vi.fn(async () => {});
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce({ ...fakeStore, dispose: failingDispose });
         cursorSdkMock.create.mockRejectedValueOnce(new Error("boom"));
-
         const failed = yield* runner
           .open({
             operation: "create",
@@ -610,7 +508,6 @@ describe("CursorAgentSdkRunner", () => {
             ),
           })
           .pipe(Effect.exit);
-
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest)),

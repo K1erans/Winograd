@@ -18,7 +18,6 @@ export const RelayClientStatusSchema = Schema.Union([
     version: Schema.String,
   }),
 ]);
-
 export type RelayClientStatus = typeof RelayClientStatusSchema.Type;
 
 export const RelayClientInstallProgressStageSchema = Schema.Literals([
@@ -30,7 +29,6 @@ export const RelayClientInstallProgressStageSchema = Schema.Literals([
   "validating",
   "activating",
 ]);
-
 export type RelayClientInstallProgressStage = typeof RelayClientInstallProgressStageSchema.Type;
 
 export const RelayClientInstallProgressEventSchema = Schema.Union([
@@ -43,7 +41,6 @@ export const RelayClientInstallProgressEventSchema = Schema.Union([
     status: RelayClientStatusSchema,
   }),
 ]);
-
 export type RelayClientInstallProgressEvent = typeof RelayClientInstallProgressEventSchema.Type;
 
 export const RelayClientInstallFailureReasonSchema = Schema.Literals([
@@ -56,7 +53,6 @@ export const RelayClientInstallFailureReasonSchema = Schema.Literals([
   "validation_failed",
   "write_failed",
 ]);
-
 export type RelayClientInstallFailureReason = typeof RelayClientInstallFailureReasonSchema.Type;
 
 export class RelayClientInstallFailedError extends Schema.TaggedError<RelayClientInstallFailedError>()(

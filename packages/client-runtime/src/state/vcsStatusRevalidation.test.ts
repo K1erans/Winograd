@@ -11,32 +11,23 @@ function setup(options: { readonly connected?: boolean; readonly wake?: boolean 
   const connectedAtom = Atom.make(options.connected ?? false);
   const wakes = new Set<() => void>();
   const run = vi.fn(() => Effect.succeed(null));
-
-  const base = { refreshStatus: { label: "refresh-status", run } };
-
-  const connected =
-    options.connected === undefined ? base : { ...base, connected: () => connectedAtom };
-
-  const family = createVcsStatusRevalidationAtomFamily(
-    options.wake
+  const family = createVcsStatusRevalidationAtomFamily({
+    refreshStatus: { label: "refresh-status", run },
+    ...(options.connected === undefined ? {} : { connected: () => connectedAtom }),
+    ...(options.wake
       ? {
-          ...connected,
           subscribeWake: (wake: () => void) => {
             wakes.add(wake);
-
             return () => wakes.delete(wake);
           },
           wakeDebounceMs: 250,
         }
-      : connected,
-  );
-
+      : {}),
+  });
   const registry = AtomRegistry.make();
-
   const wake = () => {
     for (const listener of wakes) listener();
   };
-
   return { registry, family, connectedAtom, run, wakes, wake };
 }
 
@@ -62,7 +53,6 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
 
   it("debounces wake signals and stops listening with the last subscriber", () => {
     vi.useFakeTimers();
-
     try {
       const { registry, family, run, wakes, wake } = setup({ wake: true });
       const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
@@ -84,5 +74,23 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("forwards custom refresh inputs built by makeInput", () => {
+    const connectedAtom = Atom.make(true);
+    const run = vi.fn(() => Effect.succeed(null));
+    const family = createVcsStatusRevalidationAtomFamily({
+      refreshStatus: { label: "refresh-status", run },
+      connected: () => connectedAtom,
+      makeInput: (cwd) => ({ cwd, omitResult: true as const }),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.anything(), {
+      environmentId,
+      input: { cwd: "/repo", omitResult: true },
+    });
+    unmount();
+    registry.dispose();
   });
 });

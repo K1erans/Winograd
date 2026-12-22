@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { environmentId, createState, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "A long pull request description keeps the video after an indented example",
@@ -18,16 +18,9 @@ test(
     const workspace = await t3.project("Release");
     const origin = app.baseUrl!;
     const environment = await runPromise(environmentId(origin));
-
     const project = await runPromise(
       Effect.gen(function* () {
-        const issued = yield* createState(T3_HOME).cli([
-          "auth",
-          "session",
-          "issue",
-          "--token-only",
-        ]);
-
+        const issued = yield* makeState(T3_HOME).cli(["auth", "session", "issue", "--token-only"]);
         const { projects } = yield* HttpClient.execute(
           HttpClientRequest.get(`${origin}/api/projects`).pipe(
             HttpClientRequest.bearerToken(issued.stdout.trim()),
@@ -36,22 +29,17 @@ test(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
           Effect.flatMap(HttpClientResponse.schemaBodyJson(ProjectSnapshot)),
         );
-
         return projects.find((candidate) => candidate.workspaceRoot === workspace)!;
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-
     const video = `${origin}/release-demo.webm`;
-
     // A one-frame WebM keeps the player mounted without an external media host.
     const clip = Buffer.from(
       "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAGrEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggGV7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgkLCBELqBEJqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMS4wMDAwMDAwMDAAH0O2dajngQCjo4EAAIAQAgCdASoQABAAAEcIhYWImYSIAgIADA1gAP7/q1CAHFO7a5G7j7OBALeK94EB8YIBaPCBAw==",
       "base64",
     );
-
     await browser.route(video, (route) => route.fulfill({ contentType: "video/webm", body: clip }));
     const details = "This section describes how the release was verified.\n\n".repeat(320);
-
     const detail: PullRequestDetail = {
       provider: SourceControlProviderKind.make("github"),
       projectId: project.id,
@@ -96,7 +84,6 @@ test(
         requestReviewers: false,
       },
     };
-
     // Open a previously viewed PR from the saved detail so the scenario needs no forge access.
     const host = new URL(detail.url).host;
     await t3.open();
@@ -105,16 +92,12 @@ test(
         const { writePullRequestDetailSnapshot } = await import(
           String("/src/components/pullRequest/pullRequestDetail.logic.ts")
         );
-
-        // SAFETY: `detailJson` is JSON.stringify of the PullRequestDetail built above, whose fields are plain JSON values, so parsing restores that shape.
         const detail = JSON.parse(detailJson) as PullRequestDetail;
         writePullRequestDetailSnapshot(localStorage, environment, { ...detail, host }, detail);
-
         return null;
       },
       { environment, host, detailJson: JSON.stringify(detail) },
     );
-
     const query = new URLSearchParams({
       repository: detail.repository,
       number: String(detail.number),
@@ -122,7 +105,6 @@ test(
       selectedEnvironmentId: environment,
       selectedHost: host,
     });
-
     await t3.open(`/pull-requests?${query}`);
 
     const end = screen.getByText("End of description.", { exact: true });

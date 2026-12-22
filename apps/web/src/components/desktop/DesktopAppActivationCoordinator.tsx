@@ -18,7 +18,6 @@ export function DesktopAppActivationCoordinator() {
     if (!ready || activation === undefined) return;
 
     let subscribed = true;
-
     const unsubscribe = activation.onRequest((request) => {
       queueRef.current = queueRef.current.then(async () => {
         const response = await processRequest(request);
@@ -26,12 +25,10 @@ export function DesktopAppActivationCoordinator() {
       });
       queueRef.current = queueRef.current.catch(() => undefined);
     });
-
     // Skip readiness if React runs cleanup before this subscription can receive requests.
     queueMicrotask(() => {
       if (subscribed) void activation.setReady(true).catch(() => undefined);
     });
-
     return () => {
       subscribed = false;
       void activation.setReady(false).catch(() => undefined);

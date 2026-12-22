@@ -15,7 +15,6 @@ export type DesktopUpdateStatusIconState =
 
 function normalizeDesktopUpdateDownloadPercent(percent: number | null): number {
   if (percent === null || !Number.isFinite(percent)) return 0;
-
   return Math.min(100, Math.max(0, percent));
 }
 
@@ -116,13 +115,10 @@ export function DesktopUpdateStatusIcon({
   readonly status: DesktopUpdateStatusIconState;
 }) {
   if (status === "available") return <DesktopUpdateAvailableIcon />;
-
   if (status === "downloading") {
     return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
   }
-
   if (status === "downloaded") return <DesktopUpdateDownloadedIcon />;
-
   if (status === "everything") return <CircleArrowUpIcon className="size-4" />;
 
   return (

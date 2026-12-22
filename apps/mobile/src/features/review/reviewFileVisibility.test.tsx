@@ -4,13 +4,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { buildReviewParsedDiff, type ReviewRenderableFile } from "./reviewModel";
 import { useReviewFileVisibility } from "./reviewFileVisibility";
 
-interface StoredVisibility {
-  expanded: ReadonlyArray<string> | undefined;
-  viewed: ReadonlyArray<string> | undefined;
-}
-
-const stored = vi.hoisted((): StoredVisibility => ({ expanded: undefined, viewed: undefined }));
-
+const stored = vi.hoisted(() => ({
+  expanded: undefined as ReadonlyArray<string> | undefined,
+  viewed: undefined as ReadonlyArray<string> | undefined,
+}));
 vi.mock("./reviewState", () => ({
   updateReviewExpandedFileIds: (
     _threadKey: string,
@@ -34,9 +31,7 @@ function patch(path: string, line: string) {
 
 function files(diff: string): ReadonlyArray<ReviewRenderableFile> {
   const parsed = buildReviewParsedDiff(diff, "turn:3");
-
   if (parsed.kind !== "files") throw new Error("Expected structured diff");
-
   return parsed.files;
 }
 
@@ -45,7 +40,6 @@ function visibility(
   section: ReadonlyArray<ReviewRenderableFile> = current,
 ) {
   let result: ReturnType<typeof useReviewFileVisibility> | undefined;
-
   function Probe({ report }: { report: (value: typeof result) => void }) {
     report(
       useReviewFileVisibility({
@@ -57,12 +51,9 @@ function visibility(
         cachedViewedFileIds: stored.viewed,
       }),
     );
-
     return null;
   }
-
   renderToStaticMarkup(<Probe report={(value) => (result = value)} />);
-
   return result!;
 }
 
@@ -73,10 +64,8 @@ it("keeps files the reader left open expanded when the section's diff changes", 
   expect(visibility(before).collapsedFileIds).toEqual([before[0]!.id]);
 
   const after = files(patch("a.ts", "changed") + patch("b.ts", "two"));
-
   const collapsedPaths = visibility(after).collapsedFileIds.map(
     (id) => after.find((file) => file.id === id)!.path,
   );
-
   expect(collapsedPaths).not.toContain("b.ts");
 });

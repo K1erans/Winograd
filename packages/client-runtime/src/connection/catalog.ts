@@ -1,5 +1,4 @@
 import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t3tools/contracts";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -30,6 +29,11 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * interface. A bare 100.64.0.0/10 address could belong to any VPN.
      */
     network: Schema.optionalKey(Schema.Literal("tailscale")),
+    /**
+     * Paired with a code minted over T3 Connect. The session is the host's own, but this device
+     * holds it for the signed-in account, so signing out or switching accounts removes it.
+     */
+    pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
   },
 ) {}
 
@@ -42,7 +46,6 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
 ) {}
 
 export const ConnectionProfile = Schema.Union([BearerConnectionProfile, SshConnectionProfile]);
-
 export type ConnectionProfile = typeof ConnectionProfile.Type;
 
 export interface ConnectionRoute {
@@ -55,6 +58,7 @@ export interface ConnectionCatalogEntry {
   readonly profile: Option.Option<ConnectionProfile>;
   readonly alternateRoutes?: ReadonlyArray<ConnectionRoute>;
   readonly enabled: boolean;
+  readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
 }
@@ -79,7 +83,6 @@ export const ConnectionCredential = Schema.Union([
   BearerConnectionCredential,
   DpopConnectionCredential,
 ]);
-
 export type ConnectionCredential = typeof ConnectionCredential.Type;
 
 export class PrimaryConnectionRegistration extends Schema.TaggedClass<PrimaryConnectionRegistration>()(
@@ -120,7 +123,6 @@ export const ConnectionRegistration = Schema.Union([
   BearerConnectionRegistration,
   SshConnectionRegistration,
 ]);
-
 export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 
 /**
@@ -133,23 +135,25 @@ export const PlatformConnectionRegistration = Schema.Union([
   PrimaryConnectionRegistration,
   BearerConnectionRegistration,
 ]);
-
 export type PlatformConnectionRegistration = typeof PlatformConnectionRegistration.Type;
 
 export function connectionRegistrationCatalogEntry(
   registration: ConnectionRegistration | PrimaryConnectionRegistration,
 ): ConnectionCatalogEntry {
-  return Match.value(registration).pipe(
-    Match.tag("PrimaryConnectionRegistration", "RelayConnectionRegistration", (registration) => ({
-      target: registration.target,
-      profile: Option.none(),
-      enabled: true,
-    })),
-    Match.tag("BearerConnectionRegistration", "SshConnectionRegistration", (registration) => ({
-      target: registration.target,
-      profile: Option.some(registration.profile),
-      enabled: true,
-    })),
-    Match.exhaustive,
-  );
+  switch (registration._tag) {
+    case "PrimaryConnectionRegistration":
+    case "RelayConnectionRegistration":
+      return {
+        target: registration.target,
+        profile: Option.none(),
+        enabled: true,
+      };
+    case "BearerConnectionRegistration":
+    case "SshConnectionRegistration":
+      return {
+        target: registration.target,
+        profile: Option.some(registration.profile),
+        enabled: true,
+      };
+  }
 }

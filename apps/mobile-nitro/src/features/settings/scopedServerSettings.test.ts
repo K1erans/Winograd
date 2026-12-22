@@ -20,9 +20,9 @@ import {
 } from "./scopedServerSettings.ts";
 
 function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
-  // SAFETY: the fixture is a partial ServerConfig; the planners under test read only `settings` (set here) and the optional `managedPolicy` (absent), never `providers` or the other fields.
   return {
     settings: { ...DEFAULT_SERVER_SETTINGS, ...overrides },
+    providers: [],
     environment: {
       environmentId: EnvironmentId.make("env-a"),
       label: "Mac",
@@ -30,7 +30,7 @@ function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
       platform: { os: "darwin", arch: "arm64" },
       capabilities: {},
     },
-  } as ServerConfig;
+  } as unknown as ServerConfig;
 }
 
 describe("scopedServerSettings", () => {
@@ -52,7 +52,6 @@ describe("scopedServerSettings", () => {
         }),
       },
     ];
-
     const targets = resolveMobileSettingsTargets(envs, [{ environmentId: envA, id: proj1 }]);
     expect(targets).toHaveLength(1);
     expect(targets[0]?.settings.branchNamePrefix).toBe("feat/");
@@ -61,7 +60,6 @@ describe("scopedServerSettings", () => {
     const patchWrites = planMobileScopedSettingsPatch(targets, true, {
       branchNameInstructions: "Use ticket IDs",
     });
-
     expect(patchWrites).toEqual([
       {
         environmentId: envA,
@@ -105,7 +103,6 @@ describe("scopedServerSettings", () => {
         }),
       },
     ];
-
     const targets = resolveMobileSettingsTargets(envs, null);
     expect(uniformMobileSetting(targets, "sidebarAutoSettleOnMerge")).toBe(true);
     expect(uniformMobileSetting(targets, "sidebarAutoSettleAfterDays")).toBeNull();
@@ -119,7 +116,6 @@ describe("scopedServerSettings", () => {
         settings: t.settings,
       })),
     );
-
     expect(sync.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
     expect(sync.mismatches.map((m) => m.label)).toEqual(["Linux"]);
   });

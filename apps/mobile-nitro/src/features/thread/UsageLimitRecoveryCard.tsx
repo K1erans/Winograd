@@ -1,7 +1,10 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  threadLimitNoticeResetAt,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -9,15 +12,14 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useDeadlinePassed } from "../../state/threadList.ts";
+import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -39,6 +41,14 @@ export function UsageLimitRecoveryCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
 }) {
+  if (props.thread.runtime?.status !== "failed" || !props.thread.latestRun?.runId) return null;
+  return <UsageLimitRecoveryCardContent {...props} />;
+}
+
+function UsageLimitRecoveryCardContent(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentId: EnvironmentId;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
@@ -46,20 +56,20 @@ export function UsageLimitRecoveryCard(props: {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
-  const resetAt = thread.runtime?.usageLimitResetAt ?? null;
-
+  const runId = thread.latestRun?.runId;
+  const recovery = thread.limitRecovery;
+  const nowMs = useNowAfter(thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null);
+  const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
-    Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
-
+    Date.parse(resetAt) >
+      Date.parse(
+        thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+      );
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const runId = thread.latestRun?.runId;
-  const recovery = thread.limitRecovery;
-
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-
   const displayAt =
     canSchedule &&
     scheduled &&
@@ -68,13 +78,11 @@ export function UsageLimitRecoveryCard(props: {
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
       : resetAt;
-
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
-
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -82,35 +90,33 @@ export function UsageLimitRecoveryCard(props: {
     !runId
   )
     return null;
-  const resumesUpcoming = canSchedule && scheduled && !displayPassed;
+  const resumes = canSchedule && scheduled;
+  const resumesUpcoming = resumes && !displayPassed;
+  const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
+  const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
-
-  const resetText =
-    resetDate === null
+  const resetText = retryPending
+    ? m(msg("Waiting to retry."))
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? m(msg`Resumes ${{ date: resetDate }}.`)
         : resetPassed
           ? m(msg`Reset ${{ date: resetDate }}.`)
           : m(msg`Resets ${{ date: resetDate }}.`);
-
   const snoozed =
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil: thread.snoozedUntil }) &&
     !resetPassed;
 
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
-
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       setError(mNow(msg("The reset time has passed. Retry the thread manually.")));
-
       return;
     }
-
     setPending(true);
     setError(null);
-
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.updateMetadata, {
       environmentId,
       input: {
@@ -122,10 +128,8 @@ export function UsageLimitRecoveryCard(props: {
         },
       },
     });
-
     setPending(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
           mNow(msg("Could not change limit recovery.")),
@@ -138,7 +142,7 @@ export function UsageLimitRecoveryCard(props: {
         label: m(msg("Copy request for admin")),
         run: () => {
           setError(null);
-          t3Platform().copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
+          copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
           setCopied(true);
         },
       }
@@ -158,7 +162,6 @@ export function UsageLimitRecoveryCard(props: {
             .finally(() => setActionPending(false));
         },
       };
-
   const message = workspaceLimit
     ? copied
       ? m(msg("Request copied. Send it to your workspace admin."))
@@ -169,17 +172,19 @@ export function UsageLimitRecoveryCard(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : resetDate !== null
-        ? resumesUpcoming
-          ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-          : resetPassed
-            ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-            : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-        : m(
-            msg(
-              "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-            ),
-          );
+      : retryPending
+        ? m(msg("Usage limit reached. Waiting to retry."))
+        : resetDate !== null
+          ? resumesUpcoming
+            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+            : resetPassed
+              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+          : m(
+              msg(
+                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+              ),
+            );
 
   return (
     <View
@@ -204,6 +209,11 @@ export function UsageLimitRecoveryCard(props: {
         <Text fontSize={14} color={chatGptLimit ? theme.muted : theme.warningForeground}>
           {message}
         </Text>
+        {workspaceLimit && isRetry && resumes && resetText !== null ? (
+          <Text fontSize={14} color={theme.muted}>
+            {resetText}
+          </Text>
+        ) : null}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44 pt touch height so the links sit 8 pt under the text.
           <View
@@ -256,12 +266,10 @@ function RecoveryAction(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{ minHeight: 44, justifyContent: "center" }}
     >
       <Text fontSize={14} fontWeight="medium" color={props.disabled ? theme.muted : theme.primary}>

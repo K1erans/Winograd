@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
@@ -34,11 +35,9 @@ export function managedTunnelStartupAction(input: {
       config: input.registration.config,
     };
   }
-
   if (input.wantsCliLink && input.registration.status === "not_linked") {
     return { action: "reconcile_link" };
   }
-
   return { action: "none" };
 }
 
@@ -56,7 +55,6 @@ const relayRetrySchedule = Schedule.exponential("1 second").pipe(
   ),
   Schedule.modifyDelay(({ duration, input }) => {
     const retryAfterMillis = relayRetryAfterMillis(input);
-
     return Effect.succeed(
       retryAfterMillis === undefined
         ? duration
@@ -83,7 +81,6 @@ const retryAcrossWindow = <A, E, R>(
 ) =>
   Effect.suspend(() => {
     let pastWindow = false;
-
     return effect.pipe(
       Effect.retry({
         while: (error) => (pastWindow ? options.whilePastWindow(error) : options.while(error)),
@@ -93,9 +90,7 @@ const retryAcrossWindow = <A, E, R>(
             if (pastWindow || elapsed + Duration.toMillis(duration) < windowMillis) {
               return Effect.succeed(duration);
             }
-
             pastWindow = true;
-
             return options.whilePastWindow(input)
               ? options.onWindowExhausted(input).pipe(Effect.as(duration))
               : Effect.fail(input);
@@ -144,9 +139,7 @@ const managedTunnelRecoveryRetrySchedule = relayRetrySchedule.pipe(
     Effect.succeed(Duration.max(duration, MANAGED_TUNNEL_RECOVERY_COOLDOWN)),
   ),
 );
-
 const MANAGED_TUNNEL_RECOVERY_MAX_COOLDOWN = Duration.minutes(30);
-
 // A recovery that fixed the tunnel stops the runtime asking for another, so a
 // request this long after the cooldown means the previous one worked.
 const MANAGED_TUNNEL_RECOVERY_SETTLED_AFTER = Duration.minutes(10);
@@ -162,11 +155,9 @@ function nextManagedTunnelRecoveryCooldown(input: {
   readonly sinceLastRecovery: Duration.Duration;
 }): Duration.Duration {
   const settled = Duration.sum(input.current, MANAGED_TUNNEL_RECOVERY_SETTLED_AFTER);
-
   if (Duration.isGreaterThanOrEqualTo(input.sinceLastRecovery, settled)) {
     return MANAGED_TUNNEL_RECOVERY_COOLDOWN;
   }
-
   return Duration.min(Duration.times(input.current, 2), MANAGED_TUNNEL_RECOVERY_MAX_COOLDOWN);
 }
 
@@ -178,51 +169,63 @@ export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
 /**
  * Runs one recovery per request, one at a time: waits out the current
  * cooldown, then calls the relay, retrying it while it stays unavailable.
+ * A request that returns `false` without contacting the relay leaves the cooldown unchanged.
  */
 export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")(function* <
-  A,
   E,
   R,
 >(options: {
-  readonly recover: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<A, E, R>;
+  readonly recover: (
+    config: RelayManagedEndpointRuntimeConfig,
+    context: { readonly onRelayRequest: Effect.Effect<void> },
+  ) => Effect.Effect<boolean, E, R>;
   readonly isRetryable: (error: E) => boolean;
 }) {
   const lock = yield* Semaphore.make(1);
   let lastRecoveryAtMillis = Number.NEGATIVE_INFINITY;
   let cooldown = MANAGED_TUNNEL_RECOVERY_COOLDOWN;
-
   const waitForCooldown = Effect.gen(function* () {
     const elapsed = (yield* Clock.currentTimeMillis) - lastRecoveryAtMillis;
-    cooldown = nextManagedTunnelRecoveryCooldown({
+    const nextCooldown = nextManagedTunnelRecoveryCooldown({
       current: cooldown,
       sinceLastRecovery: Duration.millis(elapsed),
     });
-    const wait = Duration.toMillis(cooldown) - elapsed;
-
+    const wait = Duration.toMillis(nextCooldown) - elapsed;
     if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
+    return nextCooldown;
   });
-
   // Measured from the end: a recovery that retried through a long relay
   // outage must not look settled the moment it finishes.
-  const recordRecovery = Clock.currentTimeMillis.pipe(
-    Effect.tap((now) =>
-      Effect.sync(() => {
-        lastRecoveryAtMillis = now;
-      }),
-    ),
-  );
-
+  const recordRecovery = (nextCooldown: Duration.Duration) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Effect.sync(() => {
+          cooldown = nextCooldown;
+          lastRecoveryAtMillis = now;
+        }),
+      ),
+    );
   return (config: RelayManagedEndpointRuntimeConfig) =>
     lock.withPermits(1)(
       waitForCooldown.pipe(
-        Effect.andThen(
-          options.recover(config).pipe(
-            Effect.retry({
-              while: options.isRetryable,
-              schedule: managedTunnelRecoveryRetrySchedule,
-            }),
-            Effect.ensuring(recordRecovery),
-          ),
+        Effect.flatMap((nextCooldown) =>
+          Effect.suspend(() => {
+            let contactedRelay = false;
+            const onRelayRequest = Effect.sync(() => {
+              contactedRelay = true;
+            });
+            return options.recover(config, { onRelayRequest }).pipe(
+              Effect.retry({
+                while: options.isRetryable,
+                schedule: managedTunnelRecoveryRetrySchedule,
+              }),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) && !exit.value && !contactedRelay
+                  ? Effect.void
+                  : recordRecovery(nextCooldown),
+              ),
+            );
+          }),
         ),
       ),
     );
@@ -254,20 +257,16 @@ export const watchManagedTunnelOrigin = Effect.fn("ManagedTunnelOrigin.watch")(f
 }) {
   const localOrigin = urlOrigin(options.localOrigin);
   let wait = MANAGED_TUNNEL_ORIGIN_CHECK_INTERVAL;
-
   while (true) {
     yield* Effect.sleep(wait);
     const ingress = yield* options.readIngressOrigin;
-
     // An unreadable ingress says nothing, so it keeps whatever backoff is running.
     if (ingress === null) continue;
     const ingressOrigin = urlOrigin(ingress);
-
     if (ingressOrigin !== null && ingressOrigin === localOrigin) {
       wait = MANAGED_TUNNEL_ORIGIN_CHECK_INTERVAL;
       continue;
     }
-
     yield* Effect.logWarning(
       "T3 Connect routes this server's tunnel to another origin; registering this server again",
       { ingressOrigin: ingressOrigin ?? "unparseable", localOrigin },

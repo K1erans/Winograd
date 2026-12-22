@@ -68,14 +68,12 @@ export function Notice(props: {
       ) : null}
     </View>
   );
-
   if (props.floating && Platform.OS === "ios")
     return (
       <GlassSurface className="p-4" style={{ borderRadius: 20 }}>
         {content}
       </GlassSurface>
     );
-
   return (
     <View
       className={cn(

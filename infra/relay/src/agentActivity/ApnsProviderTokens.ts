@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 
 import {
   apnsProviderTokenCacheKey,
-  signApnsJwt,
+  makeApnsJwt,
   type ApnsJwtError,
   type ApnsJwtSigningInput,
 } from "./apnsJwt.ts";
@@ -41,14 +41,11 @@ const make = () =>
       const issuedAtUnixSeconds = quantizedApnsJwtIssuedAt(input.issuedAtUnixSeconds);
       const cacheKey = apnsProviderTokenCacheKey(input);
       const cached = isolateTokenCache.get(cacheKey);
-
       if (cached && cached.issuedAtUnixSeconds === issuedAtUnixSeconds) {
         return cached.jwt;
       }
-
-      const jwt = yield* signApnsJwt({ ...input, issuedAtUnixSeconds });
+      const jwt = yield* makeApnsJwt({ ...input, issuedAtUnixSeconds });
       isolateTokenCache.set(cacheKey, { jwt, issuedAtUnixSeconds });
-
       return jwt;
     }),
   });

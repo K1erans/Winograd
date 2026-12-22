@@ -22,7 +22,6 @@ export function ThreadDetailsItemsRow() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const enabled = THREAD_DETAILS_ITEMS.filter((item) => visibility[item.id]).length;
-
   return (
     <SettingsRow
       {...searchableSetting("thread-details-items")}

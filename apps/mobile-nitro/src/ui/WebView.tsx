@@ -52,7 +52,7 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
 });
 
 /** Sends a JSON value to the page's top frame as a `message` event. */
-export type PostToPage = <Message>(message: Message) => void;
+export type PostToPage = (message: unknown) => void;
 
 /** Runs app-written script in the top frame within the call, keeping a tap's activation. */
 export type RunScript = (source: string) => void;
@@ -89,7 +89,6 @@ export function WebView(props: WebViewProps) {
   useLayoutEffect(() => {
     handlers.current = props;
   });
-
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeWebView | null) => {
     if (view === null) return;
@@ -99,12 +98,10 @@ export function WebView(props: WebViewProps) {
       handlers.current.onLoadError?.(status, description),
     );
     view.setOnTerminate(() => handlers.current.onTerminate?.());
-
     const detach = handlers.current.onAttach?.(
       (message) => view.postToPage(JSON.stringify(message)),
       (source) => view.runScript(source),
     );
-
     return () => {
       detach?.();
       view.setOnMessage(undefined);
@@ -113,11 +110,8 @@ export function WebView(props: WebViewProps) {
       view.setOnTerminate(undefined);
     };
   });
-
   const allowed = [...(props.allowedURLs ?? [])];
-
   if (props.source.url !== undefined) allowed.push(props.source.url);
-
   return (
     <NativeWebViewHost
       layout={props.layout}

@@ -12,13 +12,11 @@ test(
   async ({ t3, app, browser, screen }) => {
     const first = await t3.project("first-repository");
     const second = await t3.project("second-repository");
-
     const firstThread = await t3.thread({
       project: first,
       title: "First checkout",
       messages: ["First"],
     });
-
     await t3.thread({ project: second, title: "Second checkout", messages: ["Second"] });
 
     await runPromise(
@@ -42,14 +40,12 @@ test(
     );
 
     await browser.setViewport({ width: 1920, height: 1000 });
-    await t3.open(firstThread);
-
+    await t3.open(firstThread, { threadDetailsItems: { gitActions: true } });
     const openCommit = async (file: string) => {
       await screen.getByRole("button", "Git action options").tap();
       await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
       await screen.getByRole("button", `Open ${file} in editor`, { exact: true }).waitFor();
     };
-
     await openCommit("first.txt");
     await screen
       .getByPlaceholder("Leave empty to auto-generate")
@@ -61,7 +57,6 @@ test(
     await screen.getByRole("button", /^Second checkout(?:,|$)/).tap();
     await openCommit("second.txt");
     await app.screenshot("commit-message-in-second-repository");
-
     const message = await browser.evaluate(
       () =>
         "" +
@@ -69,7 +64,6 @@ test(
           'textarea[placeholder="Leave empty to auto-generate"]',
         )?.value,
     );
-
     expect(message, "The second repository starts with a blank commit message").toBe("");
   },
 );

@@ -6,7 +6,6 @@ import { findLinkedRoute } from "../../lib/appLinking";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { hasScheduledTaskDraftChanges, type ScheduledTaskDraft } from "./scheduledTaskDraft";
-import { Predicate } from "effect";
 
 export type ScheduledTaskEditor = {
   readonly environmentId: EnvironmentId;
@@ -24,7 +23,6 @@ type ScheduledTaskEditorSession = {
 export const scheduledTaskEditorSessionAtom = Atom.make<ScheduledTaskEditorSession | null>(
   null,
 ).pipe(Atom.keepAlive);
-
 let nextEditorId = 0;
 let newTaskLinkAwaitsDiscard = false;
 
@@ -62,7 +60,7 @@ export function updateScheduledTaskEditor(
   appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
     id: session?.id ?? 0,
     initial: session ? session.initial : previous,
-    current: Predicate.isFunction(update) ? update(previous) : update,
+    current: typeof update === "function" ? update(previous) : update,
     saving: session?.saving ?? false,
   });
 }
@@ -88,7 +86,6 @@ export function setScheduledTaskEditorSaving(
 export function markScheduledTaskEditorSaved(): void {
   newTaskLinkAwaitsDiscard = false;
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
-
   if (session) {
     appAtomRegistry.set(scheduledTaskEditorSessionAtom, { ...session, initial: session.current });
   }
@@ -99,9 +96,7 @@ export function readScheduledTaskEditor(
   defaultEditor: ScheduledTaskEditor | null,
 ): ScheduledTaskEditor | null {
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
-
   if (`scheduled-task:${session?.id ?? 0}` !== voiceOwnerKey) return null;
-
   return session ? session.current : defaultEditor;
 }
 
@@ -115,17 +110,14 @@ export function takeScheduledTaskNewLink(
 ): PartialState<NavigationState> | undefined {
   if (findLinkedRoute(state, ["SettingsScheduledTaskNew"])) {
     const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
-
     // The open editor's removal guard refuses the link while the save is pending.
     if (session?.saving) return state;
-
     if (session && scheduledTaskEditorHasChanges(session.initial, session.current)) {
       newTaskLinkAwaitsDiscard = true;
     } else {
       appAtomRegistry.set(scheduledTaskEditorSessionAtom, null);
     }
   }
-
   return state;
 }
 
@@ -134,9 +126,7 @@ export function discardScheduledTaskEditor(): void {
   if (newTaskLinkAwaitsDiscard) {
     newTaskLinkAwaitsDiscard = false;
     appAtomRegistry.set(scheduledTaskEditorSessionAtom, null);
-
     return;
   }
-
   startScheduledTaskEditor(null);
 }

@@ -16,9 +16,7 @@ describe("thread relationships", () => {
     (parentStatus, childStatus) => {
       const parent = ThreadId.make("parent");
       const child = ThreadId.make("child");
-
       const graph = deriveThreadRelationshipGraph({
-        // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
         threads: [
           {
             id: parent,
@@ -34,7 +32,6 @@ describe("thread relationships", () => {
         ] as never,
         projection: null,
       });
-
       expect(
         threadRelationshipRowStatus(graph, immediateThreadRelationships(graph, child)[0]!),
       ).toBe(parentStatus);
@@ -49,8 +46,6 @@ describe("thread relationships", () => {
     (relationshipToParent) => {
       const parent = ThreadId.make("parent");
       const child = ThreadId.make("omitted-child");
-
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       const projection = {
         thread: {
           id: child,
@@ -63,7 +58,6 @@ describe("thread relationships", () => {
         subagents: [],
         contextTransfers: [],
       } as never;
-
       const graph = deriveThreadRelationshipGraph({ threads: [], projection });
       expect(immediateThreadRelationships(graph, child)).toEqual([
         expect.objectContaining({
@@ -85,9 +79,7 @@ describe("thread relationships", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");
     const transferTarget = ThreadId.make("thread-transfer");
-
     const graph = deriveThreadRelationshipGraph({
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: parent,
@@ -110,7 +102,6 @@ describe("thread relationships", () => {
           },
         },
       ] as never,
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       projection: {
         thread: { id: parent },
         subagents: [{ childThreadId: child, status: "completed" }],
@@ -148,7 +139,6 @@ describe("thread relationships", () => {
     const fork = ThreadId.make("thread-fork");
 
     expect(
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -162,7 +152,6 @@ describe("thread relationships", () => {
       } as never),
     ).toBe(source);
     expect(
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -176,7 +165,6 @@ describe("thread relationships", () => {
       } as never),
     ).toBe(fallbackParent);
     expect(
-      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -235,7 +223,6 @@ describe("web thread lineage ordering", () => {
     expect(selected.get(childA)?.id).toBe("pending-after-completed");
     expect(selected.get(childB)?.id).toBe("still-running");
 
-    // SAFETY: the graph reads only the thread's id, forkedFrom and lineage and the subagents' child ids, statuses and times set here.
     const graph = deriveThreadRelationshipGraph({
       threads: [],
       projection: {
@@ -273,7 +260,6 @@ describe("web thread lineage ordering", () => {
         contextTransfers: [],
       } as never,
     });
-
     expect(graph.edges).toEqual([
       {
         sourceThreadId: current,

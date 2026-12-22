@@ -33,9 +33,7 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
 const storage = vi.hoisted(() => ({ root: "" }));
 
 const { fromWebContents } = vi.hoisted(() => ({
-  fromWebContents: vi.fn<(webContents: Electron.WebContents) => Electron.BrowserWindow | null>(
-    () => null,
-  ),
+  fromWebContents: vi.fn<(webContents: unknown) => unknown>(() => null),
 }));
 
 const { appListeners } = vi.hoisted(() => ({
@@ -49,10 +47,15 @@ const { getMediaAccessStatus, askForMediaAccess } = vi.hoisted(() => ({
 
 const electronApp = vi.hoisted(() => ({
   userAgentFallback: "",
-  preferredSystemLanguages: new Array<string>(),
+  preferredSystemLanguages: [] as string[],
 }));
-
-const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
+const defaultSession = vi.hoisted(() => {
+  const setUserAgent = vi.fn<(userAgent: string) => void>();
+  return {
+    setUserAgent,
+    getUserAgent: () => setUserAgent.mock.lastCall?.[0] ?? electronApp.userAgentFallback,
+  };
+});
 
 vi.mock("electron", () => ({
   app: {
@@ -91,7 +94,6 @@ const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
   >(() => 1),
   showErrorBox: vi.fn<(title: string, content: string) => void>(),
 }));
-
 const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
   pickFolder: () => Effect.die("unused"),
   pickFiles: () => Effect.die("unused"),
@@ -100,9 +102,9 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
       response: await showMessageBox(options, owner),
       checkboxChecked: false,
     })),
+  showMessageBoxSync: () => Effect.die("unused"),
   showErrorBox: (title, content) => Effect.sync(() => showErrorBox(title, content)),
 });
-
 const layer = BrowserSession.layer.pipe(
   Layer.provide(
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDialog, ElectronApp.layer),
@@ -121,7 +123,6 @@ const layerDarwin = BrowserSession.layer.pipe(
   ),
 );
 
-// SAFETY: certificate trust decisions read only the fingerprint and validity fields given here.
 const selfSignedCertificate = {
   fingerprint: "sha256/self-signed",
   subjectName: "localhost",
@@ -131,8 +132,8 @@ const selfSignedCertificate = {
 } as Electron.Certificate;
 
 /** Raises Electron's `certificate-error` for a preview guest in `browserSession`. */
-const certificateError = <Session>(
-  browserSession: Session,
+const certificateError = (
+  browserSession: unknown,
   input: {
     readonly url: string;
     readonly certificate?: Electron.Certificate;
@@ -141,20 +142,16 @@ const certificateError = <Session>(
 ) => {
   const listener = appListeners.get("certificate-error");
   assert.isDefined(listener, "preview sessions should handle certificate errors");
-
   const guest = Object.assign(new NodeEvents.EventEmitter(), {
     session: browserSession,
     hostWebContents: null,
     isDestroyed: () => false,
   });
-
   const event = { preventDefault: vi.fn() };
   const decision = Deferred.makeUnsafe<boolean>();
-
   const callback = vi.fn((trusted: boolean) => {
     Deferred.doneUnsafe(decision, Effect.succeed(trusted));
   });
-
   listener(
     event,
     guest,
@@ -164,7 +161,6 @@ const certificateError = <Session>(
     callback,
     input.isMainFrame ?? true,
   );
-
   return { guest, event, callback, trusted: Deferred.await(decision) };
 };
 
@@ -172,7 +168,6 @@ const certificateError = <Session>(
 const trustCertificateButton = (options: Electron.MessageBoxOptions): number => {
   const index = (options.buttons ?? []).findIndex((label) => label.startsWith("Trust"));
   assert.notStrictEqual(index, -1, "the certificate prompt should offer to trust");
-
   return index;
 };
 
@@ -203,9 +198,7 @@ describe("BrowserSession", () => {
         setSpellCheckerLanguages: vi.fn(),
         webRequest: { onBeforeSendHeaders: vi.fn() },
       };
-
       sessions.set(partition, browserSession);
-
       return browserSession;
     });
   });
@@ -243,19 +236,16 @@ describe("BrowserSession", () => {
     Effect.gen(function* () {
       const nativeUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Alpha)/0.0.33 Chrome/146.0.7680.216 Electron/41.5.0 Safari/537.36";
-
       const chromeUserAgent = BrowserSession.chromeUserAgent(
         nativeUserAgent,
         process.versions.chrome ?? "",
       );
-
       electronApp.userAgentFallback = nativeUserAgent;
       defaultSession.setUserAgent.mockReset();
       fromPartition.mockReset();
       fromPartition.mockImplementation((partition: string) => {
         // Like Electron, a new session starts from the app-wide fallback.
         const userAgent = electronApp.userAgentFallback;
-
         const browserSession = {
           clearCache: vi.fn(() => Promise.resolve()),
           clearStorageData: vi.fn(() => Promise.resolve()),
@@ -270,9 +260,7 @@ describe("BrowserSession", () => {
           setSpellCheckerLanguages: vi.fn(),
           webRequest: { onBeforeSendHeaders: vi.fn() },
         };
-
         sessions.set(partition, browserSession);
-
         return browserSession;
       });
 
@@ -284,23 +272,34 @@ describe("BrowserSession", () => {
       assert.strictEqual(electronApp.userAgentFallback, chromeUserAgent);
       // The app window keeps the identity it had, once, before any preview session exists.
       assert.deepStrictEqual(defaultSession.setUserAgent.mock.calls, [[nativeUserAgent]]);
-
       for (const browserSession of sessions.values()) {
         assert.strictEqual(browserSession.getUserAgent(), chromeUserAgent);
         assert.strictEqual(browserSession.setUserAgent.mock.calls.length, 0);
         const [, listener] = browserSession.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
-        let response: Electron.BeforeSendResponse | undefined;
+        let response: unknown;
         listener(
           {
             url: "https://teams.microsoft.com/v2/",
             resourceType: "xhr",
             requestHeaders: { "User-Agent": chromeUserAgent },
           },
-          (next: Electron.BeforeSendResponse) => {
+          (next: unknown) => {
             response = next;
           },
         );
         assert.deepStrictEqual(response, {});
+        // Google's full sign-in flow rejects this browser after the email step; its lite flow does not.
+        listener(
+          {
+            url: "https://accounts.google.com/v3/signin/identifier",
+            resourceType: "xhr",
+            requestHeaders: { "User-Agent": chromeUserAgent },
+          },
+          (next: unknown) => {
+            response = next;
+          },
+        );
+        assert.deepStrictEqual(response, { requestHeaders: { "User-Agent": nativeUserAgent } });
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -308,15 +307,15 @@ describe("BrowserSession", () => {
   it("drops only the app and Electron tokens, as Chrome's reduced User-Agent", () => {
     for (const [native, chrome] of [
       [
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Winograd(Dev)/0.0 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Dev)/0.0 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
       ],
       [
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) WinogradNightly/0.1.8-nightly.20261104.4179 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeNightly/0.1.8-nightly.20261104.4179 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
       ],
       [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WinogradBeta/0.1.9 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeBeta/0.1.9 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
       ],
     ] as const) {
@@ -330,19 +329,15 @@ describe("BrowserSession", () => {
       const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
       yield* browserSessions.getSession("scope-a");
-
       const [, listener] =
         sessions.get(partition)?.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
-
       const send = (url: string, resourceType: string, requestHeaders: Record<string, string>) => {
         let response: { requestHeaders?: Record<string, string> } | undefined;
         listener({ url, resourceType, requestHeaders }, (next: typeof response) => {
           response = next;
         });
-
         return response;
       };
-
       const hints = BrowserSession.lowEntropyClientHints(
         process.versions.chrome ?? "",
         yield* HostProcess.Platform,
@@ -357,7 +352,6 @@ describe("BrowserSession", () => {
           requestHeaders: { Accept: "text/html", ...hints },
         });
       }
-
       // Chromium sends no hints to insecure origins, and subresources already carry the renderer's own.
       assert.deepStrictEqual(send("http://example.com/", "mainFrame", {}), {});
       assert.deepStrictEqual(send("https://example.com/api", "xhr", {}), {});
@@ -388,7 +382,6 @@ describe("BrowserSession", () => {
           granted = value;
         });
         assert.isDefined(granted);
-
         return granted;
       };
 
@@ -399,7 +392,10 @@ describe("BrowserSession", () => {
         "loopback-network",
       ]) {
         assert.isTrue(requestAllows(permission), `request handler should allow ${permission}`);
-        assert.isTrue(checkHandler(null, permission), `check handler should allow ${permission}`);
+        assert.isTrue(
+          checkHandler(null, permission) as boolean,
+          `check handler should allow ${permission}`,
+        );
       }
 
       // `clipboard-write` is not a real Electron permission — the async write API
@@ -413,7 +409,10 @@ describe("BrowserSession", () => {
         "local-network-access",
       ]) {
         assert.isFalse(requestAllows(permission), `request handler should deny ${permission}`);
-        assert.isFalse(checkHandler(null, permission), `check handler should deny ${permission}`);
+        assert.isFalse(
+          checkHandler(null, permission) as boolean,
+          `check handler should deny ${permission}`,
+        );
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -423,10 +422,8 @@ describe("BrowserSession", () => {
       const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
       yield* browserSessions.getSession("scope-a");
-
       const requestHandler =
         sessions.get(partition)?.setPermissionRequestHandler.mock.calls[0]?.[0];
-
       assert.isFunction(requestHandler);
 
       const request = (externalURL: string) =>
@@ -448,7 +445,6 @@ describe("BrowserSession", () => {
       for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"]) {
         assert.isFalse(yield* request(url), `${url} must never open externally`);
       }
-
       assert.strictEqual(showMessageBox.mock.calls.length, 2);
     }).pipe(Effect.provide(layer)),
   );
@@ -477,9 +473,8 @@ describe("BrowserSession", () => {
             isMainFrame: true,
           });
         });
-
       const checkPermission = (origin: string): boolean =>
-        checkHandler(null, permission, origin, {});
+        checkHandler(null, permission, origin, {}) as boolean;
 
       showMessageBox.mockReset();
       showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1);
@@ -525,9 +520,8 @@ describe("BrowserSession", () => {
             isMainFrame: true,
           });
         });
-
       const checkMedia = (origin: string, mediaType: string): boolean =>
-        checkHandler(null, "media", origin, { mediaType });
+        checkHandler(null, "media", origin, { mediaType }) as boolean;
 
       showMessageBox.mockReset();
       showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValueOnce(1);
@@ -565,12 +559,9 @@ describe("BrowserSession", () => {
       const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
       yield* browserSessions.getSession("scope-a");
-
       const requestHandler =
         sessions.get(partition)?.setPermissionRequestHandler.mock.calls[0]?.[0];
-
       assert.isFunction(requestHandler);
-
       const requestMedia = (requestingUrl: string, mediaTypes: ReadonlyArray<string>) =>
         Effect.callback<boolean>((resume) => {
           requestHandler(null, "media", (granted: boolean) => resume(Effect.succeed(granted)), {
@@ -603,10 +594,8 @@ describe("BrowserSession", () => {
       showMessageBox.mockImplementation((options) => {
         if (options.message.startsWith("macOS blocked")) {
           Deferred.doneUnsafe(recoveryShown, Effect.void);
-
           return recoveryAnswer.promise;
         }
-
         return 0;
       });
       assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
@@ -673,20 +662,16 @@ describe("BrowserSession", () => {
       const again = certificateError(browserSession, { url: "https://localhost:18443/other" });
       assert.isTrue(yield* again.trusted);
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
-
       // Its sockets reach the same TLS endpoint, and cannot ask on their own.
       const socket = certificateError(browserSession, {
         url: "wss://localhost:18443/hmr",
         isMainFrame: false,
       });
-
       assert.isTrue(yield* socket.trusted);
-
       const otherSocket = certificateError(browserSession, {
         url: "wss://localhost:18444/hmr",
         isMainFrame: false,
       });
-
       assert.isFalse(yield* otherSocket.trusted);
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
 
@@ -694,12 +679,10 @@ describe("BrowserSession", () => {
       showMessageBox.mockReturnValue(1);
       const otherPort = certificateError(browserSession, { url: "https://localhost:18444/" });
       assert.isFalse(yield* otherPort.trusted);
-
       const renewed = certificateError(browserSession, {
         url: "https://localhost:18443/",
         certificate: { ...selfSignedCertificate, fingerprint: "sha256/renewed" },
       });
-
       assert.isFalse(yield* renewed.trusted);
       assert.strictEqual(showMessageBox.mock.calls.length, 2);
 
@@ -741,7 +724,6 @@ describe("BrowserSession", () => {
     Effect.gen(function* () {
       storage.root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
       const url = "https://localhost:18443/";
-
       const approve = Effect.gen(function* () {
         const browserSessions = yield* BrowserSession.BrowserSession;
         const persistent = yield* browserSessions.getPartition("scope-a");
@@ -752,10 +734,8 @@ describe("BrowserSession", () => {
         showMessageBox.mockImplementation(trustCertificateButton);
         assert.isTrue(yield* certificateError(sessions.get(persistent), { url }).trusted);
         assert.isTrue(yield* certificateError(sessions.get(incognito), { url }).trusted);
-
         return { persistent, incognito };
       });
-
       const { persistent, incognito } = yield* approve.pipe(Effect.provide(layer));
 
       // A restarted app gets fresh Session objects and reads approvals from disk.

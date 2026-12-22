@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import {
   type AtomCommandResult,
   runAtomCommand,
@@ -14,10 +15,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { ParamListBase, StackNavigationProp } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -33,7 +33,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
-export type AnyStack = StackNavigationProp<ParamListBase>;
+export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
 
 /** A machine a project can be added on, with the server settings Add project reads. */
 export interface AddProjectEnvironment {
@@ -52,48 +52,63 @@ export interface AddProjectEnvironment {
 
 function platformFromOs(os: string | null | undefined): string {
   if (os === "windows") return "Win32";
-
   if (os === "darwin") return "MacIntel";
-
   if (os === "linux") return "Linux";
-
   return "";
 }
 
-export const addProjectEnvironmentsAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom)
-    .filter((environment) => environment.isEnabled)
-    .map((environment): AddProjectEnvironment => {
-      const config = get(serverEnvironment.configValueAtom(environment.environmentId));
+export const addProjectEnvironmentsAtom = Atom.make((get) => {
+  const enabled = get(workspaceConnections.environmentsAtom).filter(
+    (environment) => environment.isEnabled,
+  );
+  const pinnedIds = new Set(
+    enabled
+      .filter((environment) => environment.isPinned)
+      .map((environment) => environment.environmentId),
+  );
+  return orderPinnedEnvironmentsFirst(
+    enabled
+      .map((environment): AddProjectEnvironment => {
+        const config = get(serverEnvironment.configValueAtom(environment.environmentId));
+        return {
+          environmentId: environment.environmentId,
+          label: environment.environmentLabel,
+          platform: platformFromOs(config?.environment.platform.os),
+          baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+          newProjectsRoot: config?.newProjectsRoot ?? null,
+          connectionState: environment.connectionState,
+          status: canCreateProjectInEnvironment(environment.connectionState)
+            ? null
+            : connectionStatusText(
+                {
+                  phase: environment.connectionState,
+                  error: environment.connectionError,
+                  traceId: environment.connectionErrorTraceId,
+                },
+                m,
+              ),
+          ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+          offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+        };
+      })
+      .toSorted((left, right) => left.label.localeCompare(right.label)),
+    (item) => pinnedIds.has(item.environmentId),
+  );
+}).pipe(Atom.withLabel("nitro:add-project-environments"));
 
-      return {
-        environmentId: environment.environmentId,
-        label: environment.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os),
-        baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-        newProjectsRoot: config?.newProjectsRoot ?? null,
-        connectionState: environment.connectionState,
-        status: canCreateProjectInEnvironment(environment.connectionState)
-          ? null
-          : connectionStatusText(
-              {
-                phase: environment.connectionState,
-                error: environment.connectionError,
-                traceId: environment.connectionErrorTraceId,
-              },
-              m,
-            ),
-        ghqCloneLayout: config?.settings.ghqCloneLayout === true,
-        offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
-      };
-    })
-    .toSorted((left, right) => left.label.localeCompare(right.label)),
-).pipe(Atom.withLabel("nitro:add-project-environments"));
+export function sortAddProjectEnvironmentsByLabel(
+  environments: ReadonlyArray<AddProjectEnvironment>,
+): ReadonlyArray<AddProjectEnvironment> {
+  return environments.toSorted(
+    (left, right) =>
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId)),
+  );
+}
 
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
-  if (Predicate.isTagged(result, "Success")) return null;
+  if (result._tag === "Success") return null;
   const error = squashAtomCommandFailure(result);
-
   return (
     (error instanceof Error ? errorDisplayMessage(error, m) : null) ?? m(msg("An error occurred."))
   );
@@ -118,24 +133,18 @@ export function openNewChatOnProject(
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
-
     if (draft !== null) {
       setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
     }
   };
-
   const routes = navigation.getState().routes;
-
   if (routes.some((route) => route.name === "NewChat")) {
     selectNewChatProject(ref.environmentId, ref.projectId);
     applyPrompt();
     navigation.popTo("NewChat");
-
     return;
   }
-
   const firstAddProject = routes.findIndex((route) => route.name.startsWith("AddProject"));
-
   if (firstAddProject > 0) navigation.pop(routes.length - firstAddProject);
   openAppLink({ kind: "new-chat" });
   selectNewChatProject(ref.environmentId, ref.projectId);
@@ -158,9 +167,7 @@ export async function openExistingProject(
     environmentId,
     path,
   });
-
   if (existing === null) return false;
-
   if (
     cloneRemoteUrl !== undefined &&
     existing.repositoryIdentity?.canonicalKey !==
@@ -168,10 +175,9 @@ export async function openExistingProject(
   ) {
     return false;
   }
-
   const unarchived =
     existing.archivedAt == null ||
-    Predicate.isTagged(
+    (
       await runAtomCommand(
         appAtomRegistry,
         projectEnvironment.update,
@@ -180,10 +186,8 @@ export async function openExistingProject(
           input: { projectId: existing.id, archived: false },
         },
         { reportFailure: false },
-      ),
-      "Success",
-    );
-
+      )
+    )._tag === "Success";
   alert(
     m(msg("Project already exists")),
     unarchived
@@ -194,7 +198,6 @@ export async function openExistingProject(
     environmentId: existing.environmentId,
     projectId: existing.id,
   });
-
   return true;
 }
 
@@ -207,19 +210,15 @@ export async function suggestAppAccessForRemote(
   remoteUrl: string,
 ): Promise<void> {
   const target = appSignInTargetForRemote(remoteUrl);
-
   if (target === null) return;
-
   const result = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.checkAppAccess,
     { environmentId, input: target.input },
     { reportFailure: false, reportDefect: false },
   );
-
-  if (!Predicate.isTagged(result, "Success") || result.value.status !== "not-covered") return;
+  if (result._tag !== "Success" || result.value.status !== "not-covered") return;
   const owner = target.input.repository.split("/")[0] ?? target.input.repository;
-
   const index = await showAlert(
     m(msg`Give ${{ app: target.appSignIn.appName }} access to ${{ owner }}`),
     m(
@@ -230,6 +229,5 @@ export async function suggestAppAccessForRemote(
       { title: m(msg({ context: "verb, installs the GitHub app" })`Install`) },
     ],
   );
-
   if (index === 1) openUrl(target.appSignIn.installUrl);
 }

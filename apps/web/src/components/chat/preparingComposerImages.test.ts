@@ -25,14 +25,12 @@ it("holds a message send until its images join the draft, and cancels on edit, c
   const draftTarget = scopeThreadRef(EnvironmentId.make("environment-held"), ThreadId.make("held"));
   const target = composerTargetKey(draftTarget);
   const drafts = useComposerDraftStore.getState();
-
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(target);
       drafts.clearComposerContent(draftTarget);
     },
   };
-
   drafts.setPrompt(draftTarget, "check");
   expect(holdComposerSend(draftTarget)).toBeNull();
 
@@ -54,6 +52,10 @@ it("holds a message send until its images join the draft, and cancels on edit, c
       ]),
     () => cancelHeldComposerSend(target),
     () => addPreparingComposerImages(target, [preparingImage("added-mid-wait")]),
+    () => {
+      addPreparingComposerImages("question-answer", [preparingImage("set-aside")]);
+      movePreparingComposerImagesToThread("question-answer", draftTarget);
+    },
     () => removePreparingComposerImages(target, new Set(["later"]), { cancelSubmission: true }),
   ]) {
     addPreparingComposerImages(target, [preparingImage("later")]);
@@ -69,22 +71,18 @@ it("distinguishes draft edits from attachment progress while routing a send", ()
   const draftTarget = scopeThreadRef(environmentId, ThreadId.make("routing"));
   const target = composerTargetKey(draftTarget);
   const drafts = useComposerDraftStore.getState();
-
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(target);
       drafts.clearComposerContent(draftTarget);
     },
   };
-
   const file = new File(["text"], "notes.txt", { type: "text/plain" });
   drafts.setPrompt(draftTarget, "read these");
-
   const setEffort = (value: string) =>
     drafts.setProviderModelOptions(draftTarget, ProviderDriverKind.make("codex"), [
       { id: "reasoningEffort", value },
     ]);
-
   setEffort("medium");
   const finishSameEffortSend = watchComposerSendEdits(draftTarget);
   setEffort("medium");
@@ -134,14 +132,12 @@ it("returns images set aside while preparing so they finish in the answer again"
   const thread = scopeThreadRef(EnvironmentId.make("environment-aside"), ThreadId.make("aside"));
   const threadKey = composerTargetKey(thread);
   const answer = "question-answer";
-
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(answer);
       cancelPreparingComposerImages(threadKey);
     },
   };
-
   const restored = preparingImage("restored");
   addPreparingComposerImages(answer, [restored]);
   movePreparingComposerImagesToThread(answer, thread);

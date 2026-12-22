@@ -18,7 +18,6 @@ describe("connectCliAuth", () => {
       challenge: "challenge-1",
       loopbackPort: 34338,
     });
-
     expect(authorizeUrl).not.toBeNull();
 
     const url = new URL(authorizeUrl!);

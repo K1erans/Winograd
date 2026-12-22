@@ -16,7 +16,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { Predicate } from "effect";
 
 export interface TestSourceControlHostOptions {
   readonly settings?: ServerSettings;
@@ -56,10 +55,10 @@ export const layer = (
   Layer.effectContext(
     Effect.gen(function* () {
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
-
-      const update = (patch: ServerSettingsPatch) =>
-        Ref.updateAndGet(settings, (current) => applyServerSettingsPatch(current, patch));
-
+      const update = (patch: ServerSettingsPatch, guard?: (current: ServerSettings) => boolean) =>
+        Ref.updateAndGet(settings, (current) =>
+          guard && !guard(current) ? current : applyServerSettingsPatch(current, patch),
+        );
       const host = SourceControlHost.SourceControlHost.of({
         settings: { get: Ref.get(settings), getWithSecrets: () => Ref.get(settings), update },
         process: {
@@ -69,7 +68,6 @@ export const layer = (
         },
         git: { ...failingGit, ...options.git },
       });
-
       return Context.make(SourceControlHost.SourceControlHost, host).pipe(
         Context.add(TestSourceControlHostSettings, {
           update: (patch) => Effect.asVoid(update(patch)),
@@ -101,7 +99,6 @@ const collectText = <E>(stream: Stream.Stream<Uint8Array, E>, maxBytes: number, 
       const bytes = Buffer.concat(Array.from(chunks));
       const truncated = bytes.byteLength > maxBytes;
       const text = bytes.subarray(0, maxBytes).toString("utf8");
-
       return { text: truncated ? `${text}${marker}` : text, truncated };
     }),
   );
@@ -124,21 +121,15 @@ const runForReal = (
     cwd: input.cwd,
     argumentCount: input.args.length,
   };
-
   const maxBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const marker = input.appendTruncationMarker ? TRUNCATION_MARKER : "";
-
   return Effect.gen(function* () {
     const child = yield* spawner.spawn(
-      ChildProcess.make(
-        input.command,
-        input.args,
-        input.env === undefined
-          ? { cwd: input.spawnCwd ?? input.cwd }
-          : { cwd: input.spawnCwd ?? input.cwd, env: input.env, extendEnv: true },
-      ),
+      ChildProcess.make(input.command, input.args, {
+        cwd: input.spawnCwd ?? input.cwd,
+        ...(input.env === undefined ? {} : { env: input.env, extendEnv: true }),
+      }),
     );
-
     const [stdout, stderr] = yield* Effect.all(
       [
         collectText(
@@ -157,9 +148,7 @@ const runForReal = (
       ],
       { concurrency: "unbounded" },
     );
-
     const exitCode = yield* child.exitCode;
-
     if (exitCode !== 0 && !input.allowNonZeroExit) {
       return yield* VcsProcessExitError.fromProcessExit(
         context,
@@ -168,7 +157,6 @@ const runForReal = (
         input.notFoundDetail === undefined ? undefined : { notFoundDetail: input.notFoundDetail },
       );
     }
-
     return {
       exitCode,
       stdout: stdout.text,
@@ -194,10 +182,8 @@ export const layerWithRealGit = (
   Layer.unwrap(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
       const run = (input: SourceControlHost.SourceControlProcessInput) =>
         runForReal(spawner, input);
-
       return layer({
         ...options,
         process: { run, ...options.process },
@@ -206,26 +192,15 @@ export const layerWithRealGit = (
             run({ ...input, command: "git" }).pipe(
               Effect.mapError(
                 (cause) =>
-                  new GitCommandError(
-                    Predicate.isTagged(cause, "VcsProcessExitError")
-                      ? {
-                          operation: input.operation,
-                          command: "git",
-                          cwd: input.cwd,
-                          argumentCount: input.args.length,
-                          exitCode: cause.exitCode,
-                          detail: cause.message,
-                          cause,
-                        }
-                      : {
-                          operation: input.operation,
-                          command: "git",
-                          cwd: input.cwd,
-                          argumentCount: input.args.length,
-                          detail: cause.message,
-                          cause,
-                        },
-                  ),
+                  new GitCommandError({
+                    operation: input.operation,
+                    command: "git",
+                    cwd: input.cwd,
+                    argumentCount: input.args.length,
+                    ...(cause._tag === "VcsProcessExitError" ? { exitCode: cause.exitCode } : {}),
+                    detail: cause.message,
+                    cause,
+                  }),
               ),
             ),
           ...options.git,

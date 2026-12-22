@@ -5,9 +5,14 @@ import {
   createRoute,
   createRouter,
   redirect,
+  type ParsedLocation,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+import {
+  redirectSettingsEntry,
+  retainSettingsScope,
+  validateSettingsRouteSearch,
+} from "./settingsScopeNavigation";
 
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
@@ -20,7 +25,6 @@ const checkoutSearch = {
 
 function createSettingsRouter(initialEntry = "/settings/general") {
   const root = createRootRoute();
-
   const settings = createRoute({
     getParentRoute: () => root,
     path: "settings",
@@ -32,24 +36,20 @@ function createSettingsRouter(initialEntry = "/settings/general") {
       }
     },
   });
-
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
   const sourceControl = createRoute({ getParentRoute: () => settings, path: "source-control" });
-
   const providers = createRoute({
     getParentRoute: () => settings,
     path: "providers",
     validateSearch: ProvidersRoute.options.validateSearch,
   });
-
   const scheduledTasks = createRoute({
     getParentRoute: () => settings,
     path: "scheduled-tasks",
     validateSearch: validateScheduledTasksSearch,
   });
-
   const legacyProject = createRoute({
     getParentRoute: () => root,
     path: "projects/$projectKey",
@@ -61,7 +61,6 @@ function createSettingsRouter(initialEntry = "/settings/general") {
       });
     },
   });
-
   return createRouter({
     routeTree: root.addChildren([
       settings.addChildren([
@@ -79,6 +78,40 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 }
 
 describe("settings scope navigation", () => {
+  it.each([
+    ["/settings", "/settings/general"],
+    ["/settings/", "/settings/general"],
+    ["/settings/integrations/", "/settings/browser"],
+  ])("redirects %s to %s", (pathname, to) => {
+    const location = { pathname, hash: "" } as ParsedLocation;
+    expect(() => redirectSettingsEntry({ location })).toThrow(
+      expect.objectContaining({ options: expect.objectContaining({ to }) }),
+    );
+  });
+
+  it("sends a root settings link to the page that holds its anchor", async () => {
+    const root = createRootRoute();
+    const settings = createRoute({
+      getParentRoute: () => root,
+      path: "settings",
+      beforeLoad: redirectSettingsEntry,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        settings.addChildren(
+          ["general", "access"].map((path) =>
+            createRoute({ getParentRoute: () => settings, path }),
+          ),
+        ),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/settings/access"] }),
+    });
+    await router.navigate({ href: "/settings#authorized-clients" });
+    expect(router.state.redirect?.options.href).toBe("/settings/general#authorized-clients");
+    await router.navigate({ href: "/settings/general#authorized-clients" });
+    expect(router.state.redirect?.options.href).toBe("/settings/access#authorized-clients");
+  });
+
   it("clears a checkout when selecting all environments and all projects", async () => {
     const router = createSettingsRouter();
     await router.navigate({ to: "/settings/general", search: checkoutSearch, hash: "old-setting" });
@@ -138,7 +171,6 @@ describe("settings scope navigation", () => {
         machine: "another-server",
         checkout: "another-server:/home/user/Another checkout",
       };
-
       await router.navigate({
         from: "/settings",
         to: router.state.location.pathname,

@@ -21,7 +21,6 @@ import { ChildProcessSpawner } from "effect/process";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 type FoundPolicy = Effect.Success<ReturnType<typeof readManagedPolicy>>;
-
 const isManagedPolicyFileError = Schema.is(ManagedPolicyFileError);
 
 export class DesktopManagedPolicy extends Context.Service<
@@ -36,7 +35,6 @@ export const layer = Layer.effect(
   DesktopManagedPolicy,
   Effect.gen(function* () {
     const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
-
     const read = yield* Effect.cached(
       readManagedPolicy(platform).pipe(
         Effect.provideService(FileSystem.FileSystem, yield* FileSystem.FileSystem),
@@ -47,7 +45,6 @@ export const layer = Layer.effect(
         Effect.provideService(WindowsRegistry, yield* WindowsRegistry),
       ),
     );
-
     return DesktopManagedPolicy.of({ read });
   }),
 ).pipe(Layer.provide(layerWindowsRegistry(() => import("ffi-rs"))));

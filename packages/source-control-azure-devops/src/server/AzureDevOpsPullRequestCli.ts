@@ -112,23 +112,17 @@ export type AzureDevOpsPullRequestCliError =
 
 const REST_API_VERSION = "7.1";
 const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-
 /** A 2,000-file page exceeds the default 1 MiB output budget. */
 const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-
 /** JSON escaping and base64 can exceed the decoded file's size. */
 const ITEM_CONTENT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
-
 /** A larger batch is left to per-file reads rather than held in memory at once. */
 const BLOB_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
-
 /** Matches what a per-file read could carry. */
 const BLOB_MAX_BYTES = ITEM_CONTENT_MAX_OUTPUT_BYTES;
-
 /** Blobs past this, together, are left to per-file reads, which hold a few at a time. */
 const BLOB_BATCH_MAX_BYTES = 16 * 1024 * 1024;
 const BLOB_ID = /^[0-9a-f]{40}$/i;
-
 /** Review history is unpaged and independent of diff size. */
 const REVIEW_HISTORY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
@@ -277,7 +271,6 @@ function involvementFilters(input: {
   readonly author?: string | undefined;
 }): ReadonlyArray<readonly [option: string, value: string]> {
   const author = input.author === undefined ? [] : [["--creator", input.author] as const];
-
   switch (input.involvement) {
     case "authored":
       return [["--creator", input.viewer]];
@@ -324,7 +317,6 @@ function actionArgs(
 
 function isReviewerName(value: string): boolean {
   const name = value.trim();
-
   return name.length > 0 && !name.startsWith("-");
 }
 
@@ -340,22 +332,13 @@ export const make = Effect.gen(function* () {
     readonly args: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly stdin?: string | undefined;
-  }) => {
-    let request: Parameters<typeof azure.execute>[0] = {
+  }) =>
+    azure.execute({
       cwd: input.cwd,
       args: [...input.args, "--only-show-errors", "--output", "json"],
-    };
-
-    if (input.maxOutputBytes !== undefined) {
-      request = { ...request, maxOutputBytes: input.maxOutputBytes };
-    }
-
-    if (input.stdin !== undefined) {
-      request = { ...request, stdin: input.stdin };
-    }
-
-    return azure.execute(request);
-  };
+      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+      ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+    });
 
   /**
    * `textOption`s for one command. az has one stdin, so each further value starting with `@`
@@ -370,36 +353,28 @@ export const make = Effect.gen(function* () {
       option,
       ...AzureDevOpsCli.textOption(option, value),
     }));
-
     const piped = options.find((option) => option.stdin !== undefined);
     const filed = options.filter((option) => option.stdin !== undefined && option !== piped);
-
     const readFailure = (cause: unknown) =>
       new AzureDevOpsPullRequestReadError({ command: "az", cwd, operation, cause });
-
     const directory =
       filed.length === 0
         ? ""
         : yield* fileSystem
             .makeTempDirectoryScoped({ prefix: "t3-azure-values-" })
             .pipe(Effect.mapError(readFailure));
-
     const fileOf = (option: (typeof options)[number]) => {
       const index = filed.indexOf(option);
-
       return index === -1 ? null : `${directory}/${index}`;
     };
-
     for (const option of filed) {
       yield* fileSystem
         .writeFileString(`${fileOf(option)}`, option.stdin ?? "")
         .pipe(Effect.mapError(readFailure));
     }
-
     return {
       args: options.map((option) => {
         const file = fileOf(option);
-
         return file === null ? option.arg : `${option.option}=@${file}`;
       }),
       stdin: piped?.stdin,
@@ -416,51 +391,28 @@ export const make = Effect.gen(function* () {
     readonly maxOutputBytes?: number;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
-    executeJson(
-      input.maxOutputBytes === undefined
-        ? {
-            cwd: input.cwd,
-            args: [
-              "devops",
-              "invoke",
-              ...detectArgs,
-              "--area",
-              "git",
-              "--resource",
-              input.resource,
-              "--api-version",
-              REST_API_VERSION,
-              "--route-parameters",
-              ...input.routeParameters,
-              ...(input.queryParameters === undefined
-                ? []
-                : ["--query-parameters", ...input.queryParameters]),
-            ],
-          }
-        : {
-            cwd: input.cwd,
-            maxOutputBytes: input.maxOutputBytes,
-            args: [
-              "devops",
-              "invoke",
-              ...detectArgs,
-              "--area",
-              "git",
-              "--resource",
-              input.resource,
-              "--api-version",
-              REST_API_VERSION,
-              "--route-parameters",
-              ...input.routeParameters,
-              ...(input.queryParameters === undefined
-                ? []
-                : ["--query-parameters", ...input.queryParameters]),
-            ],
-          },
-    ).pipe(
+    executeJson({
+      cwd: input.cwd,
+      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+      args: [
+        "devops",
+        "invoke",
+        ...detectArgs,
+        "--area",
+        "git",
+        "--resource",
+        input.resource,
+        "--api-version",
+        REST_API_VERSION,
+        "--route-parameters",
+        ...input.routeParameters,
+        ...(input.queryParameters === undefined
+          ? []
+          : ["--query-parameters", ...input.queryParameters]),
+      ],
+    }).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
-
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -512,7 +464,6 @@ export const make = Effect.gen(function* () {
   > => {
     const remaining = input.limit - input.items.length;
     const top = remaining + 1;
-
     // The name, viewer and author filter come from a remote, Azure and the user.
     return textOptions(input.cwd, "listPullRequests", [
       ["--repository", input.repository],
@@ -541,7 +492,6 @@ export const make = Effect.gen(function* () {
       Effect.scoped,
       Effect.flatMap((result) => {
         const raw = result.stdout.trim();
-
         if (raw.length === 0) {
           return Effect.succeed({
             items: input.items,
@@ -549,9 +499,7 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance,
           });
         }
-
         const decoded = decodePullRequestListJson(raw);
-
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new AzureDevOpsPullRequestReadError({
@@ -564,10 +512,8 @@ export const make = Effect.gen(function* () {
         }
 
         const lastItemIndex = decoded.success.rawIndexes[remaining - 1];
-
         if (lastItemIndex !== undefined) {
           const consumed = lastItemIndex + 1;
-
           return Effect.succeed({
             items: [...input.items, ...decoded.success.items.slice(0, remaining)],
             truncated: consumed < decoded.success.rawCount || decoded.success.rawCount === top,
@@ -576,7 +522,6 @@ export const make = Effect.gen(function* () {
         }
 
         const items = [...input.items, ...decoded.success.items];
-
         if (decoded.success.rawCount < top) {
           return Effect.succeed({
             items,
@@ -584,7 +529,6 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance + decoded.success.rawCount,
           });
         }
-
         return listPullRequestPage({
           ...input,
           skip: input.skip + decoded.success.rawCount,
@@ -597,41 +541,9 @@ export const make = Effect.gen(function* () {
 
   return AzureDevOpsPullRequestCli.of({
     getViewer: Effect.fn("AzureDevOpsPullRequestCli.getViewer")(function (input) {
-      const resolveViaPullRequestCreator = () =>
-        executeJson({
-          cwd: input.cwd,
-          args: [
-            "repos",
-            "pr",
-            "list",
-            ...detectArgs,
-            "--creator",
-            "me",
-            "--status",
-            "all",
-            "--top",
-            "1",
-          ],
-        }).pipe(
-          Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
-            const decoded = decodePullRequestListJson(result.stdout.trim() || "[]");
-
-            const login = Result.isSuccess(decoded)
-              ? decoded.success.items[0]?.author?.login
-              : undefined;
-
-            return login === undefined
-              ? Effect.fail(
-                  new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
-                )
-              : Effect.succeed(login);
-          }),
-        );
-
       return executeJson({ cwd: input.cwd, args: ["account", "show", "--query", "user"] }).pipe(
         Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
           const decoded = decodeViewerJson(`{"user":${result.stdout.trim() || "null"}}`);
-
           if (!Result.isSuccess(decoded)) {
             return Effect.fail(
               new AzureDevOpsPullRequestReadError({
@@ -642,25 +554,42 @@ export const make = Effect.gen(function* () {
               }),
             );
           }
-
           return decoded.success === null
             ? Effect.fail(new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }))
             : Effect.succeed(decoded.success);
         }),
         // `az account show` cannot identify PAT logins; the extension resolves `--creator me`.
-        Effect.catchTags({
-          AzureDevOpsCliAuthenticationError: resolveViaPullRequestCreator,
-          AzureDevOpsCliRateLimitError: resolveViaPullRequestCreator,
-          AzureDevOpsPullRequestNotFoundError: resolveViaPullRequestCreator,
-          AzureDevOpsCommandFailedError: resolveViaPullRequestCreator,
-          AzureDevOpsPullRequestListDecodeError: resolveViaPullRequestCreator,
-          AzureDevOpsPullRequestDecodeError: resolveViaPullRequestCreator,
-          AzureDevOpsRepositoryDecodeError: resolveViaPullRequestCreator,
-          AzureDevOpsPullRequestReadError: resolveViaPullRequestCreator,
-          AzureDevOpsPullRequestIncompleteError: resolveViaPullRequestCreator,
-          AzureDevOpsReviewerNameError: resolveViaPullRequestCreator,
-          AzureDevOpsViewerUnavailableError: resolveViaPullRequestCreator,
-        }),
+        Effect.catchIf(
+          (error) => error._tag !== "AzureDevOpsCliUnavailableError",
+          () =>
+            executeJson({
+              cwd: input.cwd,
+              args: [
+                "repos",
+                "pr",
+                "list",
+                ...detectArgs,
+                "--creator",
+                "me",
+                "--status",
+                "all",
+                "--top",
+                "1",
+              ],
+            }).pipe(
+              Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
+                const decoded = decodePullRequestListJson(result.stdout.trim() || "[]");
+                const login = Result.isSuccess(decoded)
+                  ? decoded.success.items[0]?.author?.login
+                  : undefined;
+                return login === undefined
+                  ? Effect.fail(
+                      new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
+                    )
+                  : Effect.succeed(login);
+              }),
+            ),
+        ),
       );
     }),
 
@@ -687,7 +616,6 @@ export const make = Effect.gen(function* () {
         Effect.flatMap(
           (result): Effect.Effect<AzureDevOpsPullRequest, AzureDevOpsPullRequestCliError> => {
             const decoded = decodePullRequestJson(result.stdout.trim());
-
             if (!Result.isSuccess(decoded)) {
               return Effect.fail(
                 new AzureDevOpsPullRequestReadError({
@@ -698,7 +626,6 @@ export const make = Effect.gen(function* () {
                 }),
               );
             }
-
             return decoded.success === null
               ? Effect.fail(
                   new AzureDevOpsPullRequestIncompleteError({
@@ -721,9 +648,7 @@ export const make = Effect.gen(function* () {
           operation: "listPolicyChecks",
           cause,
         });
-
       const checks: PullRequestCheck[] = [];
-
       for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
         const result = yield* executeJson({
           cwd: input.cwd,
@@ -741,16 +666,12 @@ export const make = Effect.gen(function* () {
             String(skip),
           ],
         });
-
         if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
         const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
-
         if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
         checks.push(...page.success.checks);
-
         if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
       }
-
       return yield* unreadable("Policy evaluations exceeded the read limit");
     }),
 
@@ -798,7 +719,6 @@ export const make = Effect.gen(function* () {
             maxOutputBytes: CHANGE_ENTRIES_MAX_OUTPUT_BYTES,
             decode: decodeIterationChangesJson,
           });
-
         const from = (
           skip: number,
           collected: ReadonlyArray<AzureDevOpsChangeEntry>,
@@ -806,31 +726,24 @@ export const make = Effect.gen(function* () {
           page(skip).pipe(
             Effect.flatMap((answer) => {
               const changes = [...collected, ...answer.changes];
-
               if (answer.nextSkip === null) return Effect.succeed({ changes, truncated: false });
-
               return answer.nextSkip <= skip || answer.nextSkip >= MAX_CHANGE_ENTRIES
                 ? Effect.succeed({ changes, truncated: true })
                 : from(answer.nextSkip, changes);
             }),
           );
-
         return from(0, []);
       },
     ),
 
     readBlobs: Effect.fn("AzureDevOpsPullRequestCli.readBlobs")(function* (input) {
       const requested = new Map<string, string>();
-
       // Azure states ids in uppercase and names entries in lowercase.
       for (const id of input.objectIds) {
         const key = id.toLowerCase();
-
         if (BLOB_ID.test(id) && !requested.has(key)) requested.set(key, id);
       }
-
       if (requested.size === 0) return new Map<string, AzureDevOpsItemContent>();
-
       const readFailure = (cause: unknown) =>
         new AzureDevOpsPullRequestReadError({
           command: "az",
@@ -838,13 +751,11 @@ export const make = Effect.gen(function* () {
           operation: "readBlobs",
           cause,
         });
-
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const directory = yield* fileSystem
             .makeTempDirectoryScoped({ prefix: "t3-azure-blobs-" })
             .pipe(Effect.mapError(readFailure));
-
           const request = `${directory}/ids.json`;
           // invoke refuses to overwrite its output, so the archive gets a name nothing holds yet.
           const archive = `${directory}/blobs.zip`;
@@ -879,26 +790,19 @@ export const make = Effect.gen(function* () {
               "--only-show-errors",
             ],
           });
-
           const size = yield* fileSystem.stat(archive).pipe(
             Effect.map((info) => Number(info.size)),
             Effect.mapError(readFailure),
           );
-
           const contents = new Map<string, AzureDevOpsItemContent>();
-
           if (size > BLOB_ARCHIVE_MAX_BYTES) return contents;
           const zip = yield* fileSystem.readFile(archive).pipe(Effect.mapError(readFailure));
           const entries = readBlobZip(zip, BLOB_MAX_BYTES, BLOB_BATCH_MAX_BYTES);
-
           if (entries === null) return yield* readFailure("Azure returned an unreadable archive.");
-
           for (const [id, bytes] of entries) {
             const content = requested.has(id) ? blobContent(bytes) : null;
-
             if (content !== null) contents.set(id, content);
           }
-
           return contents;
         }),
       );
@@ -931,7 +835,6 @@ export const make = Effect.gen(function* () {
         if (input.reviewers.some((reviewer) => !isReviewerName(reviewer))) {
           return yield* new AzureDevOpsReviewerNameError({ command: "az", cwd: input.cwd });
         }
-
         return yield* azure
           .execute({
             cwd: input.cwd,
@@ -977,7 +880,6 @@ export const make = Effect.gen(function* () {
             // `pr update` prints the pull request it left, in the shape `pr show` prints.
             Effect.map((result) => {
               const decoded = decodePullRequestJson(result.stdout.trim());
-
               return Result.isSuccess(decoded) ? (decoded.success ?? undefined) : undefined;
             }),
           );
@@ -992,52 +894,31 @@ export const make = Effect.gen(function* () {
           ? []
           : [AzureDevOpsCli.textOption("--description", input.body)]),
       ];
-
       // az has one stdin, so each value read from it needs its own call.
       const batches =
         fields.filter((field) => field.stdin !== undefined).length > 1
           ? fields.map((field) => [field])
           : [fields];
-
       return Effect.forEach(
         batches,
         (batch) => {
           const stdin = batch.find((field) => field.stdin !== undefined)?.stdin;
-
-          return azure.execute(
-            stdin === undefined
-              ? {
-                  cwd: input.cwd,
-                  args: [
-                    "repos",
-                    "pr",
-                    "update",
-                    ...detectArgs,
-                    "--id",
-                    String(input.number),
-                    ...batch.map((field) => field.arg),
-                    "--only-show-errors",
-                    "--output",
-                    "json",
-                  ],
-                }
-              : {
-                  cwd: input.cwd,
-                  args: [
-                    "repos",
-                    "pr",
-                    "update",
-                    ...detectArgs,
-                    "--id",
-                    String(input.number),
-                    ...batch.map((field) => field.arg),
-                    "--only-show-errors",
-                    "--output",
-                    "json",
-                  ],
-                  stdin,
-                },
-          );
+          return azure.execute({
+            cwd: input.cwd,
+            args: [
+              "repos",
+              "pr",
+              "update",
+              ...detectArgs,
+              "--id",
+              String(input.number),
+              ...batch.map((field) => field.arg),
+              "--only-show-errors",
+              "--output",
+              "json",
+            ],
+            ...(stdin === undefined ? {} : { stdin }),
+          });
         },
         { discard: true },
       );

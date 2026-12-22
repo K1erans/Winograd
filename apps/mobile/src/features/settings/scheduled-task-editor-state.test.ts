@@ -44,7 +44,6 @@ describe("new scheduled task link", () => {
     environmentLabel: "Environment",
     draft: createDraft(null, null),
   };
-
   const newTaskLink = {
     routes: [
       { name: "Home" },

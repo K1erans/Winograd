@@ -8,6 +8,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One row of mutually exclusive filter chips. */
@@ -17,12 +18,10 @@ export function FilterChips<Value extends string>(props: {
   readonly onSelect: (value: Value) => void;
 }) {
   const theme = useTheme();
-
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {props.options.map((option) => {
         const on = option.value === props.selected;
-
         return (
           <Pressable
             key={option.value}
@@ -62,7 +61,6 @@ export function StatePill(props: {
   readonly color: string;
 }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -92,14 +90,11 @@ export function LabelPills(props: {
 }) {
   const theme = useTheme();
   const shown = props.limit === undefined ? props.labels : props.labels.slice(0, props.limit);
-
   if (shown.length === 0) return null;
-
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {shown.map((label) => {
         const color = labelColor(label.color);
-
         return (
           <View
             key={label.name}
@@ -120,7 +115,7 @@ export function LabelPills(props: {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
               {label.name}
             </Text>
           </View>
@@ -132,7 +127,6 @@ export function LabelPills(props: {
 
 export function labelColor(color: string | null) {
   const hex = color?.replace(/^#/, "");
-
   return hex && /^[\da-f]{6}$/i.test(hex) ? `#${hex}` : null;
 }
 
@@ -141,9 +135,10 @@ export function ListMessage(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail?: string;
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{ paddingTop: 96, paddingLeft: 32, paddingRight: 32, alignItems: "center", gap: 8 }}
@@ -156,6 +151,9 @@ export function ListMessage(props: {
         <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
           {props.detail}
         </Text>
+      ) : null}
+      {props.actionLabel !== undefined && props.onAction !== undefined ? (
+        <TextButton label={props.actionLabel} onPress={props.onAction} color={theme.primaryText} />
       ) : null}
     </View>
   );
@@ -170,18 +168,18 @@ export function TextButton(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-
   return (
     <Pressable
-      onPress={() => {
-        if (props.busy !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.busy === true}
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text
         fontSize={15}
         fontWeight="semibold"
-        color={props.busy === true ? theme.tertiary : (props.color ?? theme.primary)}
+        color={
+          props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
+        }
       >
         {props.busy === true ? m(msg("Loading…")) : props.label}
       </Text>
@@ -203,8 +201,10 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
-  const sides = useSafeArea("bottom", "left", "right");
+  const sides = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
+  const draftRef = useRef("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -217,28 +217,17 @@ export function CommentComposer(props: {
     setError(null);
     void props.onSend(body).then((failure) => {
       setSending(false);
-
       if (failure !== null) {
         setError(failure);
-
         return;
       }
-
+      if (draftRef.current !== body) return;
+      draftRef.current = "";
       setDraft("");
       input.current?.setText("");
       input.current?.blur();
     });
   };
-
-  const glassStyle =
-    Platform.OS === "android"
-      ? {
-          cornerRadius: COMPOSER_MIN_HEIGHT / 2,
-          background: theme.composerSurface,
-          borderWidth: 1,
-          borderColor: theme.composerBorder,
-        }
-      : { cornerRadius: COMPOSER_MIN_HEIGHT / 2 };
 
   return (
     <View
@@ -246,7 +235,7 @@ export function CommentComposer(props: {
         position: "absolute",
         left: sides.left + 12,
         right: sides.right + 12,
-        bottom: (props.bottomInset ?? sides.bottom) + 8,
+        bottom: (props.bottomInset ?? bottomInset) + 8,
         gap: 6,
       }}
     >
@@ -261,7 +250,16 @@ export function CommentComposer(props: {
         </Text>
       )}
       <LiquidGlassView
-        style={glassStyle}
+        style={{
+          cornerRadius: COMPOSER_MIN_HEIGHT / 2,
+          ...(Platform.OS === "android"
+            ? {
+                background: theme.composerSurface,
+                borderWidth: 1,
+                borderColor: theme.composerBorder,
+              }
+            : {}),
+        }}
         layout={{
           flexDirection: "row",
           alignItems: "flex-end",
@@ -278,7 +276,10 @@ export function CommentComposer(props: {
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={(change) => {
+            draftRef.current = change.text;
+            setDraft(change.text);
+          }}
           layout={{
             flex: 1,
             height: undefined,

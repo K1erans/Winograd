@@ -21,6 +21,7 @@ interface WorkspaceFileDropHost {
   setDragActive(active: boolean): void;
   addFiles(files: File[]): void;
   addFolders(folders: File[]): void;
+  onUnreadyImages?: (count: number) => void;
 }
 
 function isFileDrag(event: WorkspaceFileDragEvent): boolean {
@@ -28,52 +29,44 @@ function isFileDrag(event: WorkspaceFileDragEvent): boolean {
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {
-  // SAFETY: a drag event's related target is the DOM node the pointer moved from or to.
   return event.relatedTarget !== null && event.currentTarget.contains(event.relatedTarget as Node);
-}
-
-interface TransferredFiles {
-  files: File[];
-  folders: File[];
-  /** Image items with no file yet, as Chromium offers a Universal Clipboard photo still on its way. */
-  unreadyImages: number;
 }
 
 export function splitTransferredFiles(
   dataTransfer: Pick<WorkspaceFileDragEvent["dataTransfer"], "files" | "items">,
-): TransferredFiles {
+): {
+  files: File[];
+  folders: File[];
+  /** Image items with no file yet, as Chromium offers a Universal Clipboard photo still on its way. */
+  unreadyImages: number;
+} {
   if (dataTransfer.items === undefined)
     return { files: Array.from(dataTransfer.files), folders: [], unreadyImages: 0 };
 
   const files: File[] = [];
   const folders: File[] = [];
   let unreadyImages = 0;
-
   for (const item of dataTransfer.items) {
     if (item.kind !== "file") continue;
     const file = item.getAsFile();
-
     if (file === null) {
       if (item.type?.toLowerCase().startsWith("image/")) unreadyImages += 1;
       continue;
     }
-
     if (item.webkitGetAsEntry()?.isDirectory === true) {
       folders.push(file);
     } else {
       files.push(file);
     }
   }
-
   return { files, folders, unreadyImages };
 }
 
-export function createWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
+export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
   return {
     onDragEnter(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
-
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(true);
     },
@@ -86,7 +79,6 @@ export function createWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
     onDragLeave(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
-
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(false);
     },
@@ -94,11 +86,10 @@ export function createWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
       host.setDragActive(false);
-      const { files, folders } = splitTransferredFiles(event.dataTransfer);
-
+      const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
       if (files.length > 0) host.addFiles(files);
-
       if (folders.length > 0) host.addFolders(folders);
+      if (unreadyImages > 0) host.onUnreadyImages?.(unreadyImages);
     },
   };
 }

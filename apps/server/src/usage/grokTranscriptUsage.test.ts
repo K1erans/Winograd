@@ -8,8 +8,8 @@ describe("parseGrokLine", () => {
     promptId?: string;
     timestamp?: number;
     agentTimestampMs?: number;
-    usage?: Record<string, number>;
-    modelUsage?: Record<string, Record<string, number>> | null;
+    usage?: Record<string, unknown>;
+    modelUsage?: Record<string, Record<string, unknown>> | null;
   }): string {
     const modelUsage =
       overrides && "modelUsage" in overrides
@@ -26,21 +26,6 @@ describe("parseGrokLine", () => {
             },
           };
 
-    const turnUsage = {
-      inputTokens: 20_272,
-      outputTokens: 272,
-      totalTokens: 20_544,
-      cachedReadTokens: 11_264,
-      cacheCreationTokens: 0,
-      reasoningTokens: 180,
-      costUsdTicks: 230_272_000,
-    };
-
-    const usage =
-      modelUsage === null
-        ? { ...turnUsage, ...overrides?.usage }
-        : { ...turnUsage, modelUsage, ...overrides?.usage };
-
     return JSON.stringify({
       timestamp: overrides?.timestamp ?? 1_786_372_566,
       method: "_x.ai/session/update",
@@ -50,7 +35,17 @@ describe("parseGrokLine", () => {
           sessionUpdate: "turn_completed",
           prompt_id: overrides?.promptId ?? "prompt-1",
           stop_reason: "end_turn",
-          usage,
+          usage: {
+            inputTokens: 20_272,
+            outputTokens: 272,
+            totalTokens: 20_544,
+            cachedReadTokens: 11_264,
+            cacheCreationTokens: 0,
+            reasoningTokens: 180,
+            costUsdTicks: 230_272_000,
+            ...(modelUsage === null ? {} : { modelUsage }),
+            ...overrides?.usage,
+          },
         },
         _meta: {
           eventId: "event-1",
@@ -59,6 +54,13 @@ describe("parseGrokLine", () => {
       },
     });
   }
+
+  it("keeps turn usage when per-model entries contain only zero counters", () => {
+    const modelUsage = { "grok-4.5": { inputTokens: 0, outputTokens: 0 } };
+    expect(parseGrokLine(turnCompleted({ modelUsage }))).toEqual(
+      parseGrokLine(turnCompleted({ modelUsage: null })),
+    );
+  });
 
   it("extracts per-model totals and provider-reported cost ticks", () => {
     const records = parseGrokLine(turnCompleted());
@@ -120,13 +122,31 @@ describe("parseGrokLine", () => {
     ).toBeUndefined();
   });
 
+  it("splits a turn's cost once when a model reports a negative cost", () => {
+    const tokens = (outputTokens: number) => ({ inputTokens: 0, outputTokens });
+    const records = parseGrokLine(
+      turnCompleted({
+        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR },
+        modelUsage: {
+          negative: { ...tokens(100), costUsdTicks: -1 },
+          missing: tokens(300),
+          free: { ...tokens(50), costUsdTicks: 0 },
+        },
+      }),
+    );
+
+    expect(records.map((record) => [record.model, record.reportedCostUsd])).toEqual([
+      ["negative", 0.25],
+      ["missing", 0.75],
+      ["free", 0],
+    ]);
+  });
+
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {
     const first = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
-
     const resumed = parseGrokLine(
       turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 1_786_459_000_000 }),
     )[0];
-
     const copied = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
 
     expect(resumed?.dedupeKey).not.toBe(first?.dedupeKey);

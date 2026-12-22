@@ -17,25 +17,21 @@ const harness = vi.hoisted(() => ({
     ],
   },
   // Navigation that is not ready yet holds callbacks here until the test flushes them.
-  // SAFETY: only widens null to the nullable callback list the tests assign.
   deferred: null as Array<() => void> | null,
 }));
 
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: vi.fn() },
   CommonActions: {
-    replaceParams: <Params>(params: Params) => ({ type: "REPLACE_PARAMS", payload: { params } }),
+    replaceParams: (params: object) => ({ type: "REPLACE_PARAMS", payload: { params } }),
   },
 }));
-
 vi.mock("../../state/use-remote-environment-registry", () => ({
   pairEnvironment: harness.pair,
 }));
-
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => harness.columns,
 }));
-
 vi.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: {
     getCurrentRoute: () => harness.rootState.routes[harness.rootState.index],
@@ -51,12 +47,11 @@ vi.mock("../../lib/rootNavigation", () => ({
     else navigate();
   },
 }));
-
 import { startDevAutoConnect } from "./devAutoConnect";
 
 const PAIRING_URL = "http://192.168.1.10:3773/pair#token=abc";
 
-function settingsLink(params: Readonly<Record<string, string>>): PartialState<NavigationState> {
+function settingsLink(params: object): PartialState<NavigationState> {
   return {
     routes: [
       { name: "Home" },

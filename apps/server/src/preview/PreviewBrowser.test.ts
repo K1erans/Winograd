@@ -4,7 +4,6 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
-import type * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -20,10 +19,8 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 // NTFS cannot enforce POSIX modes; choose the host platform.
 const hostPlatform: NodeJS.Platform =
   HostProcess.Platform.defaultValue() === "win32" ? "win32" : "linux";
-
 const executableName =
   hostPlatform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
-
 const ROOT = "chrome-headless-shell-fixture/";
 
 const makeZip = (
@@ -32,7 +29,6 @@ const makeZip = (
   const records: Array<Buffer> = [];
   const directory: Array<Buffer> = [];
   let offset = 0;
-
   for (const entry of entries) {
     const name = Buffer.from(entry.name);
     const data = Buffer.from(entry.data ?? "");
@@ -58,7 +54,6 @@ const makeZip = (
     directory.push(central, name);
     offset += local.length + name.length + data.length;
   }
-
   const centralDirectory = Buffer.concat(directory);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
@@ -66,7 +61,6 @@ const makeZip = (
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(centralDirectory.length, 12);
   end.writeUInt32LE(offset, 16);
-
   return Buffer.concat([...records, centralDirectory, end]);
 };
 
@@ -83,9 +77,6 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly version?: string;
     readonly archive?: Buffer;
     readonly sha256?: string;
-    readonly body?: Stream.Stream<Uint8Array>;
-    readonly wait?: Duration.Input;
-    readonly unsupported?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -93,28 +84,19 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-browser-test-" });
   const archive = options.archive ?? browserArchive;
   const digest = yield* Digest.Digest;
-
   const sha256 =
     options.sha256 ?? Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie));
-
   const requests: Array<string> = [];
-
-  const browserOptions: PreviewBrowser.PreviewBrowserOptions = {
+  const browser = yield* PreviewBrowser.makePreviewBrowser({
     baseDir,
-    release: options.unsupported
-      ? null
-      : {
-          version: options.version ?? "1.2.3",
-          platform: "fixture",
-          url: "https://storage.googleapis.com/chrome-headless-shell-fixture.zip",
-          bytes: archive.byteLength,
-          sha256,
-        },
-  };
-
-  const browser = yield* PreviewBrowser.makePreviewBrowser(
-    options.wait === undefined ? browserOptions : { ...browserOptions, wait: options.wait },
-  ).pipe(
+    release: {
+      version: options.version ?? "1.2.3",
+      platform: "fixture",
+      url: "https://storage.googleapis.com/chrome-headless-shell-fixture.zip",
+      bytes: archive.byteLength,
+      sha256,
+    },
+  }).pipe(
     Effect.provideService(HostProcess.Platform, hostPlatform),
     Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provideService(
@@ -123,23 +105,21 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
         Effect.sync(() => {
           requests.push(request.url);
           const response = HttpClientResponse.fromWeb(request, new Response(null));
-
           return Object.defineProperty(response, "stream", {
-            value: options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40)),
+            value: Stream.make(archive.subarray(0, 40), archive.subarray(40)),
           });
         }),
       ),
     ),
   );
-
   const installRoot = path.join(baseDir, "tools", "chrome-headless-shell", "fixture");
-
   return { browser, fs, path, baseDir, installRoot, requests };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
-  it.effect.each(["1.2.3"])("retains another version when installing %s", (current) =>
+  it.effect("retains another version when installing 1.2.3", () =>
     Effect.gen(function* () {
+      const current = "1.2.3";
       const { browser, fs, path, installRoot, requests } = yield* makeHarness({ version: current });
       yield* fs.makeDirectory(path.join(installRoot, "0.9.0"), { recursive: true });
       yield* fs.makeDirectory(path.join(installRoot, "0.10.0"));
@@ -156,16 +136,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       const version = path.join(installRoot, current);
       expect(executable).toBe(path.join(version, executableName));
       expect(yield* fs.readFileString(path.join(version, "locales", "en-US.pak"))).toBe("strings");
-
       if (hostPlatform !== "win32") {
         const mode = (file: string) =>
           fs.stat(path.join(version, file)).pipe(Effect.map((info) => info.mode & 0o777));
-
         expect(yield* mode(executableName)).toBe(0o755);
         expect(yield* mode("libEGL.so")).toBe(0o755);
         expect(yield* mode(path.join("locales", "en-US.pak"))).toBe(0o644);
       }
-
       expect((yield* fs.readDirectory(installRoot)).toSorted()).toEqual(
         [".install-other", "0.10.0", current].toSorted(),
       );
@@ -175,22 +152,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
     }),
   );
 
-  it.effect.each([{ name: "a hash mismatch", sha256: "0".repeat(64) }])(
-    "rejects $name, installs nothing, and retries on the next call",
-    (testCase) =>
-      Effect.gen(function* () {
-        const { browser, fs, installRoot, requests } = yield* makeHarness(testCase);
+  it.effect("rejects a hash mismatch, installs nothing, and retries on the next call", () =>
+    Effect.gen(function* () {
+      const { browser, fs, installRoot, requests } = yield* makeHarness({
+        sha256: "0".repeat(64),
+      });
 
-        const error = yield* browser.executable.pipe(Effect.flip);
+      const error = yield* browser.executable.pipe(Effect.flip);
 
-        expect(error._tag).toBe("PreviewBrowserInstallError");
-        expect(error.message).toMatch(
-          /^T3 could not install its headless browser: .+ Try again\.$/,
-        );
-        expect(yield* fs.readDirectory(installRoot)).toEqual([]);
-        yield* browser.executable.pipe(Effect.flip);
-        expect(requests).toHaveLength(2);
-      }),
+      expect(error._tag).toBe("PreviewBrowserInstallError");
+      expect(error.message).toMatch(/^T3 could not install its headless browser: .+ Try again\.$/);
+      expect(yield* fs.readDirectory(installRoot)).toEqual([]);
+      yield* browser.executable.pipe(Effect.flip);
+      expect(requests).toHaveLength(2);
+    }),
   );
 
   it.effect.each([

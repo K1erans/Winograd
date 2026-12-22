@@ -7,9 +7,9 @@ import instinctLogo from "./logos/instinct.png";
 import museLogo from "./logos/muse.png";
 import openClawLogo from "./logos/openclaw.png";
 import pokeLogo from "./logos/poke.png";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** How the Connect step hands Winograd's MCP URL to an app. Every `link` is https. */
 export type McpAppHandoff =
@@ -187,9 +187,8 @@ export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] 
  * The primary button for `app`: its label, the https page it opens, and what it copies first.
  * Null for apps set up with commands. It never copies the approval code.
  */
-export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = m) {
+export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = mSource) {
   const { handoff } = app;
-
   switch (handoff.kind) {
     case "open":
       return {
@@ -207,7 +206,6 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
       };
     case "copy-message": {
       const message = handoff.message(mcpUrl);
-
       return {
         label: resolve(msg`Copy message and open ${{ app: app.name }}`),
         link: handoff.link,
@@ -215,7 +213,6 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
         copy: { text: message, title: resolve(msg("Message copied")) },
       };
     }
-
     case "commands":
       return null;
   }

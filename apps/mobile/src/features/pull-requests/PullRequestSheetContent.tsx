@@ -12,7 +12,6 @@ export function PullRequestSheetContent(props: {
   readonly footer?: ReactNode;
 }) {
   const navigation = useNavigation();
-
   return (
     <FitSheet
       avoidsKeyboard

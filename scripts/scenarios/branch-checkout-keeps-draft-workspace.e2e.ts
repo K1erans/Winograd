@@ -11,16 +11,13 @@ test(
     const settings = { "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }) };
     const project = await t3.project("demo", settings);
     await t3.project("other-project", settings);
-
     const cases = [
       { branch: "return", roundTrip: true },
       { branch: "workspace", roundTrip: false },
     ];
-
     for (const { branch } of cases) {
       await runPromise(run("git", ["branch", branch], { cwd: project }));
     }
-
     await browser.addInitScript(() => {
       const starts = new WeakMap<WebSocket, string>();
       const send = WebSocket.prototype.send;
@@ -33,12 +30,9 @@ test(
             }
           }
         }
-
         return send.call(this, data);
       };
-
       const listen = WebSocket.prototype.addEventListener;
-      // SAFETY: the wrapper implements the generic (string, listener, options) overload and forwards every call to the original (wrapping only function listeners for "message"); only the keyed-event overloads cannot be spelled by one function expression.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -48,15 +42,12 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return listen.call(this, type, listener, options);
         }
-
         return listen.call(
           this,
           type,
           (event: Event) => {
-            // SAFETY: this listener is registered only for the "message" type (other types return early above), and WebSocket dispatches those events as MessageEvent.
             const { data } = event as MessageEvent;
             const wire = typeof data === "string" ? [JSON.parse(data)].flat() : [];
-
             if (
               wire.some(
                 (message) =>
@@ -85,21 +76,17 @@ test(
     await t3.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.waitFor();
-
     const branchPicker = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first();
-
     const workspace = browser
       .locator('[data-composer-shortcut~="composer.workspace"]:visible')
       .first();
-
     const moveDraft = async (project: string) => {
       await projectPicker.tap();
       await screen.getByRole("option", project, { exact: true }).tap();
       await projectPicker.filter({ hasText: project }).waitFor();
     };
-
     if ((await projectPicker.textContent())?.trim() !== "demo") await moveDraft("demo");
     await screen.getByRole("textbox").fill("Plan the next change");
     const draftPath = await browser.evaluate(() => location.pathname);
@@ -120,20 +107,16 @@ test(
         await screen.getByRole("option", "New worktree", { exact: true }).tap();
         await expect(workspace).toContainText("New worktree");
       }
-
       if ((await browser.evaluate(() => location.pathname)) !== draftPath) {
         throw new Error("The project picker opened a different draft.");
       }
-
       await expect(branchPicker).toBeDisabled();
       await browser.evaluate(() => {
         document.dispatchEvent(new Event("release-branch-checkout"));
-
         return null;
       });
       await expect(branchPicker).toBeEnabled();
       await app.screenshot(`draft-after-held-${branch}-checkout`);
-
       if (roundTrip) {
         await workspace.tap();
         await screen.getByRole("option", "New worktree", { exact: true }).tap();

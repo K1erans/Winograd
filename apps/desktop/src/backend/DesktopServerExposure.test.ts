@@ -6,7 +6,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -18,12 +17,10 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
 const emptyNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {};
-
 const lanNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {
   en0: [
     {
@@ -50,7 +47,6 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
     ChildProcessSpawner.make(() =>
       Effect.sync(() => {
         onSpawn?.();
-
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -60,7 +56,7 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
           stdout: Stream.make(
-            encoder.encode(Predicate.isString(statusJson) ? statusJson : statusJson()),
+            encoder.encode(typeof statusJson === "string" ? statusJson : statusJson()),
           ),
           stderr: Stream.empty,
           all: Stream.empty,
@@ -98,13 +94,12 @@ function layer(input: {
   readonly baseDir: string;
   readonly networkInterfaces?: DesktopNetworkInterfaces.NetworkInterfaces;
   readonly env?: Record<string, string | undefined>;
-  readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> | undefined;
-  readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings> | undefined;
-  readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy> | undefined;
+  readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
+  readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
+  readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
-
   const layerNetwork = Layer.succeed(DesktopNetworkInterfaces.DesktopNetworkInterfaces, {
     read: Effect.succeed(input.networkInterfaces ?? emptyNetworkInterfaces),
   });
@@ -139,20 +134,18 @@ const withHarness = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-server-exposure-test-",
     });
-
     return yield* effect.pipe(
       Effect.provide(
         layer({
           baseDir,
           networkInterfaces,
           env,
-          spawnerLayer,
-          desktopSettingsLayer,
-          managedPolicyLayer,
+          ...(spawnerLayer ? { spawnerLayer } : {}),
+          ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
+          ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
         }),
       ),
     );
@@ -262,10 +255,61 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
+    withHarness(
+      {
+        "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
+        "br-lan": [{ address: "192.168.10.20", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.10.20");
+      }),
+    ),
+  );
+
+  it.effect("advertises the NIC ahead of an isolated br-* bridge listed first", () =>
+    withHarness(
+      {
+        "br-test": [{ address: "10.99.0.1", family: "IPv4", internal: false }],
+        en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.20");
+      }),
+    ),
+  );
+
+  it.effect("skips RFC 2544 198.18.0.0/15 TUN adapters when advertising the LAN host", () =>
+    withHarness(
+      {
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
+        Tailscale: [{ address: "100.111.91.102", family: "IPv4", internal: false }],
+        Ethernet: [{ address: "192.168.1.3", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.3");
+        assert.equal(change.state.endpointUrl, "http://192.168.1.3:4173");
+      }),
+    ),
+  );
+
   it.effect("advertises the current LAN address after the network changes", () => {
-    const networkInterfaces: Types.Mutable<DesktopNetworkInterfaces.NetworkInterfaces> = {
-      ...lanNetworkInterfaces,
-    };
+    const networkInterfaces: Record<
+      string,
+      readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
+    > = { ...lanNetworkInterfaces };
 
     return withHarness(
       networkInterfaces,
@@ -289,7 +333,7 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("persists tailscale serve preferences atomically and reports no-op updates", () =>
+  it.effect("persists tailscale serve preferences atomically and retries repeated enables", () =>
     withHarness(
       emptyNetworkInterfaces,
       Effect.gen(function* () {
@@ -299,21 +343,24 @@ describe("DesktopServerExposure", () => {
         yield* settings.load;
         yield* serverExposure.configureFromSettings({ port: 4173 });
 
+        const alreadyOff = yield* serverExposure.setTailscaleServeEnabled({
+          enabled: false,
+        });
+        assert.equal(alreadyOff.requiresRelaunch, false);
+
         const changed = yield* serverExposure.setTailscaleServeEnabled({
           enabled: true,
           port: 8443,
         });
-
         assert.equal(changed.requiresRelaunch, true);
         assert.equal(changed.state.tailscaleServeEnabled, true);
         assert.equal(changed.state.tailscaleServePort, 8443);
 
-        const unchanged = yield* serverExposure.setTailscaleServeEnabled({
+        const retried = yield* serverExposure.setTailscaleServeEnabled({
           enabled: true,
           port: 8443,
         });
-
-        assert.equal(unchanged.requiresRelaunch, false);
+        assert.equal(retried.requiresRelaunch, true);
 
         const persisted = yield* settings.get;
         assert.equal(persisted.tailscaleServeEnabled, true);
@@ -351,10 +398,10 @@ describe("DesktopServerExposure", () => {
   it.effect(
     "refreshes Tailscale status when addresses change and caches unchanged addresses",
     () => {
-      const networkInterfaces: Types.Mutable<DesktopNetworkInterfaces.NetworkInterfaces> = {
-        ...lanNetworkInterfaces,
-      };
-
+      const networkInterfaces: Record<
+        string,
+        readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
+      > = { ...lanNetworkInterfaces };
       let statusJson = "{}";
       let statusReads = 0;
 

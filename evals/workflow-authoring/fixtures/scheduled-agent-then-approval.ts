@@ -1,5 +1,4 @@
 // Written the way an agent with only the skill would write it.
-// @effect-diagnostics globalDateInEffect:off globalJsonInEffect:off
 const { workflow, agent, ask, stop, daily, Tick } = T3;
 
 export default [
@@ -16,16 +15,13 @@ export default [
           ),
         }),
       });
-
       if (found.value.todos.length === 0) return yield* stop("no TODO comments");
-
       const answer = yield* ask("fix", {
         title: `Fix ${found.value.todos.length} TODO comments?`,
         choices: ["fix", "skip"],
         data: found.value,
         timeout: "1 day",
       });
-
       if (Option.isNone(answer) || answer.value.choice === "skip")
         return yield* stop("not approved");
       yield* agent("fix-them", {

@@ -1,4 +1,4 @@
-import { GitCommandError, GitRefName, SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,7 +23,6 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
-import { Predicate } from "effect";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   enabled: false,
@@ -63,39 +62,7 @@ const remotesOutput = (...entries: ReadonlyArray<readonly [string, string]>) =>
     .flatMap(([name, url]) => [`${name}\t${url} (fetch)`, `${name}\t${url} (push)`])
     .join("\n");
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue | undefined };
-
-type JsonObject = { readonly [key: string]: JsonValue | undefined };
-
-const JsonValueSchema: Schema.Codec<JsonValue> = Schema.Union([
-  Schema.String,
-  Schema.Number,
-  Schema.Boolean,
-  Schema.Null,
-  Schema.Array(Schema.suspend(() => JsonValueSchema)),
-  Schema.Record(
-    Schema.String,
-    Schema.suspend(() => JsonValueSchema),
-  ),
-]);
-
-const decodeGraphQlBody = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      query: Schema.String,
-      operationName: Schema.String,
-      variables: Schema.Record(Schema.String, JsonValueSchema),
-    }),
-  ),
-);
-
-const restResponse = (body?: JsonValue, status = 200): GitHubRest.GitHubRestResponse => ({
+const restResponse = (body: unknown, status = 200): GitHubRest.GitHubRestResponse => ({
   status,
   headers: {},
   body: body === undefined ? "" : encodeJson(body),
@@ -124,22 +91,29 @@ interface GraphQlCall {
   readonly host: string;
   readonly operationName: string;
   readonly query: string;
-  readonly lookups: ReadonlyArray<JsonObject>;
+  readonly lookups: ReadonlyArray<Readonly<Record<string, unknown>>>;
 }
 
-type GraphQlRespond = (lookup: JsonObject, call: GraphQlCall) => JsonValue | Response;
+type GraphQlAnswer = unknown;
+type GraphQlRespond = (
+  lookup: Readonly<Record<string, unknown>>,
+  call: GraphQlCall,
+) => GraphQlAnswer | Response;
 
 function graphQlHttp(respond: GraphQlRespond, calls: Array<GraphQlCall>) {
   return HttpClient.make((request) =>
     Effect.sync(() => {
-      const sent = Predicate.isTagged(request.body, "Uint8Array")
-        ? decodeGraphQlBody(new TextDecoder().decode(request.body.body))
-        : { query: "", operationName: "", variables: {} };
-
+      const sent =
+        request.body._tag === "Uint8Array"
+          ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
+              readonly query: string;
+              readonly operationName: string;
+              readonly variables: Readonly<Record<string, unknown>>;
+            })
+          : { query: "", operationName: "", variables: {} };
       const prefixes = [
         ...new Set(Object.keys(sent.variables).flatMap((key) => /^_\d+_/.exec(key) ?? [])),
       ];
-
       const lookups =
         prefixes.length === 0
           ? [sent.variables]
@@ -150,18 +124,15 @@ function graphQlHttp(respond: GraphQlRespond, calls: Array<GraphQlCall>) {
                   .map(([key, value]) => [key.slice(prefix.length), value]),
               ),
             );
-
       const call: GraphQlCall = {
         host: new URL(request.url).hostname.replace(/^api\./, ""),
         operationName: sent.operationName,
         query: sent.query,
         lookups,
       };
-
       calls.push(call);
       const answers = lookups.map((lookup) => respond(lookup, call));
       const refusal = answers.find((answer) => answer instanceof Response);
-
       const response =
         refusal ??
         new Response(
@@ -175,7 +146,6 @@ function graphQlHttp(respond: GraphQlRespond, calls: Array<GraphQlCall>) {
           }),
           { headers: { "content-type": "application/json" } },
         );
-
       return HttpClientResponse.fromWeb(request, response);
     }),
   );
@@ -193,26 +163,22 @@ function harness(input: {
   >;
   readonly localBranches?: ReadonlyArray<string>;
   readonly resolved?: string;
-  readonly gitFailure?: GitCommandError;
+  readonly gitFailure?: unknown;
   readonly originUrls?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
-
   const record =
-    <A, Args>(name: string, value: A) =>
-    (args: Args) =>
+    <A>(name: string, value: A) =>
+    (args: unknown) =>
       Effect.sync(() => {
         git.push([name, args]);
-
         return value;
       });
-
   const hostGit: Partial<SourceControlHost.SourceControlHost["Service"]["git"]> = {
     execute: (args) =>
       Effect.sync(() => {
         git.push(["execute", args.args]);
-
         return processOutput(
           args.args[0] === "config" ? (input.originUrls ?? "git@github.com:acme/web.git\n") : "",
         );
@@ -222,21 +188,19 @@ function harness(input: {
     ensureRemote: (args) =>
       Effect.sync(() => {
         git.push(["ensureRemote", args]);
-
         return args.preferredName;
       }),
     fetchRemoteTrackingBranch: (args) => record("fetchRemoteTrackingBranch", undefined)(args),
     setBranchUpstream: (args) => record("setBranchUpstream", undefined)(args),
     createBranch: (args) => record("createBranch", undefined)(args),
     writeConfigValue: (args) => record("writeConfigValue", undefined)(args),
-    switchRef: (args) => record("switchRef", { refName: GitRefName.make(args.refName) })(args),
+    switchRef: (args) => record("switchRef", { refName: args.refName })(args) as never,
     listLocalBranchNames: () =>
       input.gitFailure === undefined
         ? Effect.succeed([...(input.localBranches ?? [])])
-        : Effect.fail(input.gitFailure),
+        : Effect.fail(input.gitFailure as never),
     resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
   };
-
   const host = TestSourceControlHost.layer({
     git: hostGit,
     process: {
@@ -248,13 +212,11 @@ function harness(input: {
         ),
     },
   });
-
   const graphql =
     input.graphql ??
     (() => {
       throw new Error("Unexpected GraphQL read");
     });
-
   const policy = GitHubRequestPolicy.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -278,16 +240,17 @@ function harness(input: {
       ),
     ),
   );
-
   const layer = Layer.mergeAll(
     host,
     appSignedOut,
-    Layer.mock(GitHubRest.GitHubRest)(input.api ?? {}),
+    Layer.mock(GitHubRest.GitHubRest)({
+      withRepositoryAccount: (_input, effect) => effect,
+      ...input.api,
+    }),
     policy,
     Layer.succeed(HttpClient.HttpClient, graphQlHttp(graphql, graphqlCalls)),
     NodeServices.layer,
   );
-
   return { layer, git, graphqlCalls };
 }
 
@@ -312,14 +275,12 @@ describe("GitHubSourceControlProvider repository resolution", () => {
       Effect.gen(function* () {
         const provider = yield* makeProvider({});
         const remoteUrl = "https://code.acme.test/acme/web.git";
-
         const identity = {
           canonicalKey: "code.acme.test/acme/web",
           locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
           rootPath: "/repo",
           provider: SourceControlProviderKind.make("unknown"),
         };
-
         const refined = yield* provider.refineRepositoryIdentity!({
           identity,
           resolveContext: ({ context }) =>
@@ -328,7 +289,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
               provider: { ...context.provider, kind: SourceControlProviderKind.make(seen) },
             }),
         });
-
         assert.deepStrictEqual(refined, {
           ...identity,
           provider: SourceControlProviderKind.make(expected),
@@ -338,7 +298,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
 
   it.effect("reads the repository gh would pick from the remotes", () => {
     const paths: string[] = [];
-
     const { layer } = harness({
       remotes: remotesOutput(
         ["origin", "git@github.com:me/web.git"],
@@ -348,7 +307,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
         rest: (input) =>
           Effect.sync(() => {
             paths.push(`${input.host} ${input.path}`);
-
             return restResponse({
               full_name: "acme/web",
               html_url: "https://github.com/acme/web",
@@ -358,7 +316,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
           }),
       },
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       assert.strictEqual(yield* gh.getDefaultBranch({ cwd: "/repo" }), "trunk\u00a0");
@@ -370,14 +327,12 @@ describe("GitHubSourceControlProvider repository resolution", () => {
     "reads an SSH alias on %s through github.com (%s)",
     ([host, remoteUrl]) => {
       const hosts: string[] = [];
-
       const { layer } = harness({
         remotes: remotesOutput(["origin", remoteUrl]),
         api: {
           rest: (input) =>
             Effect.sync(() => {
               hosts.push(`${input.host} ${input.path}`);
-
               return restResponse({
                 full_name: "acme/web",
                 html_url: "https://github.com/acme/web",
@@ -387,7 +342,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
             }),
         },
       });
-
       return Effect.gen(function* () {
         const gh = yield* GitHubSourceControlProvider.make;
         const resolveWebHost = gh.resolveRemoteWebHost;
@@ -411,55 +365,50 @@ describe("GitHubSourceControlProvider repository resolution", () => {
   );
 });
 
+const restNode = (number: number, mergedAt: string | null) => ({
+  number,
+  title: `PR ${number}`,
+  html_url: `https://github.com/acme/web/pull/${number}`,
+  state: mergedAt === null ? "open" : "closed",
+  merged_at: mergedAt,
+  closed_at: mergedAt,
+  updated_at: "2026-01-02T00:00:00Z",
+  base: { ref: "main", repo: { full_name: "acme/web" } },
+  head: {
+    ref: "main",
+    sha: "f".repeat(40),
+    repo: { name: "web", full_name: "me/web", owner: { login: "me", type: "User" } },
+  },
+});
+
 describe("GitHubSourceControlProvider change request lookups by head", () => {
   const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
 
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];
-
-    const restNode = (number: number, mergedAt: string | null) => ({
-      number,
-      title: `PR ${number}`,
-      html_url: `https://github.com/acme/web/pull/${number}`,
-      state: mergedAt === null ? "open" : "closed",
-      merged_at: mergedAt,
-      closed_at: mergedAt,
-      updated_at: "2026-01-02T00:00:00Z",
-      base: { ref: "main", repo: { full_name: "acme/web" } },
-      head: {
-        ref: "main",
-        sha: "f".repeat(40),
-        repo: { name: "web", full_name: "me/web", owner: { login: "me", type: "User" } },
-      },
-    });
-
+    const reserves: Array<boolean | undefined> = [];
     const { layer, graphqlCalls } = harness({
       remotes,
       api: {
         rest: (input) =>
           Effect.sync(() => {
             paths.push(input.path);
-
+            reserves.push(input.allowReserve);
             return restResponse([restNode(8, null), restNode(7, "2026-01-01T00:00:00Z")]);
           }),
       },
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-
       const probe = (ownerHeadSelector?: string) =>
         gh.headBranchProbe?.({
           headSelectors: ["me:main", "main"],
           state: "all",
           ownerHeadSelector,
         }).headSelectors;
-
       assert.deepStrictEqual([probe(), probe("me:main")], [["main"], ["me:main"]]);
-
       const read = (state: "open" | "merged") =>
         gh.listChangeRequests({ cwd: "/repo", headSelector: "me:main", state, limit: 1 });
-
       const [open] = yield* read("open");
       const [merged] = yield* read("merged");
       assert.deepStrictEqual(
@@ -474,20 +423,23 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         ["open", "closed"],
       );
       assert.include(paths[0], "repos/acme/web/pulls?head=me%3Amain");
-      yield* gh.listChangeRequests({
-        cwd: "/repo",
-        headSelector: "me:main",
-        state: "open",
-        repository: "me/web",
-      });
+      yield* gh
+        .listChangeRequests({
+          cwd: "/repo",
+          headSelector: "me:main",
+          state: "open",
+          repository: "me/web",
+        })
+        .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
       assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain");
+      // Background open lookups leave the quota reserve to the user's own actions.
+      assert.deepStrictEqual(reserves, [false, false, true]);
       assert.lengthOf(graphqlCalls, 0);
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("maps API failures onto the errors callers handle", () => {
     let signedIn = false;
-
     const { layer } = harness({
       remotes,
       credential: (host) =>
@@ -505,15 +457,12 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
           headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "123" },
         }),
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-
       const read = (headSelector: string) =>
         gh
           .listChangeRequests({ cwd: "/repo", headSelector, state: "open", limit: 1 })
           .pipe(Effect.flip, Effect.forkChild);
-
       const missing = yield* read("missing");
       yield* TestClock.adjust("500 millis");
       const noCredential = yield* Fiber.join(missing);
@@ -540,18 +489,15 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         status: 422,
         githubErrors: ["No commits between main and feature"],
       });
-
     const { layer } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
       api: { rest: () => Effect.fail(refusal) },
     });
-
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
       yield* fs.writeFileString(bodyFile, "Body");
       const gh = yield* GitHubSourceControlProvider.make;
-
       const create = gh
         .createChangeRequest({
           cwd: "/repo",
@@ -561,7 +507,6 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
           bodyFile,
         })
         .pipe(Effect.flip);
-
       const invalid = yield* create;
       assert.strictEqual(invalid.reason, "invalid");
       assert.strictEqual(
@@ -598,7 +543,6 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
       graphql: () => ({ pullRequest: { ...node(42, "feature"), baseRefName: "main\u00a0" } }),
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const pr = yield* gh.getChangeRequest({ cwd: "/repo", reference: "#42" });
@@ -622,7 +566,6 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
 describe("GitHubSourceControlProvider writes", () => {
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];
-
     const { layer } = harness({
       remotes: remotesOutput(
         ["origin", "git@github.com:me/web.git"],
@@ -632,24 +575,24 @@ describe("GitHubSourceControlProvider writes", () => {
         rest: (input) =>
           Effect.sync(() => {
             requests.push(input);
-
-            return restResponse({ number: 1 }, 201);
+            // The first reply names no more than its number.
+            return restResponse(requests.length === 1 ? { number: 1 } : restNode(9, null), 201);
           }),
       },
     });
-
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
       yield* fs.writeFileString(bodyFile, "Body");
       const gh = yield* GitHubSourceControlProvider.make;
-      yield* gh.createChangeRequest({
+      const unread = yield* gh.createChangeRequest({
         cwd: "/repo",
         baseRefName: "main",
         headSelector: "me:feature",
         title: "Title",
         bodyFile,
       });
+      assert.isUndefined(unread);
       assert.strictEqual(requests[0]!.method, "POST");
       assert.strictEqual(requests[0]!.path, "repos/acme/web/pulls");
       assert.strictEqual(requests[0]!.allowReserve, true);
@@ -660,7 +603,7 @@ describe("GitHubSourceControlProvider writes", () => {
         body: "Body",
         maintainer_can_modify: true,
       });
-      yield* gh.createChangeRequest({
+      const opened = yield* gh.createChangeRequest({
         cwd: "/repo",
         baseRefName: "main",
         headSelector: "me:feature",
@@ -668,21 +611,19 @@ describe("GitHubSourceControlProvider writes", () => {
         bodyFile,
         draft: true,
       });
-      const decodeDraftBody = Schema.decodeUnknownEffect(Schema.Struct({ draft: Schema.Boolean }));
-      assert.strictEqual((yield* decodeDraftBody(requests[1]!.body)).draft, true);
+      assert.strictEqual((requests[1]!.body as { draft?: unknown }).draft, true);
+      assert.include(opened, { number: 9, url: "https://github.com/acme/web/pull/9" });
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
   it.effect("creates a repository under an organization the viewer is not", () => {
     const requests: Array<string> = [];
-
     const { layer } = harness({
       remotes: "",
       api: {
         rest: (input) =>
           Effect.sync(() => {
             requests.push(`${input.method ?? "GET"} ${input.path}`);
-
             return input.path === "user"
               ? restResponse({ login: "me" })
               : restResponse({
@@ -693,16 +634,13 @@ describe("GitHubSourceControlProvider writes", () => {
           }),
       },
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-
       const urls = yield* gh.createRepository({
         cwd: "/repo",
         repository: "acme/new",
         visibility: "private",
       });
-
       assert.deepStrictEqual(urls, {
         nameWithOwner: "acme/new",
         url: "https://github.com/acme/new",
@@ -714,13 +652,11 @@ describe("GitHubSourceControlProvider writes", () => {
 
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
-
     return Effect.gen(function* () {
       const gh = yield* makeProvider({
         rest: (input) =>
           Effect.sync(() => {
             requests.push(`${input.host} ${input.method ?? "GET"} ${input.path}`);
-
             return input.path === "user"
               ? restResponse({ login: "me" })
               : restResponse({
@@ -746,7 +682,6 @@ describe("GitHubSourceControlProvider writes", () => {
         "code.example.test GET user",
         "code.example.test GET repos/me/notes",
       ]);
-
       for (const repository of ["me/", "/notes", "a/b/c/d", "", "two words"]) {
         const error = yield* Effect.flip(gh.getRepositoryCloneUrls({ cwd: "/repo", repository }));
         assert.include(error.message, "Repositories are named owner/name.");
@@ -755,7 +690,6 @@ describe("GitHubSourceControlProvider writes", () => {
           "Repositories are named owner/name.",
         );
       }
-
       assert.strictEqual(requests.length, 2);
     });
   });
@@ -778,7 +712,6 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
           ),
       },
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       yield* Effect.flip(gh.checkoutChangeRequest({ cwd: "/repo", reference: "6", force: true }));
@@ -799,7 +732,6 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
       api: {
         rest: (input) => {
           const fullName = input.path.slice("repos/".length);
-
           return Effect.succeed(
             restResponse({
               full_name: fullName,
@@ -811,7 +743,6 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         },
       },
     });
-
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       yield* gh.checkoutChangeRequest({ cwd: "/repo", reference: "7" });
@@ -831,7 +762,6 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         isCrossRepository,
         defaultBranch: "main",
       });
-
     assert.strictEqual(name("main", true), "someone/main");
     assert.strictEqual(name("feature", true), "feature");
     assert.strictEqual(name("main", false), "main");
@@ -939,24 +869,20 @@ it.effect.each(["pull"])(
         rest: (input) => {
           assert.strictEqual(input.host, "github.com");
           assert.strictEqual(input.path, "repos/owner/repo/issues/42");
-
           return Effect.succeed(
             restResponse({ title: "Pairing expiry", body: "Preserve remote access", id: 1 }),
           );
         },
       });
-
       const lookup = provider.resolveLink?.({
         cwd: "/unrelated",
         url: new URL(`https://github.com/owner/repo/${kind}/42`),
       });
-
       assert.ok(lookup);
       assert.deepStrictEqual(yield* lookup, {
         title: "Pairing expiry",
         body: "Preserve remote access",
       });
-
       for (const url of [
         "https://github.com/owner/repo",
         "https://github.attacker.test/owner/repo/issues/42",
@@ -969,7 +895,7 @@ it.effect.each(["pull"])(
     }),
 );
 
-const multiAccountStatus = (extra: ReadonlyArray<JsonObject> = []) =>
+const multiAccountStatus = (extra: ReadonlyArray<Record<string, unknown>> = []) =>
   processResult(
     JSON.stringify({
       hosts: {
@@ -991,7 +917,6 @@ it("reports every gh login and leads with the account Settings pin", () => {
     tokens: {},
     signIns: {},
   });
-
   assert.deepStrictEqual(auth.account, Option.some("work"));
   assert.deepStrictEqual(auth.accounts, [
     { host: "github.com", account: "personal", active: true, authenticated: true },
@@ -1004,19 +929,16 @@ it.live.each(["git@code.example.test:team/project.git"])(
   "keeps Enterprise operations on the selected remote: %s",
   (remoteUrl) => {
     const rest: GitHubRest.GitHubRestInput[] = [];
-
     const pr = {
       ...node(42, "feature", "team"),
       url: "https://code.example.test/team/project/pull/42",
       isCrossRepository: false,
       headRepository: { name: "project", nameWithOwner: "team/project" },
     };
-
     const api = {
       rest: (input: GitHubRest.GitHubRestInput) =>
         Effect.sync(() => {
           rest.push(input);
-
           return restResponse({
             full_name: "team/project",
             html_url: `https://${input.host}/team/project`,
@@ -1025,7 +947,6 @@ it.live.each(["git@code.example.test:team/project.git"])(
           });
         }),
     };
-
     const { layer, git, graphqlCalls } = harness({
       remotes: remotesOutput(
         ["origin", "git@github.com:team/project.git"],
@@ -1037,13 +958,11 @@ it.live.each(["git@code.example.test:team/project.git"])(
           ? { pullRequest: pr }
           : { pullRequests: { nodes: [pr] } },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitHubSourceControlProvider.make;
       const fs = yield* FileSystem.FileSystem;
       const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
       yield* fs.writeFileString(bodyFile, "Enterprise PR");
-
       const input = {
         cwd: "/repo",
         context: {
@@ -1056,17 +975,14 @@ it.live.each(["git@code.example.test:team/project.git"])(
           remoteUrl,
         },
       };
-
       for (const state of ["open", "closed"] as const) {
         const prs = yield* provider.listChangeRequests({
           ...input,
           state,
           headSelector: "feature",
         });
-
         assert.strictEqual(prs[0]?.url, "https://code.example.test/team/project/pull/42");
       }
-
       yield* provider.getChangeRequest({ ...input, reference: "42" });
       yield* provider.getChangeRequest({ ...input, reference: "feature" });
       yield* provider.createChangeRequest({
@@ -1080,11 +996,9 @@ it.live.each(["git@code.example.test:team/project.git"])(
       yield* provider.checkoutChangeRequest({ ...input, reference: "42" });
       yield* provider.getRepositoryCloneUrls({ ...input, repository: "team/other" });
       yield* provider.getRepositoryCloneUrls({ ...input, repository: "github.com/team/explicit" });
-
       const lookups = graphqlCalls.flatMap((call) =>
         call.lookups.map(({ owner, name }) => [call.host, owner, name]),
       );
-
       assert.deepStrictEqual(
         lookups,
         Array.from({ length: 5 }, () => ["code.example.test", "team", "project"]),
@@ -1116,7 +1030,6 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
   "preserves repository precedence on $host: $resolved $envRepository",
   ({ host, resolved, envRepository, expected }) => {
     const targets: string[] = [];
-
     const { layer } = harness({
       remotes: remotesOutput(
         ["origin", `git@${host}:me/web.git`],
@@ -1127,7 +1040,6 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
         rest: (input) =>
           Effect.sync(() => {
             targets.push(`${input.host}/${input.path}`);
-
             return restResponse({
               full_name: expected,
               html_url: `https://${host}/${expected}`,
@@ -1137,13 +1049,11 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
           }),
       },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitHubSourceControlProvider.make;
       const fs = yield* FileSystem.FileSystem;
       const bodyFile = yield* fs.makeTempFileScoped();
       yield* fs.writeFileString(bodyFile, "Body");
-
       const input = {
         cwd: "/repo",
         context: {
@@ -1156,7 +1066,6 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
           remoteUrl: `git@${host}:me/web.git`,
         },
       };
-
       yield* provider.getDefaultBranch(input);
       yield* provider.createChangeRequest({
         ...input,

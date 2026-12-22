@@ -50,8 +50,8 @@ function desktopPlatformToEnvironmentOs(
   return platform === "win32" ? "windows" : platform;
 }
 
-function errorMessage(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message.trim().length > 0 ? cause.message : fallback;
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
 export async function handleDesktopAppActivationRequest(
@@ -59,7 +59,6 @@ export async function handleDesktopAppActivationRequest(
   dependencies: DesktopAppActivationDependencies,
 ): Promise<DesktopAppActivationResponse> {
   const target = dependencies.getTarget();
-
   if (target === null) {
     return failure(
       request.requestId,
@@ -69,7 +68,6 @@ export async function handleDesktopAppActivationRequest(
   }
 
   const requestPlatform = desktopPlatformToEnvironmentOs(request.platform);
-
   if (requestPlatform !== target.platform) {
     return failure(
       request.requestId,
@@ -79,7 +77,6 @@ export async function handleDesktopAppActivationRequest(
   }
 
   let projectId = dependencies.findProject(target.environmentId, request.workspaceRoot)?.id ?? null;
-
   if (projectId === null) {
     try {
       projectId = await dependencies.createProject(target.environmentId, request.workspaceRoot);
@@ -98,7 +95,6 @@ export async function handleDesktopAppActivationRequest(
       environmentId: target.environmentId,
       projectId,
     });
-
     if (opened === null) {
       return failure(
         request.requestId,
@@ -106,7 +102,6 @@ export async function handleDesktopAppActivationRequest(
         "Winograd could not open a new thread for the project.",
       );
     }
-
     return {
       version: 1,
       requestId: request.requestId,

@@ -19,7 +19,6 @@ describe("createAdvertisedEndpoint", () => {
       ...input,
       httpBaseUrl: "http://192.168.1.10:8317",
     });
-
     expect(endpoint.compatibility.hostedHttpsApp).toBe("mixed-content-blocked");
     expect(endpoint.compatibility.desktopApp).toBe("compatible");
     expect(endpoint.wsBaseUrl).toBe("ws://192.168.1.10:8317/");

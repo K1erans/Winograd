@@ -21,22 +21,18 @@ const driver = ProviderDriverKind.make("codex");
 const personalId = ProviderInstanceId.make("codex_personal");
 const workId = ProviderInstanceId.make("codex_work");
 
-// SAFETY: the registry only reads the adapter, snapshot and text generation fields these test instances supply.
-const makeAdapter = (
-  instanceId: ProviderInstanceId,
-): ProviderAdapter.ProviderAdapterV2["Service"] =>
+const makeAdapter = (instanceId: ProviderInstanceId): ProviderAdapter.ProviderAdapter["Service"] =>
   ({
     instanceId,
     driver,
     getCapabilities: () => Effect.die("capabilities are not used by this registry test"),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("sessions are not used by this registry test"),
-  }) as ProviderAdapter.ProviderAdapterV2["Service"];
+  }) as ProviderAdapter.ProviderAdapter["Service"];
 
-// SAFETY: the registry only reads the adapter, snapshot and text generation fields these test instances supply.
 const makeInstance = (
   instanceId: ProviderInstanceId,
-  orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"],
   version: string | null = null,
   refreshedVersion = version,
 ): ProviderInstance => ({
@@ -51,36 +47,36 @@ const makeInstance = (
   snapshot: {
     getSnapshot: Effect.succeed({ version }),
     refresh: Effect.succeed({ version: refreshedVersion }),
-  } as ProviderInstance["snapshot"],
+  } as unknown as ProviderInstance["snapshot"],
   orchestrationAdapter,
   textGeneration: {} as ProviderInstance["textGeneration"],
 });
 
 const personalAdapter = makeAdapter(personalId);
 const workAdapter = makeAdapter(workId);
-
 const instances = [
   makeInstance(personalId, personalAdapter),
   makeInstance(workId, workAdapter),
 ] as const;
-
 const layerRegistry = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
   Layer.provide(ModelManifest.layerTest),
 );
 
+const providerInstanceRegistryLayer = (
+  list: ReadonlyArray<ProviderInstance>,
+): Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry> =>
+  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+    getInstance: (id) => Effect.succeed(list.find((instance) => instance.instanceId === id)),
+    listInstances: Effect.succeed(list),
+    listUnavailable: Effect.succeed([]),
+    streamChanges: Stream.empty,
+    subscribeChanges: Effect.never,
+  });
+
 const openOn = Effect.fn("openOn")(function* (instance: ProviderInstance) {
   const registry = yield* Effect.service(ProviderAdapterRegistry.ProviderAdapterRegistryV2).pipe(
-    Effect.provide(
-      layerRegistry.pipe(
-        Layer.provide(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            getInstance: () => Effect.succeed(instance),
-          }),
-        ),
-      ),
-    ),
+    Effect.provide(layerRegistry.pipe(Layer.provide(providerInstanceRegistryLayer([instance])))),
   );
-
   return yield* (yield* registry.get(instance.instanceId))
     .openSession({
       threadId: ThreadId.make("gated-thread"),
@@ -93,7 +89,6 @@ const openOn = Effect.fn("openOn")(function* (instance: ProviderInstance) {
 
 it.effect("refuses a session only when a fresh probe still rates the version broken", () =>
   Effect.gen(function* () {
-    // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
     const opened = { ...personalAdapter, openSession: () => Effect.succeed({} as never) };
     const refused = yield* openOn(makeInstance(personalId, opened, "0.100.0"));
     assert.include(JSON.stringify(refused), "0.100.0 does not work with this Winograd release");
@@ -112,7 +107,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const unused = () => Effect.die("unused auth operation");
-
       const auth: ProviderAuthController = {
         credentialBinding: { owner: "provider", key: "shared-cli" },
         isChangingCredentials: Effect.succeed(false),
@@ -122,30 +116,16 @@ it.effect(
         logout: unused,
         subscribe: () => Stream.empty,
       };
-
       const related = [
         { ...instances[0], auth },
         { ...instances[1], auth: { ...auth, isChangingCredentials: Effect.succeed(true) } },
       ];
-
       const registry = yield* Effect.service(
         ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       ).pipe(
-        Effect.provide(
-          layerRegistry.pipe(
-            Layer.provide(
-              Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-                getInstance: (id) =>
-                  Effect.succeed(related.find((instance) => instance.instanceId === id)),
-                listInstances: Effect.succeed(related),
-              }),
-            ),
-          ),
-        ),
+        Effect.provide(layerRegistry.pipe(Layer.provide(providerInstanceRegistryLayer(related)))),
       );
-
       const adapter = yield* registry.get(personalId);
-
       const error = yield* adapter
         .openSession({
           threadId: ThreadId.make("new-thread"),
@@ -158,7 +138,6 @@ it.effect(
           },
         })
         .pipe(Effect.flip);
-
       assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
       assert.instanceOf(error.cause, ProviderSetupError);
     }),

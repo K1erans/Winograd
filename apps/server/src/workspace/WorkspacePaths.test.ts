@@ -14,7 +14,6 @@ const layerTest = Layer.empty.pipe(
 
 const makeTempDir = Effect.fn("makeTempDir")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
-
   return yield* fileSystem.makeTempDirectoryScoped({
     prefix: "t3code-project-paths-",
   });
@@ -33,11 +32,22 @@ it.layer(layerTest)("WorkspacePathsLive", (it) => {
         const resolved = yield* workspacePaths.normalizeWorkspaceRoot(missingPath, {
           createIfMissing: true,
         });
-
         const stat = yield* fileSystem.stat(resolved);
 
         expect(resolved).toBe(missingPath);
         expect(stat.type).toBe("Directory");
+      }),
+    );
+
+    it.effect("keeps trailing whitespace in a folder name", () =>
+      Effect.gen(function* () {
+        const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spaced = path.join(yield* makeTempDir(), "docs ");
+        yield* fileSystem.makeDirectory(spaced);
+
+        expect(yield* workspacePaths.normalizeWorkspaceRoot(spaced)).toBe(spaced);
       }),
     );
   });

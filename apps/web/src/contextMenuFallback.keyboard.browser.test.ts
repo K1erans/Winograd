@@ -26,7 +26,6 @@ function setup() {
   origin.textContent = "Selected thread";
   document.body.append(origin);
   origin.focus();
-
   return {
     origin,
     [Symbol.dispose]() {
@@ -39,7 +38,6 @@ function setup() {
 function press(key: string, shiftKey = false) {
   const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
   document.activeElement!.dispatchEvent(event);
-
   return event;
 }
 

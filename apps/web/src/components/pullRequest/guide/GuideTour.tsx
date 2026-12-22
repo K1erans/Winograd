@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -44,12 +45,11 @@ export function GuideTour({
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
+  const view = useOwnerWindow();
   const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
   const tour = useGuideProgress(key);
-
   const update = (change: (current: GuideProgress) => Partial<GuideProgress>) =>
     useGuideRunStore.getState().setProgress(key, (current) => ({ ...current, ...change(current) }));
-
   const [railOpen, setRailOpen] = useState(false);
 
   const stopCount = guide.stops.length;
@@ -57,16 +57,13 @@ export function GuideTour({
   const stop = guide.stops[position] ?? null;
 
   const wantedPaths = stop === null ? [] : stopFilePaths(stop);
-
   const diff = useGuideDiffFiles({
     environmentId,
     reference,
     headSha: guide.headSha,
     wantedPaths,
   });
-
   const getDiffFileContents = useAtomCommand(pullRequestEnvironment.diffFileContents);
-
   const loadDiffFiles = createPullRequestDiffFileContentsLoader(getDiffFileContents, {
     environmentId,
     reference,
@@ -76,15 +73,12 @@ export function GuideTour({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
-
   const goTo = (next: number) => {
-    const focused = document.activeElement;
-
+    const focused = view.document.activeElement;
     if (scrollRef.current?.contains(focused) && !railRef.current?.contains(focused)) {
       // Keeps focus off the unmounting stop; it is not navigation, so no workspace ring.
       scrollRef.current.focus({ preventScroll: true, focusVisible: false });
     }
-
     update((current) => ({
       position: next,
       seen: next > position ? new Set(current.seen).add(position) : current.seen,
@@ -92,41 +86,31 @@ export function GuideTour({
     setRailOpen(false);
     scrollRef.current?.scrollTo({ top: 0 });
   };
-
   const step = (delta: 1 | -1) => goTo(stepTourPosition(position, delta, stopCount));
 
   const stepFromKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-
-    if (isCommandPaletteOpen()) return;
-
+    if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const key = event.key.toLowerCase();
-
     if (key !== "j" && key !== "k") return;
-
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
-
-    const floatingLayer =
-      event.target instanceof Element
-        ? event.target.closest(
-            '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-          )
-        : null;
-
+    const floatingLayer = isElementOfAnyWindow(event.target)
+      ? event.target.closest(
+          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+        )
+      : null;
     if (floatingLayer !== null && !floatingLayer.contains(scrollRef.current)) return;
     event.preventDefault();
     step(key === "j" ? 1 : -1);
   });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => stepFromKey(event);
-    document.addEventListener("keydown", onKeyDown);
-
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [active]);
+    view.document.addEventListener("keydown", onKeyDown);
+    return () => view.document.removeEventListener("keydown", onKeyDown);
+  }, [active, view]);
 
   return (
     <div

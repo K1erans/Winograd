@@ -14,7 +14,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction, changeRequestTermKind } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { changeRequestTermKind } from "./pullRequestPresentation.ts";
 
 export { changeRequestTermKind };
 
@@ -32,7 +33,6 @@ export function pullRequestActionLabel(
   resolve: MessageResolver,
 ): string {
   const term = changeRequestTermKind(termNoun);
-
   switch (action) {
     case "merge":
       return resolve(
@@ -99,36 +99,29 @@ export function usePullRequestAction(
   const [busy, setBusy] = useState(false);
   const term = changeRequestTerm(pr?.provider);
   const canWrite = permissions.canWrite;
-
   const available = useCallback(
     (action: PullRequestAction) =>
       pr !== null && !busy && canWrite && canPerformPullRequestAction(pr, action),
     [busy, canWrite, pr],
   );
-
   const perform = useCallback(
     async (action: PullRequestAction, updateMethod?: PullRequestUpdateMethod) => {
       if (pending.current || !available(action)) return;
       pending.current = true;
       setBusy(true);
       const target = pullRequestTarget(params);
-
       const result = await runAtomCommand(
         appAtomRegistry,
         pullRequests.runAction,
         {
           ...target,
-          input: updateMethod
-            ? { ...target.input, action, updateMethod }
-            : { ...target.input, action },
+          input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
         },
         { reportFailure: false },
       );
-
       pending.current = false;
       setBusy(false);
       const failure = commandError(result);
-
       if (failure !== null) {
         showAlert(
           mNow(
@@ -136,15 +129,12 @@ export function usePullRequestAction(
           ),
           failure,
         );
-
         return;
       }
-
       refreshPullRequest(params);
     },
     [available, params, term],
   );
-
   const confirm = useCallback(
     (action: PullRequestAction, title: string, message: string) =>
       void confirmAction({
@@ -157,7 +147,6 @@ export function usePullRequestAction(
       }),
     [perform],
   );
-
   const confirmClose = useCallback(
     () =>
       confirm(
@@ -169,7 +158,6 @@ export function usePullRequestAction(
       ),
     [confirm, term],
   );
-
   return useMemo(
     () => ({ available, perform, confirm, confirmClose, busy, term }),
     [available, busy, confirm, confirmClose, perform, term],

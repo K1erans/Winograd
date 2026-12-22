@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises Git tag discovery against temporary repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises Git tag discovery against temporary repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -9,7 +9,6 @@ import { releasePackageFiles, resolveTaggedSourceVersion } from "./tagged-source
 
 function makeRoot() {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tagged-source-version-"));
-
   return {
     root,
     writeManifest: (relativePath: string, version: string) => {
@@ -29,7 +28,6 @@ function makeRoot() {
 
 it("reports the single stable tag on HEAD unless a release manifest was edited", () => {
   using repo = makeRoot();
-
   for (const relativePath of releasePackageFiles) repo.writeManifest(relativePath, "0.1.5");
   repo.git("init", "--quiet");
   repo.git("add", ".");

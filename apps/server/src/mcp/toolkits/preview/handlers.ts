@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
@@ -44,15 +43,16 @@ import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "
  */
 function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
   const open = input.open ?? input.show;
-
-  return open === undefined
-    ? { ...input, reuseExistingTab: input.reuseExistingTab ?? true }
-    : { ...input, open, show: open, reuseExistingTab: input.reuseExistingTab ?? true };
+  return {
+    ...input,
+    ...(open === undefined ? {} : { open, show: open }),
+    reuseExistingTab: input.reuseExistingTab ?? true,
+  };
 }
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   operation: PreviewAutomationOperation,
-  input: PreviewAutomationBroker.PreviewAutomationInvokeInput["input"],
+  input: unknown,
   timeoutMs?: number,
   tabId?: PreviewTabId,
 ): Effect.fn.Return<
@@ -63,66 +63,53 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   let targetTabId = tabId;
-
-  const request = {
-    onTargetTab: (resolvedTabId: PreviewTabId | undefined) => {
+  const result = yield* broker.invoke<A>({
+    onTargetTab: (resolvedTabId) => {
       targetTabId = resolvedTabId;
     },
     scope,
     operation,
     input,
-  };
-
-  const timedRequest = timeoutMs === undefined ? request : { ...request, timeoutMs };
-
-  const result = yield* broker.invoke<A>(
-    tabId === undefined ? timedRequest : { ...timedRequest, tabId },
-  );
-
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(tabId === undefined ? {} : { tabId }),
+  });
   if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
-
   const statusTabId =
-    (operation !== "evaluate" && Predicate.isObjectOrArray(result)
-      ? // SAFETY: every non-evaluate preview operation resolves to a contract result whose optional `tabId` is a PreviewTabId.
-        (result as { tabId?: PreviewTabId }).tabId
+    (operation !== "evaluate" && typeof result === "object" && result !== null
+      ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
-
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>(
-      statusTabId === undefined
-        ? { scope, operation: "status", input: {}, timeoutMs: 500, updateCurrentTab: false }
-        : {
-            scope,
-            operation: "status",
-            input: {},
-            timeoutMs: 500,
-            updateCurrentTab: false,
-            tabId: statusTabId,
-          },
-    )
+    .invoke<PreviewAutomationStatus>({
+      scope,
+      operation: "status",
+      input: {},
+      timeoutMs: 500,
+      updateCurrentTab: false,
+      ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
+    })
     .pipe(Effect.orElseSucceed(() => null));
-
-  const pageUrl = page?.url;
-
-  if (pageUrl && /^https?:\/\//i.test(pageUrl) && pageUrl.length <= 4096) {
-    return { result, toolIcon: { _tag: "website" as const, pageUrl } };
-  }
-
-  return { result };
+  return {
+    result,
+    ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
+      ? { toolIcon: { _tag: "website" as const, pageUrl: page.url } }
+      : {}),
+  };
 });
 
 const invokeTargeted = <A extends object>(
   operation: PreviewAutomationOperation,
   input: {
     readonly tabId?: PreviewTabId | undefined;
-    readonly [key: string]: PreviewAutomationBroker.PreviewAutomationInvokeInput["input"];
+    readonly [key: string]: unknown;
   },
   timeoutMs?: number,
 ) => {
   const { tabId, ...operationInput } = input;
-
   return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
-    Effect.map(({ result, toolIcon }) => (toolIcon ? { ...result, toolIcon } : { ...result })),
+    Effect.map(({ result, toolIcon }) => ({
+      ...result,
+      ...(toolIcon ? { toolIcon } : {}),
+    })),
   );
 };
 
@@ -134,12 +121,11 @@ const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
   uploadedAttachmentId: Schema.optional(Schema.String),
 });
-
 const decodeUploadedRecordingArtifact = Schema.decodeUnknownEffect(UploadedRecordingArtifact);
 
 export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(function* (
   threadId: ThreadId,
-  response: typeof UploadedRecordingArtifact.Encoded,
+  response: unknown,
 ) {
   const artifact = yield* decodeUploadedRecordingArtifact(response).pipe(
     Effect.mapError(
@@ -150,41 +136,32 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
         }),
     ),
   );
-
   if (!artifact.uploadedAttachmentId) {
     return yield* new PreviewAutomationRecordingDesktopUpdateRequiredError({ threadId });
   }
-
   const config = yield* ServerConfig.ServerConfig;
   const uuid = parseAttachmentUuid(artifact.uploadedAttachmentId);
   const extension = parseAttachmentFileExtension(artifact.uploadedAttachmentId);
   const threadSegment = toSafeThreadAttachmentSegment(threadId);
   const pendingId = `${PENDING_ATTACHMENT_THREAD_SEGMENT}-${uuid}-${extension}`;
-
   if (!uuid || !extension || !threadSegment || artifact.uploadedAttachmentId !== pendingId) {
     return yield* new PreviewAutomationRecordingTransferError({
       threadId,
     });
   }
-
   const finalId = `${threadSegment}-${uuid}-${extension}`;
-
   const currentPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
     relativePath: `${pendingId}.${extension}`,
   });
-
   const finalPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
     relativePath: `${finalId}.${extension}`,
   });
-
   if (!currentPath || !finalPath) {
     return yield* new PreviewAutomationRecordingTransferError({ threadId });
   }
-
   const fileSystem = yield* FileSystem.FileSystem;
-
   const validateFile = (filePath: string) =>
     fileSystem.stat(filePath).pipe(
       Effect.filterOrFail(
@@ -196,16 +173,19 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
         () => new PreviewAutomationRecordingTransferError({ threadId }),
       ),
     );
-
   yield* Effect.gen(function* () {
     yield* validateFile(currentPath);
     yield* fileSystem.rename(currentPath, finalPath);
   }).pipe(
-    Effect.catchReason("PlatformError", "NotFound", () => validateFile(finalPath)),
+    Effect.catchIf(
+      (cause) =>
+        cause._tag !== "PreviewAutomationRecordingTransferError" &&
+        cause.reason._tag === "NotFound",
+      () => validateFile(finalPath),
+    ),
     Effect.mapError((cause) => new PreviewAutomationRecordingTransferError({ threadId, cause })),
   );
   const { uploadedAttachmentId: _uploadedAttachmentId, ...recording } = artifact;
-
   return { ...recording, id: finalId, path: finalPath };
 });
 
@@ -225,9 +205,7 @@ const handlers = {
           target === undefined && url !== undefined ? { ...input, url } : input,
         ),
       );
-
       if (target === undefined || opened.tabId === null) return opened;
-
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
@@ -245,16 +223,14 @@ const handlers = {
   ),
   preview_snapshot: McpToolAccess.readsAsCaller((input) => {
     const { includeImage, save, ...operationInput } = input ?? {};
-
     // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    const snapshotInput =
-      save === true ? { ...operationInput, fullScreenshot: true } : { ...operationInput };
-
     return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
       "snapshot",
-      includeImage === true || save === true
-        ? snapshotInput
-        : { ...snapshotInput, pixelsRequired: false },
+      {
+        ...operationInput,
+        ...(save === true ? { fullScreenshot: true } : {}),
+        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+      },
     );
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
@@ -284,9 +260,10 @@ const handlers = {
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon }) =>
-        toolIcon ? { value: result ?? null, toolIcon } : { value: result ?? null },
-      ),
+      Effect.map(({ result, toolIcon }) => ({
+        value: result ?? null,
+        ...(toolIcon ? { toolIcon } : {}),
+      })),
     ),
   ),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
@@ -301,17 +278,14 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
       const { tabId, ...operationInput } = input;
-
-      const response = yield* invoke<typeof UploadedRecordingArtifact.Encoded>(
+      const response = yield* invoke<unknown>(
         "recordingStop",
         { ...operationInput, transferToEnvironment: true },
         PREVIEW_RECORDING_STOP_TIMEOUT_MS,
         tabId,
       );
-
       const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-
-      return response.toolIcon ? { ...artifact, toolIcon: response.toolIcon } : { ...artifact };
+      return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;

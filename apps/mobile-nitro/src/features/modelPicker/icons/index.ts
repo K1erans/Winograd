@@ -25,7 +25,7 @@ import piLight from "./pi-light.svg";
 import piDark from "./pi-dark.svg";
 import antigravity from "./antigravity.png";
 
-export const providerIcons = {
+export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoader }> = {
   acpRegistry: { light: acpRegistryLight, dark: acpRegistryDark },
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
@@ -38,4 +38,4 @@ export const providerIcons = {
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },
   antigravity: { light: antigravity, dark: antigravity },
-} satisfies Record<string, { light: ImageLoader; dark: ImageLoader }>;
+};

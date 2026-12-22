@@ -1,28 +1,27 @@
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
+  webhookDedupeDraft,
+  webhookDedupeDraftChanged,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
+  type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
   isWebhookDedupeTemplate,
   type ScheduledTask,
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
 } from "@t3tools/contracts";
-import type * as Types from "effect/Types";
 import { msg, part, plural, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 
-type WebhookSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "webhook" }>;
-
-type FixedTimeSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "fixed_time" }>;
-
 /** apps/mobile's scheduledTaskDraft ScheduleDraft: every mode's fields, so switching modes keeps them. */
-export type ScheduleDraft = {
+export type ScheduleDraft = WebhookDedupeDraft & {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
@@ -31,9 +30,6 @@ export type ScheduleDraft = {
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
-  readonly replayKey: string;
-  readonly coalesceKey: string;
-  readonly coalesceWindowSeconds: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
@@ -77,12 +73,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         ...DEFAULT_SCHEDULE,
         mode: "webhook",
         signature: task.schedule.signature,
-        replayKey: task.schedule.dedupe?.replayKey ?? "",
-        coalesceKey: task.schedule.dedupe?.coalesceKey ?? "",
-        coalesceWindowSeconds:
-          task.schedule.dedupe?.coalesceWindowSeconds === undefined
-            ? ""
-            : String(task.schedule.dedupe.coalesceWindowSeconds),
+        ...webhookDedupeDraft(task.schedule.dedupe),
         maxDeliveryAgeMinutes:
           task.schedule.maxDeliveryAgeMinutes == null
             ? ""
@@ -98,20 +89,19 @@ export function parseIntervalMinutes(value: string): number {
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */
-export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
+export function scheduleFromDraft(
+  draft: ScheduleDraft,
+  sendWebhookSettings = false,
+): ScheduledTaskUpsertSchedule | null {
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
-
     if (maxDeliveryAgeMinutes === undefined) return null;
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
-
     if ([replayKey, coalesceKey].some((key) => key && !isWebhookDedupeTemplate(key))) return null;
-
     const coalesceWindowSeconds = draft.coalesceWindowSeconds?.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
-
     if (
       coalesceWindowSeconds !== undefined &&
       (!Number.isInteger(coalesceWindowSeconds) ||
@@ -119,20 +109,12 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
         coalesceWindowSeconds > 3600)
     )
       return null;
-    const parsedFilters = parseWebhookFilterDrafts(draft.filters);
-
-    if (!("filters" in parsedFilters)) return null;
-
-    const dedupe: Types.Mutable<NonNullable<WebhookSchedule["dedupe"]>> = {};
-
-    if (replayKey) dedupe.replayKey = replayKey;
-
-    if (coalesceKey) dedupe.coalesceKey = coalesceKey;
-
-    if (coalesceWindowSeconds !== undefined) dedupe.coalesceWindowSeconds = coalesceWindowSeconds;
-
+    const sendFilters =
+      sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
+    const parsedFilters = sendFilters ? parseWebhookFilterDrafts(draft.filters) : null;
+    if (parsedFilters !== null && !("filters" in parsedFilters)) return null;
     // No secret is sent, so the server keeps the stored one.
-    const schedule: Types.Mutable<WebhookSchedule> = {
+    return {
       type: "webhook",
       signature:
         draft.signature === null
@@ -143,32 +125,29 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
               prefix: draft.signature.prefix,
             },
       maxDeliveryAgeMinutes,
-      dedupe,
+      ...(sendWebhookSettings || webhookDedupeDraftChanged(draft)
+        ? {
+            dedupe: {
+              ...(replayKey ? { replayKey } : {}),
+              ...(coalesceKey ? { coalesceKey } : {}),
+              ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
+            },
+          }
+        : {}),
+      // Only edited filters are sent; the server keeps the stored ones otherwise.
+      ...(parsedFilters !== null ? { filters: parsedFilters.filters } : {}),
     };
-
-    // Only edited filters are sent; the server keeps the stored ones otherwise.
-    if (webhookFilterDraftsChanged(draft.savedFilters, draft.filters)) {
-      schedule.filters = parsedFilters.filters;
-    }
-
-    return schedule;
   }
-
   if (draft.mode === "once") {
     const runAt = new Date(draft.runAt);
-
     return Number.isNaN(runAt.getTime()) ? null : { type: "once", runAt: runAt.toISOString() };
   }
-
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
-
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
-
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
-
   if (
     !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
     weekdays.length === 0 ||
@@ -176,30 +155,18 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
   ) {
     return null;
   }
-
-  const schedule: Types.Mutable<FixedTimeSchedule> = {
+  return {
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
+    ...(weekdays.length === 7 ? {} : { weekdays }),
   };
-
-  if (weekdays.length !== 7) schedule.weekdays = weekdays;
-
-  return schedule;
 }
 
 /** Monday first, as apps/mobile lists them. */
 export const DAYS: ReadonlyArray<number> = [1, 2, 3, 4, 5, 6, 0];
 
-// 2024-01-07 was a Sunday, so day index 0 to 6 maps onto Sunday to Saturday.
-export function weekdayLabel(index: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    Date.UTC(2024, 0, 7 + index),
-  );
-}
-
 function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
   const days = new Set(weekdays);
-
   return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
 }
 
@@ -209,14 +176,12 @@ export function repeatLabel(
   locale: string,
 ): string {
   const days = new Set(weekdays);
-
   if (days.size === 7) return resolve(msg("Every day"));
-
   if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
-
   return (
-    DAYS.flatMap((day) => (days.has(day) ? [weekdayLabel(day, locale)] : [])).join(", ") ||
-    resolve(msg("Choose days"))
+    DAYS.filter((day) => days.has(day))
+      .map((day) => weekdayShortLabel(day, locale))
+      .join(", ") || resolve(msg("Choose days"))
   );
 }
 
@@ -229,9 +194,7 @@ export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): Rea
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
 export function formatTime(value: string): string {
   const [hours, minutes] = value.split(":").map(Number);
-
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-
   return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",
@@ -247,11 +210,6 @@ export function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-/** The next whole hour, where a one-time run starts when the user picks "Once". */
-export function nextWholeHour(now: number): string {
-  return new Date(Math.ceil(now / 3_600_000) * 3_600_000).toISOString();
-}
-
 export function describeSchedule(
   task: Pick<ScheduledTask, "schedule" | "nextRunAt">,
   timeZone: string | undefined,
@@ -259,25 +217,19 @@ export function describeSchedule(
   locale: string,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
-
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
-
     return resolve(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
-
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
-
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
@@ -329,17 +281,13 @@ const INTERVAL_UNITS = [
 export function formatScheduledTaskInterval(everyMs: number, resolve: MessageResolver): string {
   let remaining = everyMs;
   const parts: string[] = [];
-
   for (const [size, every, amount] of INTERVAL_UNITS) {
     const count = Math.floor(remaining / size);
-
     if (count === 0) continue;
-
     if (count === 1 && remaining === everyMs && remaining === size) return resolve(every);
     parts.push(resolve(amount(count)));
     remaining %= size;
   }
-
   return resolve(msg`Every ${{ duration: parts.join(" ") }}`);
 }
 
@@ -366,42 +314,34 @@ export function formatNextScheduledTaskRun(
   const next = new Date(nextRunAt);
   const current = new Date(now);
   const remaining = next.getTime() - now;
-
   if (!Number.isFinite(remaining)) return resolve(msg("Next run unavailable"));
-
   if (remaining <= 0) return resolve(msg("Next run due"));
 
   const days = localCalendarDay(next) - localCalendarDay(current);
-
   if (days === 0) {
     if (remaining < MINUTE) return resolve(msg("Next run in less than a minute"));
     const minutes = Math.round(remaining / MINUTE);
-
     if (minutes < 60) {
       return resolve(
         msg`${plural({ count: minutes }, { one: part`Next run in ${{ count: minutes }} minute`, other: part`Next run in ${{ count: minutes }} minutes` })}`,
       );
     }
-
     return resolve(
       msg`${plural({ count: Math.round(remaining / HOUR) }, { one: part`Next run in ${{ count: Math.round(remaining / HOUR) }} hour`, other: part`Next run in ${{ count: Math.round(remaining / HOUR) }} hours` })}`,
     );
   }
 
   const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
-
   if (days <= 7) {
     return resolve(
       msg`${select({ day: WEEKDAY_KEYS[next.getDay()] ?? "saturday" }, { sunday: part`Next run next Sunday at ${{ time }}`, monday: part`Next run next Monday at ${{ time }}`, tuesday: part`Next run next Tuesday at ${{ time }}`, wednesday: part`Next run next Wednesday at ${{ time }}`, thursday: part`Next run next Thursday at ${{ time }}`, friday: part`Next run next Friday at ${{ time }}`, other: part`Next run next Saturday at ${{ time }}` })}`,
     );
   }
-
-  const dateOptions: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
-
-  if (next.getFullYear() !== current.getFullYear()) dateOptions.year = "numeric";
-  const date = next.toLocaleDateString([], dateOptions);
-
+  const date = next.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
+  });
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
 }

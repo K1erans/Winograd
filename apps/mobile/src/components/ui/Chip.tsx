@@ -25,14 +25,11 @@ export function Chip(props: {
   readonly disabled?: boolean;
 }) {
   const small = props.size === "small";
-
   const layout = cn(
     "flex-row items-center gap-1.5 rounded-2xl px-3",
     small ? "py-1" : "min-h-8 py-1.5",
   );
-
   const iconColor = props.selected ? "accent-primary-foreground" : "accent-icon-muted";
-
   const content = (
     <>
       {props.icon ? (
@@ -55,7 +52,6 @@ export function Chip(props: {
       ) : null}
     </>
   );
-
   const body =
     props.glass && NATIVE_LIQUID_GLASS_SUPPORTED ? (
       <ChipGlass
@@ -76,7 +72,6 @@ export function Chip(props: {
         {content}
       </View>
     );
-
   return props.onPress ? (
     <Pressable
       accessibilityRole="button"

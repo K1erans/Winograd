@@ -1,33 +1,25 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function buildThreadTitleRegenerationMenuItems(
   input: {
     readonly supported: boolean;
     readonly isRegenerating: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): MenuAction[] {
   if (!input.supported) return [];
 
   return [
-    input.isRegenerating
-      ? {
-          id: "regenerate-title",
-          title: input.isRegenerating
-            ? resolve(msg("Regenerating…"))
-            : resolve(msg("Regenerate title")),
-          image: "arrow.clockwise",
-          attributes: { disabled: true },
-        }
-      : {
-          id: "regenerate-title",
-          title: input.isRegenerating
-            ? resolve(msg("Regenerating…"))
-            : resolve(msg("Regenerate title")),
-          image: "arrow.clockwise",
-        },
+    {
+      id: "regenerate-title",
+      title: input.isRegenerating
+        ? resolve(msg("Regenerating…"))
+        : resolve(msg("Regenerate title")),
+      image: "arrow.clockwise",
+      ...(input.isRegenerating ? { attributes: { disabled: true } } : {}),
+    },
   ];
 }

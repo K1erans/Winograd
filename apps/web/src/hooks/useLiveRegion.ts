@@ -18,7 +18,6 @@ export function createLiveRegion() {
 
   const clear = () => {
     cancelClear();
-
     if (region !== null) region.textContent = "";
   };
 
@@ -40,6 +39,5 @@ export function createLiveRegion() {
 
 export function useLiveRegion() {
   const [liveRegion] = useState(createLiveRegion);
-
   return { regionRef: liveRegion.attach, announce: liveRegion.announce, clear: liveRegion.clear };
 }

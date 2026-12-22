@@ -3,7 +3,6 @@ import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-revie
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, select, type Msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -42,7 +41,6 @@ export function PullRequestReviewScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestReview detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
@@ -51,19 +49,16 @@ export function PullRequestReviewScreen() {
   const store = usePullRequestReviewDraft(params);
   const reviewing = params.mode === "review";
   const body = reviewing ? store.draft.summary : store.draft.comment;
-
   const setBody = (text: string) =>
     store.update((draft) =>
       reviewing ? { ...draft, summary: text } : { ...draft, comment: text },
     );
-
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     support: pr?.capabilities ?? null,
     onChangeText: setBody,
   });
-
   const lineComments = store.draft.comments;
   const stale = pr !== null && lineComments.some((comment) => comment.headSha !== pr.headSha);
   const canSubmitComments = lineComments.length === 0 || permissions.canInlineComment;
@@ -71,17 +66,14 @@ export function PullRequestReviewScreen() {
   const [requested, setRequested] = useState<PullRequestReviewVerdict>("comment");
   const offered = VERDICTS.filter((option) => permissions.verdicts.includes(option.value));
   const verdict = offered.find((option) => option.value === requested) ?? offered[0];
-
   // Forgejo requires a summary when requesting changes.
   const summaryRequired =
     verdict !== undefined && pr !== null
       ? sourceControlClients.get(pr.provider).reviewSummaryRequired(verdict.value)
       : false;
-
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
-
   const canSubmit =
     store.ready &&
     (reviewing
@@ -92,31 +84,20 @@ export function PullRequestReviewScreen() {
           ? body.trim() !== ""
           : verdict.value === "approve" || body.trim() !== "" || lineComments.length > 0)
       : permissions.canComment && body.trim() !== "");
-
   const loadError =
-    Predicate.isTagged(detailResult, "Failure") && pr === null
-      ? formatQueryError(detailResult.cause)
-      : null;
+    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
 
   const submit = () => {
     if (pending.current) return;
-
     if (!canSubmit) {
       setError(m(msg("Add your feedback and check your permissions before submitting.")));
-
       return;
     }
-
     pending.current = true;
     dismissKeyboard();
     setBusy(true);
     setError(null);
     const submitted = store.draft;
-
-    const reviewedInput = reviewedHeadSha
-      ? { ...target.input, expectedHeadSha: reviewedHeadSha }
-      : target.input;
-
     void (
       reviewing && verdict
         ? runAtomCommand(
@@ -125,7 +106,8 @@ export function PullRequestReviewScreen() {
             {
               ...target,
               input: {
-                ...reviewedInput,
+                ...target.input,
+                ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
                 verdict: verdict.value,
                 body: submitted.summary,
                 comments: submitted.comments.map(
@@ -145,13 +127,10 @@ export function PullRequestReviewScreen() {
       pending.current = false;
       setBusy(false);
       const failure = commandError(result);
-
       if (failure !== null) {
         setError(failure);
-
         return;
       }
-
       store.update((current) =>
         reviewing
           ? clearSubmittedReview(current, submitted)
@@ -173,7 +152,6 @@ export function PullRequestReviewScreen() {
           ? m(msg("Request changes"))
           : m(msg("Submit review"))
       : m(msg("Post comment"));
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -187,6 +165,7 @@ export function PullRequestReviewScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -216,7 +195,7 @@ export function PullRequestReviewScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
-            {...completions.inputProps}
+            {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
             multiline
             defaultValue={body}
             placeholder={
@@ -238,13 +217,11 @@ export function PullRequestReviewScreen() {
             </Text>
             {lineComments.map((draft) => {
               const outdated = draft.headSha !== pr?.headSha;
-
               return (
                 <Pressable
                   key={draft.id}
                   onPress={() => {
                     if (busy) return;
-
                     if (outdated)
                       navigation.replace("PullRequestDiff", {
                         ...params,
@@ -261,7 +238,7 @@ export function PullRequestReviewScreen() {
                   layout={{ padding: 16, gap: 4 }}
                   style={{ background: theme.groupedCard, cornerRadius: 20 }}
                 >
-                  <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                  <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                     {`${draft.path} · ${reviewPositionLabel(draft.position, m)}`}
                   </Text>
                   <Text fontSize={15} color={theme.foreground} numberOfLines={3}>

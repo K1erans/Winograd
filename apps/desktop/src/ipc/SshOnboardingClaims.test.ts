@@ -8,15 +8,9 @@ import * as Claims from "./SshOnboardingClaims.ts";
 
 function openRenderer() {
   const events = new NodeEvents.EventEmitter();
-
-  // The three members the claims code takes from a WebContents, which is itself a Node emitter.
-  const listeners: Pick<NodeEvents.EventEmitter, "on" | "removeListener"> & {
-    readonly isDestroyed: () => boolean;
-  } = Object.assign(events, { isDestroyed: () => false });
-
-  // SAFETY: the parameter is a Pick of WebContents' on, removeListener and isDestroyed, and `listeners` implements all three; only WebContents' per-event overloads, which return the full WebContents, keep TypeScript from seeing that.
-  const renderer = listeners as Parameters<typeof Claims.watchDocument>[0];
-
+  const renderer = Object.assign(events, {
+    isDestroyed: () => false,
+  }) as unknown as Parameters<typeof Claims.watchDocument>[0];
   return {
     renderer,
     startReload: () =>
@@ -33,14 +27,11 @@ describe("desktop SSH onboarding claims", () => {
         const { renderer, reload } = openRenderer();
         const document = Claims.watchDocument(renderer);
         const settled = yield* Deferred.make<boolean>();
-
         const track = Claims.track(renderer, document, "claim", (retain) =>
           Deferred.succeed(settled, retain).pipe(Effect.asVoid),
         );
-
         if (order === "before") yield* track;
         reload();
-
         if (order === "after") yield* track;
         expect(yield* Deferred.await(settled)).toBe(false);
       }),
@@ -56,7 +47,6 @@ describe("desktop SSH onboarding claims", () => {
       );
       const started = yield* Deferred.make<void>();
       const result = yield* Deferred.make<boolean>();
-
       const write = yield* Effect.forkChild(
         Claims.save(
           renderer,

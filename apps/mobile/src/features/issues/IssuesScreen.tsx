@@ -6,6 +6,8 @@ import {
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
+  issueProjectChoiceKey,
+  issueProjectChoices,
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
@@ -20,7 +22,6 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
-import { Match, type Types } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -36,7 +37,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -46,6 +47,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
+import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -56,31 +58,27 @@ import {
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
-import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
-import { issueViewMatches } from "./issueSavedViews";
+import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "./issueListFilters";
+import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
-
 const STATES = {
   open: msg({ context: "issue state" })`Open`,
   closed: msg({ context: "issue state" })`Closed`,
   all: msg("All states"),
 } as const satisfies Record<IssueListState, string | Msg>;
-
 const INVOLVEMENT = {
   all: msg({ context: "issue filter" })`Everyone`,
   assigned: msg("Assigned to you"),
   authored: msg("Opened by you"),
   mentioned: msg("Mentioning you"),
 } as const satisfies Record<IssueInvolvement, string | Msg>;
-
 const SORTS = {
   updated: msg("Recently updated"),
   created: msg({ context: "sort order" })`Newest`,
 } as const satisfies Record<IssueListSort, string | Msg>;
-
 // A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const FILTER_ROW_STYLE =
   Platform.OS === "android"
@@ -94,7 +92,6 @@ function choices<Value extends string>(
   /** Prefixes the ids, for a menu that holds more than one set of choices. */
   field?: string,
 ) {
-  // SAFETY: the keys of a Record<Value, string | Msg> are exactly its Value ids.
   return (Object.entries(options) as Array<[Value, string | Msg]>).map(([id, title]) => ({
     id: field ? `${field}:${id}` : id,
     title: resolve(title),
@@ -132,10 +129,8 @@ export function IssuesScreen(
   const contentTopInset = useContentTopInset();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
-
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
-
   const listRef = useRef<LegendListRef>(null);
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
   useSearchScrollRestoration(tab.searchMode, () => {
@@ -148,42 +143,42 @@ export function IssuesScreen(
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
+  const [project, setProject] = useAtom(issueProjectFilterAtom);
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();
   const [sort, setSort] = useState<IssueListSort>("updated");
-
-  const listInput: Types.Mutable<IssueListInput> = {
+  const listInput: IssueListInput = {
     ...DEFAULT_ISSUE_LIST_INPUT,
     state,
     involvement,
+    ...(project === null ? {} : { projectId: project.projectId }),
+    ...(query ? { query } : {}),
+    ...(labels.length > 0 ? { labels } : {}),
+    ...(assignee === null ? {} : { assignee: assignee.login }),
+    ...(sort === "updated" ? {} : { sort }),
   };
-
-  if (query) listInput.query = query;
-
-  if (labels.length > 0) listInput.labels = labels;
-
-  if (assignee !== null) listInput.assignee = assignee.login;
-
-  if (sort !== "updated") listInput.sort = sort;
-
   const capable = environments.filter(
     (environment) =>
       configs.get(environment.environmentId)?.environment.capabilities.issues === true,
   );
-
   const connected = capable.filter((environment) => environment.connectionState === "connected");
-
-  const targets = connected
+  const scopedCapable =
+    project === null
+      ? capable
+      : capable.filter((environment) => environment.environmentId === project.environmentId);
+  const scopedConnected =
+    project === null
+      ? connected
+      : connected.filter((environment) => environment.environmentId === project.environmentId);
+  const targets = scopedConnected
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
-
   const list = useIssueList(targets);
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
-
   const [pages, setPages] = useAtom(pagesAtom);
   const listKey = JSON.stringify(targets);
   const held = holdIssuePages(list.answers, pages, listKey);
@@ -191,24 +186,19 @@ export function IssuesScreen(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
   useLayoutEffect(() => {
     activeListKey.current = listKey;
-
     return () => {
       activeListKey.current = null;
     };
   }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
-
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
-
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
-
     return {
-      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+      failure: failure instanceof Error ? failure.message : messages(msg("The next page failed.")),
     };
   };
-
   const [rereadPages] = useState(createIssuePageRereader);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
   useEffect(() => {
@@ -218,20 +208,16 @@ export function IssuesScreen(
   });
   const [loadingMore, setLoadingMore] = useState(false);
   const loading = useRef(false);
-
   const continuable = [...held].filter(
     ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
   );
-
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const needsRetry = continuable.some(([, page]) => page.moreFailed);
-
   const loadMore = async (retry = false) => {
     // With nothing to continue, the spinner and new pages would only re-fire onEndReached forever.
     if (loading.current || continuable.length === 0 || (needsRetry && !retry)) return;
     loading.current = true;
     setLoadingMore(true);
-
     const loaded = await Promise.all(
       continuable.map(async ([environmentId, page]) => ({
         environmentId,
@@ -239,18 +225,41 @@ export function IssuesScreen(
         result: await readPage(environmentId, page.nextCursors),
       })),
     );
-
     loading.current = false;
     setLoadingMore(false);
-
     if (activeListKey.current !== listKey) return;
     setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
-  const groups = groupIssues(held, query, projects, sort);
+  const scopedProjects =
+    project === null
+      ? projects
+      : projects.filter(
+          (candidate) =>
+            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
+        );
+  const groups = groupIssues(held, query, scopedProjects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
-  const filterScopes = issueFilterScopes(held, projects);
-
+  const filterScopes = issueFilterScopes(held, scopedProjects);
+  const orderedProjects = useProjectsInSidebarOrder(
+    issueProjectChoices(projects, {
+      environmentLabels: new Map(
+        environments.map((environment) => [
+          environment.environmentId,
+          environment.environmentLabel,
+        ]),
+      ),
+      servesIssues: (id) => configs.get(id)?.environment.capabilities.issues === true,
+      selected: project,
+    }),
+  );
+  const selectedProject =
+    project === null
+      ? undefined
+      : orderedProjects.find(
+          (candidate) =>
+            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
+        );
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
     ...(entries.length > 0 && list.error ? [list.error] : []),
@@ -268,7 +277,6 @@ export function IssuesScreen(
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
-
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
     selectDetail({
@@ -284,17 +292,44 @@ export function IssuesScreen(
       },
     });
   };
-
   const scrollToTop = () =>
     void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
 
   const customized =
     state !== "open" ||
     involvement !== "all" ||
+    project !== null ||
     sort !== "updated" ||
     labels.length > 0 ||
     assignee !== null;
-
+  const projectMenuActions = (prefix?: string) => [
+    {
+      id: prefix ? `${prefix}:all` : "all",
+      title: gt`All projects`,
+      state: project === null ? ("on" as const) : ("off" as const),
+    },
+    ...orderedProjects.map((candidate) => {
+      const value = issueProjectChoiceKey(candidate.environmentId, candidate.id);
+      return {
+        id: prefix ? `${prefix}:${value}` : value,
+        title: candidate.title,
+        state:
+          project?.environmentId === candidate.environmentId && project.projectId === candidate.id
+            ? ("on" as const)
+            : ("off" as const),
+      };
+    }),
+  ];
+  const selectProjectChoice = (value: string) => {
+    if (value === "all") {
+      setProject(null);
+    } else {
+      const chosen = orderedProjects.find(
+        (candidate) => issueProjectChoiceKey(candidate.environmentId, candidate.id) === value,
+      );
+      setProject(chosen ? { environmentId: chosen.environmentId, projectId: chosen.id } : null);
+    }
+  };
   // The Android header's filter button opens every filter, as the pull request list's does.
   const headerMenu: PullRequestFilterMenu | null =
     Platform.OS === "android"
@@ -309,6 +344,11 @@ export function IssuesScreen(
               id: "involvement",
               title: gt`Involvement`,
               subactions: choices(INVOLVEMENT, involvement, messages, "involvement"),
+            },
+            {
+              id: "project",
+              title: selectedProject?.title ?? gt({ context: "filter menu" })`Project`,
+              subactions: projectMenuActions("project"),
             },
             {
               id: "labels",
@@ -333,29 +373,19 @@ export function IssuesScreen(
             },
           ],
           onSelect: (id) => {
-            const [field, value] = id.split(":");
-
-            if (field === "state") {
-              // SAFETY: choices() builds "state:" ids from the STATES keys.
-              setState(value as IssueListState);
-            }
-
-            if (field === "involvement") {
-              // SAFETY: choices() builds "involvement:" ids from the INVOLVEMENT keys.
-              setInvolvement(value as IssueInvolvement);
-            }
-
-            if (field === "sort") {
-              // SAFETY: choices() builds "sort:" ids from the SORTS keys.
-              setSort(value as IssueListSort);
-            }
-
+            const colon = id.indexOf(":");
+            const field = colon === -1 ? id : id.slice(0, colon);
+            const value = colon === -1 ? "" : id.slice(colon + 1);
+            if (field === "state") setState(value as IssueListState);
+            if (field === "involvement") setInvolvement(value as IssueInvolvement);
+            if (field === "project") selectProjectChoice(value);
+            if (field === "sort") setSort(value as IssueListSort);
             if (field === "labels" || field === "assignee")
               navigation.navigate("IssueFilterSearch", { kind: field, scopes: filterScopes });
-
             if (field === "reset") {
               setState("open");
               setInvolvement("all");
+              setProject(null);
               setSort("updated");
               setFilters({ labels: [], assignee: null });
             }
@@ -425,7 +455,7 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
-              <SavedViewsMenu
+              <SavedViewsMenu<IssueSavedViewScope>
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}
                 list="issue"
@@ -438,10 +468,17 @@ export function IssuesScreen(
                   sort,
                   labels,
                   assignee,
+                  projectId: project?.projectId,
+                  projectEnvironmentId: project?.environmentId,
                 }}
                 onApply={(view) => {
                   setState(view.state);
                   setInvolvement(view.involvement);
+                  setProject(
+                    view.projectId !== undefined && view.projectEnvironmentId !== undefined
+                      ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+                      : null,
+                  );
                   setSort(view.sort);
                   setFilters({ labels: view.labels, assignee: view.assignee });
                   const viewQuery = view.query.trim();
@@ -460,7 +497,6 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Filter by state`}
                 actions={choices(STATES, state, messages)}
                 onSelect={(id) => {
-                  // SAFETY: choices() builds these ids from the STATES keys.
                   setState(id as IssueListState);
                   scrollToTop();
                 }}
@@ -471,17 +507,28 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Filter by involvement`}
                 actions={choices(INVOLVEMENT, involvement, messages)}
                 onSelect={(id) => {
-                  // SAFETY: choices() builds these ids from the INVOLVEMENT keys.
                   setInvolvement(id as IssueInvolvement);
                   scrollToTop();
                 }}
               />
+              <ListFilterMenu
+                label={selectedProject?.title ?? gt({ context: "filter menu" })`Project`}
+                active={project !== null}
+                accessibilityLabel={gt`Filter by project`}
+                actions={projectMenuActions()}
+                onSelect={(id) => {
+                  selectProjectChoice(id);
+                  scrollToTop();
+                }}
+              />
               <Chip
-                label={Match.value(labels.length).pipe(
-                  Match.when(0, () => gt`Labels`),
-                  Match.when(1, () => labels[0]!),
-                  Match.orElse((count) => gt`Labels ${{ count }}`),
-                )}
+                label={
+                  labels.length === 0
+                    ? gt`Labels`
+                    : labels.length === 1
+                      ? labels[0]!
+                      : gt`Labels ${{ count: labels.length }}`
+                }
                 selected={labels.length > 0}
                 trailingIcon="chevron.down"
                 glass
@@ -511,7 +558,6 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Sort issues`}
                 actions={choices(SORTS, sort, messages)}
                 onSelect={(id) => {
-                  // SAFETY: choices() builds these ids from the SORTS keys.
                   setSort(id as IssueListSort);
                   scrollToTop();
                 }}
@@ -565,25 +611,33 @@ export function IssuesScreen(
                 title={
                   list.error
                     ? gt`Couldn't load issues`
-                    : connected.length > 0
+                    : scopedConnected.length > 0
                       ? query
                         ? gt`No results`
                         : gt`No matching issues`
-                      : capable.length > 0
+                      : scopedCapable.length > 0
                         ? gt`Environment offline`
-                        : environments.length > 0
-                          ? gt`Issues unavailable`
-                          : gt`Connect an environment`
+                        : project !== null && connected.length > 0
+                          ? gt`No matching issues`
+                          : capable.length > 0
+                            ? gt`Environment offline`
+                            : environments.length > 0
+                              ? gt`Issues unavailable`
+                              : gt`Connect an environment`
                 }
                 detail={
                   list.error ??
-                  (connected.length > 0
+                  (scopedConnected.length > 0
                     ? gt`Issues from your environments' projects appear here.`
-                    : capable.length > 0
+                    : scopedCapable.length > 0
                       ? gt`Reconnect to load issues.`
-                      : environments.length > 0
-                        ? gt`Update the environment's Winograd server to browse issues.`
-                        : gt`Add an environment in Settings to browse its issues.`)
+                      : project !== null && connected.length > 0
+                        ? gt`Issues from your environments' projects appear here.`
+                        : capable.length > 0
+                          ? gt`Reconnect to load issues.`
+                          : environments.length > 0
+                            ? gt`Update the environment's Winograd server to browse issues.`
+                            : gt`Add an environment in Settings to browse its issues.`)
                 }
                 variant="plain"
               />
@@ -593,6 +647,5 @@ export function IssuesScreen(
       />
     </View>
   );
-
   return props.renderFrame ? props.renderFrame(headerMenu, content) : content;
 }

@@ -1,14 +1,12 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
-import { Predicate } from "effect";
 
 type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>>;
 
@@ -26,35 +24,28 @@ export function startProviderAuthDelivery(): void {
     "",
     delivery?.returnUrl ?? `${window.location.pathname}${window.location.search}`,
   );
-
   if (!delivery) return;
 
   const presentationAtom = environmentPresentations.presentationAtom(delivery.environmentId);
   const unreachableAtom = environmentUnreachableAtom(delivery.environmentId);
-
   const destinationAtom = Atom.make((get) => {
     if (get(presentationAtom)?.connection.phase === "connected") return "connected";
-
     return get(unreachableAtom) ? "unavailable" : "pending";
   });
-
   const deliver = (destination: "connected" | "unavailable" | "pending"): boolean => {
     if (destination === "pending") return false;
-
     if (destination === "connected") void completeProviderAuth(delivery);
-    else reportUnavailableEnvironment();
-
+    else void reportUnavailableEnvironment();
     return true;
   };
-
   if (deliver(appAtomRegistry.get(destinationAtom))) return;
-
   const unsubscribe = appAtomRegistry.subscribe(destinationAtom, (destination) => {
     if (deliver(destination)) unsubscribe();
   });
 }
 
-function reportUnavailableEnvironment(): void {
+async function reportUnavailableEnvironment(): Promise<void> {
+  const m = await getMessages();
   toastManager.add({
     type: "error",
     title: m(msg("ChatGPT sign-in couldn't finish")),
@@ -63,6 +54,7 @@ function reportUnavailableEnvironment(): void {
 }
 
 async function completeProviderAuth(delivery: ProviderAuthDelivery): Promise<void> {
+  const m = await getMessages();
   try {
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -77,8 +69,7 @@ async function completeProviderAuth(delivery: ProviderAuthDelivery): Promise<voi
       },
       { reportFailure: false },
     );
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
         title: m(msg("ChatGPT sign-in couldn't finish")),

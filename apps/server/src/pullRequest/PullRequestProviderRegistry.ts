@@ -9,8 +9,8 @@ import type { PullRequestProviderApi } from "@t3tools/source-control-core/server
 export class PullRequestProviderRegistry extends Context.Service<
   PullRequestProviderRegistry,
   {
-    readonly get: (kind: SourceControlProviderKind) => PullRequestProviderApi | null;
-    readonly kinds: ReadonlyArray<SourceControlProviderKind>;
+    readonly get: (kind: SourceControlProviderKind) => Effect.Effect<PullRequestProviderApi | null>;
+    readonly loaded: () => ReadonlyArray<PullRequestProviderApi>;
   }
 >()("wino/pullRequest/PullRequestProviderRegistry") {}
 
@@ -18,18 +18,21 @@ export function fromProviders(
   providers: ReadonlyArray<PullRequestProviderApi>,
 ): PullRequestProviderRegistry["Service"] {
   const byKind = new Map(providers.map((provider) => [provider.kind, provider]));
-
   return {
-    get: (kind) => byKind.get(kind) ?? null,
-    kinds: providers.map((provider) => provider.kind),
+    get: (kind) => Effect.succeed(byKind.get(kind) ?? null),
+    loaded: () => providers,
   };
 }
 
 /** @public */
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-
-  return fromProviders(drivers.flatMap(({ instance }) => instance.pullRequests ?? []));
+  return PullRequestProviderRegistry.of({
+    get: Effect.fn("PullRequestProviderRegistry.get")((kind) =>
+      drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
+    ),
+    loaded: () => drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),
+  });
 });
 
 export const layer = Layer.effect(PullRequestProviderRegistry, make).pipe(

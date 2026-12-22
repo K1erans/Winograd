@@ -15,17 +15,13 @@ export function useOpenLinkedThread() {
   const route = useRoute<Route<string, { environmentId?: string; threadId?: string }>>();
   const openInspector = useOpenThreadInspector();
   const openInInspector = use(ThreadInspectorNavigationContext);
-
   return (target: { readonly environmentId: string; readonly threadId: string }) => {
     if (openInInspector) {
       openInInspector({ type: "thread", ...target });
-
       return;
     }
-
     const state = navigation.getState();
     const step = state ? linkedThreadStep(state, target) : "push";
-
     if (
       step === "push" &&
       route.name === "Thread" &&
@@ -37,7 +33,6 @@ export function useOpenLinkedThread() {
       )
     )
       return;
-
     if (step === "pop") navigation.dispatch(StackActions.pop());
     else if (step === "push") navigation.dispatch(StackActions.push("Thread", target));
   };
@@ -53,7 +48,6 @@ export function useOpenLinkedThreadRead() {
   const route = useRoute<Route<string, { environmentId?: string; threadId?: string }>>();
   const openInspector = useOpenThreadInspector();
   const openInInspector = use(ThreadInspectorNavigationContext);
-
   return (
     thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
     linked: { readonly viaEnvironmentId: EnvironmentId; readonly label: string },
@@ -62,32 +56,31 @@ export function useOpenLinkedThreadRead() {
       readonly source?: { readonly environmentId: string; readonly threadId: string };
       /** Replaces the calling sheet instead of stacking on it. */
       readonly replace?: boolean;
+      /** Opened from the Agents inspector pane, so the preview header offers a Back button to Agents. */
+      readonly fromAgents?: boolean;
     },
   ) => {
     const params = linkedThreadRouteParams(thread, linked, title);
-
     const target: ThreadInspectorTarget = {
       type: "linkedThread",
       environmentId: params.environmentId,
       threadId: params.threadId,
-      linked:
-        params.title === undefined
-          ? { viaEnvironmentId: params.viaEnvironmentId, label: params.label }
-          : { viaEnvironmentId: params.viaEnvironmentId, label: params.label, title: params.title },
+      ...(options?.fromAgents ? { fromAgents: true } : {}),
+      linked: {
+        viaEnvironmentId: params.viaEnvironmentId,
+        label: params.label,
+        ...(params.title === undefined ? {} : { title: params.title }),
+      },
     };
-
     if (openInInspector) {
       openInInspector(target);
-
       return;
     }
-
     const source =
       options?.source ??
       (route.name === "Thread" && route.params?.environmentId && route.params.threadId
         ? { environmentId: route.params.environmentId, threadId: route.params.threadId }
         : null);
-
     if (source !== null && openInspector(source, target)) return;
     navigation.dispatch(
       options?.replace

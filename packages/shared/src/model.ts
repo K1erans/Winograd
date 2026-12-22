@@ -10,9 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Types from "effect/Types";
 import { copySorted } from "./Array.ts";
-import { Predicate } from "effect";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
 
@@ -44,7 +42,6 @@ function getRawSelectionValueById(
   id: string,
 ): string | boolean | undefined {
   const selection = selections?.find((candidate) => candidate.id === id);
-
   return selection?.value;
 }
 
@@ -60,8 +57,7 @@ function getProviderOptionStringSelectionValue(
   id: string,
 ): string | undefined {
   const value = getProviderOptionSelectionValue(selections, id);
-
-  return Predicate.isString(value) ? value : undefined;
+  return typeof value === "string" ? value : undefined;
 }
 
 function getProviderOptionBooleanSelectionValue(
@@ -69,8 +65,7 @@ function getProviderOptionBooleanSelectionValue(
   id: string,
 ): boolean | undefined {
   const value = getProviderOptionSelectionValue(selections, id);
-
-  return Predicate.isBoolean(value) ? value : undefined;
+  return typeof value === "boolean" ? value : undefined;
 }
 
 export function getModelSelectionStringOptionValue(
@@ -106,10 +101,8 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
   if (left.instanceId !== right.instanceId || left.model !== right.model) {
     return false;
   }
-
   const leftOptions = canonicalModelSelectionOptions(left);
   const rightOptions = canonicalModelSelectionOptions(right);
-
   return (
     leftOptions.length === rightOptions.length &&
     leftOptions.every(
@@ -125,13 +118,11 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
 export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
   const withoutFastModeOff = (selection: ModelSelection) => {
     const fastMode = selection.options?.find((option) => option.id === "fastMode");
-
     return createModelSelection(selection.instanceId, selection.model, [
       ...(selection.options?.filter((option) => option.id !== "fastMode") ?? []),
       ...(fastMode !== undefined && fastMode.value !== false ? [fastMode] : []),
     ]);
   };
-
   return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
 }
 
@@ -141,19 +132,15 @@ export function withImplicitFastModeDefault(
   modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
   const hasExplicitFastMode = modelOptions?.some((selection) => selection.id === "fastMode");
-
   if (hasExplicitFastMode) {
     return modelOptions ?? undefined;
   }
-
   const hasFastModeDescriptor = caps.optionDescriptors?.some(
     (descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode",
   );
-
   if (!hasFastModeDescriptor) {
     return modelOptions ?? undefined;
   }
-
   return [...(modelOptions ?? []), { id: "fastMode", value: false }];
 }
 
@@ -162,38 +149,33 @@ function resolveDescriptorChoiceValue(
   raw: string | null | undefined,
 ): string | undefined {
   const trimmed = trimOrNull(raw);
-
   if (!trimmed) {
     return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
   }
-
   if (descriptor.options.length === 0) {
     return trimmed;
   }
-
   if (
     descriptor.promptInjectedValues?.includes(trimmed) &&
     descriptor.options.some((option) => option.id === trimmed)
   ) {
     return descriptor.options.find((option) => option.isDefault)?.id;
   }
-
   if (descriptor.options.some((option) => option.id === trimmed)) {
     return trimmed;
   }
-
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
 }
 
 function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
   return descriptor.type === "select"
-    ? descriptor.promptInjectedValues
-      ? {
-          ...descriptor,
-          options: [...descriptor.options],
-          promptInjectedValues: [...descriptor.promptInjectedValues],
-        }
-      : { ...descriptor, options: [...descriptor.options] }
+    ? {
+        ...descriptor,
+        options: [...descriptor.options],
+        ...(descriptor.promptInjectedValues
+          ? { promptInjectedValues: [...descriptor.promptInjectedValues] }
+          : {}),
+      }
     : { ...descriptor };
 }
 
@@ -206,26 +188,22 @@ function withDescriptorCurrentValue(
   rawCurrentValue: string | boolean | undefined,
 ): ProviderOptionDescriptor {
   if (descriptor.type === "boolean") {
-    if (Predicate.isBoolean(rawCurrentValue)) {
+    if (typeof rawCurrentValue === "boolean") {
       return {
         ...descriptor,
         currentValue: rawCurrentValue,
       };
     }
-
     return descriptor;
   }
-
-  const currentValue = Predicate.isString(rawCurrentValue)
-    ? resolveDescriptorChoiceValue(descriptor, rawCurrentValue)
-    : resolveDescriptorChoiceValue(descriptor, descriptor.currentValue);
-
+  const currentValue =
+    typeof rawCurrentValue === "string"
+      ? resolveDescriptorChoiceValue(descriptor, rawCurrentValue)
+      : resolveDescriptorChoiceValue(descriptor, descriptor.currentValue);
   if (!currentValue) {
     const { currentValue: _unusedCurrentValue, ...rest } = descriptor;
-
     return rest;
   }
-
   return {
     ...descriptor,
     currentValue,
@@ -247,7 +225,6 @@ export function withLegacyUltracodeEffort<
   ) {
     return selections;
   }
-
   return [
     ...(selections ?? []).map((selection) =>
       selection.id === "effort" && selection.value === "ultracode"
@@ -289,7 +266,6 @@ function getReportedOptionValue(
     selection.options?.some((option) => option.id === id)
   )
     return undefined;
-
   return getRawSelectionValueById(reportedSelection.options, id);
 }
 
@@ -315,13 +291,10 @@ export function getProviderOptionCurrentValue(
   if (!descriptor) {
     return undefined;
   }
-
   const hasExplicitOption = selection?.options?.some((option) => option.id === descriptor.id);
   // Reported values are display-only; callers that build dispatch options omit this context.
   const reportedValue = getReportedOptionValue(descriptor.id, selection, reportedSelection);
-
   if (reportedValue !== undefined) return reportedValue;
-
   // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
   if (
     descriptor.type === "select" &&
@@ -332,17 +305,13 @@ export function getProviderOptionCurrentValue(
   ) {
     return DEFAULT_VARIANT_CHOICE_ID;
   }
-
   if (descriptor.id === "variant" && selection && !hasExplicitOption) return undefined;
-
   if (descriptor.type === "boolean") {
     return descriptor.currentValue;
   }
-
   if (descriptor.currentValue) {
     return descriptor.currentValue;
   }
-
   return descriptor.options.find((option) => option.isDefault)?.id;
 }
 
@@ -354,17 +323,14 @@ export function getProviderOptionCurrentLabel(
   if (!descriptor) {
     return undefined;
   }
-
   if (descriptor.type === "boolean") {
-    return Predicate.isBoolean(descriptor.currentValue)
+    return typeof descriptor.currentValue === "boolean"
       ? descriptor.currentValue
         ? "On"
         : "Off"
       : undefined;
   }
-
   const currentValue = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
-
   return (
     descriptor.options.find((option) => option.id === currentValue)?.label ??
     (getReportedOptionValue(descriptor.id, selection, reportedSelection) === "default"
@@ -386,8 +352,7 @@ export function buildProviderOptionSelectionsFromDescriptors(
 
   for (const descriptor of descriptors) {
     const value = getProviderOptionCurrentValue(descriptor);
-
-    if (Predicate.isString(value) || Predicate.isBoolean(value)) {
+    if (typeof value === "string" || typeof value === "boolean") {
       nextSelections.push({ id: descriptor.id, value });
     }
   }
@@ -402,20 +367,17 @@ export function buildExplicitProviderOptionSelectionsFromDescriptors(
   if (!selections || selections.length === 0) {
     return undefined;
   }
-
   const explicitIds = new Set(
     withLegacyUltracodeEffort(descriptors, selections).map(({ id }) => id),
   );
-
   const normalized = buildProviderOptionSelectionsFromDescriptors(descriptors)?.filter(
     (selection) => explicitIds.has(selection.id),
   );
-
   return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
 export function isClaudeUltrathinkPrompt(text: string | null | undefined): boolean {
-  return Predicate.isString(text) && /\bultrathink\b/i.test(text);
+  return typeof text === "string" && /\bultrathink\b/i.test(text);
 }
 
 export function codexModelFamily(slug: string): string {
@@ -426,15 +388,12 @@ export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);
   const name = slug.slice(separator);
-
   if (/^gpt-\d/i.test(name)) {
     return (
       prefix + name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase())
     );
   }
-
   if (!/^(claude-(opus|sonnet|haiku|fable)|gemini|grok|composer)-\d/i.test(name)) return slug;
-
   return (
     prefix +
     name
@@ -450,23 +409,20 @@ export function normalizeModelSlug(
   provider: ProviderDriverKind = DEFAULT_PROVIDER_DRIVER_KIND,
 ): string | null {
   const trimmed = normalizeCustomModelSlug(model);
-
   if (!trimmed) {
     return null;
   }
 
   const aliases = MODEL_SLUG_ALIASES_BY_PROVIDER[provider] ?? {};
-
   const aliased = Object.prototype.hasOwnProperty.call(aliases, trimmed)
     ? aliases[trimmed]
     : undefined;
-
-  return Predicate.isString(aliased) ? aliased : trimmed;
+  return typeof aliased === "string" ? aliased : trimmed;
 }
 
 /** Custom model identifiers are provider-owned, so only trim them; never expand aliases. */
 export function normalizeCustomModelSlug(model: string | null | undefined): string | null {
-  if (!Predicate.isString(model)) {
+  if (typeof model !== "string") {
     return null;
   }
 
@@ -481,38 +437,27 @@ export interface CustomModelDefinition {
 
 const decodeCustomModelCapabilities = Schema.decodeUnknownOption(ModelCapabilities);
 
-type CustomModelEntryInput = {
-  readonly slug?: unknown;
-  readonly name?: unknown;
-  readonly capabilities?: unknown;
-};
-
 export function readCustomModelEntries(value: unknown): CustomModelDefinition[] {
   if (!Array.isArray(value)) return [];
   const entries: CustomModelDefinition[] = [];
   const seen = new Set<string>();
-
   for (const raw of value) {
-    const record: CustomModelEntryInput | null = Predicate.isString(raw)
-      ? { slug: raw }
-      : Predicate.isObject(raw)
-        ? raw
-        : null;
-
+    const record =
+      typeof raw === "string"
+        ? { slug: raw }
+        : raw !== null && typeof raw === "object"
+          ? (raw as { slug?: unknown; name?: unknown; capabilities?: unknown })
+          : null;
     if (!record) continue;
-    const slug = normalizeCustomModelSlug(Predicate.isString(record.slug) ? record.slug : null);
-
+    const slug = normalizeCustomModelSlug(typeof record.slug === "string" ? record.slug : null);
     if (!slug || seen.has(slug)) continue;
     seen.add(slug);
-
     const name =
-      (Predicate.isString(record.name) ? normalizeCustomModelSlug(record.name) : null) ?? slug;
-
+      (typeof record.name === "string" ? normalizeCustomModelSlug(record.name) : null) ?? slug;
     const capabilities =
       record.capabilities === undefined || record.capabilities === null
         ? null
         : Option.getOrNull(decodeCustomModelCapabilities(record.capabilities));
-
     entries.push({
       slug,
       name,
@@ -521,25 +466,20 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
         : null,
     });
   }
-
   return entries;
 }
 
 export function toCustomModelSetting(entry: CustomModelDefinition): CustomModelSetting {
   const descriptors = entry.capabilities?.optionDescriptors ?? [];
   const name = entry.name !== entry.slug ? entry.name : undefined;
-
   if (!name && descriptors.length === 0) return entry.slug;
-
-  const setting: Types.Mutable<Exclude<CustomModelSetting, string>> = { slug: entry.slug };
-
-  if (name) setting.name = name;
-
-  if (descriptors.length > 0) {
-    setting.capabilities = createModelCapabilities({ optionDescriptors: descriptors });
-  }
-
-  return setting;
+  return {
+    slug: entry.slug,
+    ...(name ? { name } : {}),
+    ...(descriptors.length > 0
+      ? { capabilities: createModelCapabilities({ optionDescriptors: descriptors }) }
+      : {}),
+  };
 }
 
 export function resolveSelectableModel(
@@ -547,24 +487,21 @@ export function resolveSelectableModel(
   value: string | null | undefined,
   options: ReadonlyArray<SelectableModelOption>,
 ): string | null {
-  if (!Predicate.isString(value)) {
+  if (typeof value !== "string") {
     return null;
   }
 
   const trimmed = value.trim();
-
   if (!trimmed) {
     return null;
   }
 
   const direct = options.find((option) => option.slug === trimmed);
-
   if (direct) {
     return direct.slug;
   }
 
   const byName = options.find((option) => option.name.toLowerCase() === trimmed.toLowerCase());
-
   if (byName) {
     return byName.slug;
   }
@@ -572,26 +509,22 @@ export function resolveSelectableModel(
   const byAlias = options.find((option) =>
     option.aliases?.some((alias) => alias.toLowerCase() === trimmed.toLowerCase()),
   );
-
   if (byAlias) {
     return byAlias.slug;
   }
 
   const normalized = normalizeModelSlug(trimmed, provider);
-
   if (!normalized) {
     return null;
   }
 
   const resolved = options.find((option) => option.slug === normalized);
-
   return resolved ? resolved.slug : null;
 }
 
-function trimOrNull(value: string | null | undefined): string | null {
-  if (!Predicate.isString(value)) return null;
-  const trimmed = value.trim();
-
+function trimOrNull<T extends string>(value: T | null | undefined): T | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim() as T;
   return trimmed || null;
 }
 
@@ -607,13 +540,62 @@ export function createModelSelection(
   options?: ReadonlyArray<ProviderOptionSelection> | null,
 ): ModelSelection {
   const selections = options ? cloneSelections(options) : [];
-
   const base: ModelSelection = {
     instanceId,
     model,
   };
-
   return selections.length > 0 ? { ...base, options: selections } : base;
+}
+
+// A queued turn keeps its other explicit choices even if the catalog changed while offline.
+export function normalizeQueuedCodexEffort(
+  selection: ModelSelection,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  if (!capabilities || !effort || !selection.options) return selection;
+  const descriptor = capabilities.optionDescriptors?.find(({ id }) => id === "reasoningEffort");
+  const value =
+    descriptor?.type === "select" ? resolveDescriptorChoiceValue(descriptor, effort) : undefined;
+  if (value === effort) return selection;
+  const options = selection.options.filter(({ id }) => id !== "reasoningEffort");
+  if (value) options.push({ id: "reasoningEffort", value });
+  return createModelSelection(selection.instanceId, selection.model, options);
+}
+
+export function normalizeSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  if (!capabilities || !selection.options?.length || driver === "antigravity") return selection;
+  let selections = selection.options;
+  if (driver === "codex") {
+    const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
+    const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
+    const wantsFast =
+      saved === "fast" ||
+      saved === "priority" ||
+      (saved === undefined && getModelSelectionBooleanOptionValue(selection, "fastMode"));
+    if (wantsFast && tier?.type === "select" && !tier.options.some(({ id }) => id === saved)) {
+      const fast =
+        tier.options.find(({ id }) => id === "fast" || id === "priority") ??
+        tier.options.find(({ label }) => label === "Fast");
+      if (fast) {
+        selections = [
+          ...selections.filter(({ id }) => id !== "serviceTier"),
+          { id: "serviceTier", value: fast.id },
+        ];
+      }
+    }
+  }
+  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
+    getProviderOptionDescriptors({ caps: capabilities, selections }),
+    selections,
+  );
+  return options
+    ? { ...selection, options }
+    : { instanceId: selection.instanceId, model: selection.model };
 }
 
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
@@ -632,37 +614,40 @@ export function resolvePromptInjectedEffort(
   rawEffort: string | null | undefined,
 ): string | null {
   const trimmed = trimOrNull(rawEffort);
-
   if (!trimmed) return null;
   const descriptors = getProviderOptionDescriptors({ caps });
-
   for (const descriptor of descriptors) {
     if (descriptor.type === "select" && descriptor.promptInjectedValues?.includes(trimmed)) {
       return trimmed;
     }
   }
-
   return null;
+}
+
+// Command names allow any token without a second slash.
+export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+
+/**
+ * Before further lines, the first line's indentation belongs to the code or outline they form, so
+ * only leading blank lines go. A slash command only runs at the very start, so it is never indented.
+ */
+export function trimMessageText(text: string): string {
+  const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
+  const body = trimmed.trimStart();
+  return trimmed.includes("\n") && !SLASH_COMMAND_PATTERN.test(body) ? trimmed : body;
 }
 
 export function applyClaudePromptEffortPrefix(
   text: string,
   effort: string | null | undefined,
 ): string {
-  const trimmed = text.trim();
-
-  if (!trimmed) {
+  const trimmed = trimMessageText(text);
+  // Prefixing slash commands prevents Claude invocation.
+  if (!trimmed || effort !== "ultrathink" || SLASH_COMMAND_PATTERN.test(trimmed)) {
     return trimmed;
   }
-
-  // Prefixing slash commands prevents Claude invocation; command names allow any token without a second slash.
-  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(trimmed)) {
+  if (trimmed.trimStart().startsWith("Ultrathink:")) {
     return trimmed;
   }
-
-  if (trimmed.startsWith("Ultrathink:")) {
-    return trimmed;
-  }
-
   return `Ultrathink:\n${trimmed}`;
 }

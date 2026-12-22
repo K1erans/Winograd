@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { Types } from "effect";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
   PaintbrushIcon,
@@ -9,13 +9,7 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   applyThemeColorPreview,
   THEME_COLOR_ROLES,
@@ -36,7 +30,6 @@ import {
   type ThemeColors,
   type ThemeColorRole,
   type ThemeDefinition,
-  type ThemeFile,
 } from "../../themePalette";
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
@@ -58,8 +51,8 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
@@ -256,7 +249,6 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
 ];
 
 const THEME_EDITOR_COLOR_FAMILIES = THEME_EDITOR_ROLE_GROUPS.flatMap((group) => group.families);
-
 const THEME_EDITOR_COLOR_FAMILY_BY_ROLE = new Map(
   THEME_EDITOR_COLOR_FAMILIES.flatMap((family) =>
     family.roles.map((role) => [role, family] as const),
@@ -267,32 +259,12 @@ function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
 }
 
-function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {
+function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = mSource): string {
   const family = getThemeEditorColorFamily(role);
-
   return family ? resolve(family.label) : getThemeRoleLabel(role, resolve);
 }
 
 type ThemeEditorColors = ThemeColors;
-
-/** Optional theme file fields, present only when set, as the theme file format expects. */
-function themeFileOptions(managed: boolean, css: string): Pick<ThemeFile, "managed" | "css"> {
-  const options: Types.Mutable<Pick<ThemeFile, "managed" | "css">> = {};
-
-  if (managed) options.managed = true;
-
-  if (css) options.css = css;
-
-  return options;
-}
-
-function withThemeCollection(
-  theme: ThemeDefinition,
-  collection: ThemeDefinition["collection"],
-): ThemeDefinition {
-  return collection ? { ...theme, collection } : { ...theme };
-}
-
 type ThemeEditorColorsByAppearance = Record<ThemeAppearance, ThemeEditorColors>;
 
 function getThemeEditorDefaults(appearance: ThemeAppearance): ThemeEditorColors {
@@ -319,7 +291,6 @@ function getManagedEditorColors(
   colors: ThemeEditorColors,
 ): ThemeEditorColors {
   const defaults = getStandardThemeColors(appearance);
-
   return createVividThemeColors(
     appearance,
     isThemeEditorColor(colors.canvas) ? colors.canvas : defaults.canvas,
@@ -333,28 +304,6 @@ const PANEL_MIN_HEIGHT = 220;
 
 /** Keeps the panel horizontally inside the viewport. Vertically only its header must stay
  * visible, so users can park the panel low to see the app behind it. */
-function panelStyle(
-  position: { readonly x: number; readonly y: number } | null | undefined,
-  size: { readonly width: number; readonly height: number } | null | undefined,
-  isMinimized: boolean,
-): CSSProperties {
-  const style: CSSProperties = {};
-
-  if (position) {
-    style.left = position.x;
-    style.top = position.y;
-  }
-
-  if (size) style.width = size.width;
-
-  if (size && !isMinimized) {
-    style.height = size.height;
-    style.maxHeight = "calc(100dvh - 1rem)";
-  }
-
-  return style;
-}
-
 function clampPanelPosition(
   viewport: { readonly width: number; readonly height: number },
   x: number,
@@ -363,7 +312,6 @@ function clampPanelPosition(
 ) {
   const maxX = Math.max(PANEL_MARGIN, viewport.width - width - PANEL_MARGIN);
   const maxY = Math.max(PANEL_MARGIN, viewport.height - 48);
-
   return {
     x: Math.min(Math.max(x, PANEL_MARGIN), maxX),
     y: Math.min(Math.max(y, PANEL_MARGIN), maxY),
@@ -381,7 +329,6 @@ function retireMergedTheme(retired: ThemeDefinition, mergeTarget: ThemeDefinitio
     try {
       updateCustomTheme(mergeTarget);
     } catch {}
-
     throw cause;
   }
 }
@@ -418,15 +365,12 @@ export function ThemeEditorPanel({
   const [name, setName] = useState("");
   const [activeAppearance, setActiveAppearance] = useState<ThemeAppearance>(initialAppearance);
   const [isAdvanced, setIsAdvanced] = useState(false);
-
   const [colorsByAppearance, setColorsByAppearance] = useState<ThemeEditorColorsByAppearance>(() =>
     getThemeEditorColorsByAppearance(),
   );
-
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
-
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
@@ -441,15 +385,12 @@ export function ThemeEditorPanel({
   const [position, setPosition] = useState<{ x: number; y: number; width: number } | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-
   const colorEditSnapshotRef = useRef<{
     colorsByAppearance: ThemeEditorColorsByAppearance;
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
-
   const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
-
   const resizeStartRef = useRef<{
     pointerX: number;
     pointerY: number;
@@ -458,28 +399,21 @@ export function ThemeEditorPanel({
     width: number;
     height: number;
   } | null>(null);
-
   // Seed during render so the first open frame cannot preview the previous session's colors.
   const [seededOpen, setSeededOpen] = useState(false);
-
   if (seededOpen !== open) {
     setSeededOpen(open);
-
     if (open) {
       const nextColors = getThemeEditorColorsByAppearance();
-
       const nextAppearance = sourceTheme
         ? getThemeColorsForMode(sourceTheme, initialAppearance)
           ? initialAppearance
           : sourceTheme.appearance
         : initialAppearance;
-
       if (sourceTheme) {
         nextColors[sourceTheme.appearance] = { ...sourceTheme.colors };
-
         for (const appearance of ["light", "dark"] as const) {
           const variantColors = sourceTheme.variants?.[appearance];
-
           if (variantColors) nextColors[appearance] = { ...variantColors };
         }
       }
@@ -501,17 +435,16 @@ export function ThemeEditorPanel({
   }
 
   const nameTargetId = themeIdFromName(name);
-  const normalizedName = name.trim().toLowerCase();
-
+  const normalizedName = name.trim().normalize("NFC").toLowerCase();
   const mergeTarget =
     normalizedName === ""
       ? null
       : (getCustomThemes().find(
           (theme) =>
             theme.id !== editingTheme?.id &&
-            (theme.id === nameTargetId || theme.label.trim().toLowerCase() === normalizedName),
+            (theme.id === nameTargetId ||
+              theme.label.trim().normalize("NFC").toLowerCase() === normalizedName),
         ) ?? null);
-
   const takenAppearances = mergeTarget ? getThemeModes(mergeTarget) : [];
   // A merge keeps the target's CSS when this draft has none.
   const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
@@ -523,24 +456,19 @@ export function ThemeEditorPanel({
         ? gt`“${{ label: editingTheme?.label }}” has no light palette. Create a theme with the same name to add one.`
         : gt`“${{ label: editingTheme?.label }}” has no dark palette. Create a theme with the same name to add one.`;
     }
-
     if (!isEditing && takenAppearances.includes(appearance)) {
       return appearance === "light"
         ? gt`“${{ label: mergeTarget?.label }}” already has a light palette.`
         : gt`“${{ label: mergeTarget?.label }}” already has a dark palette.`;
     }
-
     return null;
   };
 
   const mergeKey =
     isEditing || mergeTarget === null ? null : `${mergeTarget.id}:${takenAppearances.join(",")}`;
-
   const [appliedMergeKey, setAppliedMergeKey] = useState<string | null>(null);
-
   if (appliedMergeKey !== mergeKey) {
     setAppliedMergeKey(mergeKey);
-
     if (
       mergeKey !== null &&
       takenAppearances.length === 1 &&
@@ -554,7 +482,6 @@ export function ThemeEditorPanel({
     sourceTheme && getThemeColorsForMode(sourceTheme, activeAppearance)
       ? sourceTheme.syntax
       : undefined;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the draft theme to the document while the editor is open
   useEffect(() => {
     if (!open) return;
@@ -569,7 +496,6 @@ export function ThemeEditorPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document theme when the editor closes or unmounts
   useEffect(() => {
     if (!open) return;
-
     return () => {
       restoreTheme();
     };
@@ -578,7 +504,6 @@ export function ThemeEditorPanel({
   const updateColor = (role: ThemeColorRole, value: string) => {
     setColorsByAppearance((current) => {
       const nextColors = { ...current[activeAppearance], [role]: value };
-
       const shouldManageColors =
         !isAdvanced &&
         THEME_EDITOR_SIMPLE_ROLES.includes(role) &&
@@ -593,14 +518,12 @@ export function ThemeEditorPanel({
             : nextColors,
       };
     });
-
     if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
       setSimpleColorsDirtyByAppearance((current) => ({
         ...current,
         [activeAppearance]: true,
       }));
     }
-
     if (isAdvanced) setShouldRegenerateGuidedColors(true);
   };
 
@@ -617,7 +540,6 @@ export function ThemeEditorPanel({
   const cancelColorEdit = () => {
     const snapshot = colorEditSnapshotRef.current;
     colorEditSnapshotRef.current = null;
-
     if (!snapshot) return;
     setColorsByAppearance(snapshot.colorsByAppearance);
     setSimpleColorsDirtyByAppearance(snapshot.simpleColorsDirtyByAppearance);
@@ -627,12 +549,10 @@ export function ThemeEditorPanel({
   const selectThemeRole = (role: ThemeColorRole, reveal = false) => {
     const visibleRole = getThemeEditorColorFamily(role)?.role ?? role;
     setSelectedRole(visibleRole);
-
     if (!THEME_EDITOR_SIMPLE_ROLES.includes(visibleRole)) {
       setIsAdvanced(true);
       setRoleQuery("");
     }
-
     if (!reveal) return;
 
     requestAnimationFrame(() => {
@@ -664,16 +584,13 @@ export function ThemeEditorPanel({
           )
         : [selectedRole]
     : [];
-
   const selectedHighlightRolesKey = selectedHighlightRoles.join(",");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- highlights role usage in the DOM, refreshed by a MutationObserver and resize and scroll listeners
   useEffect(() => {
     clearThemeInspectorHighlights();
-
     if (!open || selectedRole === null || isInspecting) return;
 
-    // SAFETY: selectedHighlightRolesKey is built by joining ThemeColorRole values with ",".
     const highlightedRoles = selectedHighlightRolesKey.split(",") as Array<ThemeColorRole>;
     const refreshHighlights = () => setUsageCount(highlightThemeRoleUsage(highlightedRoles));
     refreshHighlights();
@@ -682,22 +599,18 @@ export function ThemeEditorPanel({
     let refreshFrame: number | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let lastRefreshAt = performance.now();
-
     const scheduleRefresh = () => {
       if (refreshFrame !== null || refreshTimer !== null) return;
       const wait = Math.max(0, MIN_REFRESH_INTERVAL_MS - (performance.now() - lastRefreshAt));
-
       const run = () => {
         refreshFrame = null;
         refreshTimer = null;
         lastRefreshAt = performance.now();
         refreshHighlights();
       };
-
       if (wait === 0) refreshFrame = requestAnimationFrame(run);
       else refreshTimer = setTimeout(run, wait);
     };
-
     const observer = new MutationObserver((mutations) => {
       if (
         mutations.every(
@@ -709,13 +622,10 @@ export function ThemeEditorPanel({
       ) {
         return;
       }
-
       scheduleRefresh();
     });
-
     observer.observe(document.body, { childList: true, subtree: true });
     let spotlightFrame: number | null = null;
-
     const scheduleSpotlightRefresh = () => {
       if (spotlightFrame !== null) return;
       spotlightFrame = requestAnimationFrame(() => {
@@ -723,17 +633,12 @@ export function ThemeEditorPanel({
         refreshThemeInspectorSpotlight();
       });
     };
-
     window.addEventListener("resize", scheduleSpotlightRefresh);
     window.addEventListener("scroll", scheduleSpotlightRefresh, true);
-
     return () => {
       observer.disconnect();
-
       if (refreshFrame !== null) cancelAnimationFrame(refreshFrame);
-
       if (refreshTimer !== null) clearTimeout(refreshTimer);
-
       if (spotlightFrame !== null) cancelAnimationFrame(spotlightFrame);
       window.removeEventListener("resize", scheduleSpotlightRefresh);
       window.removeEventListener("scroll", scheduleSpotlightRefresh, true);
@@ -746,7 +651,6 @@ export function ThemeEditorPanel({
   useEffect(() => {
     if (!open || !isInspecting) {
       clearThemeInspectorHover();
-
       return;
     }
 
@@ -755,31 +659,25 @@ export function ThemeEditorPanel({
     let hoverInspection: ThemeElementInspection | null = null;
     let hoverTimer: number | null = null;
     let hoverFrame: number | null = null;
-
     const clearHoverTimer = () => {
       if (hoverTimer === null) return;
       window.clearTimeout(hoverTimer);
       hoverTimer = null;
     };
-
     const clearHover = () => {
       clearHoverTimer();
       hoverTarget = null;
       hoverInspection = null;
       clearThemeInspectorHover();
     };
-
     const showInspection = (inspection: ThemeElementInspection) => {
       hoverInspection = inspection;
-      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role));
+      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role, messages));
     };
-
     const handlePointerOver = (event: PointerEvent) => {
       const target = event.target;
-
       if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) {
         clearHover();
-
         return;
       }
 
@@ -787,62 +685,48 @@ export function ThemeEditorPanel({
       hoverTarget = target;
       hoverInspection = null;
       const utilityInspection = inspectThemeRoleFromUtilitiesAtElement(target);
-
       if (utilityInspection) {
         showInspection(utilityInspection);
-
         return;
       }
 
       clearThemeInspectorHover();
       hoverTimer = window.setTimeout(() => {
         hoverTimer = null;
-
         if (hoverTarget !== target || !target.isConnected) return;
         const inspection = inspectThemeRoleAtElement(target);
-
         if (inspection) showInspection(inspection);
       }, 140);
     };
-
     const handlePointerOut = (event: PointerEvent) => {
       if (event.relatedTarget === null) clearHover();
     };
-
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
-
       if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) return;
       event.preventDefault();
       event.stopPropagation();
       clearHoverTimer();
-
       const inspection =
         hoverTarget === target && hoverInspection
           ? hoverInspection
           : inspectThemeRoleAtElement(target);
-
       if (!inspection) return;
       clearHover();
-
       // preventDefault keeps focus put; blur so a focused color field commits its draft before
       // selectThemeRole can switch modes and unmount it.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       selectThemeRole(inspection.role, true);
       shouldDisarmAfterClick = true;
     };
-
     const blockInspectedClick = (event: MouseEvent) => {
       const target = event.target;
-
       if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) return;
       event.preventDefault();
       event.stopPropagation();
-
       if (shouldDisarmAfterClick) setIsInspecting(false);
       shouldDisarmAfterClick = false;
     };
-
     const cancelInspection = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       // Esc leaves inspection only; Settings must not see it and close too.
@@ -851,18 +735,18 @@ export function ThemeEditorPanel({
       clearHover();
       clearInspectorSelection();
     };
-
     const refreshHover = () => {
       if (!hoverInspection || hoverFrame !== null) return;
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = null;
-
         if (hoverInspection) {
-          showThemeInspectorHover(hoverInspection, themeEditorRoleLabel(hoverInspection.role));
+          showThemeInspectorHover(
+            hoverInspection,
+            themeEditorRoleLabel(hoverInspection.role, messages),
+          );
         }
       });
     };
-
     const clearHoverOnScroll = () => clearHover();
 
     document.addEventListener("pointerover", handlePointerOver, true);
@@ -872,7 +756,6 @@ export function ThemeEditorPanel({
     document.addEventListener("keydown", cancelInspection, true);
     window.addEventListener("resize", refreshHover);
     window.addEventListener("scroll", clearHoverOnScroll, true);
-
     return () => {
       document.removeEventListener("pointerover", handlePointerOver, true);
       document.removeEventListener("pointerout", handlePointerOut, true);
@@ -882,42 +765,33 @@ export function ThemeEditorPanel({
       window.removeEventListener("resize", refreshHover);
       window.removeEventListener("scroll", clearHoverOnScroll, true);
       clearHoverTimer();
-
       if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
       clearThemeInspectorHover();
     };
-  }, [clearInspectorSelection, isInspecting, open, selectThemeRole]);
+  }, [clearInspectorSelection, isInspecting, open, selectThemeRole, messages]);
 
   const handleAdvancedChange = (checked: boolean) => {
     setIsAdvanced(checked);
-
     if (checked) return;
-
     if (selectedRole && !THEME_EDITOR_SIMPLE_ROLES.includes(selectedRole)) {
       setSelectedRole(null);
     }
-
     if (!shouldRegenerateGuidedColors) return;
 
     const managedAppearances: ReadonlyArray<ThemeAppearance> =
       editingTheme && getThemeModes(editingTheme).length > 1
         ? ["light", "dark"]
         : [activeAppearance];
-
     setSimpleColorsDirtyByAppearance((current) => {
       const next = { ...current };
-
       for (const appearance of managedAppearances) next[appearance] = true;
-
       return next;
     });
     setColorsByAppearance((current) => {
       const next = { ...current };
-
       for (const appearance of managedAppearances) {
         next[appearance] = getManagedEditorColors(appearance, current[appearance]);
       }
-
       return next;
     });
     setShouldRegenerateGuidedColors(false);
@@ -926,7 +800,6 @@ export function ThemeEditorPanel({
   const handleSubmit = () => {
     if (!name.trim()) {
       setError(gt`Name your theme first.`);
-
       return;
     }
 
@@ -934,7 +807,6 @@ export function ThemeEditorPanel({
       setError(
         gt`“${{ label: mergeTarget.label }}” has different custom CSS. Use the same CSS or pick another name.`,
       );
-
       return;
     }
 
@@ -958,25 +830,21 @@ export function ThemeEditorPanel({
       let savedTheme: ThemeDefinition;
       let mergedAppearance: ThemeAppearance | null = null;
       let retiredTheme: ThemeDefinition | null = null;
-
       if (editingTheme && mergeTarget) {
         const editedModes = getThemeModes(editingTheme);
         const collision = editedModes.find((mode) => takenAppearances.includes(mode));
-
         if (collision) {
           setError(
             collision === "light"
               ? gt`“${{ label: mergeTarget.label }}” already has a light palette. Pick another name.`
               : gt`“${{ label: mergeTarget.label }}” already has a dark palette. Pick another name.`,
           );
-
           return;
         }
-
         mergedAppearance = editedModes[0] ?? null;
-        savedTheme = updateCustomTheme(
-          withThemeCollection(
-            parseThemeFile({
+        savedTheme = updateCustomTheme({
+          ...parseThemeFile(
+            {
               version: THEME_FILE_VERSION,
               id: mergeTarget.id,
               name: mergeTarget.label,
@@ -986,59 +854,54 @@ export function ThemeEditorPanel({
                 ...mergeTarget.variants,
                 ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
               },
-              ...themeFileOptions(mergeTarget.managed === true && !isAdvanced, cssForSave),
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
               syntax: {
                 ...mergeTarget.syntax,
                 ...Object.fromEntries(
                   editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]]),
                 ),
               },
-            }),
-            mergeTarget.collection,
+            },
+            messages,
           ),
-        );
+          ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
+        });
         retiredTheme = editingTheme;
         retireMergedTheme(editingTheme, mergeTarget);
       } else if (editingTheme) {
         const baseAppearance = editingTheme.appearance;
         const variantAppearance = baseAppearance === "light" ? "dark" : "light";
-
-        const editedFile = {
-          version: THEME_FILE_VERSION,
-          id: editingTheme.id,
-          name,
-          appearance: baseAppearance,
-          colors: colorsForSave[baseAppearance],
-          ...themeFileOptions(!isAdvanced, cssForSave),
-          syntax: editingTheme.syntax,
-        };
-
-        savedTheme = updateCustomTheme(
-          withThemeCollection(
-            parseThemeFile(
-              getThemeModes(editingTheme).length > 1
-                ? {
-                    ...editedFile,
-                    variants: { [variantAppearance]: colorsForSave[variantAppearance] },
-                  }
-                : editedFile,
-            ),
-            editingTheme.collection,
+        savedTheme = updateCustomTheme({
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: editingTheme.id,
+              name,
+              appearance: baseAppearance,
+              colors: colorsForSave[baseAppearance],
+              ...(getThemeModes(editingTheme).length > 1
+                ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
+                : {}),
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: editingTheme.syntax,
+            },
+            messages,
           ),
-        );
+          ...(editingTheme.collection ? { collection: editingTheme.collection } : {}),
+        });
       } else if (mergeTarget) {
         if (takenAppearances.includes(activeAppearance)) {
           setError(
             gt`“${{ label: mergeTarget.label }}” already has light and dark palettes. Pick another name.`,
           );
-
           return;
         }
-
         mergedAppearance = activeAppearance;
-        savedTheme = updateCustomTheme(
-          withThemeCollection(
-            parseThemeFile({
+        savedTheme = updateCustomTheme({
+          ...parseThemeFile(
+            {
               version: THEME_FILE_VERSION,
               id: mergeTarget.id,
               name: mergeTarget.label,
@@ -1048,28 +911,36 @@ export function ThemeEditorPanel({
                 ...mergeTarget.variants,
                 [activeAppearance]: colorsForSave[activeAppearance],
               },
-              ...themeFileOptions(mergeTarget.managed === true && !isAdvanced, cssForSave),
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
               syntax: { ...mergeTarget.syntax, ...seedSyntax },
-            }),
-            mergeTarget.collection,
+            },
+            messages,
           ),
-        );
+          ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
+        });
       } else {
         savedTheme = installCustomTheme(
-          parseThemeFile({
-            version: THEME_FILE_VERSION,
-            name,
-            appearance: activeAppearance,
-            colors: colorsForSave[activeAppearance],
-            ...themeFileOptions(!isAdvanced, cssForSave),
-            syntax: seedSyntax,
-          }),
+          parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              name,
+              appearance: activeAppearance,
+              colors: colorsForSave[activeAppearance],
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: seedSyntax,
+            },
+            messages,
+          ),
         );
       }
-
-      const created = editingTheme === null && mergedAppearance === null;
-
-      if (!onSaved(savedTheme, mergedAppearance ? { created, mergedAppearance } : { created })) {
+      if (
+        !onSaved(savedTheme, {
+          created: editingTheme === null && mergedAppearance === null,
+          ...(mergedAppearance ? { mergedAppearance } : {}),
+        })
+      ) {
         if (!editingTheme && mergedAppearance === null) {
           try {
             removeCustomTheme(savedTheme.id);
@@ -1077,21 +948,17 @@ export function ThemeEditorPanel({
         } else if (mergeTarget && mergedAppearance !== null) {
           try {
             updateCustomTheme(mergeTarget);
-
             if (retiredTheme) installCustomTheme(retiredTheme);
           } catch {}
         }
-
         setError(gt`Theme saved, but it could not be made active. Try again.`);
-
         return;
       }
-
       onOpenChange(false);
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : isEditing
             ? gt`Could not save the theme.`
             : gt`Could not create the theme.`,
@@ -1107,11 +974,12 @@ export function ThemeEditorPanel({
       <Input
         autoFocus
         size="sm"
+        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? gt`Theme name` : gt`e.g. Aurora`}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Rosewood`}
         value={name}
       />
     </label>
@@ -1119,16 +987,13 @@ export function ThemeEditorPanel({
 
   const renderAppearanceButton = (appearance: ThemeAppearance) => {
     const lockReason = appearanceLockReason(appearance);
-
     // Use aria-disabled so locked modes remain hoverable for explanatory tooltips.
     const button = (
       <Toggle aria-disabled={lockReason !== null} value={appearance}>
         {appearance === "light" ? gt`Light` : gt`Dark`}
       </Toggle>
     );
-
     if (lockReason === null) return button;
-
     return <SharedTooltipTrigger render={button} label={lockReason} />;
   };
 
@@ -1143,7 +1008,6 @@ export function ThemeEditorPanel({
         value={[activeAppearance]}
         onValueChange={(next) => {
           const appearance = next[0];
-
           if (
             (appearance === "light" || appearance === "dark") &&
             appearanceLockReason(appearance) === null
@@ -1178,9 +1042,7 @@ export function ThemeEditorPanel({
             onChange={(event) => setRoleQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || !roleQuery) return;
-
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               event.stopPropagation();
@@ -1228,22 +1090,20 @@ export function ThemeEditorPanel({
   );
 
   const renderColorFields = () => {
-    const query = roleQuery.trim().normalize("NFC").toLowerCase();
-
-    const groups = THEME_EDITOR_ROLE_GROUPS.flatMap((group) => {
-      const families = group.families.filter(
+    const query = foldSearchText(roleQuery.trim());
+    const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
+      ...group,
+      families: group.families.filter(
         (family) =>
           !query ||
-          [messages(family.label), ...family.roles.map((role) => getThemeRoleLabel(role, messages))]
-            .join(" ")
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(query),
-      );
-
-      return families.length > 0 ? [{ ...group, families }] : [];
-    });
-
+          foldSearchText(
+            [
+              messages(family.label),
+              ...family.roles.map((role) => getThemeRoleLabel(role, messages)),
+            ].join(" "),
+          ).includes(query),
+      ),
+    })).filter((group) => group.families.length > 0);
     return isAdvanced ? (
       <div className="space-y-5">
         {groups.map((group) => (
@@ -1281,21 +1141,17 @@ export function ThemeEditorPanel({
   // Geometry is stored as the user left it and fitted to the current viewport here, so a
   // window that shrinks and grows back returns the panel to where it was.
   const viewport = useViewportSize();
-
   const shownSize = size && {
     width: Math.max(PANEL_MIN_WIDTH, Math.min(size.width, viewport.width - PANEL_MARGIN * 2)),
     height: Math.max(PANEL_MIN_HEIGHT, Math.min(size.height, viewport.height - PANEL_MARGIN * 2)),
   };
-
   const shownPosition =
     position &&
     clampPanelPosition(viewport, position.x, position.y, shownSize?.width ?? position.width);
 
   const handleDragPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // SAFETY: pointerdown on the panel header targets an element inside it.
     if ((event.target as HTMLElement).closest("button, input, a")) return;
     const rect = panelRef.current?.getBoundingClientRect();
-
     if (!rect) return;
     dragOffsetRef.current = {
       dx: event.clientX - rect.x,
@@ -1307,16 +1163,13 @@ export function ThemeEditorPanel({
 
   const handleDragPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const offset = dragOffsetRef.current;
-
     if (!offset) return;
-
     const next = clampPanelPosition(
       readWindowViewport(),
       event.clientX - offset.dx,
       event.clientY - offset.dy,
       offset.width,
     );
-
     setPosition({ ...next, width: offset.width });
   };
 
@@ -1326,7 +1179,6 @@ export function ThemeEditorPanel({
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = panelRef.current?.getBoundingClientRect();
-
     if (!rect) return;
     event.preventDefault();
     // Resize from where the panel is drawn, so a position clamped after the window shrank, or bottom-right
@@ -1346,7 +1198,6 @@ export function ThemeEditorPanel({
 
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = resizeStartRef.current;
-
     if (!start) return;
     const maxWidth = Math.max(PANEL_MIN_WIDTH, window.innerWidth - PANEL_MARGIN - start.left);
     const maxHeight = Math.max(PANEL_MIN_HEIGHT, window.innerHeight - PANEL_MARGIN - start.top);
@@ -1378,18 +1229,21 @@ export function ThemeEditorPanel({
       onKeyDown={(event) => {
         // Popups opened from the editor are portaled outside it and handle their own Esc.
         if (event.key !== "Escape" || event.defaultPrevented) return;
-
-        // SAFETY: a keyboard event's target is always a DOM node.
         if (!event.currentTarget.contains(event.target as Node)) return;
         // Base UI's document listener can dismiss on a bare IME Escape (keyCode 229).
         event.stopPropagation();
-
         if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
         onOpenChange(false);
       }}
       ref={panelRef}
       role="dialog"
-      style={panelStyle(shownPosition, shownSize, isMinimized)}
+      style={{
+        ...(shownPosition ? { left: shownPosition.x, top: shownPosition.y } : {}),
+        ...(shownSize ? { width: shownSize.width } : {}),
+        ...(shownSize && !isMinimized
+          ? { height: shownSize.height, maxHeight: "calc(100dvh - 1rem)" }
+          : {}),
+      }}
     >
       <div
         className="flex cursor-grab touch-none select-none items-center gap-1 border-b border-border/70 px-3 py-2 active:cursor-grabbing"
@@ -1435,10 +1289,8 @@ export function ThemeEditorPanel({
                 onClick={() => {
                   if (isInspecting) {
                     clearInspectorSelection();
-
                     return;
                   }
-
                   setIsInspecting(true);
                 }}
               >

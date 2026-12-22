@@ -7,7 +7,7 @@ export interface ReplayRecorderDeferredRegistry {
   readonly succeed: (key: string) => Effect.Effect<void>;
 }
 
-export const createReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderDeferredRegistry")(
+export const makeReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderDeferredRegistry")(
   function* () {
     const state = yield* SynchronizedRef.make(new Map<string, Deferred.Deferred<void>>());
 
@@ -16,7 +16,6 @@ export const createReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorde
     ) {
       return yield* SynchronizedRef.modifyEffect(state, (deferreds) => {
         const existing = deferreds.get(key);
-
         if (existing !== undefined) {
           return Effect.succeed([existing, deferreds] as const);
         }
@@ -25,7 +24,6 @@ export const createReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorde
           Effect.map((deferred) => {
             const next = new Map(deferreds);
             next.set(key, deferred);
-
             return [deferred, next] as const;
           }),
         );

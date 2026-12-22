@@ -13,12 +13,16 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { type M, msg } from "gt-react";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
-import { m } from "../i18n/messages";
+import {
+  translatableError,
+  markedTextEnglish,
+  type MarkedText,
+} from "@t3tools/client-runtime/errors";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -32,7 +36,6 @@ const portForwardsAtom = Atom.make(
   Stream.callback<ReadonlyArray<DesktopPortForward>>((queue) =>
     Effect.gen(function* () {
       const bridge = previewBridge();
-
       if (!bridge) return yield* Effect.never;
       let changed = false;
       yield* Effect.acquireRelease(
@@ -45,9 +48,7 @@ const portForwardsAtom = Atom.make(
         (unsubscribe) => Effect.sync(unsubscribe),
       );
       const initial = yield* Effect.promise(() => bridge.listPortForwards());
-
       if (!changed) Queue.offerUnsafe(queue, initial);
-
       return yield* Effect.never;
     }),
   ),
@@ -79,7 +80,11 @@ class PortForwardLocalityError extends Schema.TaggedError<PortForwardLocalityErr
   { environmentId: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Could not tell whether this environment runs on this computer."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Could not tell whether this environment runs on this computer.")];
   }
 }
 
@@ -97,15 +102,13 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       get(environmentSession.transportSessionAtom(environmentId)),
       () => Option.none(),
     );
-
     const bridge = previewBridge();
-
     if (Option.isNone(connection) || bridge === undefined) return Effect.never;
-
     return Effect.tryPromise({
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
     }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
       Effect.retry(LOCALITY_RETRY_SCHEDULE),
       Effect.map((shares): ForwardLocality => (shares ? "local" : "remote")),
     );
@@ -118,9 +121,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
 const localityAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ForwardLocality => {
     const result = get(localityResultAtom(environmentId));
-
     if (AsyncResult.isSuccess(result)) return result.value;
-
     return AsyncResult.isFailure(result) ? "unknown" : "pending";
   }).pipe(Atom.withLabel(`desktop:port-forward-locality:${environmentId}`)),
 );
@@ -148,14 +149,13 @@ export const findPortForward = (
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
 
-export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
+export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
-
-  if (!bridge) return Promise.reject(new Error(m(msg("Port forwarding needs the desktop app."))));
-
-  return bridge.forwardPort(environmentId, remotePort).catch((cause: unknown) => {
+  if (!bridge)
+    return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
+  return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
-    const raw = cause instanceof Error ? cause.message : String(cause);
+    const raw = error instanceof Error ? error.message : String(error);
     throw new Error(
       raw.includes("LoopbackTunnelSameMachineError")
         ? m(
@@ -164,7 +164,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
         : raw.includes("LoopbackTunnelUnavailableError")
           ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
           : raw.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, ""),
-      { cause },
+      { cause: error },
     );
   });
 }
@@ -178,6 +178,5 @@ export function forwardedUrl(forward: DesktopPortForward, url?: string): string 
   const local = new URL(url ?? "http://localhost/");
   local.hostname = "localhost";
   local.port = String(forward.localPort);
-
   return local.toString();
 }

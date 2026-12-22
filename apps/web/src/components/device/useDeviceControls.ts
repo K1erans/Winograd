@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
@@ -6,7 +7,6 @@ import { deviceDetailAtom, deviceDetailReadAtom, deviceEnvironment } from "~/sta
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { deviceForegroundAtom, NO_FOREGROUND_ATOM, NOOP_ATOM } from "./deviceHubAtoms";
-import { Predicate } from "effect";
 
 type ActionBody = DeviceActionInput extends infer A
   ? A extends { readonly type: string }
@@ -22,45 +22,40 @@ export function useDeviceControls(options: {
   visible: boolean;
 }) {
   const { environmentId, device, access, visible } = options;
+  const m = useMessages();
   const runAction = useAtomCommand(deviceEnvironment.action, { reportFailure: false });
   const { hostId, id: deviceId } = device;
   const key = { environmentId, hostId, deviceId };
   const { detail, error } = useAtomValue(deviceDetailAtom(key));
   const setView = useAtomSet(deviceDetailAtom(key));
   useAtomMount(visible ? deviceDetailReadAtom(key) : NOOP_ATOM);
-
   const foreground = useAtomValue(
     access && visible
       ? deviceForegroundAtom({ access, platform: device.platform, deviceId })
       : NO_FOREGROUND_ATOM,
   );
-
   const [pending, setPending] = useState(false);
   // Hiding does not cancel host commands, so actions stay serialized until settlement
   // rather than letting a reopened panel race the previous command.
   const busy = useRef(false);
 
   const available = detail !== null && visible;
-
   const act = async (body: ActionBody) => {
     if (busy.current || !available) return false;
     busy.current = true;
     setPending(true);
     setView((current) => ({ ...current, error: null }));
-
     return runAction({
       environmentId,
-      // SAFETY: ActionBody is a DeviceActionInput variant minus hostId/deviceId, so adding both back rebuilds that variant.
       input: { hostId, deviceId, ...body } as DeviceActionInput,
     })
       .then((result) => {
         setView((current) =>
-          Predicate.isTagged(result, "Success")
+          result._tag === "Success"
             ? { detail: result.value, error: null }
-            : { ...current, error: formatEnvironmentQueryError(result.cause) },
+            : { ...current, error: result.cause },
         );
-
-        return Predicate.isTagged(result, "Success");
+        return result._tag === "Success";
       })
       .finally(() => {
         busy.current = false;
@@ -71,7 +66,7 @@ export function useDeviceControls(options: {
   return {
     detail,
     pending,
-    error,
+    error: error === null ? null : formatEnvironmentQueryError(error, m),
     act,
     disabled: pending || !detail || !visible,
     foregroundApp: foreground === undefined ? (detail?.foregroundApp ?? null) : foreground,

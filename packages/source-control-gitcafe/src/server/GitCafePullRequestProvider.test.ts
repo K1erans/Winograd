@@ -13,73 +13,53 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafePullRequestProvider from "./GitCafePullRequestProvider.ts";
-import { Predicate } from "effect";
 
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-
-const decodePathsBody = Schema.decodeUnknownSync(
-  Schema.Struct({ paths: Schema.Array(Schema.String) }),
-);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 interface SentRequest {
   readonly method: string;
   readonly path: string;
   readonly query: URLSearchParams;
   readonly host: string;
-  readonly body: Schema.Json | undefined;
+  readonly body: unknown;
   readonly redirect: string | undefined;
 }
 
-type FakeRouteValue = Schema.Json | Response;
-
-type FakeRoute = FakeRouteValue | ((request: SentRequest) => FakeRouteValue);
-
-type FakeRoutes = Readonly<Record<string, FakeRoute>>;
-
 function fakeGitCafe(
-  routes: FakeRoutes,
+  routes: Record<string, unknown | ((request: SentRequest) => unknown)>,
   options: { readonly status?: number; readonly env?: NodeJS.ProcessEnv } = {},
 ) {
   const sent: Array<SentRequest> = [];
-
   const client = HttpClient.make(
     (request: HttpClientRequest.HttpClientRequest, _url, _signal, fiber) => {
       const url = new URL(request.url);
       assert.isTrue(url.pathname.startsWith("/api/"), url.pathname);
       assert.strictEqual(request.headers.authorization, "Bearer env-token");
-
       const entry: SentRequest = {
         method: request.method,
         path: url.pathname.slice("/api".length),
         query: url.searchParams,
         host: url.host,
-        body: Predicate.isTagged(request.body, "Uint8Array")
-          ? decodeJson(new TextDecoder().decode(request.body.body))
-          : undefined,
+        body:
+          request.body._tag === "Uint8Array"
+            ? decodeJson(new TextDecoder().decode(request.body.body))
+            : undefined,
         redirect: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect,
       };
-
       sent.push(entry);
       const route = routes[`${entry.method} ${entry.path}`];
-
       const response =
         route === undefined
           ? new Response(encodeJson({ type: "https://cafe.sh/errors/not-found" }), { status: 404 })
           : route instanceof Response
             ? route
-            : (() => {
-                const value = Predicate.isFunction(route) ? route(entry) : route;
-
-                return value instanceof Response
-                  ? value
-                  : new Response(encodeJson(value), { status: options.status ?? 200 });
-              })();
-
+            : new Response(encodeJson(typeof route === "function" ? route(entry) : route), {
+                status: options.status ?? 200,
+              });
       return Effect.succeed(HttpClientResponse.fromWeb(request, response));
     },
   );
-
   const layer = GitCafeApi.layer.pipe(
     Layer.provide(GitCafeCredentials.layer),
     Layer.provide(TestSourceControlHost.layer()),
@@ -89,12 +69,8 @@ function fakeGitCafe(
     Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
   );
-
   const writes = () =>
-    sent.flatMap((request) =>
-      request.method !== "GET" ? [`${request.method} ${request.path}`] : [],
-    );
-
+    sent.filter((request) => request.method !== "GET").map((r) => `${r.method} ${r.path}`);
   return { layer, sent, writes };
 }
 
@@ -102,7 +78,6 @@ const target = { cwd: "/repo", host: "git.cafe", repository: "owner/repo", numbe
 const timestamp = "2026-09-12T12:00:00Z";
 const headOid = "0123456789abcdef0123456789abcdef01234567";
 const baseOid = "89abcdef0123456789abcdef0123456789abcdef";
-
 const actor = {
   kind: "local",
   actorId: "act_one",
@@ -110,7 +85,6 @@ const actor = {
   displayName: null,
   avatarUrl: "/avatars/one",
 };
-
 const pull = {
   id: "pr_one",
   number: 7,
@@ -132,12 +106,10 @@ const pull = {
   sourceRepo: null,
   capabilities: { comment: true, review: true, merge: true, edit: true, moderate: true },
 };
-
 const labels = [
   { id: "label_bug", name: "bug", color: "#d73a4a", description: null },
   { id: "label_docs", name: "docs", color: "#0075ca", description: "Documentation" },
-] as const;
-
+];
 const root = {
   id: "root",
   threadId: "root",
@@ -159,8 +131,9 @@ const root = {
     unresolve: false,
   },
 };
-
-const stack = (members: ReadonlyArray<{ number: number; headOid: string; state?: string }>) => ({
+const stack = (
+  members: ReadonlyArray<{ number: number; headOid: string; state?: string }>,
+): Record<string, unknown> => ({
   "GET /repos/owner/repo/pulls/7/stack": {
     stack: {
       id: "stack-one",
@@ -185,34 +158,11 @@ const stack = (members: ReadonlyArray<{ number: number; headOid: string; state?:
   ),
 });
 
-const isJsonArray = (value: Schema.Json): value is Schema.JsonArray => Array.isArray(value);
-
-const expectJsonObject = (value: Schema.Json | undefined): Schema.JsonObject => {
-  if (
-    value === undefined ||
-    value === null ||
-    isJsonArray(value) ||
-    Predicate.isString(value) ||
-    Predicate.isNumber(value) ||
-    Predicate.isBoolean(value)
-  ) {
-    assert.fail("Expected a JSON object");
-  }
-
-  return value;
-};
-
-const assertRequestId = (body: Schema.Json | undefined) => {
-  const object = expectJsonObject(body);
-  assert.isTrue(Predicate.isString(object.requestId));
-
-  if (Predicate.isString(object.requestId)) {
-    assert.match(
-      object.requestId,
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-    );
-  }
-};
+const assertRequestId = (body: unknown) =>
+  assert.match(
+    (body as { readonly requestId?: unknown } | undefined)?.requestId as string,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+  );
 
 describe("GitCafePullRequestProvider changed paths", () => {
   const snapshot = { version: pull.version, headOid, comparisonBaseOid: baseOid };
@@ -228,7 +178,6 @@ describe("GitCafePullRequestProvider changed paths", () => {
         next: request.query.has("after") ? null : "next-page",
       }),
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const first = yield* provider.getDiffFilePaths!(target);
@@ -255,35 +204,28 @@ describe("GitCafePullRequestProvider changed paths", () => {
     ({ method, changed }) => {
       const server = fakeGitCafe({
         "GET /repos/owner/repo/pulls/7": pull,
-        "GET /repos/owner/repo/pulls/7/changes": (request: SentRequest) =>
-          request.query.has("after")
-            ? {
-                ...snapshot,
-                ...changed,
-                items: [],
-                next: request.query.has("after") ? null : "next-page",
-              }
-            : { ...snapshot, items: [], next: request.query.has("after") ? null : "next-page" },
+        "GET /repos/owner/repo/pulls/7/changes": (request: SentRequest) => ({
+          ...snapshot,
+          ...(request.query.has("after") ? changed : {}),
+          items: [],
+          next: request.query.has("after") ? null : "next-page",
+        }),
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
-
         const read = (cursor?: string) =>
           method === "getDiff"
-            ? provider.getDiff(cursor === undefined ? { ...target } : { ...target, cursor })
-            : provider.getDiffFilePaths!(
-                cursor === undefined ? { ...target } : { ...target, cursor },
-              );
-
+            ? provider.getDiff({ ...target, ...(cursor === undefined ? {} : { cursor }) })
+            : provider.getDiffFilePaths!({
+                ...target,
+                ...(cursor === undefined ? {} : { cursor }),
+              });
         const first = yield* read();
         const input = { ...target, cursor: first.nextCursor! };
-
         const result =
           method === "getDiff"
             ? yield* provider.getDiff(input).pipe(Effect.result)
             : yield* provider.getDiffFilePaths!(input).pipe(Effect.result);
-
         assert.strictEqual(result._tag, "Failure");
       }).pipe(Effect.provide(server.layer));
     },
@@ -293,14 +235,12 @@ describe("GitCafePullRequestProvider changed paths", () => {
 describe("GitCafePullRequestProvider source contents", () => {
   const comparisonBase = "a".repeat(40);
   const snapshot = { version: pull.version, headOid, comparisonBaseOid: comparisonBase };
-
   const input = {
     ...target,
     changeType: "rename-changed" as const,
     oldPath: "old name.ts",
     newPath: "src/new #name.ts",
   };
-
   const blob = (request: SentRequest) => ({
     commit: request.query.get("oid"),
     oid: "b".repeat(40),
@@ -309,7 +249,6 @@ describe("GitCafePullRequestProvider source contents", () => {
     binary: false,
     content: "const value = 1;",
   });
-
   const routes = {
     "GET /repos/owner/repo/pulls/7": pull,
     "GET /repos/owner/repo/pulls/7/changes": snapshot,
@@ -327,7 +266,6 @@ describe("GitCafePullRequestProvider source contents", () => {
         },
         "GET /repos/fork/project/blob": blob,
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
         const result = yield* provider.getDiffFileContents!(input);
@@ -339,18 +277,14 @@ describe("GitCafePullRequestProvider source contents", () => {
         assert.strictEqual(changes.query.get("expectedVersion"), "4");
         assert.strictEqual(changes.query.get("limit"), "1");
         assert.deepStrictEqual(
-          server.sent.flatMap((request) =>
-            request.path.endsWith("/blob")
-              ? [
-                  {
-                    path: request.path,
-                    oid: request.query.get("oid"),
-                    file: request.query.get("path"),
-                    ref: request.query.get("ref"),
-                  },
-                ]
-              : [],
-          ),
+          server.sent
+            .filter((request) => request.path.endsWith("/blob"))
+            .map((request) => ({
+              path: request.path,
+              oid: request.query.get("oid"),
+              file: request.query.get("path"),
+              ref: request.query.get("ref"),
+            })),
           [
             { path: "/repos/owner/repo/blob", oid: comparisonBase, file: input.oldPath, ref: null },
             { path: "/repos/fork/project/blob", oid: headOid, file: input.newPath, ref: null },
@@ -365,7 +299,6 @@ describe("GitCafePullRequestProvider source contents", () => {
     "skips the absent side of a %s file",
     (changeType) => {
       const server = fakeGitCafe(routes);
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
         const result = yield* provider.getDiffFileContents!({ ...input, changeType });
@@ -385,7 +318,6 @@ describe("GitCafePullRequestProvider source contents", () => {
         ...routes,
         "GET /repos/owner/repo/blob": (request: SentRequest) => ({ ...blob(request), ...fields }),
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
         const result = yield* provider.getDiffFileContents!(input).pipe(Effect.result);
@@ -402,15 +334,12 @@ describe("GitCafePullRequestProvider", () => {
       { "GET /repos/owner/repo/pulls/7": pull },
       { env: { CAFE_TOKEN: "env-token", CAFE_HOST: "staging.git.cafe" } },
     );
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const input = {
         ...target,
         host: "staging.git.cafe",
       };
-
       const preview = yield* provider.getChangeRequestPreview!(input);
       assert.deepInclude(preview, {
         number: 7,
@@ -437,14 +366,11 @@ describe("GitCafePullRequestProvider", () => {
 
   it.effect("refuses a repository outside GitCafe's hosts before sending anything", () => {
     const server = fakeGitCafe({});
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const result = yield* provider
         .getChangeRequest({ ...target, host: "github.com" })
         .pipe(Effect.result);
-
       assert.strictEqual(result._tag, "Failure");
       assert.deepStrictEqual(server.sent, []);
     }).pipe(Effect.provide(server.layer));
@@ -462,13 +388,11 @@ describe("GitCafePullRequestProvider", () => {
             status,
           },
         );
-
         const error = yield* GitCafePullRequestProvider.make.pipe(
           Effect.flatMap((provider) => provider.getChangeRequestStack!(target)),
           Effect.flip,
           Effect.provide(server.layer),
         );
-
         assert.strictEqual(error.reason, reason);
       }
     }),
@@ -476,7 +400,6 @@ describe("GitCafePullRequestProvider", () => {
 
   it.effect("never lets fetch follow a redirect with the token", () => {
     const server = fakeGitCafe({ "GET /repos/owner/repo/pulls/7/stack": { stack: null } });
-
     return GitCafePullRequestProvider.make.pipe(
       Effect.flatMap((provider) => provider.getChangeRequestStack!(target)),
       Effect.tap(() =>
@@ -495,12 +418,10 @@ describe("GitCafePullRequestProvider", () => {
     Effect.gen(function* () {
       const moved = (location: string) =>
         new Response(null, { status: 301, headers: { location } });
-
       const renumbered = fakeGitCafe({
         "GET /repos/owner/repo/pulls/7/stack": moved("/api/repos/owner/repo/pulls/8/stack"),
         "GET /repos/owner/repo/pulls/8/stack": { stack: null },
       });
-
       yield* GitCafePullRequestProvider.make.pipe(
         Effect.flatMap((provider) => provider.getChangeRequestStack!(target)),
         Effect.provide(renumbered.layer),
@@ -517,13 +438,11 @@ describe("GitCafePullRequestProvider", () => {
         "/repos/owner/repo/pulls/8/stack",
       ]) {
         const elsewhere = fakeGitCafe({ "GET /repos/owner/repo/pulls/7/stack": moved(location) });
-
         const error = yield* GitCafePullRequestProvider.make.pipe(
           Effect.flatMap((provider) => provider.getChangeRequestStack!(target)),
           Effect.flip,
           Effect.provide(elsewhere.layer),
         );
-
         assert.strictEqual(error.detail, "GitCafe answered HTTP 301.");
         assert.strictEqual(elsewhere.sent.length, 1);
       }
@@ -531,17 +450,11 @@ describe("GitCafePullRequestProvider", () => {
   );
 
   it.effect("reads the stack a pull request belongs to, with each open layer's head", () => {
-    const routes = Object.fromEntries(
-      Object.entries(
-        stack([
-          { number: 6, headOid: baseOid, state: "merged" },
-          { number: 7, headOid },
-        ]),
-      ).filter(([key]) => key !== "GET /repos/owner/repo/pulls/6"),
-    );
-
+    const { "GET /repos/owner/repo/pulls/6": _merged, ...routes } = stack([
+      { number: 6, headOid: baseOid, state: "merged" },
+      { number: 7, headOid },
+    ]);
     const server = fakeGitCafe(routes);
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const result = yield* provider.getChangeRequestStack!(target);
@@ -565,7 +478,6 @@ describe("GitCafePullRequestProvider", () => {
         version: 3,
       },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       yield* provider.setThreadResolution({ ...target, threadId: "root", resolved: true });
@@ -578,13 +490,11 @@ describe("GitCafePullRequestProvider", () => {
 
   it.effect("keeps the timeline when GitCafe no longer has the head's commits", () => {
     const comment = { ...root, id: "c1", threadId: "c1", body: "Looks good", path: null };
-
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": { ...pull, state: "closed", closedAt: timestamp },
       "GET /repos/owner/repo/pulls/7/comments": { items: [comment], next: null },
       "GET /repos/owner/repo/pulls/7/reviews": { items: [], next: null },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const activity = yield* provider.getChangeRequestActivity(target);
@@ -600,7 +510,6 @@ describe("GitCafePullRequestProvider", () => {
       "GET /repos/owner/repo/pulls/7": pull,
       "POST /repos/owner/repo/pulls/7/reviews": { id: "review-1" },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       yield* provider.submitReview({
@@ -610,7 +519,7 @@ describe("GitCafePullRequestProvider", () => {
         comments: [],
       });
       assert.deepStrictEqual(server.writes(), ["POST /repos/owner/repo/pulls/7/reviews"]);
-      assert.deepInclude(expectJsonObject(server.sent.at(-1)?.body), {
+      assert.deepInclude(server.sent.at(-1)?.body as object, {
         verdict: "request_changes",
         body: "Please fix",
         commitOid: headOid,
@@ -619,7 +528,7 @@ describe("GitCafePullRequestProvider", () => {
 
       // GitCafe rejects a null body; an empty review leaves it out.
       yield* provider.submitReview({ ...target, verdict: "approve", body: "", comments: [] });
-      assert.notProperty(expectJsonObject(server.sent.at(-1)?.body), "body");
+      assert.notProperty(server.sent.at(-1)?.body as object, "body");
       assertRequestId(server.sent.at(-1)?.body);
     }).pipe(Effect.provide(server.layer));
   });
@@ -632,10 +541,8 @@ describe("GitCafePullRequestProvider", () => {
       "GET /repos/owner/repo/pulls/7": pull,
       "POST /repos/owner/repo/pulls/7/merge": { id: "merge-1", state, reason: "Blocked" },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const result = yield* provider
         .runAction({
           ...target,
@@ -644,10 +551,9 @@ describe("GitCafePullRequestProvider", () => {
           expectedHeadSha: baseOid,
         })
         .pipe(Effect.result);
-
       assert.strictEqual(result._tag, succeeds ? "Success" : "Failure");
       assert.deepStrictEqual(server.writes(), ["POST /repos/owner/repo/pulls/7/merge"]);
-      assert.deepInclude(expectJsonObject(server.sent.at(-1)?.body), {
+      assert.deepInclude(server.sent.at(-1)?.body as object, {
         headOid: baseOid,
         strategy: "squash",
         expectedVersion: 4,
@@ -665,28 +571,22 @@ describe("GitCafePullRequestProvider", () => {
       "POST /repos/owner/repo/actions/runs/actwfrun_abc/rerun": {},
       "GET /repos/owner/repo/ci/github/checks/401/log": new Response("{}", { status: 401 }),
     });
-
     const mirrored = { name: "Test", url: "https://github.com/owner/repo/runs/555" };
     const missing = { name: "Gone", url: "https://github.com/owner/repo/runs/404" };
     const signedOut = { name: "Lint", url: "https://github.com/owner/repo/runs/401" };
     const native = { name: "Build", url: "https://git.cafe/owner/repo/actions/runs/actwfrun_abc" };
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const logs = yield* provider.getCheckLogs!({
         ...target,
         checks: [mirrored, missing],
         tailLines: 1,
       });
-
       assert.deepInclude(logs[0], { log: "FAIL a.test.ts", truncated: true, detail: null });
       assert.isNotNull(logs[1]?.detail);
-
       const refused = yield* Effect.flip(
         provider.getCheckLogs!({ ...target, checks: [signedOut], tailLines: 1 }),
       );
-
       assert.strictEqual(refused.reason, "unauthenticated");
       const reruns = yield* provider.rerunChecks!({ ...target, checks: [mirrored, native] });
       assert.deepStrictEqual(
@@ -709,7 +609,6 @@ describe("GitCafePullRequestProvider", () => {
         { number: 6, headOid: baseOid },
         { number: 7, headOid },
       ];
-
       const server = fakeGitCafe({
         ...stack(layers),
         "POST /repos/owner/repo/pulls/stacks/3/land-through": {
@@ -722,11 +621,9 @@ describe("GitCafePullRequestProvider", () => {
           steps: [],
         },
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
         const heads = layers.map((layer) => ({ number: layer.number, headSha: layer.headOid }));
-
         const stale = yield* provider
           .runAction({
             ...target,
@@ -735,7 +632,6 @@ describe("GitCafePullRequestProvider", () => {
             expectedStackHeads: [heads[0]!, { number: 7, headSha: baseOid }],
           })
           .pipe(Effect.result);
-
         assert.strictEqual(stale._tag, "Failure");
         assert.deepStrictEqual(server.writes(), []);
 
@@ -749,7 +645,7 @@ describe("GitCafePullRequestProvider", () => {
         assert.deepStrictEqual(server.writes(), [
           "POST /repos/owner/repo/pulls/stacks/3/land-through",
         ]);
-        assert.deepInclude(expectJsonObject(server.sent.at(-1)?.body), {
+        assert.deepInclude(server.sent.at(-1)?.body as object, {
           expectedRevision: 5,
           throughPullRequestNumber: 7,
           strategy: "merge",
@@ -767,10 +663,8 @@ describe("GitCafePullRequestProvider", () => {
       "GET /auth/principal": { actorId: "act_one", handle: "Alice" },
       "GET /repos/owner/repo/pulls": { items: [pull], next: null },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const page = yield* provider.listChangeRequests({
         ...target,
         state: "open",
@@ -778,7 +672,6 @@ describe("GitCafePullRequestProvider", () => {
         viewer: "alice",
         limit: 10,
       });
-
       assert.strictEqual(server.sent.at(-1)?.query.get(key), '["act_one"]');
       assert.strictEqual(
         page.items[0]?.reviewRequestLogins.includes("alice"),
@@ -793,7 +686,6 @@ describe("GitCafePullRequestProvider", () => {
       "GET /users/bob": { actorId: "act_bob", handle: "bob" },
       "GET /repos/owner/repo/pulls": { items: [pull], next: null },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       yield* provider.listChangeRequests({
@@ -821,33 +713,26 @@ describe("GitCafePullRequestProvider", () => {
   it.effect("carries a listing on after the last row delivered when rows above it close", () => {
     const created = (number: number) => `2026-09-12T12:00:0${9 - number}Z`;
     let pulls = [1, 2, 3, 4, 5].map((number) => ({ ...pull, number, createdAt: created(number) }));
-
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls": (request: SentRequest) => {
         const offset = Number(request.query.get("after")?.slice(1) ?? 0);
         const end = offset + Number(request.query.get("limit"));
-
         return { items: pulls.slice(offset, end), next: end < pulls.length ? `o${end}` : null };
       },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
-
       const list = (cursor?: { readonly resumeAfter?: string }) =>
-        provider.listChangeRequests(
-          cursor === undefined
-            ? { ...target, state: "open", involvement: "all", viewer: "alice", limit: 2 }
-            : {
-                ...target,
-                state: "open",
-                involvement: "all",
-                viewer: "alice",
-                limit: 2,
-                cursor: { updatedBefore: timestamp, delivered: 2, ...cursor },
-              },
-        );
-
+        provider.listChangeRequests({
+          ...target,
+          state: "open",
+          involvement: "all",
+          viewer: "alice",
+          limit: 2,
+          ...(cursor === undefined
+            ? {}
+            : { cursor: { updatedBefore: timestamp, delivered: 2, ...cursor } }),
+        });
       const first = yield* list();
       assert.deepStrictEqual(
         first.items.map((item) => item.number),
@@ -866,12 +751,9 @@ describe("GitCafePullRequestProvider", () => {
 
   it.effect("reads line counts, open merge strategies, reviewers and labels", () => {
     const snapshot = { version: 4, headOid, comparisonBaseOid: baseOid };
-
     const files = (from: number, count: number) =>
       Array.from({ length: count }, (_, index) => ({ path: `f${from + index}.ts` }));
-
     let changePage = 0;
-
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,
       "GET /repos/owner/repo/pulls/7/reviewers": { items: [{ id: "act_one", actor }], next: null },
@@ -903,14 +785,13 @@ describe("GitCafePullRequestProvider", () => {
           : { ...snapshot, items: files(2, 1), next: null },
       "POST /repos/owner/repo/pulls/7/diff-files": (request: SentRequest) => ({
         ...snapshot,
-        items: decodePathsBody(request.body).paths.map((path) => ({
+        items: (request.body as { paths: ReadonlyArray<string> }).paths.map((path) => ({
           path,
           additions: 2,
           deletions: 1,
         })),
       }),
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const detail = yield* provider.getChangeRequest(target);
@@ -951,10 +832,8 @@ describe("GitCafePullRequestProvider", () => {
       summary: null,
       detailsUrl: null,
     });
-
     const items = [run("120859457782", "success"), run("120857059247", "failure")];
-
-    const detailWith = (checks: (request: SentRequest) => FakeRouteValue) => {
+    const detailWith = (checks: (request: SentRequest) => unknown) => {
       const server = fakeGitCafe({
         "GET /repos/owner/repo/pulls/7": pull,
         "GET /repos/owner/repo/pulls/7/reviewers": { items: [], next: null },
@@ -973,14 +852,11 @@ describe("GitCafePullRequestProvider", () => {
           next: null,
         },
       });
-
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
-
         return yield* provider.getChangeRequest(target);
       }).pipe(Effect.provide(server.layer));
     };
-
     return Effect.gen(function* () {
       const detail = yield* detailWith(() => ({ items, next: null }));
       assert.deepStrictEqual(
@@ -994,7 +870,6 @@ describe("GitCafePullRequestProvider", () => {
         items,
         next: String(Number(request.query.get("after") ?? 0) + 1),
       }));
-
       assert.strictEqual(truncated.checksState, "failing");
     });
   });
@@ -1012,7 +887,6 @@ describe("GitCafePullRequestProvider", () => {
         checks: { pending: 0, failing: 0, total: 0 },
       },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const detail = yield* provider.getChangeRequest(target);
@@ -1024,7 +898,6 @@ describe("GitCafePullRequestProvider", () => {
   it.effect("requests and withdraws reviewers by rewriting the whole list", () => {
     const bob = { ...actor, actorId: "act_two", handle: "bob" };
     let requested = [{ id: "act_two", actor: bob }];
-
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,
       "GET /repos/owner/repo/pulls/7/reviewer-candidates": {
@@ -1038,7 +911,6 @@ describe("GitCafePullRequestProvider", () => {
       "GET /repos/owner/repo/pulls/7/reviewers": () => ({ items: requested, next: null }),
       "PUT /repos/owner/repo/pulls/7/reviewers": { version: 5, items: [] },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const list = yield* provider.listReviewerCandidates(target);
@@ -1057,7 +929,6 @@ describe("GitCafePullRequestProvider", () => {
           reviewers: [{ id, kind: "user" }],
           requested: on,
         });
-
       yield* set("act_bot", true);
       assert.deepStrictEqual(server.sent.at(-1)?.body, {
         expectedVersion: 4,
@@ -1079,7 +950,6 @@ describe("GitCafePullRequestProvider", () => {
       "GET /repos/owner/repo/pulls/7/labels": { items: [labels[0]], next: null },
       "PUT /repos/owner/repo/pulls/7/labels": { version: 5, items: [] },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       const list = yield* provider.listLabelCandidates!(target);
@@ -1104,7 +974,6 @@ describe("GitCafePullRequestProvider", () => {
         labels: ["nope"],
         applied: true,
       }).pipe(Effect.result);
-
       assert.strictEqual(missing._tag, "Failure");
       assert.strictEqual(server.writes().length, 2);
     }).pipe(Effect.provide(server.layer));
@@ -1112,22 +981,17 @@ describe("GitCafePullRequestProvider", () => {
 
   it.effect("fences a native merge on the target branch's current commit", () => {
     const branchOid = "fedcba9876543210fedcba9876543210fedcba98";
-
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": { ...pull, mergeRoute: "native", observedBaseOid: null },
       "GET /repos/owner/repo/commit": { oid: branchOid },
       "POST /repos/owner/repo/pulls/7/merge": { id: "merge-1", state: "completed" },
     });
-
     return Effect.gen(function* () {
       const provider = yield* GitCafePullRequestProvider.make;
       yield* provider.runAction({ ...target, action: "merge" });
       const branchRead = server.sent.find((request) => request.path === "/repos/owner/repo/commit");
       assert.strictEqual(branchRead?.query.get("ref"), "refs/heads/main");
-      assert.deepInclude(expectJsonObject(server.sent.at(-1)?.body), {
-        baseOid: branchOid,
-        headOid,
-      });
+      assert.deepInclude(server.sent.at(-1)?.body as object, { baseOid: branchOid, headOid });
     }).pipe(Effect.provide(server.layer));
   });
 });

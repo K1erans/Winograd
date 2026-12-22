@@ -1,7 +1,6 @@
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, plural, part } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 import type {
@@ -97,13 +96,14 @@ export interface ShareImportDeps {
   readonly selectAttachments: (
     share: IncomingShareDraft,
     environmentId: string,
+    m: M,
   ) => ReturnType<typeof selectIncomingShareAttachmentsForServer>;
   /** Sweeps files no draft retained; the sweep re-checks ownership. */
   readonly releaseUnusedAttachments: (attachments: ReadonlyArray<DraftComposerAttachment>) => void;
   readonly onWarnings: (warnings: ReadonlyArray<string>) => void;
-  readonly onImportFailure: (target: ShareImportTarget, cause: unknown) => void;
+  readonly onImportFailure: (target: ShareImportTarget, error: unknown) => void;
   /** Reported even after the route left: the undo is still incomplete. */
-  readonly onCancelFailure: (target: ShareImportTarget, cause: unknown) => void;
+  readonly onCancelFailure: (target: ShareImportTarget, error: unknown) => void;
   /** Leaves the draft route once its import is cancelled. */
   readonly leave: (target: ShareImportTarget) => void;
 }
@@ -149,9 +149,8 @@ interface ImportedShare {
  * starts its import at most once; alerts, navigation and notifications all
  * follow an await, never run inside the read.
  */
-export function createIncomingShareImports(deps: ShareImportDeps) {
+export function makeIncomingShareImports(deps: ShareImportDeps) {
   const entries = new Map<string, Entry>();
-
   // Shares each route already moved into a draft. Sending clears the draft's
   // import receipt a frame before the route leaves, so the route needs its
   // own record to tell "imported" from "vanished".
@@ -159,7 +158,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
     Atom.keepAlive,
     Atom.withLabel("mobile:incoming-share-imported"),
   );
-
   const isImportedAtom = Atom.family((key: string) =>
     Atom.make((get) =>
       get(importedAtom).some(
@@ -167,14 +165,12 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
       ),
     ).pipe(Atom.withLabel("mobile:incoming-share-imported:route")),
   );
-
   // One flow key per running attempt, abandoned ones included: an abandoned
   // attempt can still be inside a draft write when the screen's target goes away.
   const runningAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
     Atom.keepAlive,
     Atom.withLabel("mobile:incoming-share-import-running"),
   );
-
   const isRunningAtom = Atom.family((flowKey: string) =>
     Atom.make((get) => get(runningAtom).includes(flowKey)).pipe(
       Atom.withLabel("mobile:incoming-share-import-running:route"),
@@ -188,7 +184,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
 
   function advance(entry: Entry, event: ShareImportEvent): void {
     const next = transitionShareImport(entry.phase, event);
-
     if (next === entry.phase) return;
     entry.phase = next;
     notify(entry);
@@ -199,40 +194,32 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
   }
 
   async function runImport(key: string, entry: Entry): Promise<void> {
+    const m = await getMessages();
     const { signal } = entry.controller;
     const { shareId, destination, draftKey } = entry.target;
-
     // A phase atom node of a superseded import may still be cached; rebuilding
     // it lets a route that switches back start over instead of showing the
     // abandoned import's last phase.
     const stopped = () => {
       if (!signal.aborted) return false;
-
       if (entry.superseded) notify(entry);
-
       return true;
     };
-
     try {
       await deps.reserve(shareId, destination);
       entry.reservedFor = destination;
-
       // The durable reservation makes an interrupted transfer resume only in
       // this project instead of copying into a second project draft.
       if (stopped()) return;
       advance(entry, "reserved");
       const share = deps.getShare(shareId);
-
       if (!share) throw new Error(m(msg("The shared content is no longer in the inbox.")));
-      const selected = deps.selectAttachments(share, destination.environmentId);
-
+      const selected = deps.selectAttachments(share, destination.environmentId, m);
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
       }
-
       entry.needsRestore = true;
       let skippedAttachmentCount: number;
-
       try {
         ({ skippedAttachmentCount } = await deps.mergeIntoDraft(draftKey, {
           text: share.text,
@@ -244,19 +231,16 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
         // persisting rejects.
         entry.merged = deps.readDraft(draftKey);
       }
-
       if (stopped()) return;
       advance(entry, "attached");
       await deps.consume(shareId);
       entry.consumed = true;
-
       // The consumed inbox draft was the last owner of files that never made
       // it into the composer draft (unsupported server, oversize, limit
       // skips). Release them even when the route left meanwhile.
       const retainedIds = new Set(
         deps.readDraft(draftKey).attachments.map((attachment) => attachment.id),
       );
-
       deps.releaseUnusedAttachments(
         share.attachments.filter((attachment) => !retainedIds.has(attachment.id)),
       );
@@ -267,10 +251,8 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
       advance(entry, "consumed");
       entry.backup = null;
       settle(key, entry);
-
       if (stopped()) return;
       const warnings = [...share.warnings, ...selected.warnings];
-
       if (skippedAttachmentCount > 0) {
         warnings.push(
           m(
@@ -284,7 +266,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
           ),
         );
       }
-
       if (warnings.length > 0) deps.onWarnings(warnings);
     } catch (error) {
       if (stopped()) return;
@@ -313,9 +294,7 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
   function start(target: ShareImportTarget): Entry {
     const key = keyOf(target);
     const existing = entries.get(key);
-
     if (existing) return existing;
-
     // A route imports into one draft at a time; a superseded import stops at
     // its next step and no longer reports failures.
     for (const [otherKey, other] of entries) {
@@ -324,7 +303,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
         abandon(otherKey, other);
       }
     }
-
     const entry: Entry = {
       target,
       phase: "idle",
@@ -339,21 +317,17 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
       needsRestore: false,
       listeners: new Set(),
     };
-
     entries.set(key, entry);
     begin(key, entry);
-
     return entry;
   }
 
   async function cancel(target: ShareImportTarget): Promise<void> {
     const key = keyOf(target);
     const entry = entries.get(key);
-
     if (!entry || entry.phase !== "failed") return;
     const { draftKey, shareId } = entry.target;
     advance(entry, "cancel");
-
     // Cancelling finishes even if the route leaves meanwhile: it only undoes
     // durable writes this import made.
     try {
@@ -364,20 +338,16 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
         const merged = entry.merged ?? entry.backup;
         await deps.undoMerge(draftKey, entry.backup, merged);
         entry.needsRestore = false;
-
         // Sweep the share's merged-in files only once the inbox entry was
         // consumed: before that, the inbox still owns them for a later import.
         // The sweep skips files a draft still holds.
         if (entry.consumed) deps.releaseUnusedAttachments(merged.attachments);
       }
-
       if (entry.reservedFor) {
         await deps.release(shareId, entry.reservedFor);
         entry.reservedFor = null;
       }
-
       advance(entry, "cancelled");
-
       if (entry.detached) settle(key, entry);
       else deps.leave(entry.target);
     } catch (error) {
@@ -393,7 +363,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
         const rebuild = () => get.refreshSelf();
         entry.listeners.add(rebuild);
         get.addFinalizer(() => entry.listeners.delete(rebuild));
-
         return entry.phase;
       }).pipe(Atom.withLabel("mobile:incoming-share-import")),
     ),
@@ -413,7 +382,6 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
     retry(target: ShareImportTarget): void {
       const key = keyOf(target);
       const entry = entries.get(key);
-
       if (!entry || entry.phase !== "failed") return;
       begin(key, entry);
     },
@@ -425,10 +393,8 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
      */
     prune(liveFlowKeys: ReadonlySet<string>): Promise<void> {
       const stopping: Array<Promise<void>> = [];
-
       for (const [key, entry] of entries) {
         if (liveFlowKeys.has(entry.target.flowKey)) continue;
-
         if (entry.phase === "failed" || entry.phase === "cancelling") {
           entry.detached = true;
         } else {
@@ -436,12 +402,9 @@ export function createIncomingShareImports(deps: ShareImportDeps) {
           stopping.push(entry.run);
         }
       }
-
       const imported = deps.registry.get(importedAtom);
       const kept = imported.filter((share) => liveFlowKeys.has(share.flowKey));
-
       if (kept.length !== imported.length) deps.registry.set(importedAtom, kept);
-
       return Promise.all(stopping).then(() => undefined);
     },
   };

@@ -21,19 +21,18 @@ import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
-const THEME_NAMES = new Map([
-  ["grove", msg({ context: "color theme name" })`Grove`],
-  ["ocean", msg({ context: "color theme name" })`Ocean`],
-  ["ember", msg({ context: "color theme name" })`Ember`],
-  ["iris", msg({ context: "color theme name" })`Iris`],
-]);
+const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
+  grove: msg({ context: "color theme name" })`Grove`,
+  ocean: msg({ context: "color theme name" })`Ocean`,
+  ember: msg({ context: "color theme name" })`Ember`,
+  iris: msg({ context: "color theme name" })`Iris`,
+};
 
 function themeName(
   theme: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
 ) {
-  const name = THEME_NAMES.get(theme.id);
-
+  const name = THEME_NAMES[theme.id];
   return name === undefined ? theme.label : resolve(name);
 }
 
@@ -58,24 +57,19 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   const actionGradientId = `${idPrefix}-action-glow`;
   const { systemColorPalettes } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
-
   const colors =
     props.themeId === "material-you" && palette
       ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
       : getMobileThemePreviewColors(props.themeId, props.appearance);
-
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
-
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
     Math.max(spec.accent.center[1], 1 - spec.accent.center[1]),
   );
-
   const actionRadius = Math.hypot(
     Math.max(spec.action.center[0], 1 - spec.action.center[0]),
     Math.max(spec.action.center[1], 1 - spec.action.center[1]),
   );
-
   return (
     <View
       className={`${props.compact ? "size-14" : "size-16"} overflow-hidden rounded-full border`}
@@ -146,7 +140,6 @@ function ThemeCard(props: {
   readonly themeId: MobileThemeId;
 }) {
   const gt = useGT();
-
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
       accessibilityHint={
@@ -243,7 +236,6 @@ function PreviewPane(props: { readonly compact?: boolean }) {
 
 function ModePreview(props: { readonly mode: MobileThemeMode; readonly themeIds: MobileThemeIds }) {
   const { themeVariablesByAppearance } = useAppearancePreferences();
-
   if (props.mode === "system") {
     return (
       <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
@@ -287,7 +279,6 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
-
   return (
     <Pressable
       accessibilityLabel={gt`${{ mode: props.label }} appearance`}
@@ -323,7 +314,6 @@ function SectionLabel({ children }: { readonly children: string }) {
 export function ThemeAppearanceSection() {
   const gt = useGT();
   const m = useMessages();
-
   const {
     isReady,
     setThemeIdForAppearance,

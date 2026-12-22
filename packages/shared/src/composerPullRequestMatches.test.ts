@@ -29,7 +29,6 @@ describe("filterComposerPullRequestMatches", () => {
       query: "123",
       limit: 10,
     });
-
     expect(result.map((match) => match.number)).toEqual([123, 1234, 1230]);
   });
 });
@@ -69,7 +68,6 @@ describe("linked pull requests", () => {
       query: "4",
       limit: 10,
     });
-
     expect(result.map((match) => `${match.repository}#${match.number}`)).toEqual([
       "owner/repo-b#4",
       "owner/repo#4",
@@ -91,7 +89,6 @@ describe("linked pull requests", () => {
       ],
       "p1",
     );
-
     const searching = withLinkedComposerPullRequestsFirst({
       keyOf,
       matches: [],
@@ -99,9 +96,7 @@ describe("linked pull requests", () => {
       query: "fix",
       limit: 10,
     });
-
     expect(searching.map((match) => match.number)).toEqual([7, 8]);
-
     const searched = withLinkedComposerPullRequestsFirst({
       keyOf,
       matches: [entry(9, "2026-01-05"), entry(8, "2026-01-03")],
@@ -109,12 +104,34 @@ describe("linked pull requests", () => {
       query: "fix",
       limit: 10,
     });
-
     expect(searched).toEqual([
       linked[0],
       entry(8, "2026-01-03"),
       linked[2],
       entry(9, "2026-01-05"),
     ]);
+  });
+
+  it("matches a linked pull request by its base branch", () => {
+    const linked = composerPullRequestsFromLinks(
+      [
+        link("owner/other", 42, {
+          snapshot: {
+            ...link("owner/other", 42).snapshot!,
+            title: "Fix parser",
+            baseBranch: "release-2026",
+          },
+        }),
+      ],
+      "p1",
+    );
+    const result = withLinkedComposerPullRequestsFirst({
+      keyOf,
+      matches: [],
+      linked,
+      query: "release-2026",
+      limit: 10,
+    });
+    expect(result).toEqual(linked);
   });
 });

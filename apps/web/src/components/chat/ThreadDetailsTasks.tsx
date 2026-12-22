@@ -1,9 +1,9 @@
 import type { OrchestrationV2PlanStep } from "@t3tools/contracts";
-import { Match } from "effect";
 import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
@@ -28,11 +28,9 @@ export function ThreadDetailsTasks({
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const done = plan.steps.filter((step) => step.status === "completed").length;
-
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
-
   const count = (
     <span
       className={cn(
@@ -45,6 +43,7 @@ export function ThreadDetailsTasks({
   );
 
   if (compact) {
+    const label = current?.text ?? gt`All done`;
     return (
       <ThreadDetailsSection
         headingId="thread-details-tasks-heading"
@@ -54,8 +53,11 @@ export function ThreadDetailsTasks({
       >
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
-          <span className="min-w-0 flex-1 truncate text-foreground/80">
-            {current?.text ?? gt`All done`}
+          <span
+            className="min-w-0 flex-1 truncate text-left text-foreground/80"
+            dir={textDirection(label)}
+          >
+            {label}
           </span>
           {count}
         </div>
@@ -97,27 +99,29 @@ export function ThreadDetailsTasks({
               aria-hidden
               className={cn(
                 "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
-                Match.value(step.status).pipe(
-                  Match.when("completed", () => "text-success"),
-                  Match.when("running", () => "text-primary"),
-                  Match.orElse(() => "text-muted-foreground/40"),
-                ),
+                step.status === "completed"
+                  ? "text-success"
+                  : step.status === "running"
+                    ? "text-primary"
+                    : "text-muted-foreground/40",
               )}
             >
-              {Match.value(step.status).pipe(
-                Match.when("completed", () => <CheckIcon />),
-                Match.when("running", () => <CircleDotIcon />),
-                Match.orElse(() => <CircleIcon />),
+              {step.status === "completed" ? (
+                <CheckIcon />
+              ) : step.status === "running" ? (
+                <CircleDotIcon />
+              ) : (
+                <CircleIcon />
               )}
             </span>
             <span
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
-                Match.value(step.status).pipe(
-                  Match.when("completed", () => "text-muted-foreground/60"),
-                  Match.when("running", () => "text-foreground/90"),
-                  Match.orElse(() => "text-muted-foreground"),
-                ),
+                step.status === "completed"
+                  ? "text-muted-foreground/60"
+                  : step.status === "running"
+                    ? "text-foreground/90"
+                    : "text-muted-foreground",
               )}
             >
               <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>

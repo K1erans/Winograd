@@ -14,7 +14,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import { referenceRepos, type ReferenceRepo } from "./lib/reference-repos.ts";
-import { Predicate } from "effect";
 
 export interface ReferenceRepoSyncOptions {
   readonly rootDir?: string | undefined;
@@ -84,7 +83,6 @@ export class ReferenceRepoGitError extends Schema.TaggedError<ReferenceRepoGitEr
 ) {
   override get message(): string {
     const detail = this.stderr ? `: ${this.stderr.trim()}` : "";
-
     return `git ${this.command} for reference repo "${this.repoId}" at ${this.ref} failed during "${this.operation}"${detail}`;
   }
 }
@@ -109,8 +107,8 @@ export type ReferenceRepoSyncError =
   | ReferenceRepoGitError
   | ReferenceRepoFileSystemError;
 
-const decodeJsonSource = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
-const decodeYamlSource = Schema.decodeEffect(fromYaml(Schema.Json));
+const decodeJsonSource = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeYamlSource = Schema.decodeEffect(fromYaml(Schema.Unknown));
 
 const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
   stream.pipe(
@@ -121,33 +119,26 @@ const collectStreamAsString = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.
     ),
   );
 
-const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
-  Predicate.isObject(value);
-
-function readNestedString(input: Schema.Json, keys: ReadonlyArray<string>): string | undefined {
-  let value: Schema.Json | undefined = input;
-
+function readNestedString(input: unknown, keys: ReadonlyArray<string>): string | undefined {
+  let value = input;
   for (const key of keys) {
-    if (!isJsonObject(value) || !(key in value)) {
+    if (typeof value !== "object" || value === null || !(key in value)) {
       return undefined;
     }
-
-    value = value[key];
+    value = (value as Record<string, unknown>)[key];
   }
-
-  return Predicate.isString(value) && value.length > 0 ? value : undefined;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function decodeVersionSource(
   repo: ReferenceRepo,
   sourcePath: string,
   content: string,
-): Effect.Effect<Schema.Json, ReferenceRepoSyncError> {
+): Effect.Effect<unknown, ReferenceRepoSyncError> {
   const decode =
     repo.versionSourcePath.endsWith(".yaml") || repo.versionSourcePath.endsWith(".yml")
       ? decodeYamlSource
       : decodeJsonSource;
-
   return decode(content).pipe(
     Effect.mapError(
       (cause) =>
@@ -169,7 +160,6 @@ function getSelectedRepos(
   }
 
   const repo = referenceRepos.find((candidate) => candidate.id === repoId);
-
   return repo
     ? Effect.succeed([repo])
     : Effect.fail(
@@ -192,7 +182,6 @@ export const resolveReferenceRepoRef = Effect.fn("resolveReferenceRepoRef")(func
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const versionSourcePath = path.join(rootDir, repo.versionSourcePath);
-
   const versionSourceContent = yield* fs.readFileString(versionSourcePath).pipe(
     Effect.mapError(
       (cause) =>
@@ -204,7 +193,6 @@ export const resolveReferenceRepoRef = Effect.fn("resolveReferenceRepoRef")(func
         }),
     ),
   );
-
   const versionSource = yield* decodeVersionSource(repo, versionSourcePath, versionSourceContent);
   const version = readNestedString(versionSource, repo.packageVersionPath);
 
@@ -251,14 +239,12 @@ const runGit = Effect.fn("runGit")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const errorContext = {
     repoId: plan.repo.id,
     command: args[0] ?? "",
     ref: plan.ref,
     cwd,
   } as const;
-
   const child = yield* spawner
     .spawn(ChildProcess.make("git", [...args], { cwd }))
     .pipe(
@@ -266,7 +252,6 @@ const runGit = Effect.fn("runGit")(function* (
         (cause) => new ReferenceRepoGitError({ ...errorContext, operation: "spawn", cause }),
       ),
     );
-
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectStreamAsString(child.stdout),
@@ -300,7 +285,6 @@ const applyReferenceRepoSync = Effect.fn("applyReferenceRepoSync")(function* (
   const path = yield* Path.Path;
   const { repo } = plan;
   const target = path.join(rootDir, repo.prefix);
-
   const mapFsError = Effect.mapError(
     (cause: unknown) =>
       new ReferenceRepoFileSystemError({ repoId: repo.id, prefix: repo.prefix, cause }),
@@ -309,11 +293,9 @@ const applyReferenceRepoSync = Effect.fn("applyReferenceRepoSync")(function* (
   // Clone next to the target so a rename moves it into place: same filesystem, and
   // relative symlinks stay relative (`fs.copy` rewrites them to absolute temp paths).
   yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(mapFsError);
-
   const tempDir = yield* fs
     .makeTempDirectoryScoped({ directory: path.dirname(target), prefix: `.sync-${repo.id}-` })
     .pipe(mapFsError);
-
   const checkout = path.join(tempDir, "checkout");
   yield* runGit(plan, rootDir, [...plan.cloneArgs, checkout]);
   const commit = (yield* runGit(plan, checkout, ["rev-parse", "HEAD"])).trim();
@@ -326,13 +308,10 @@ const applyReferenceRepoSync = Effect.fn("applyReferenceRepoSync")(function* (
 
   yield* runGit(plan, rootDir, ["add", "--all", "--", repo.prefix]);
   const status = yield* runGit(plan, rootDir, ["status", "--porcelain", "--", repo.prefix]);
-
   if (status.trim().length === 0) {
     yield* Console.log(`${repo.id} is already at ${plan.ref}.`);
-
     return;
   }
-
   yield* runGit(plan, rootDir, [
     "commit",
     "--quiet",
@@ -356,7 +335,6 @@ export const syncReferenceRepos = Effect.fn("syncReferenceRepos")(function* (
     const plan = yield* planReferenceRepoSync(repo, rootDir, options.latest ?? false);
     plans.push(plan);
     yield* Console.log(`Syncing ${repo.id} from ${plan.ref} (shallow clone, no history).`);
-
     if (!(options.dryRun ?? false)) {
       yield* applyReferenceRepoSync(rootDir, plan).pipe(Effect.scoped);
     }

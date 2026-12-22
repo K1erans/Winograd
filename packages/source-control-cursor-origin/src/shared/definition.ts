@@ -14,20 +14,19 @@ export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
+export const CURSOR_ORIGIN_REPOSITORY_PAGE_PATH =
+  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
   const hostname = url.hostname.toLowerCase();
-
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-
   if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
   const match = CHANGE_REQUEST_PATH.exec(url.pathname);
   const repository = match?.[1];
   const number = Number(match?.[2]);
-
   return repository && Number.isSafeInteger(number) && number > 0
     ? {
         host: CURSOR_ORIGIN_GIT_HOST,
@@ -59,6 +58,16 @@ export const definition = defineSourceControl({
   changeRequestUrl: ({ repository, number }) =>
     `${CURSOR_ORIGIN_WEB_BASE_URL}/${repository}/pull/${number}`,
   parseChangeRequestUrl,
+  repositoryUrlFromPage: (url) => {
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
+    const repository = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    if (!repository || repository.split("/").some((segment) => /^\.+$/u.test(segment))) {
+      return null;
+    }
+    return `https://${CURSOR_ORIGIN_GIT_HOST}/${repository}`;
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set(["merge", "ready", "draft", "close", "reopen"] as const),
   checkoutCommand: ({ number }) => `origin pr checkout ${number}`,

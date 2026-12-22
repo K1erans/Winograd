@@ -1,4 +1,3 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,8 +7,6 @@ import {
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "./preview.ts";
-
-const isPreviewUrlNormalizationError = Schema.is(PreviewUrlNormalizationError);
 
 describe("previewPdfAssetUrl", () => {
   it.each(["https://host.tailnet.test"])(
@@ -63,22 +60,71 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("cnn.com")).toBe("https://cnn.com/");
     expect(resolveAddressBarInput("devbox:8080")).toBe("https://devbox:8080/");
     expect(resolveAddressBarInput(" https://example.com/a b ")).toBe("https://example.com/a%20b");
+    expect(resolveAddressBarInput("localhost:3000?q=a b")).toBe("http://localhost:3000/?q=a%20b");
+    expect(resolveAddressBarInput("127.0.0.1:3000#a b")).toBe("http://127.0.0.1:3000/#a%20b");
     expect(resolveAddressBarInput("example.com:8080")).toBe("https://example.com:8080/");
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
     expect(resolveAddressBarInput("app.localhost:5173")).toBe("http://app.localhost:5173/");
+    expect(resolveAddressBarInput("app.localhost:5173/hello world")).toBe(
+      "http://app.localhost:5173/hello%20world",
+    );
+    expect(resolveAddressBarInput("api.dev.localhost:3000#my section")).toBe(
+      "http://api.dev.localhost:3000/#my%20section",
+    );
+    expect(resolveAddressBarInput("app.localhost/hello world")).toBe(
+      "http://app.localhost/hello%20world",
+    );
+    expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
   });
 
-  it.each(["localhost:3000 is not responding"])(
-    "searches for text with spaces that only resembles an address: %s",
+  it("opens addresses with credentials directly", () => {
+    expect(resolveAddressBarInput("https://alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("//alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("alice@example.com:8080")).toBe(
+      "https://alice@example.com:8080/",
+    );
+    expect(resolveAddressBarInput("alice@example.com/docs")).toBe("https://alice@example.com/docs");
+    expect(resolveAddressBarInput("alice@example.com\\docs")).toBe(
+      "https://alice@example.com/docs",
+    );
+    expect(resolveAddressBarInput("alice@intranet\\report.pdf")).toBe(
+      "https://alice@intranet/report.pdf",
+    );
+    expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
+    expect(resolveAddressBarInput("alice@app.localhost")).toBe("http://alice@app.localhost/");
+    expect(resolveAddressBarInput("alice@dev_box.localhost")).toBe(
+      "http://alice@dev_box.localhost/",
+    );
+    expect(resolveAddressBarInput("alice@café.localhost")).toBe(
+      "http://alice@xn--caf-dma.localhost/",
+    );
+    expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
+  });
+
+  it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
+    "searches for a bare email address: %s",
     (input) => {
       expect(resolveAddressBarInput(input)).toBe(
         `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
       );
     },
   );
+
+  it.each([
+    "localhost:3000 is not responding",
+    "-a.localhost:3000/hello world",
+    "10.0.0.0/8 vs 172.16.0.0/12",
+    "16:9/4:3 ratio",
+  ])("searches for text with spaces that only resembles an address: %s", (input) => {
+    expect(resolveAddressBarInput(input)).toBe(
+      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+    );
+  });
 
   it("searches for text that is not an address", () => {
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
@@ -97,6 +143,10 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("what is 10:30")).toBe(
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
     );
+    expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
+    expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
+      expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
+    );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
     );
@@ -107,7 +157,6 @@ describe("resolveAddressBarInput", () => {
       browserSearchEngine: "google",
       browserCustomSearchUrl: "",
     });
-
     expect(resolveAddressBarInput("how to center a div", google)).toBe(
       "https://www.google.com/search?q=how%20to%20center%20a%20div",
     );
@@ -126,7 +175,6 @@ describe("resolveSearchUrlTemplate", () => {
         browserCustomSearchUrl: " https://search.example/?q=%s ",
       }),
     ).toBe("https://search.example/?q=%s");
-
     for (const browserCustomSearchUrl of [
       "https://search.example/?q=",
       "javascript:alert('%s')",
@@ -158,31 +206,24 @@ describe("normalizePreviewUrl", () => {
 
   it("rejects unparseable input without retaining credentials or tokens", () => {
     const rawUrl = "https://user:password@example.com:bad/path?access_token=secret#fragment";
-
     try {
       normalizePreviewUrl(rawUrl);
       expect.unreachable("expected URL normalization to fail");
     } catch (error) {
       expect(error).toBeInstanceOf(PreviewUrlNormalizationError);
-
-      if (!isPreviewUrlNormalizationError(error)) {
-        expect.unreachable("expected PreviewUrlNormalizationError");
-      }
-
       expect(error).toMatchObject({
         inputLength: rawUrl.length,
         reason: "parse",
         protocol: "https:",
       });
       expect(error).not.toHaveProperty("rawUrl");
-      expect(error.cause).toBeInstanceOf(Error);
-
-      if (!(error.cause instanceof Error)) {
-        expect.unreachable("expected Error cause");
-      }
-
-      expect(error.message).not.toContain(error.cause.message);
-      expect(error.message).not.toMatch(/user|password|access_token|secret|fragment/);
+      expect((error as PreviewUrlNormalizationError).cause).toBeInstanceOf(Error);
+      expect((error as PreviewUrlNormalizationError).message).not.toContain(
+        ((error as PreviewUrlNormalizationError).cause as Error).message,
+      );
+      expect((error as PreviewUrlNormalizationError).message).not.toMatch(
+        /user|password|access_token|secret|fragment/,
+      );
     }
   });
 
@@ -196,7 +237,6 @@ describe("normalizePreviewUrl", () => {
         expect.objectContaining({ reason: "unsupported-protocol", protocol }),
       );
     }
-
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
     expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
   });

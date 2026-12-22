@@ -66,7 +66,6 @@ describe("RemoteRequestHeaders", () => {
           "Sec-Fetch-Site": "cross-site",
         },
       });
-
       assert.isUndefined(headers);
     }
   });

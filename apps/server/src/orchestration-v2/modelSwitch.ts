@@ -39,22 +39,16 @@ export function modelSwitchSince(
   to: ModelSelection,
   baseline?: ModelSelection,
 ): Pick<Extract<OrchestrationV2TurnItem, { type: "user_message" }>, "modelSwitch"> {
-  const shown = new Set(
-    projection.turnItems.flatMap((item) =>
-      item.type === "user_message" && isShownUserMessageItem(item) ? [item.messageId] : [],
-    ),
-  );
-
+  const shown = new Set<string>();
+  for (const item of projection.turnItems) {
+    if (item.type === "user_message" && isShownUserMessageItem(item)) shown.add(item.messageId);
+  }
   let previous: ModelSwitchRun | undefined;
-
   for (const run of projection.runs) {
     // A wake shows as a notification, but its context handoff row still shows the swap.
     if (!anchorsModelSwitch(run, shown)) continue;
-
     if (previous === undefined || runRanAfter(run, previous)) previous = run;
   }
-
   const from = previous?.modelSelection ?? baseline;
-
   return from === undefined || modelSelectionsEqual(from, to) ? {} : { modelSwitch: { from, to } };
 }

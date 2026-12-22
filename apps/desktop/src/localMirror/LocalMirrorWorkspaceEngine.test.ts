@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Tests LocalMirrorWorkspaceEngine CRUD, FS translation, safety valve, conflicts, circuit breakers, recovery, and Audit 1/3 invariants.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests LocalMirrorWorkspaceEngine CRUD, FS translation, safety valve, conflicts, circuit breakers, recovery, and Audit 1/3 invariants.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

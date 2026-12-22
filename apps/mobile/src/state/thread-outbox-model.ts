@@ -1,5 +1,4 @@
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -28,6 +27,7 @@ import {
   type ThreadOutboxDeliveryAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
+import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
 
 export {
   resolveThreadOutboxDeliveryAction,
@@ -139,21 +139,21 @@ export function resolveQueuedThreadSettings(
   thread: ThreadSettingsSnapshot,
   providers: ReadonlyArray<
     Pick<ServerProvider, "instanceId" | "showInteractionModeToggle"> & {
+      readonly driver?: ServerProvider["driver"];
       readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const modelSelection = withImplicitFastModeSelection(
-    message.modelSelection ?? thread.modelSelection,
-    providers,
-  );
-
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === modelSelection.instanceId,
-  );
-
+  const selection = message.modelSelection ?? thread.modelSelection;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   return {
-    modelSelection,
+    modelSelection:
+      provider?.driver === "codex"
+        ? normalizeQueuedCodexEffort(
+            selection,
+            provider.models.find((model) => model.slug === selection.model)?.capabilities,
+          )
+        : withImplicitFastModeSelection(selection, providers),
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
     interactionMode: resolveProviderInteractionMode(
       provider,
@@ -170,18 +170,15 @@ export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelec
   );
 }
 
-export type EncodedQueuedThreadMessage = typeof QueuedThreadMessageSchema.Encoded;
-
-export function encodeQueuedThreadMessage(message: QueuedThreadMessage) {
+export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     schemaVersion: THREAD_OUTBOX_SCHEMA_VERSION,
     ...message,
   });
 }
 
-export function decodeQueuedThreadMessage(value: EncodedQueuedThreadMessage): QueuedThreadMessage {
+export function decodeQueuedThreadMessage(value: unknown): QueuedThreadMessage {
   const { schemaVersion: _, ...message } = decodeStoredQueuedThreadMessage(value);
-
   return message;
 }
 
@@ -189,26 +186,19 @@ export function groupQueuedThreadMessages(
   messages: ReadonlyArray<QueuedThreadMessage>,
 ): Record<string, ReadonlyArray<QueuedThreadMessage>> {
   const deduplicated = new Map<MessageId, QueuedThreadMessage>();
-
   for (const message of messages) {
     deduplicated.set(message.messageId, message);
   }
 
-  const grouped = new Map<string, Array<QueuedThreadMessage>>();
-
+  const grouped: Record<string, Array<QueuedThreadMessage>> = {};
   for (const message of deduplicated.values()) {
     const threadKey = scopedThreadKey(message.environmentId, message.threadId);
-    const queue = grouped.get(threadKey);
-
-    if (queue) queue.push(message);
-    else grouped.set(threadKey, [message]);
+    (grouped[threadKey] ??= []).push(message);
   }
-
-  for (const queue of grouped.values()) {
+  for (const queue of Object.values(grouped)) {
     queue.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
-
-  return Object.fromEntries(grouped);
+  return grouped;
 }
 
 export function flattenQueuedThreadMessages(
@@ -221,7 +211,7 @@ export type ThreadOutboxDispatchStep =
   | { readonly step: "wait" }
   | { readonly step: "remove" }
   | { readonly step: "retry" }
-  | { readonly step: "restore"; readonly reason: string }
+  | { readonly step: "restore"; readonly reason: (m: M) => string }
   | { readonly step: "send" };
 
 export function resolveThreadOutboxDispatchStep(input: {
@@ -232,29 +222,28 @@ export function resolveThreadOutboxDispatchStep(input: {
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }
-
   if (input.serverConfig === null) {
     return { step: "retry" };
   }
-
   if (input.fileAttachments.length === 0) {
     return { step: "send" };
   }
-
   const maxBytes = input.serverConfig.maxFileUploadBytes;
-
   if (maxBytes === undefined) {
-    return { step: "restore", reason: m(msg("This server does not support file attachments.")) };
+    return {
+      step: "restore",
+      reason: (m) => m(msg("This server does not support file attachments.")),
+    };
   }
-
   const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
-
   const oversized = input.fileAttachments.find(
     (attachment) => attachment.sizeBytes > effectiveMaxBytes,
   );
-
   return oversized
-    ? { step: "restore", reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes) }
+    ? {
+        step: "restore",
+        reason: (m) => fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes, m),
+      }
     : { step: "send" };
 }
 
@@ -262,13 +251,10 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
   if (!message.creation) {
     return false;
   }
-
   const hasContent = message.text.trim().length > 0 || message.attachments.length > 0;
-
   if (!hasContent || message.modelSelection === undefined) {
     return false;
   }
-
   return (
     message.creation.workspaceMode !== "worktree" ||
     Boolean(message.creation.branch) ||
@@ -277,7 +263,6 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
 }
 
 export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";
-
 export type ThreadOutboxFailureAction = "retry" | "restore";
 
 export function resolveThreadOutboxFailureAction(input: {
@@ -285,15 +270,8 @@ export function resolveThreadOutboxFailureAction(input: {
   readonly error: unknown;
   readonly interrupted: boolean;
 }): ThreadOutboxFailureAction {
-  if (
-    input.stage === "settings-sync" ||
-    input.interrupted ||
-    shouldRetryThreadOutboxDelivery(input.error)
-  ) {
-    return "retry";
-  }
-
-  return "restore";
+  // A rejected command ID is answered from its stored receipt, so only transport failures can heal.
+  return input.interrupted || shouldRetryThreadOutboxDelivery(input.error) ? "retry" : "restore";
 }
 
 export type AcknowledgedThreadMessage = QueuedThreadMessage & {

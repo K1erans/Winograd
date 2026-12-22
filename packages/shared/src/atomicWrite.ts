@@ -6,22 +6,10 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
-import { Predicate } from "effect";
-
-const reasonErrorCode = (error: PlatformError.PlatformError): string | undefined => {
-  const { cause } = error.reason;
-
-  return Predicate.isObject(cause) &&
-    Predicate.hasProperty(cause, "code") &&
-    Predicate.isString(cause.code)
-    ? cause.code
-    : undefined;
-};
 
 /** Windows open-file locks block renames; the same codes can mean permanent denial, so bound retries. */
 export const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
-  const code = reasonErrorCode(error);
-
+  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
   return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 };
 
@@ -30,18 +18,17 @@ const LOCKED_RENAME_RETRIES = 20;
 const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
+export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
   fs.stat(targetPath).pipe(
     Effect.map((info) => info.mode & 0o777),
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0o600)),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(0o600),
+    ),
   );
-
-const isUnsupportedSync = (error: PlatformError.PlatformError) => {
-  const code = reasonErrorCode(error);
-
-  return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
-};
 
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
 export const writeFileStringAtomically = (input: {
@@ -57,16 +44,14 @@ export const writeFileStringAtomically = (input: {
       const targetDirectory = path.dirname(targetPath);
 
       yield* fs.makeDirectory(targetDirectory, { recursive: true });
-
       // Cleanup failure must not fail a write that already landed.
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: "t3-write-",
+          prefix: ATOMIC_WRITE_TEMP_PREFIX,
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );
-
       const tempPath = path.join(tempDirectory, "contents.tmp");
 
       // One write-only handle: a reopen fails when the umask or the chmod drops access.
@@ -77,46 +62,35 @@ export const writeFileStringAtomically = (input: {
           const file = yield* fs.open(tempPath, { flag: "w" });
           const encoder = new TextEncoder();
           const contents = input.contents;
-
-          if (Predicate.isString(contents)) {
+          if (typeof contents === "string") {
             yield* file.writeAll(encoder.encode(contents));
           } else {
             let batch: string[] = [];
             let batchLength = 0;
-
             for (const chunk of contents) {
               batch.push(chunk);
               batchLength += chunk.length;
-
               if (batchLength < CHUNK_WRITE_LENGTH) continue;
               yield* file.writeAll(encoder.encode(batch.join("")));
               batch = [];
               batchLength = 0;
             }
-
             if (batchLength > 0) yield* file.writeAll(encoder.encode(batch.join("")));
           }
-
           if (platform !== "win32") {
             yield* fs.chmod(tempPath, yield* replacedMode(fs, targetPath));
           }
-
           yield* file.sync;
         }),
       );
-
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
-
-        // Persists the rename. A directory without read access cannot be opened to sync, and
-        // replacing in one needs only write and search access, so that save stands.
+        // Persists the rename. The file has already been replaced, so a failure here must not
+        // report the write as failed: callers undo their other changes when a write fails.
         return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
           Effect.flatMap((directory) => directory.sync),
           Effect.scoped,
-          Effect.catchReason("PlatformError", "PermissionDenied", (reason) =>
-            Effect.logWarning(reason),
-          ),
-          Effect.catchIf(isUnsupportedSync, (error) => Effect.logWarning(error)),
+          Effect.catch((error) => Effect.logWarning(error)),
         );
       }
 
@@ -126,34 +100,27 @@ export const writeFileStringAtomically = (input: {
           id: `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
           readOnly: (info.mode & 0o200) === 0,
         })),
-        Effect.catchReason("PlatformError", "NotFound", () =>
-          Effect.succeed({ id: "missing", readOnly: false }),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed({ id: "missing", readOnly: false }),
         ),
         Effect.option,
       );
-
       const before = yield* targetVersion;
       const firstAttempt = yield* Effect.result(fs.rename(tempPath, targetPath));
-
       if (Result.isSuccess(firstAttempt)) return;
       const lockError = firstAttempt.failure;
-
       if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.readOnly) {
         return yield* lockError;
       }
-
       for (let retry = 0; retry < LOCKED_RENAME_RETRIES; retry += 1) {
         yield* Effect.sleep(LOCKED_RENAME_RETRY_DELAY);
         const current = yield* targetVersion;
-
         if (Option.isNone(current) || current.value.id !== before.value.id) break;
         const attempt = yield* Effect.result(fs.rename(tempPath, targetPath));
-
         if (Result.isSuccess(attempt)) return;
-
         if (!isWindowsRenameLock(attempt.failure)) return yield* attempt.failure;
       }
-
       return yield* lockError;
     }),
   );

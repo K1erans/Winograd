@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */
@@ -46,7 +47,6 @@ export function resolveRuntimeMode(
 ): Effect.Effect<RuntimeMode, OrchestratorMcpFailure> {
   const inherited = requested === undefined || requested === "inherit";
   const resolved = inherited ? parentMode : requested;
-
   if (runtimeModeRank(resolved) > runtimeModeRank(parentMode)) {
     return Effect.fail(
       new OrchestratorMcpFailure({
@@ -55,13 +55,10 @@ export function resolveRuntimeMode(
       }),
     );
   }
-
   const supported = target?.supportedRuntimeModes;
-
   if (supported === undefined || supported.length === 0 || supported.includes(resolved)) {
     return Effect.succeed(resolved);
   }
-
   if (!inherited) {
     return Effect.fail(
       new OrchestratorMcpFailure({
@@ -70,7 +67,6 @@ export function resolveRuntimeMode(
       }),
     );
   }
-
   return Effect.succeed(
     supported
       .filter((mode) => runtimeModeRank(mode) <= runtimeModeRank(resolved))
@@ -85,7 +81,6 @@ export function resolveInteractionMode(
   requested: OrchestratorMcpInteractionMode | undefined,
 ): Effect.Effect<ProviderInteractionMode, OrchestratorMcpFailure> {
   const resolved = requested === undefined || requested === "inherit" ? parentMode : requested;
-
   return interactionModeRank(resolved) > interactionModeRank(parentMode)
     ? Effect.fail(
         new OrchestratorMcpFailure({
@@ -117,13 +112,11 @@ export function refuseAgentModePick(input: {
   readonly held: ReadonlyArray<ProviderOptionSelection> | undefined;
 }): Effect.Effect<void, OrchestratorMcpFailure> {
   if (input.callerRuntimeMode === "full-access") return Effect.void;
-
   const pick = input.picked?.find(
     (selection) =>
       isAgentModePick(selection, input.descriptors) &&
       !input.held?.some((held) => held.id === selection.id && held.value === selection.value),
   );
-
   return pick === undefined
     ? Effect.void
     : Effect.fail(
@@ -158,7 +151,10 @@ export const providerOptionDescriptors = (
 
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
+  // Providers run a native slash command only when the prompt starts with one.
+  return input.role === undefined ||
+    input.role === "general" ||
+    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
 }

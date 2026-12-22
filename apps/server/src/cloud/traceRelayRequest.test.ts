@@ -14,16 +14,13 @@ describe("relay request tracing boundary", () => {
     Effect.gen(function* () {
       const productSpans: Array<string> = [];
       const localSpans: Array<string> = [];
-
       const collect = (into: Array<string>) =>
         Tracer.make({
           span: (options) => {
             into.push(options.name);
-
             return new Tracer.NativeSpan(options);
           },
         });
-
       const request = HttpServerRequest.fromWeb(
         new Request("https://environment.example.test/api/orchestration/threads/thread-1"),
       );

@@ -1,5 +1,4 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import type { Mutable } from "effect/Types";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
@@ -7,6 +6,7 @@ import {
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
+  resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
 } from "./providerInstances";
 
@@ -21,37 +21,34 @@ function provider(input: {
   models?: ServerProvider["models"];
   supportsTextGeneration?: boolean;
 }): ServerProvider {
-  const snapshot: Mutable<ServerProvider> = {
+  return {
     instanceId: ProviderInstanceId.make(input.instanceId),
     driver: input.provider,
+    ...(input.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: input.supportsTextGeneration }),
+    ...(input.displayName ? { displayName: input.displayName } : {}),
+    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     enabled: input.enabled ?? true,
     installed: true,
     version: null,
     status: input.status ?? "ready",
+    ...(input.availability ? { availability: input.availability } : {}),
     auth: { status: "authenticated" },
     checkedAt: "2026-01-01T00:00:00.000Z",
     models: input.models ?? [],
     slashCommands: [],
     skills: [],
   };
-
-  if (input.supportsTextGeneration !== undefined) {
-    snapshot.supportsTextGeneration = input.supportsTextGeneration;
-  }
-
-  if (input.displayName) snapshot.displayName = input.displayName;
-
-  if (input.accentColor) snapshot.accentColor = input.accentColor;
-
-  if (input.availability) snapshot.availability = input.availability;
-
-  return snapshot;
 }
 
-const model = (slug: string, isCustom = false, isDefault = false) =>
-  isDefault
-    ? { slug, name: slug, isCustom, isDefault: true, capabilities: {} }
-    : { slug, name: slug, isCustom, capabilities: {} };
+const model = (slug: string, isCustom = false, isDefault = false) => ({
+  slug,
+  name: slug,
+  isCustom,
+  ...(isDefault ? { isDefault: true } : {}),
+  capabilities: {},
+});
 
 describe("isProviderInstancePickerReady", () => {
   it("rejects a disabled instance even while its last probe status is ready", () => {
@@ -69,7 +66,6 @@ describe("isProviderInstancePickerReady", () => {
 
   it("offers a warning provider's models on its usable sub-providers only", () => {
     const backendModel = (slug: string, subProvider: string) => ({ ...model(slug), subProvider });
-
     const fx = (models: ServerProvider["models"]) => ({
       ...provider({
         provider: ProviderDriverKind.make("fx"),
@@ -82,7 +78,6 @@ describe("isProviderInstancePickerReady", () => {
         { name: "Codex", unavailableReason: "Signed out. Run `fx login codex` on this machine." },
       ],
     });
-
     const ready = (snapshot: ServerProvider) =>
       deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
 
@@ -121,7 +116,6 @@ describe("isProviderInstancePickerReady", () => {
       status: "error",
       models: [model("gpt-5.5", false, true)],
     });
-
     const ready = (snapshot: ServerProvider) =>
       deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
 
@@ -136,7 +130,6 @@ describe("applyProviderInstanceSettings", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
     ]);
-
     const [entry] = applyProviderInstanceSettings(
       entries,
       {
@@ -159,7 +152,6 @@ describe("resolveSelectableProviderInstance", () => {
   it("falls back to the first enabled and available instance", () => {
     const disabled = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claudeAgent");
-
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -175,7 +167,6 @@ describe("resolveSelectableProviderInstance", () => {
   it("prefers a ready instance over an enabled one whose driver cannot start", () => {
     const notInstalled = ProviderInstanceId.make("codex");
     const ready = ProviderInstanceId.make("claudeAgent");
-
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -190,7 +181,6 @@ describe("resolveSelectableProviderInstance", () => {
 
   it("keeps a requested instance even when its probe errored", () => {
     const requested = ProviderInstanceId.make("codex");
-
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -206,7 +196,6 @@ describe("resolveSelectableProviderInstance", () => {
   // regression: #4117 users without Codex got a broken default provider
   it("does not invent an errored instance as a new-user default", () => {
     const notInstalled = ProviderInstanceId.make("codex");
-
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -282,7 +271,6 @@ describe("resolveDefaultProviderModelSelection", () => {
         models: [model("claude-opus-4-8")],
       }),
     ];
-
     const stored = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "custom-model",
@@ -353,5 +341,38 @@ describe("resolveDefaultProviderModelSelection", () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+describe("resolveProviderInstanceInitials", () => {
+  const acpInstance = (instanceId: string, displayName: string) =>
+    provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId, displayName });
+
+  it("tells same-logo siblings apart by the words that differ", () => {
+    const entries = deriveProviderInstanceEntries([
+      acpInstance("acpRegistry_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_angel", "Job Harness · Angel"),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+    ]);
+  });
+
+  it("gives two groups of colliding siblings different pairs", () => {
+    const entries = deriveProviderInstanceEntries([
+      acpInstance("acpRegistry_job_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_job_angel", "Job Harness · Angel"),
+      acpInstance("acpRegistry_build_owen", "Build Harness · Owen"),
+      acpInstance("acpRegistry_build_angel", "Build Harness · Angel"),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+      "BO",
+      "BA",
+    ]);
   });
 });

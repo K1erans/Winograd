@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- inspects and restores Node's process-wide TLS CA list, which has no Effect service
 
 import { it } from "@effect/vitest";
 import * as NodeTls from "node:tls";
@@ -9,7 +9,6 @@ import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import { describe, expect } from "vite-plus/test";
 
 import { makeApplyDesktopShellEnvironmentSnapshot } from "./DesktopTelemetryReceiver.ts";
@@ -32,7 +31,6 @@ describe("DesktopTelemetryReceiver", () => {
       yield* fs.writeFileString(certificatePath, `${extra}\n${replacement}`);
       const environment: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
       const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "darwin");
-
       const message = {
         version: 1,
         type: "shellEnvironment",
@@ -40,10 +38,8 @@ describe("DesktopTelemetryReceiver", () => {
         discovered: true,
         environment: { NODE_EXTRA_CA_CERTS: certificatePath },
       } as const;
-
       const fingerprints = (certificates: ReadonlyArray<string>) =>
         certificates.map((pem) => new NodeCrypto.X509Certificate(pem).fingerprint256).sort();
-
       yield* applySnapshot({ ...message, platform: "win32" });
       expect(fingerprints(NodeTls.getCACertificates("default"))).toEqual(fingerprints([baseline]));
       expect(environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING).toBe("1");
@@ -79,7 +75,7 @@ describe("DesktopTelemetryReceiver", () => {
       );
       expect(warnings).toHaveLength(1);
       expect(warnings[0]!.message).toEqual(["Failed to update desktop shell TLS certificates."]);
-      expect(Cause.squash(warnings[0]!.cause)).toBeInstanceOf(PlatformError.PlatformError);
+      expect(Cause.squash(warnings[0]!.cause)).toMatchObject({ _tag: "PlatformError" });
       expect(fingerprints(NodeTls.getCACertificates("default"))).toEqual(
         fingerprints([baseline, replacement]),
       );
@@ -110,7 +106,6 @@ describe("DesktopTelemetryReceiver", () => {
           UNRELATED: "keep",
           T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         };
-
         yield* makeApplyDesktopShellEnvironmentSnapshot(
           environment,
           "darwin",
@@ -121,16 +116,12 @@ describe("DesktopTelemetryReceiver", () => {
           discovered,
           environment: { PATH: "/fresh/bin", JAVA_HOME: null },
         });
-
-        const expected: NodeJS.ProcessEnv = {
+        expect(environment).toEqual({
           PATH: applied ? "/fresh/bin" : "/old/bin",
+          ...(applied ? {} : { JAVA_HOME: "/old/java" }),
           UNRELATED: "keep",
-        };
-
-        if (!applied) expected.JAVA_HOME = "/old/java";
-
-        if (pending) expected.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING = "1";
-        expect(environment).toEqual(expected);
+          ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
+        });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

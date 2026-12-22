@@ -5,18 +5,23 @@ import {
   assetUrlStateFromResult,
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
+  isAssetUrlRefused,
   makeRevisionedAssetUrlFamily,
   resolveAssetUrl,
+  retainShownAssetUrl,
+  type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import { environmentPresentations } from "~/state/presentation";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
-import { Predicate } from "effect";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 
@@ -37,9 +42,7 @@ export function useAssetUrlState(
     resource,
     useFilesystemReadAccess(environmentId, useMessages()),
   );
-
   const preparedConnection = usePreparedConnection(environmentId);
-
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
@@ -47,27 +50,42 @@ export function useAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
-
   if (blocked !== null) return blocked;
+  return {
+    ...assetUrlStateFromResult(
+      result,
+      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+    ),
+    ...(result.waiting ? { waiting: true } : {}),
+  };
+}
 
-  return result.waiting
-    ? {
-        ...assetUrlStateFromResult(
-          result,
-          Predicate.isTagged(preparedConnection, "Some")
-            ? preparedConnection.value.httpBaseUrl
-            : null,
-        ),
-        waiting: true,
-      }
-    : {
-        ...assetUrlStateFromResult(
-          result,
-          Predicate.isTagged(preparedConnection, "Some")
-            ? preparedConnection.value.httpBaseUrl
-            : null,
-        ),
-      };
+const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
+
+/**
+ * `state` for an image shown in place: once resolved, the URL stays through a dropped
+ * connection, so the loaded image stays on screen until the host refuses it.
+ */
+export function useShownImageAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  state: AssetUrlState,
+): AssetUrlState {
+  const connectionPhase = useAtomValue(
+    environmentId === null
+      ? NO_CONNECTION_PHASE_ATOM
+      : environmentPresentations.connectionPhaseAtom(environmentId),
+  );
+  const key = JSON.stringify([environmentId, resource]);
+  const [shown, setShown] = useState<ShownAssetUrl | null>(null);
+  const next = retainShownAssetUrl(
+    shown,
+    key,
+    state,
+    isAssetUrlRefused(state, connectionPhase, state.waiting === true),
+  );
+  if (next !== shown) setShown(next);
+  return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
 export function useAssetUrlRefresh(
@@ -75,19 +93,15 @@ export function useAssetUrlRefresh(
   resource: AssetResource | null,
 ): () => Promise<string | null> {
   const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = Predicate.isTagged(connection, "Some") ? connection.value.httpBaseUrl : null;
-
+  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
-
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
-
-    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
-
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   };
 }
@@ -98,28 +112,23 @@ export function useAssetUrls(
 ): ReadonlyArray<string | null> {
   const preparedConnection = usePreparedConnection(environmentId);
   const { canReadFiles } = useFilesystemReadAccess(environmentId);
-
   const allowedResources = canReadFiles
     ? resources
     : resources.filter((resource) => !isFileResource(resource));
-
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
       resources: allowedResources,
     }),
   );
-
-  if (Predicate.isTagged(preparedConnection, "None")) return resources.map(() => null);
+  if (preparedConnection._tag === "None") return resources.map(() => null);
   const urls: Array<string | null> = [];
   let resultIndex = 0;
-
   for (const resource of resources) {
     if (!canReadFiles && isFileResource(resource)) {
       urls.push(null);
       continue;
     }
-
     const result = results[resultIndex];
     resultIndex += 1;
     urls.push(
@@ -128,16 +137,14 @@ export function useAssetUrls(
         : null,
     );
   }
-
   return urls;
 }
 
 function isFileResource(resource: AssetResource): boolean {
   return (
-    Predicate.isTagged(resource, "workspace-file") ||
-    Predicate.isTagged(resource, "media-file") ||
-    Predicate.isTagged(resource, "draft-workspace-file") ||
-    (Predicate.isTagged(resource, "native-app-icon") &&
-      Predicate.isTagged(resource.app, "app-path"))
+    resource._tag === "workspace-file" ||
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
   );
 }

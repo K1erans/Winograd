@@ -30,7 +30,6 @@ function MobileClientStatusBadge({
   readonly label: string;
 }) {
   const gt = useGT();
-
   return (
     <Badge variant={enabled ? "success" : "outline"}>
       {enabled
@@ -45,7 +44,6 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
   const m = useMessages();
   const locale = useFormattingLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-
   return (
     <ClerkUserProfileRow icon={<SmartphoneIcon className="size-4" />}>
       <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
@@ -80,13 +78,12 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
 
 function MobileClientsSkeleton() {
   const gt = useGT();
-
   return (
     <div aria-label={gt`Loading mobile clients`} className="divide-y border-t" role="status">
       {MOBILE_CLIENT_SKELETON_ROWS.map((row) => (
         <div key={row} className="py-4">
           <div className="flex gap-3">
-            <Skeleton variant="card" className="size-8 shrink-0" />
+            <Skeleton shape="card" className="size-8 shrink-0" />
             <div className="flex-1 space-y-2">
               <Skeleton className="h-3.5 w-36" />
               <Skeleton className="h-3 w-28" />
@@ -127,10 +124,8 @@ export function MobileClientsUserProfilePage() {
   const devicesState = useManagedRelayDevices();
   const gt = useGT();
   const devices = devicesState.data ?? [];
-
   const isInitialLoad =
     !devicesState.accountId || (devicesState.data === null && !devicesState.error);
-
   const hasErrorWithoutData = devicesState.error !== null && devicesState.data === null;
 
   return (

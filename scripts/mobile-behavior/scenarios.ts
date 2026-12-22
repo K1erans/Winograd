@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - scenario windows are wall-clock by nature.
 /**
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
@@ -18,7 +17,6 @@ import {
 } from "./device.ts";
 import { uuid, type EvalEnvironment } from "./environment.ts";
 import { feedMotion, frameStats, type Metrics } from "./grade.ts";
-import { Predicate } from "effect";
 
 export type Pose = "phone" | "duo-closed" | "duo-open" | "ipad";
 
@@ -41,7 +39,6 @@ const openThread = Effect.fn("scenario.openThread")(function* (
   threadId: string,
 ) {
   yield* ctx.device.open(threadPath(ctx, threadId));
-
   return yield* ctx.device.waitFor(
     `thread ${threadId} with a ready feed`,
     (state) => isThread(state, threadId) && state.feed?.threadId === threadId && state.feed.ready,
@@ -54,7 +51,6 @@ const geometry = Effect.fn("scenario.geometry")(function* (ctx: ScenarioContext)
   const nodes = yield* ctx.device.nodes;
   const rect = nodes[0]?.rect ?? { x: 0, y: 0, width: 400, height: 870 };
   const state = yield* ctx.device.state;
-
   return {
     width: rect.width,
     height: rect.height,
@@ -68,9 +64,7 @@ const findNode = Effect.fn("scenario.findNode")(function* (
   match: (node: { label?: string; value?: string; kind?: string; editable?: boolean }) => boolean,
 ) {
   const node = (yield* ctx.device.nodes).find(match);
-
   if (!node?.rect) return yield* new ScenarioFailure({ message: `No ${description} on screen.` });
-
   return node;
 });
 
@@ -84,7 +78,6 @@ const composerNode = (ctx: ScenarioContext) =>
 /** The text the native editor shows, read from the accessibility tree rather than React props. */
 const composerText = Effect.fn("scenario.composerText")(function* (ctx: ScenarioContext) {
   const node = yield* composerNode(ctx);
-
   return node.value ?? node.label ?? "";
 });
 
@@ -94,9 +87,7 @@ const freshThread = Effect.fn("scenario.freshThread")(function* (
   prompt = "Hi. [[eval:reply]]",
 ) {
   const threadId = yield* ctx.env.launch(`Fresh ${(yield* uuid).slice(0, 6)}`, prompt);
-
   if (!prompt.includes("[[eval:stream")) yield* ctx.env.settled(threadId);
-
   return threadId;
 });
 
@@ -149,8 +140,7 @@ const recordFor = <E, R>(
 /** JS frame times jitter, so the display's refresh rate comes from the UI thread's vsync times. */
 const frameMetrics = (recording: { js: ReadonlyArray<number>; ui: ReadonlyArray<number> }) => {
   const ui = frameStats(recording.ui, "ui");
-  const refreshMs = Predicate.isNumber(ui.uiRefreshHz) ? 1000 / ui.uiRefreshHz : undefined;
-
+  const refreshMs = typeof ui.uiRefreshHz === "number" ? 1000 / ui.uiRefreshHz : undefined;
   return { ...frameStats(recording.js, "js", refreshMs), ...ui };
 };
 
@@ -175,7 +165,6 @@ export const SCENARIOS = {
   scrollUpLongThread: Effect.fn("scenario.scrollUpLongThread")(function* (ctx: ScenarioContext) {
     yield* openThread(ctx, ctx.fixtures.longThread);
     const { height, threadX } = yield* geometry(ctx);
-
     const recording = yield* recordFor(
       ctx,
       true,
@@ -185,7 +174,6 @@ export const SCENARIOS = {
         yield* Effect.sleep("1 second");
       }),
     );
-
     return { ...feedMotion(recording.feed, 1), ...frameMetrics(recording) } satisfies Metrics;
   }, failure),
 
@@ -197,7 +185,6 @@ export const SCENARIOS = {
     const after = yield* ctx.device.state;
     yield* ctx.env.interruptAll();
     const motion = feedMotion(recording.feed, 0);
-
     return {
       ...motion,
       ...frameMetrics(recording),
@@ -212,7 +199,6 @@ export const SCENARIOS = {
     yield* openThread(ctx, ctx.fixtures.longThread);
     const text = `Follow-up ${(yield* uuid).slice(0, 8)} [[eval:reply]]`;
     yield* typeInComposer(ctx, text);
-
     const recording = yield* recordFor(
       ctx,
       true,
@@ -221,12 +207,10 @@ export const SCENARIOS = {
         yield* Effect.sleep("4 seconds");
       }),
     );
-
     const after = yield* ctx.device.state;
     const nativeText = yield* composerText(ctx);
     const projection = yield* ctx.env.settled(ctx.fixtures.longThread);
     const motion = feedMotion(recording.feed, 0);
-
     return {
       maxFromEndPx: motion.maxFromEndPx ?? null,
       finalFromEndPx: motion.finalFromEndPx ?? null,
@@ -249,11 +233,9 @@ export const SCENARIOS = {
     const scrolledToEnd = (yield* ctx.device.state).feed?.atEnd === true;
     // Nothing may touch the screen between these taps. The bug lost the first touch after the arrow.
     yield* ctx.device.press('label="Send"');
-
     if (!(yield* ctx.env.delivered(ctx.fixtures.longThread, text)))
       return { scrolledToEnd, serverMessages: 0 } satisfies Metrics;
     const projection = yield* ctx.env.settled(ctx.fixtures.longThread);
-
     return { scrolledToEnd, serverMessages: countUserText(projection, text) } satisfies Metrics;
   }, failure),
 
@@ -263,11 +245,9 @@ export const SCENARIOS = {
     const other = yield* ctx.env.launch("Background work", `Run the job. [[eval:hold:${key}]]`);
     yield* openThread(ctx, ctx.fixtures.longThread);
     const { height, threadX } = yield* geometry(ctx);
-
     for (let fling = 0; fling < 2; fling++)
       yield* ctx.device.swipe(threadX, Math.round(height * 0.4), Math.round(height * 0.7));
     yield* waitForStill(ctx);
-
     const recording = yield* recordFor(
       ctx,
       true,
@@ -277,7 +257,6 @@ export const SCENARIOS = {
         yield* Effect.sleep("2 seconds");
       }),
     );
-
     return { ...feedMotion(recording.feed, 0) } satisfies Metrics;
   }, failure),
 
@@ -298,7 +277,6 @@ export const SCENARIOS = {
     const backText = yield* composerText(ctx);
     yield* ctx.env.interruptAll();
     const otherKey = `${ctx.env.environmentId}:${other}`;
-
     return {
       draftKept: back.composer.draft === text,
       editorShowsDraft: backText === text,
@@ -322,11 +300,9 @@ export const SCENARIOS = {
       "--launch-url",
       `${SCHEME}://${threadPath(ctx, threadId)}`,
     ]);
-
     const back = yield* ctx.device.waitFor("the thread after foreground", (state) =>
       isThread(state, threadId),
     );
-
     return {
       draftKept: back.composer.draft === text,
       editorShowsDraft: (yield* composerText(ctx)) === text,
@@ -342,7 +318,6 @@ export const SCENARIOS = {
     yield* ctx.device.pressAt(x, y);
     yield* Effect.sleep("1500 millis");
     const after = yield* ctx.device.state;
-
     return {
       stayedOnThread: isThread(after, threadId),
       editorFocused:
@@ -359,7 +334,6 @@ export const SCENARIOS = {
     // Menu rows read "<icon>, skill:<name>, <description>". Skills arrive with a workspace
     // snapshot the draft change requests.
     let item: AxNode | undefined;
-
     for (let attempt = 0; attempt < 10 && !item?.rect; attempt++) {
       yield* Effect.sleep("1 second");
       item = (yield* ctx.device.nodes).find(
@@ -369,14 +343,12 @@ export const SCENARIOS = {
           node.label?.includes(", skill:eval-notes") === true,
       );
     }
-
     if (!item?.rect)
       return yield* new ScenarioFailure({ message: "The / menu did not list skill:eval-notes." });
     const { x, y } = ctx.device.center(item);
     yield* ctx.device.pressAt(x, y);
     yield* Effect.sleep("1500 millis");
     const after = yield* ctx.device.state;
-
     return {
       editorFocused:
         after.composer.editors.some((editor) => editor.expanded) && after.composer.keyboard,
@@ -392,22 +364,15 @@ export const SCENARIOS = {
     yield* lock;
     // The app learns of the setting a moment after the server commits it.
     yield* Effect.sleep("2 seconds");
-
     // Either outcome is honest: Send turns off, or the rejected send shows an error.
     const sendBlocked =
       (yield* ctx.device.nodes).find((node) => node.label === "Send")?.enabled === false;
-
     if (!sendBlocked) yield* ctx.device.press('label="Send"');
-
     const shown = sendBlocked
       ? false
-      : Predicate.isTagged(
-          yield* ctx.device
-            .waitFor("a composer error", (state) => state.composer.error !== null, 8_000)
-            .pipe(Effect.option),
-          "Some",
-        );
-
+      : (yield* ctx.device
+          .waitFor("a composer error", (state) => state.composer.error !== null, 8_000)
+          .pipe(Effect.option))._tag === "Some";
     return {
       sendBlocked,
       errorShown: shown,
@@ -419,18 +384,15 @@ export const SCENARIOS = {
   workingShelfFinish: Effect.fn("scenario.workingShelfFinish")(function* (ctx: ScenarioContext) {
     const key = `shelf-${(yield* uuid).slice(0, 8)}`;
     const threadId = yield* ctx.env.launch("Shelf work", `Run the job. [[eval:hold:${key}]]`);
-
     const working = yield* ctx.device.waitFor(
       "the thread to show as working",
       (state) => state.threads[threadId] === "working",
     );
-
     yield* ctx.env.release(key);
     yield* ctx.env.settled(threadId);
     // The shelf keeps a finished row for WORKING_EXIT_GRACE_MS (2 s) on purpose.
     yield* Effect.sleep("5 seconds");
     const after = yield* ctx.device.state;
-
     return {
       shelfShownWhileWorking: shelfCount(working) > 0,
       shelfCountAfter: shelfCount(after),
@@ -448,7 +410,6 @@ export const SCENARIOS = {
     yield* Effect.sleep("2 seconds");
     const after = yield* ctx.device.state;
     yield* ctx.env.interruptAll();
-
     return {
       status: after.threads[threadId] ?? "missing",
       shelfCount: shelfCount(after),
@@ -467,7 +428,6 @@ export const SCENARIOS = {
     const thread = yield* ctx.device.state;
     yield* ctx.env.release(key);
     yield* ctx.env.settled(threadId);
-
     return {
       status: home.threads[threadId] ?? "missing",
       threadShowsStatus: thread.floatingStatus !== null,
@@ -481,16 +441,13 @@ export const SCENARIOS = {
     yield* ctx.env.waitForSubagents(threadId);
     yield* ctx.env.release(key);
     const projection = yield* ctx.env.settled(threadId);
-
     const child = projection.subagents.find(
       (subagent) => subagent.childThreadId !== null,
     )?.childThreadId;
-
     if (!child)
       return yield* new ScenarioFailure({ message: "The subagent made no child thread." });
     yield* openThread(ctx, child);
     const { height, threadX } = yield* geometry(ctx);
-
     const recording = yield* recordFor(
       ctx,
       true,
@@ -499,7 +456,6 @@ export const SCENARIOS = {
         yield* ctx.device.swipe(threadX, Math.round(height * 0.3), Math.round(height * 0.7));
       }),
     );
-
     return {
       movedPx: feedMotion(recording.feed, 0).movedPx ?? 0,
       ...frameMetrics(recording),
@@ -512,25 +468,19 @@ export const SCENARIOS = {
     const target = yield* ctx.env.launch(title, "Hi. [[eval:reply]]");
     yield* ctx.env.settled(target);
     yield* waitForRow(ctx, title);
-
     // A just-inserted row can swallow the first long-press while it animates in.
     for (let attempt = 0; attempt < 2; attempt++) {
       yield* ctx.device.longPress(rowSelector(title));
       yield* Effect.sleep("1 second");
-
       if ((yield* ctx.device.nodes).some((node) => node.label === "Pin")) break;
     }
-
     yield* ctx.device.press('label="Pin"');
     yield* Effect.sleep("2 seconds");
     const shell = yield* ctx.env.shell();
-
     const pinned = shell.threads
       .filter((thread) => thread.pinnedAt != null)
       .map((thread) => thread.id);
-
     for (const id of pinned) yield* ctx.env.unpin(id);
-
     return {
       targetPinned: pinned.includes(target),
       otherPinned: pinned.filter((id) => id !== target).length,
@@ -543,7 +493,6 @@ export const SCENARIOS = {
     yield* ctx.device.open(threadPath(ctx, threadId));
     yield* Effect.sleep("4 seconds");
     const after = yield* ctx.device.state;
-
     return { opensTarget: isThread(after, threadId) } satisfies Metrics;
   }, failure),
 
@@ -558,7 +507,6 @@ export const SCENARIOS = {
     yield* ctx.device.open(threadPath(ctx, threadId));
     yield* Effect.sleep("4 seconds");
     const after = yield* ctx.device.state;
-
     return { opensTarget: isThread(after, threadId) } satisfies Metrics;
   }, failure),
 
@@ -571,12 +519,10 @@ export const SCENARIOS = {
     // A just-inserted row animates in, and a tap during that misses it.
     yield* Effect.sleep("1 second");
     yield* ctx.device.press(rowSelector(title));
-
     const after = yield* ctx.device
       .waitFor("the tapped thread", (state) => isThread(state, target))
       .pipe(Effect.option);
-
-    return { opensTarget: Predicate.isTagged(after, "Some") } satisfies Metrics;
+    return { opensTarget: after._tag === "Some" } satisfies Metrics;
   }, failure),
 
   /** On a folded Duo: open a thread from the list, go back, and open another. */
@@ -597,18 +543,15 @@ export const SCENARIOS = {
     // A thread can mount in a hidden column, so its title must sit inside the visible screen.
     const nodes = yield* ctx.device.nodes;
     const screen = nodes[0]?.rect;
-
     // The header title is a text node inside a navigation bar; a Home row with the title is not.
     const bars = nodes.flatMap((node) =>
       node.kind === "navigation-bar" && node.rect ? [node.rect] : [],
     );
-
     const title = nodes.find(
       (node) =>
         node.label === `Duo next ${tag}` &&
         bars.some((bar) => node.rect && node.rect.y >= bar.y && node.rect.y < bar.y + bar.height),
     )?.rect;
-
     return {
       opensTarget: isThread(after, next),
       titleOnScreen:
@@ -630,10 +573,8 @@ function rowSelector(title: string) {
 /** Waits until fling momentum ends: the feed's offset holds still across half a second. */
 const waitForStill = Effect.fn("scenario.waitForStill")(function* (ctx: ScenarioContext) {
   let previous = -1;
-
   for (let attempt = 0; attempt < 20; attempt++) {
     const scroll = (yield* ctx.device.state).feed?.scroll ?? -1;
-
     if (scroll === previous) return;
     previous = scroll;
     yield* Effect.sleep("500 millis");
@@ -643,11 +584,9 @@ const waitForStill = Effect.fn("scenario.waitForStill")(function* (ctx: Scenario
 /** Largest distance from the end on frames where the content did not just grow. */
 function settledFromEnd(samples: ReadonlyArray<FeedSample>) {
   let worst = 0;
-
   for (let index = 1; index < samples.length; index++)
     if (samples[index]!.content === samples[index - 1]!.content)
       worst = Math.max(worst, samples[index]!.fromEnd ?? 0);
-
   return worst;
 }
 
@@ -658,26 +597,21 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
 ) {
   for (let attempt = 0; attempt < 20; attempt++) {
     const nodes = yield* ctx.device.nodes;
-
     if (nodes.some((node) => node.label?.includes(title))) return;
-
     // A crowded list can hold the new row below the fold; scroll to the top once.
     if (attempt === 4) yield* ctx.device.run(["scroll", "top"]).pipe(Effect.ignore);
     // A finished row can stay folded in the Working shelf; open it once if it is collapsed.
     const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
-
     const collapsed = (yield* ctx.device.state).homeList?.some(
-      (entry) => entry.type === "v2-working-shelf" && entry.expanded === false,
+      (entry) => entry.type === "list-working-shelf" && entry.expanded === false,
     );
-
     if (attempt === 10 && collapsed && shelf?.label)
       yield* ctx.device.press(`label="${shelf.label}"`);
     yield* Effect.sleep("500 millis");
   }
-
   return yield* new ScenarioFailure({ message: `Row "${title}" never appeared on Home.` });
 });
 
 function shelfCount(state: ProbeState) {
-  return state.homeList?.find((entry) => entry.type === "v2-working-shelf")?.count ?? 0;
+  return state.homeList?.find((entry) => entry.type === "list-working-shelf")?.count ?? 0;
 }

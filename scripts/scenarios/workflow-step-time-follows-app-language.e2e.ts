@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const DEFINITION = `export default T3.workflow("slow-step", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () {
@@ -44,7 +44,7 @@ test("A workflow step time uses the German decimal separator", WEB, async ({ t3,
     await screen.getByLabel("Sprache", { exact: true }).waitFor();
 
     const started = await runPromise(
-      createState(T3_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
+      makeState(T3_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
     );
 
     const { run } = JSON.parse(started.stdout);

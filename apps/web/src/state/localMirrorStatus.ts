@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/localMirrorAccess";
 import type * as C from "@t3tools/contracts";
 import * as PW from "@t3tools/shared/localMirrorPrewarm";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { toastManager } from "~/components/ui/toast";
@@ -12,7 +12,6 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { useClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { announce } from "../lib/announce";
 import { formatBytes } from "../lib/formatBytes";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -241,6 +240,7 @@ export async function downloadSkippedLocalMirrorFile(i: {
   const mirror = getBridge();
 
   if (!mirror) return;
+  const m = await getMessages();
   const envLbl = i.environmentLabel ? { environmentLabel: i.environmentLabel } : {};
   const fn = mirror.downloadSkippedFile ?? mirror.materializeFile;
 
@@ -284,6 +284,7 @@ export async function removeLocalMirror(i: {
   const bridge = getBridge();
 
   if (!bridge) return { removed: false as const };
+  const m = await getMessages();
 
   try {
     const id = { environmentId: i.environmentId, workspaceRoot: i.workspaceRoot };

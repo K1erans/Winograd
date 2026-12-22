@@ -4,9 +4,9 @@ import {
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
 import {
   runOutcomeText,
@@ -37,38 +37,35 @@ export function resolveBackgroundThreadRequest(
   },
 ): Pick<BackgroundThreadSnapshot, "request" | "requestId"> {
   const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
-
   if (thread.hasPendingApprovals) return { request: "approval", requestId: ownRequestId };
-
   if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
-
   if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
-
   if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
-
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped runs, awaited background work, and monitor wakes. */
+/** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
-    "latestRunBackgroundWake" | "latestRunStopRequested" | "pendingBackgroundTasks"
+    | "latestRunBackgroundWake"
+    | "latestRunQuiet"
+    | "latestRunStopRequested"
+    | "pendingBackgroundTasks"
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
-
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
+      thread.source.latestRunQuiet === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {
     return null;
   }
-
   return status;
 }
 
@@ -81,11 +78,6 @@ interface BackgroundThreadMemoryEntry {
 
 export type BackgroundThreadMemory = ReadonlyMap<string, BackgroundThreadMemoryEntry>;
 
-type BackgroundThreadAnnouncementResult = {
-  readonly memory: BackgroundThreadMemory;
-  readonly announcement: string | null;
-};
-
 /**
  * Only live environments supply threads. First sightings establish a silent baseline
  * so opening the app or reconnecting does not read out every thread.
@@ -94,11 +86,10 @@ export function nextBackgroundThreadAnnouncement(
   previous: BackgroundThreadMemory,
   threads: ReadonlyArray<BackgroundThreadSnapshot>,
   openThreadKey: string | null,
-  resolve: MessageResolver = m,
-): BackgroundThreadAnnouncementResult {
+  resolve: MessageResolver = mSource,
+): { readonly memory: BackgroundThreadMemory; readonly announcement: string | null } {
   const memory = new Map<string, BackgroundThreadMemoryEntry>();
   const announcements: string[] = [];
-
   for (const thread of threads) {
     const before = previous.get(thread.key);
     const outcome = runOutcomeText(thread.runStatus, resolve);
@@ -108,9 +99,7 @@ export function nextBackgroundThreadAnnouncement(
       requestId: thread.requestId,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
-
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
-
     if (
       thread.request !== null &&
       (thread.request !== before.request || thread.requestId !== before.requestId)
@@ -121,17 +110,14 @@ export function nextBackgroundThreadAnnouncement(
         ),
       );
     }
-
     // While another run still works, the latest run's ending (a queued message
     // cancelled before it started) isn't the thread finishing. The shell then
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
-
     if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
       announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }
   }
-
   return {
     memory,
     announcement: announcements.length === 0 ? null : announcements.join(". "),

@@ -39,9 +39,8 @@ function IconActionButton(props: {
 
   return (
     <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={disabled}
       layout={{
         width: 34,
         height: 34,
@@ -120,10 +119,16 @@ export function NavigationTabsScreen() {
                   fontSize={16}
                   color={isHidden ? theme.secondary : theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                 >
                   {m(NAVIGATION_TAB_SETTINGS_LABELS[tab])}
                 </Text>
-                <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                <Text
+                  fontSize={12}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                >
                   {status}
                 </Text>
               </View>

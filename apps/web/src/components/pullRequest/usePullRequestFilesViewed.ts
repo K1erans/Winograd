@@ -25,7 +25,6 @@ export interface PullRequestFilesViewedView {
 }
 
 const NO_OVERLAY = new Map<string, boolean>();
-
 // Without this a change request that cannot record views would still be handed a scope handle.
 const DISABLED_SCOPE = {
   subscribe: () => () => {},
@@ -39,12 +38,10 @@ export function usePullRequestFilesViewed(options: {
   readonly enabled: boolean;
 }): PullRequestFilesViewedView {
   const { environmentId, reference, enabled } = options;
-
   const query = useEnvironmentQuery(
     enabled ? pullRequestEnvironment.filesViewed({ environmentId, input: reference }) : null,
     useMessages(),
   );
-
   const states = toFileViewedStates(query.data);
   // Stable per scope: `setViewed` is handed to every file header the viewer draws.
   const scope = enabled ? filesViewedScope({ environmentId, reference }) : DISABLED_SCOPE;

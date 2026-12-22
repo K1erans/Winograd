@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { OpenVsxThemeExtension, OpenVsxThemeSort } from "../../openVsxThemes";
+import type { OpenVsxThemeExtension, OpenVsxThemeSort } from "@t3tools/shared/openVsxThemes";
 import { createThemeSearch, type ThemeSearchView } from "./ThemeSearchSection";
 
 interface Request {
@@ -14,7 +14,6 @@ interface Request {
 function setup() {
   vi.useFakeTimers();
   const requests: Request[] = [];
-
   const search = (
     query: string,
     options: { signal?: AbortSignal; sortBy?: OpenVsxThemeSort } = {},
@@ -22,15 +21,11 @@ function setup() {
     new Promise<OpenVsxThemeExtension[]>((resolve, reject) => {
       requests.push({ query, sortBy: options.sortBy, signal: options.signal, resolve, reject });
     });
-
   const view = {
-    // SAFETY: widens the empty initial value to the type the test assigns later.
     results: null as ReadonlyArray<OpenVsxThemeExtension> | null,
-    // SAFETY: widens the empty initial value to the type the test assigns later.
     error: null as string | null,
     isSearching: false,
   };
-
   const sink: ThemeSearchView = {
     setResults: (results) => {
       view.results = results;
@@ -42,10 +37,8 @@ function setup() {
       view.isSearching = isSearching;
     },
   };
-
   const session = new AbortController();
   const themeSearch = createThemeSearch(sink, session.signal, search);
-
   return {
     requests,
     view,
@@ -55,7 +48,6 @@ function setup() {
   };
 }
 
-// SAFETY: the tests only read `name` from these extensions.
 const extension = (name: string) => ({ name }) as OpenVsxThemeExtension;
 const flush = () => vi.advanceTimersByTimeAsync(0);
 

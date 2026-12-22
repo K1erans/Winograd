@@ -1,13 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
+import {
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuTitle,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+  truncateEnd,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import type * as Types from "effect/Types";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -15,7 +23,9 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
+import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
 import {
   environmentThreadShells,
   projectAtomOrNone,
@@ -23,6 +33,10 @@ import {
 } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
+import {
+  changeRequestTermKind,
+  pullRequestStatus,
+} from "../../pull-requests/pullRequestPresentation.ts";
 import {
   openExistingPullRequest,
   pullThreadBranch,
@@ -32,7 +46,6 @@ import {
 } from "./threadGit.ts";
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
-
 const EMOJI_SEQUENCE =
   /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
 
@@ -40,118 +53,98 @@ const EMOJI_SEQUENCE =
 // count before the offset means it falls inside a flag.
 function splitsFlag(value: string, offset: number): boolean {
   let before = 0;
-
   while (REGIONAL_INDICATOR.test(value.slice(offset - 2 * before - 2, offset - 2 * before))) {
     before += 1;
   }
-
   return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
 }
 
 /** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
-export function compactBranchLabel(value: string, maxLength = 24): string {
+export function compactBranchLabel(value: string, maxLength = 18): string {
   if (value.length <= maxLength) return value;
   const headLength = Math.ceil((maxLength - 1) / 2);
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
   let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
   let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
-
   for (const match of value.matchAll(EMOJI_SEQUENCE)) {
     const start = match.index;
-
     if (start >= tailStart) break;
     const end = start + match[0].length;
-
     if (start < headLength && headLength < end) headEnd = start;
-
     if (tailStart < end) tailFrom = end;
   }
-
   // Drop a letter whose marks cross the head cut, so the head never grows.
   if (/^\p{M}/u.test(value.slice(headEnd))) {
     headEnd = value.slice(0, headEnd).search(/\P{M}?\p{M}*$/u);
   }
-
   if (splitsFlag(value, headEnd)) headEnd -= 2;
-
   if (splitsFlag(value, tailFrom)) tailFrom += 2;
   const marks = /\p{M}*/uy;
   marks.lastIndex = tailFrom;
   marks.test(value);
   tailFrom = marks.lastIndex;
-
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 
 export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));
-
   if (!status.isRepo) return resolve(msg("Not a repo"));
   const parts: string[] = [];
-
   if (status.hasWorkingTreeChanges) {
+    const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
     parts.push(
       resolve(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} changed`, other: part`${{ count: status.workingTree.files.length }} changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} changed`, other: part`${{ count: fileCount }} changed` })}`,
       ),
     );
   } else if (status.aheadCount === 0 && status.behindCount === 0) {
     parts.push(resolve(msg({ context: "git working tree has no changes" })`Clean`));
   }
-
   if (status.aheadCount > 0)
     parts.push(
       resolve(
         msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} ahead`, other: part`${{ count: status.aheadCount }} ahead` })}`,
       ),
     );
-
   if (status.behindCount > 0)
     parts.push(
       resolve(
         msg`${plural({ count: status.behindCount }, { one: part`${{ count: status.behindCount }} behind`, other: part`${{ count: status.behindCount }} behind` })}`,
       ),
     );
-
   if (status.pr?.state === "open") {
     const { shortLabel } = sourceControlClients.get(
       status.sourceControlProvider?.kind,
     ).changeRequest;
-
     parts.push(`${shortLabel} #${status.pr.number}`);
   }
-
   return parts.join(" · ");
 }
 
 /** apps/mobile's GitOverview status line: changes, ahead/behind and the open PR. */
 export function statusSummary(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Loading branch status\u2026"));
-
   if (!status.isRepo) return resolve(msg("Not a git repository"));
-
+  const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
   const parts = [
     status.hasWorkingTreeChanges
       ? resolve(
-          msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+          msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
         )
       : resolve(msg({ context: "git working tree has no changes" })`Clean`),
   ];
-
   if (status.aheadCount > 0)
     parts.push(
       resolve(
         msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} ahead`, other: part`${{ count: status.aheadCount }} ahead` })}`,
       ),
     );
-
   if (status.behindCount > 0)
     parts.push(
       resolve(
         msg`${plural({ count: status.behindCount }, { one: part`${{ count: status.behindCount }} behind`, other: part`${{ count: status.behindCount }} behind` })}`,
       ),
     );
-
   if (status.pr?.state === "open") {
     parts.push(
       resolve(
@@ -159,18 +152,14 @@ export function statusSummary(status: VcsStatusResult | null, resolve: MessageRe
       ),
     );
   }
-
   return parts.join(" · ");
 }
 
 export function quickActionIcon(kind: string, action: string | undefined): string {
   if (kind === "run_pull") return "arrow.down.circle";
-
   if (kind === "run_action" && action === "commit") return "checkmark.circle";
-
   if (kind === "run_action" && (action === "push" || action === "commit_push"))
     return "arrow.up.circle";
-
   return "arrow.up.right.circle";
 }
 
@@ -184,12 +173,28 @@ export function useThreadGitMenu(input: {
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
-}) {
+}): {
+  readonly title: string;
+  readonly items: ReadonlyArray<MenuItem>;
+  readonly busy: string | null;
+  readonly linkedPullRequests: {
+    readonly totalCount: number;
+    readonly hasOverflow: boolean;
+  };
+} {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const supportsPullRequestLinks = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId) !== undefined,
+  );
+  const reconciledPullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    shell?.pullRequests,
+  );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
@@ -205,7 +210,6 @@ export function useThreadGitMenu(input: {
         hint: m(msg("This workspace is not a git repository.")),
       };
     }
-
     const action = resolveQuickAction(
       status,
       busy,
@@ -213,7 +217,6 @@ export function useThreadGitMenu(input: {
       status?.hasPrimaryRemote ?? false,
       m,
     );
-
     return !git.canWrite && (action.kind === "run_pull" || action.kind === "run_action")
       ? { ...action, disabled: true, hint: m(msg("This connection cannot change source control.")) }
       : action;
@@ -221,7 +224,6 @@ export function useThreadGitMenu(input: {
 
   const runQuickAction = () => {
     if (quickAction.disabled || target === null) return;
-
     if (quickAction.kind === "open_pr") openExistingPullRequest(navigation, target, status);
     else if (quickAction.kind === "run_pull") void pullThreadBranch(target);
     else if (quickAction.kind === "run_action" && quickAction.action)
@@ -235,11 +237,9 @@ export function useThreadGitMenu(input: {
   const mergeBackTarget = resolveMergeBackTargetThreadId(projection);
   const mergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
   const mergingBack = useRef(false);
-
   const mergeBack = async () => {
     if (mergingBack.current || mergeBackTarget === null || mergeBackRun === null) return;
     mergingBack.current = true;
-
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.mergeBack,
@@ -254,23 +254,18 @@ export function useThreadGitMenu(input: {
       },
       { reportFailure: false },
     );
-
     mergingBack.current = false;
     const failure = commandError(result);
-
     if (failure !== null) {
       void showAlert(mNow(msg("Couldn't merge back")), failure);
-
       return;
     }
-
     const targetShell = appAtomRegistry.get(
       environmentThreadShells.threadShellAtom({
         environmentId: threadRef.environmentId,
         threadId: mergeBackTarget,
       }),
     );
-
     navigation.replace("Thread", {
       environmentId: threadRef.environmentId,
       threadId: mergeBackTarget,
@@ -279,20 +274,71 @@ export function useThreadGitMenu(input: {
     });
   };
 
-  const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
-
-  const quickActionItem: Types.Mutable<MenuItem> = {
-    id: "git-quick-action",
-    title: quickAction.label,
-    icon: quickActionIcon(quickAction.kind, quickAction.action),
-    disabled: quickAction.disabled,
-    onPress: runQuickAction,
-  };
-
-  if (quickAction.disabled) {
-    quickActionItem.subtitle = quickAction.hint ?? m(msg("This action is unavailable."));
-  }
-
+  const branchLabel =
+    resolveCheckoutBranch(status, shell?.branch ?? null) ?? m(msg("Detached HEAD"));
+  const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
+  const linkedPrPlan = selectInlineLinkedPullRequests(
+    supportsPullRequestLinks ? reconciledPullRequests : [],
+    statusPrUrl,
+    quickAction.kind,
+  );
+  const linkedPrTerm = changeRequestTermKind(
+    (linkedPrPlan.inline[0]
+      ? (sourceControlClients.findByChangeRequestUrl(linkedPrPlan.inline[0].link.url) ??
+        sourceControlClients.get(undefined))
+      : sourceControlClients.get(status?.sourceControlProvider?.kind)
+    ).changeRequest.singular,
+  );
+  const linkedPrMenuItems: MenuItem[] = [
+    ...linkedPrPlan.inline.map((line) => {
+      const { link } = line;
+      return {
+        id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
+        title: linkedPullRequestMenuTitle(link),
+        icon: linkedPullRequestMenuIcon(link),
+        subtitle:
+          link.snapshot === null
+            ? m(msg("Waiting for host state"))
+            : truncateEnd(
+                `${m(pullRequestStatus(link.snapshot).label)} · ${link.snapshot.title}`,
+                MAX_LINKED_PR_SUBTITLE_LENGTH,
+              ),
+        onPress: () => {
+          if (shell === null) return;
+          navigation.push("PullRequest", {
+            environmentId: shell.environmentId,
+            projectId: shell.projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            title: link.snapshot?.title ?? `#${link.number}`,
+          });
+        },
+      };
+    }),
+    ...(linkedPrPlan.hasOverflow
+      ? [
+          {
+            id: "git-linked-prs-all",
+            title: m(
+              msg`${select(
+                { term: linkedPrTerm },
+                {
+                  mr: "Linked merge requests",
+                  cr: "Linked change requests",
+                  other: "Linked pull requests",
+                },
+              )}`,
+            ),
+            icon: "square.3.layers.3d",
+            subtitle: m(
+              msg`${{ open: linkedPrPlan.openCount }} open · ${{ linked: linkedPrPlan.totalCount }} linked`,
+            ),
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+  ];
   const items: MenuItem[] = [
     ...(repositoriesOnly
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
@@ -317,8 +363,22 @@ export function useThreadGitMenu(input: {
             subtitle: compactStatus(status, m),
             onPress: () => {},
           },
-          quickActionItem,
         ]),
+    ...linkedPrMenuItems,
+    ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
+      ? [
+          {
+            id: "git-quick-action",
+            title: quickAction.label,
+            icon: quickActionIcon(quickAction.kind, quickAction.action),
+            disabled: quickAction.disabled,
+            ...(quickAction.disabled
+              ? { subtitle: quickAction.hint ?? m(msg("This action is unavailable.")) }
+              : {}),
+            onPress: runQuickAction,
+          },
+        ]
+      : []),
     {
       id: "git-review",
       title: m(msg("Review changes")),
@@ -354,6 +414,13 @@ export function useThreadGitMenu(input: {
           : navigation.push("GitOverview", threadRef),
     },
   ];
-
-  return { title: m(msg("Git controls")), items, busy: git.operationLabel };
+  return {
+    title: m(msg("Git controls")),
+    items,
+    busy: git.operationLabel,
+    linkedPullRequests: {
+      totalCount: linkedPrPlan.totalCount,
+      hasOverflow: linkedPrPlan.hasOverflow,
+    },
+  };
 }

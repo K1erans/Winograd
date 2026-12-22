@@ -62,7 +62,6 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   // A stopped Tailscale still reports the netmap it had, so its addresses prove nothing.
   const tailnetIpv4Addresses =
     input.status?.running === false ? [] : (input.status?.tailnetIpv4Addresses ?? []);
-
   // An unclaimed CGNAT address is offered as a VPN route only when the host shows no Tailscale
   // identity; the address alone does not show which network it came from.
   const hostRunsTailscale =
@@ -77,16 +76,11 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
 
     for (const address of interfaceAddresses) {
       if (address.internal) continue;
-
       if (address.family !== "IPv4") continue;
-
       if (!isTailscaleIpv4Address(address.address)) continue;
-
       if (seen.has(address.address)) continue;
-
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
-
       if (!isTailscaleAddress && hostRunsTailscale) continue;
       seen.add(address.address);
 
@@ -133,21 +127,17 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   readonly dnsName: string | null;
   readonly localHttpUrl: string;
   readonly serveEnabled: boolean;
-  readonly servePort?: number | undefined;
-  readonly probe?:
-    | ((baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>)
-    | undefined;
+  readonly servePort?: number;
+  readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
 }): Effect.fn.Return<Option.Option<AdvertisedEndpoint>, never, HttpClient.HttpClient> {
   if (!input.dnsName) {
     return Option.none();
   }
 
-  const httpBaseUrl = buildTailscaleHttpsBaseUrl(
-    input.servePort === undefined
-      ? { magicDnsName: input.dnsName }
-      : { magicDnsName: input.dnsName, servePort: input.servePort },
-  );
-
+  const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+    magicDnsName: input.dnsName,
+    ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
+  });
   const probe = (input.probe ?? probeServesThisBackend(input.localHttpUrl))(httpBaseUrl);
   const isReachable = input.serveEnabled ? yield* probe : false;
 
@@ -188,22 +178,19 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
   > {
     const readStatus =
       input.readStatus ?? readTailscaleStatus.pipe(Effect.orElseSucceed(() => null));
-
     const status =
       input.statusJson === undefined
         ? yield* readStatus
         : input.statusJson
           ? yield* parseTailscaleStatus(input.statusJson).pipe(Effect.orElseSucceed(() => null))
           : null;
-
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, status });
-
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
       dnsName: status?.magicDnsName ?? null,
       localHttpUrl: `http://127.0.0.1:${input.port}`,
       serveEnabled: input.serveEnabled === true,
-      servePort: input.servePort,
-      probe: input.probe,
+      ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
+      ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 
     return Option.match(magicDnsEndpoint, {

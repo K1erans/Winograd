@@ -1,7 +1,6 @@
-import { Match } from "effect";
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
-import { MOBILE_MOTION, MOBILE_CORNER_RADIUS } from "../../lib/designTokens";
+import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   AccessibilityInfo,
@@ -63,16 +62,14 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
-  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_CORNER_RADIUS.toast;
+  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
   const { onCollapsedHeightChange } = props;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
-
   const message =
     props.singleLine && props.description
       ? `${props.message}: ${props.description}`
       : props.message;
-
   const action = props.action ? (
     <Button
       label={props.action.label}
@@ -80,12 +77,10 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       size={Platform.OS === "ios" ? "compact" : "default"}
     />
   ) : null;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
-
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
@@ -122,11 +117,13 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
                   : "checkmark.circle"
               }
               size={20}
-              tintColorClassName={Match.value(props.tone).pipe(
-                Match.when("danger", () => "accent-danger-foreground"),
-                Match.when("warning", () => "accent-warning-foreground"),
-                Match.orElse(() => "accent-icon"),
-              )}
+              tintColorClassName={
+                props.tone === "danger"
+                  ? "accent-danger-foreground"
+                  : props.tone === "warning"
+                    ? "accent-warning-foreground"
+                    : "accent-icon"
+              }
             />
           )}
           <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
@@ -166,7 +163,6 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       ) : null}
     </GlassSurface>
   );
-
   return Platform.OS === "ios" ? (
     <View
       style={{
@@ -194,15 +190,12 @@ function Disclosure(props: {
 }) {
   const gt = useGT();
   const { expanded } = props;
-
   const turn = useDerivedValue(() =>
     withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING),
   );
-
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${turn.value * 180}deg` }],
   }));
-
   return (
     <Pressable
       accessibilityRole="button"
@@ -223,15 +216,12 @@ function Disclosure(props: {
 }
 
 const SWIPE_TIMING = { duration: 160, reduceMotion: ReduceMotion.System };
-
 const ENTER_TIMING = {
   duration: MOBILE_MOTION.enter,
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 };
-
 const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
-
 const COLLAPSE_TIMING = {
   duration: MOBILE_MOTION.exit,
   easing: Easing.out(Easing.cubic),
@@ -245,23 +235,18 @@ const COLLAPSE_TIMING = {
 function ToastExpansion(props: { readonly expanded: boolean; readonly children: ReactNode }) {
   const { expanded } = props;
   const [mounted, setMounted] = useState(expanded);
-
   if (expanded && !mounted) setMounted(true);
   const contentHeight = useSharedValue(0);
-
   const progress = useDerivedValue(() =>
     withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, (finished) => {
       if (finished && !expanded) runOnJS(setMounted)(false);
     }),
   );
-
   const clipStyle = useAnimatedStyle(() => ({
     height: contentHeight.value * progress.value,
     opacity: progress.value,
   }));
-
   if (!mounted) return null;
-
   return (
     <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
       {/* Absolute, so it lays out at its natural height inside the shorter clip. */}
@@ -277,16 +262,13 @@ function ToastExpansion(props: { readonly expanded: boolean; readonly children: 
     </Animated.View>
   );
 }
-
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
   const finishEntering = useCallback(() => setGlassReady(true), []);
-
   // UIKit can skip glass on a moving host; remount the surface after entry so its blur installs.
   const toastEntering = (values: EntryAnimationsValues) => {
     "worklet";
-
     return {
       initialValues: { originY: values.targetOriginY + values.targetHeight + 12 },
       animations: { originY: withTiming(values.targetOriginY, ENTER_TIMING) },
@@ -295,7 +277,6 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       },
     };
   };
-
   const { onDismiss } = props;
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
@@ -306,7 +287,6 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     },
     [translation],
   );
-
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
     failOffsetY: [-12, 12],
@@ -330,11 +310,9 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       }
     },
   });
-
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translation.value }],
   }));
-
   return (
     <Animated.View
       className={Platform.OS === "android" ? "overflow-hidden" : undefined}

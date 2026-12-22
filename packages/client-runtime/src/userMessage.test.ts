@@ -12,7 +12,6 @@ describe("resolveUserMessageFileCards", () => {
     mimeType: "application/pdf",
     sizeBytes: 1024,
   };
-
   const record = {
     ...file,
     version: 1 as const,
@@ -21,7 +20,6 @@ describe("resolveUserMessageFileCards", () => {
     label: file.name,
     attachmentId: file.id,
   };
-
   const context = { version: 1 as const, records: [record] };
   const reference = "[report.pdf](t3-context://v1/file/report)";
 
@@ -29,7 +27,6 @@ describe("resolveUserMessageFileCards", () => {
     for (const text of ["", " \n", reference]) {
       expect(resolveUserMessageFileCards({ text, attachments: [file], context })).toEqual([file]);
     }
-
     expect(
       resolveUserMessageFileCards({
         text: `${reference}\n${reference}`,
@@ -47,7 +44,6 @@ describe("resolveUserMessageFileCards", () => {
     ]) {
       expect(resolveUserMessageFileCards({ text, attachments: [file], context })).toBeNull();
     }
-
     expect(resolveUserMessageFileCards({ text: reference, attachments: [file] })).toBeNull();
     expect(
       resolveUserMessageFileCards({

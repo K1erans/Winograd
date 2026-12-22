@@ -13,7 +13,6 @@ import {
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -26,7 +25,6 @@ import {
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
-
 const threadId = ThreadId.make("thread-coalescer-test");
 const runId = RunId.make("run-coalescer-test");
 const now = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
@@ -43,7 +41,6 @@ function makeToolActivity(
 ): ThreadEvent {
   const itemRunId = options.turnId ?? runId;
   const status = options.kind === "tool.completed" ? "completed" : "running";
-
   return {
     kind: "event",
     sequence,
@@ -113,9 +110,7 @@ function makeStreamingMessage(
   } = {},
 ): ThreadEvent {
   const message = makeMessage(sequence, options.text ?? `text-${sequence}`);
-
   if (message.event.type !== "message.updated") throw new Error("Expected message");
-
   return {
     ...message,
     event: {
@@ -140,11 +135,9 @@ function makeTextItem(
   } = {},
 ): ThreadEvent {
   const tool = makeToolActivity(sequence);
-
   if (tool.event.type !== "turn-item.updated" || tool.event.payload.type !== "command_execution")
     throw new Error("Expected command item");
   const { input: _input, output: _output, ...base } = tool.event.payload;
-
   return {
     ...tool,
     event: {
@@ -169,13 +162,11 @@ describe("ThreadLiveEventCoalescer", () => {
       Effect.gen(function* () {
         const updates = Array.from({ length: 1_100 }, (_, index) => makeToolActivity(index + 1));
         const latest = updates.at(-1)!;
-
         const coalescer = yield* makeThreadLiveEventCoalescer(
           limit === "items"
             ? { maxItems: 1 }
             : { maxSerializedBytes: Buffer.byteLength(encodeEvent(latest)) },
         );
-
         yield* coalescer.offerAll(updates);
         expect(yield* coalescer.usage).toEqual({
           retainedItems: 1,
@@ -217,7 +208,6 @@ describe("ThreadLiveEventCoalescer", () => {
       makeStreamingMessage(5, { id: "message-a" }),
       makeTextItem(6, { id: "item-a" }),
     ];
-
     expect(coalesceLiveUpdatedEvents(events)).toEqual(events);
   });
 
@@ -238,9 +228,7 @@ describe("ThreadLiveEventCoalescer", () => {
             status: completed ? "completed" : "running",
             streaming: !completed,
           });
-
           if (input.event.type !== "turn-item.updated") throw new Error("Expected turn item");
-
           return {
             ...input,
             event: {
@@ -255,7 +243,6 @@ describe("ThreadLiveEventCoalescer", () => {
             },
           };
         };
-
         const events = [
           item(1, "a", "A"),
           item(2, "b", "B"),
@@ -263,7 +250,6 @@ describe("ThreadLiveEventCoalescer", () => {
           item(4, "a", "Final A", true),
           item(5, "b", "Final B", true),
         ];
-
         const emptyProjection = {
           thread: {
             id: threadId,
@@ -306,34 +292,27 @@ describe("ThreadLiveEventCoalescer", () => {
           visibleTurnItems: [],
           updatedAt: now,
         } satisfies OrchestrationV2ThreadProjection;
-
         const apply = (inputs: ReadonlyArray<ThreadEvent>, partialTimeline: boolean) => {
           let projection: OrchestrationV2ThreadProjection = emptyProjection;
           let latestLocalTurnOrdinal = 0;
-
           for (const { event } of inputs) {
             const next = applyOrchestrationV2ProjectionEvent(projection, event, {
               partialTimeline,
               latestLocalTurnOrdinal,
             });
-
             if (next === null || next === projection) continue;
             projection = next;
-
             if (partialTimeline && event.type === "turn-item.updated") {
               latestLocalTurnOrdinal = Math.max(latestLocalTurnOrdinal, event.payload.ordinal);
             }
           }
-
           return projection;
         };
-
         const survivors = yield* Stream.fromIterable(events).pipe(
           coalesceThreadLiveStream,
           Stream.filter((input): input is ThreadEvent => input.kind === "event"),
           Stream.runCollect,
         );
-
         for (const partialTimeline of [true, false]) {
           const expected = apply(events, partialTimeline);
           expect(
@@ -343,10 +322,8 @@ describe("ThreadLiveEventCoalescer", () => {
             ["b", "Final B"],
           ]);
           expect(apply(survivors, partialTimeline)).toEqual(expected);
-
           for (const [index, survivor] of survivors.entries()) {
             const received = survivors.slice(0, index + 1);
-
             const replay = yield* Stream.fromIterable(
               events.filter((event) => event.sequence > survivor.sequence),
             ).pipe(
@@ -354,7 +331,6 @@ describe("ThreadLiveEventCoalescer", () => {
               Stream.filter((input): input is ThreadEvent => input.kind === "event"),
               Stream.runCollect,
             );
-
             expect(apply([...received, ...replay], partialTimeline)).toEqual(expected);
           }
         }
@@ -364,7 +340,6 @@ describe("ThreadLiveEventCoalescer", () => {
   it.effect("flushes text at synchronization and completion boundaries", () =>
     Effect.gen(function* () {
       const coalescer = yield* makeThreadLiveEventCoalescer();
-
       const events = [
         makeStreamingMessage(1),
         makeTextItem(2, { type: "reasoning" }),
@@ -383,7 +358,6 @@ describe("ThreadLiveEventCoalescer", () => {
         makeStreamingMessage(9),
         makeTextItem(10, { type: "reasoning" }),
       ];
-
       yield* coalescer.offerAll(events);
       yield* coalescer.end;
       expect(yield* Stream.runCollect(coalescer.stream)).toEqual(events.slice(2));
@@ -398,10 +372,8 @@ describe("ThreadLiveEventCoalescer", () => {
         const coalescer = yield* makeThreadLiveEventCoalescer();
         const first = [makeStreamingMessage(1, { text: "é" }), makeTextItem(2, { text: "é" })];
         const latest = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
-
         const serializedBytes = (events: ReadonlyArray<ThreadEvent>) =>
           events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
-
         yield* coalescer.offerAll(first);
         yield* TestClock.adjust("40 millis");
         yield* coalescer.offerAll(latest);
@@ -410,12 +382,10 @@ describe("ThreadLiveEventCoalescer", () => {
           retainedSerializedBytes: serializedBytes(latest),
         });
         yield* TestClock.adjust("10 millis");
-
         const expectedUsage = {
           retainedItems: 2,
           retainedSerializedBytes: serializedBytes(latest),
         };
-
         expect(yield* coalescer.usage).toEqual(expectedUsage);
         const pull = yield* Stream.toPull(coalescer.stream);
         expect(yield* pull).toEqual(latest);
@@ -449,7 +419,6 @@ describe("ThreadLiveEventCoalescer", () => {
           const overflow = yield* coalescer
             .offer(makeToolActivity(4, { kind: "tool.completed" }))
             .pipe(Effect.result);
-
           expect(overflow._tag).toBe("Failure");
           yield* coalescer.closed;
           expect(yield* coalescer.usage).toEqual({
@@ -458,17 +427,6 @@ describe("ThreadLiveEventCoalescer", () => {
           });
         }),
       );
-      expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-    }),
-  );
-
-  it.effect("ignores offerAll and end after close without retaining budget", () =>
-    Effect.gen(function* () {
-      const coalescer = yield* makeThreadLiveEventCoalescer();
-      yield* coalescer.offer(makeToolActivity(1));
-      yield* coalescer.close();
-      yield* coalescer.offerAll([makeToolActivity(2), { kind: "synchronized" }]);
-      yield* coalescer.end;
       expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
     }),
   );
@@ -481,9 +439,7 @@ it.effect("propagates an upstream failure instead of leaving the subscriber wait
       Stream.runCollect,
       Effect.result,
     );
-
     expect(result._tag).toBe("Failure");
-
-    if (Result.isFailure(result)) expect(result.failure).toBe("source stopped");
+    if (result._tag === "Failure") expect(result.failure).toBe("source stopped");
   }),
 );

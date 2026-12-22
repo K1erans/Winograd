@@ -7,18 +7,18 @@ import * as Schema from "effect/Schema";
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
 
-export function wasBootstrapThreadDeleted(cause: unknown): boolean {
+export function wasBootstrapThreadDeleted(error: unknown): boolean {
   return (
-    isOrchestrationDispatchCommandError(cause) && cause.bootstrapThreadDisposition === "deleted"
+    isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "deleted"
   );
 }
 
-export function wasBootstrapThreadNotCreated(cause: unknown): boolean {
+export function wasBootstrapThreadNotCreated(error: unknown): boolean {
   return (
-    isOrchestrationDispatchCommandError(cause) && cause.bootstrapThreadDisposition === "not-created"
+    isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "not-created"
   );
 }
 
-export function wasLaunchThreadIdTaken(cause: unknown): boolean {
-  return isOrchestrationV2ThreadLaunchError(cause) && cause.threadIdTaken === true;
+export function wasLaunchThreadIdTaken(error: unknown): boolean {
+  return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
 }

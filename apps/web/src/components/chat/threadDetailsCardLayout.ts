@@ -8,9 +8,7 @@ export function resolveThreadDetailsCardDensity(
   content: { full: number; compact: number },
 ) {
   if (content.full === 0 || content.full <= height) return "full";
-
   if (content.compact === 0 || content.compact <= height) return "compact";
-
   return "essential";
 }
 
@@ -38,18 +36,14 @@ export function resolveThreadDetailsCardLayout({
   // The transition ends are sampled once, so a resize mid-animation can leave them
   // wider than the container is now.
   const fitWidth = Math.min(narrowestWidth, container.width);
-
   if (fitWidth - width - gap - DETAILS_CARD_CLEARANCE - lane.padding < lane.minChatWidth)
     return null;
   const y = gap + topInset;
-
   const height =
     overlapsDetailsCard && frame && frame.x + frame.width > x - gap && frame.x < x + width + gap
       ? Math.min(container.height - y - gap, frame.y - y - gap)
       : container.height - y - gap;
-
   if (height < 160) return null;
-
   return {
     x,
     right: gap,

@@ -31,9 +31,7 @@ type LoadPreference = (typeof preferences)[number]["value"];
 
 function loadPreferenceForWeight(weight: number | undefined): LoadPreference {
   if (weight === undefined || weight === 50) return 50;
-
   if (weight === 0) return 0;
-
   return weight < 50 ? 25 : 100;
 }
 
@@ -44,12 +42,10 @@ function summarizeLoadPreferences(
 ): string | null {
   const parts = environments.flatMap((environment) => {
     const preference = loadPreferenceForWeight(weights[environment.environmentId]);
-
     return preference === 50
       ? []
       : [resolve(summaryLabels[preference]({ environment: environment.label }))];
   });
-
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
@@ -59,12 +55,10 @@ export function LoadBalancingSettings({
   environments: ReadonlyArray<EnvironmentPresentation>;
 }) {
   const searchableSetting = useSearchableSetting();
-
   const settings = useClientSettings((current) => ({
     loadBalancingEnabled: current.loadBalancingEnabled,
     loadBalancingWeights: current.loadBalancingWeights,
   }));
-
   const settingsHydrated = useClientSettingsHydrated();
   const gt = useGT();
   const m = useMessages();
@@ -73,7 +67,6 @@ export function LoadBalancingSettings({
   if (environments.length < 2) return null;
 
   const { id, title } = searchableSetting("load-balancing");
-
   return (
     <FoldedSettingsSection
       id={id}

@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Predicate } from "effect";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import {
   pullRequestRoutingConnectionKey,
@@ -39,7 +38,6 @@ function summarizePullRequestRouting(
 ): string | null {
   const groups = (["read-write", "read"] as const).flatMap((permission) => {
     const labels = entries.filter((entry) => entry.permission === permission);
-
     return labels.length === 0
       ? []
       : [
@@ -50,7 +48,6 @@ function summarizePullRequestRouting(
           ),
         ];
   });
-
   return groups.length === 0 ? null : groups.join(" · ");
 }
 
@@ -71,7 +68,6 @@ export function PullRequestRoutingSettings({
   if (environments.length < 2) return null;
 
   const { id, title } = searchableSetting("pull-request-routing");
-
   return (
     <FoldedSettingsSection
       id={id}
@@ -114,8 +110,7 @@ export function PullRequestRoutingSettings({
               void update({ environmentId: environment.environmentId, permission }).then(
                 (result) => {
                   setSaving(false);
-
-                  if (Predicate.isTagged(result, "Failure"))
+                  if (result._tag === "Failure")
                     toastManager.add({
                       type: "error",
                       title: gt`Could not save pull request routing permission`,

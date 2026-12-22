@@ -9,44 +9,33 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { TypographySection } from "./TypographySettings";
 
-interface TypographyTestState {
-  searchTargetId: string | null;
-  settings: UnifiedSettings | null;
-  listeners: Set<() => void>;
-}
-
-const state = vi.hoisted((): TypographyTestState => ({
-  searchTargetId: null,
-  settings: null,
-  listeners: new Set(),
+const state = vi.hoisted(() => ({
+  searchTargetId: null as string | null,
+  settings: null as UnifiedSettings | null,
+  listeners: new Set<() => void>(),
 }));
 
-// SAFETY: a small in-memory settings store stands in for the scoped settings hooks.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() =>
     useSyncExternalStore(
       (listener) => {
         state.listeners.add(listener);
-
         return () => state.listeners.delete(listener);
       },
       () => state.settings ?? DEFAULT_UNIFIED_SETTINGS,
     )) as never,
   useUpdateScopedSettings: (() => (patch: Partial<UnifiedSettings>) => {
     state.settings = { ...(state.settings ?? DEFAULT_UNIFIED_SETTINGS), ...patch };
-
     for (const listener of state.listeners) listener();
   }) as never,
 }));
-
 // The previews mount Ghostty and Shiki, which this test does not exercise.
 vi.mock(import("./SettingsFontPreviews"), () => ({
   CodeFontPreview: () => <div />,
   PromptFontPreview: () => <div />,
   TerminalFontPreview: () => <div />,
 }));
-
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   useSettingsSearchTargetId: () => state.searchTargetId,
@@ -57,7 +46,6 @@ function setup(searchTargetId: string | null) {
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.listeners.clear();
   removeLocalStorageItem(TYPOGRAPHY_ADVANCED_STORAGE_KEY);
-
   return {
     [Symbol.dispose]: () => {
       state.settings = DEFAULT_UNIFIED_SETTINGS;
@@ -73,21 +61,16 @@ async function dispatchEscape(input: { element(): Element }) {
     bubbles: true,
     cancelable: true,
   });
-
   let propagated = false;
-
   const onDocumentKeyDown = (received: KeyboardEvent) => {
     if (received === event) propagated = true;
   };
-
   document.addEventListener("keydown", onDocumentKeyDown);
-
   try {
     await act(() => input.element().dispatchEvent(event));
   } finally {
     document.removeEventListener("keydown", onDocumentKeyDown);
   }
-
   return { defaultPrevented: event.defaultPrevented, propagated };
 }
 

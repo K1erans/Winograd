@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- A browser decoder can accept data without ever producing a frame.
+// oxlint-disable effecttsgo/global-timers -- A browser decoder can accept data without ever producing a frame.
 import { DesktopMedia, type DesktopVideoMessage } from "@t3tools/contracts/desktop-media";
 import { avcCodecString, scanAccessUnit } from "../device/avc.ts";
 

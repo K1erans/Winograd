@@ -8,7 +8,6 @@ export const layer = Layer.effect(
   EnvironmentQueryStore,
   Effect.gen(function* () {
     const database = yield* MobileDatabase;
-
     return {
       load: (environmentId, key) =>
         database

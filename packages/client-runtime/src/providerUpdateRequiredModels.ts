@@ -1,6 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@t3tools/contracts";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { mFallback, msg, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type { M } from "gt-i18n";
 
@@ -12,7 +12,6 @@ function withV(version: string): string {
 
 // The stable cask lags npm; the conflicting claude-code@latest cask tracks it.
 const HOMEBREW_STABLE_CASK_UPDATE_COMMAND = "brew upgrade --cask claude-code";
-
 const HOMEBREW_LATEST_CASK_SWITCH_COMMAND =
   "brew uninstall --cask claude-code && brew install --cask claude-code@latest";
 
@@ -23,7 +22,6 @@ type UpdateRequiredProvider = Pick<
 
 function matchingUpdateRequiredModels(provider: UpdateRequiredProvider, searchQuery: string) {
   const query = searchQuery.trim().toLocaleLowerCase();
-
   return (provider.updateRequiredModels ?? []).filter(
     (model) =>
       query.length === 0 ||
@@ -45,7 +43,6 @@ function channelLatestVersionBelow(
   minVersion: string,
 ): string | null {
   const latestVersion = provider.versionAdvisory?.latestVersion;
-
   return latestVersion &&
     parseSemver(latestVersion) &&
     parseSemver(minVersion) &&
@@ -60,7 +57,6 @@ export function providerUpdateChannelLags(
   searchQuery = "",
 ): boolean {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
-
   return (
     models.length > 0 && channelLatestVersionBelow(provider, highestMinVersion(models)) !== null
   );
@@ -69,30 +65,24 @@ export function providerUpdateChannelLags(
 export function formatProviderUpdateRequiredNotice(
   provider: UpdateRequiredProvider,
   searchQuery = "",
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale = "en",
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
-
   if (models.length === 0) return null;
   const minVersion = highestMinVersion(models);
-
   const providerName =
     provider.driver === "claudeAgent"
       ? CLAUDE_CODE_NAME
       : (PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
-
   const version = withV(minVersion);
-
   const names = formatConjunctionList(
     models.map((model) => model.name),
     locale,
     resolve,
   );
-
   const runtime = provider.driver === "codex" ? "codex" : "other";
   const latestVersion = channelLatestVersionBelow(provider, minVersion);
-
   if (
     latestVersion &&
     provider.driver === "claudeAgent" &&
@@ -102,7 +92,6 @@ export function formatProviderUpdateRequiredNotice(
       msg`Using ${{ names }} requires ${{ providerName }} ${{ version }} or newer, but the claude-code Homebrew cask only has ${{ latestVersion: withV(latestVersion) }}. Switch to the claude-code@latest cask: ${{ command: HOMEBREW_LATEST_CASK_SWITCH_COMMAND }}`,
     );
   }
-
   if (latestVersion) {
     return resolve(
       msg`${select(
@@ -114,7 +103,6 @@ export function formatProviderUpdateRequiredNotice(
       )}`,
     );
   }
-
   return resolve(
     msg`${select(
       { runtime },

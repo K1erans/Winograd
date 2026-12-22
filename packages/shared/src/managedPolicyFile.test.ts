@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -28,7 +27,6 @@ type Result = { readonly stdout: string; readonly exitCode: number };
 
 /** Keys below the policy key ("" for the key itself), or the error every read fails with. */
 type RegistryAnswer = Readonly<Record<string, RegistryKey>> | WindowsRegistryError;
-
 const isRegistryError = Schema.is(WindowsRegistryError);
 const POLICY_SUBKEY = WINDOWS_POLICY_KEY.slice("HKLM\\".length);
 
@@ -55,13 +53,8 @@ const machine = (
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
-        const name =
-          Predicate.hasProperty(command, "command") && Predicate.isString(command.command)
-            ? command.command
-            : "";
-
+        const { command: name } = command as unknown as { readonly command: string };
         const result = commands[name] ?? { stdout: "", exitCode: 127 };
-
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
@@ -89,24 +82,22 @@ const machine = (
 const policyKey = (
   values: RegistryKey["values"],
   subkeys: Readonly<Record<string, Readonly<Record<string, number>>>> = {},
-) =>
-  ({
-    "": { values, subkeys: Object.keys(subkeys) },
-    ...Object.fromEntries(
-      Object.entries(subkeys).map(([name, boxes]) => [
-        name,
-        {
-          values: Object.entries(boxes).map(([box, data]) => ({
-            name: box,
-            type: "REG_DWORD" as const,
-            data,
-          })),
-          subkeys: [],
-        },
-      ]),
-    ),
-  }) satisfies Readonly<Record<string, RegistryKey>>;
-
+): Readonly<Record<string, RegistryKey>> => ({
+  "": { values, subkeys: Object.keys(subkeys) },
+  ...Object.fromEntries(
+    Object.entries(subkeys).map(([name, boxes]) => [
+      name,
+      {
+        values: Object.entries(boxes).map(([box, data]) => ({
+          name: box,
+          type: "REG_DWORD" as const,
+          data,
+        })),
+        subkeys: [],
+      },
+    ]),
+  ),
+});
 const text = (name: string, data: string) => ({ name, type: "REG_SZ" as const, data });
 const dword = (name: string, data: number) => ({ name, type: "REG_DWORD" as const, data });
 
@@ -132,11 +123,9 @@ describe("readManagedPolicy", () => {
       const file = { [managedPolicyPath("darwin")]: policy };
 
       assert.equal(yield* read("darwin", profile, plutil), MACOS_MANAGED_PREFERENCES_PATH);
-
-      const plist = (contents: Schema.Json) => ({
+      const plist = (contents: object) => ({
         "/usr/bin/plutil": { stdout: JSON.stringify(contents), exitCode: 0 },
       });
-
       const settings = JSON.parse(policy);
       // What macOS 27 writes for a manually installed profile.
       assert.equal(
@@ -151,7 +140,6 @@ describe("readManagedPolicy", () => {
         yield* read("darwin", profile, plist({ Forced: [{ mcx_preference_settings: settings }] })),
         MACOS_MANAGED_PREFERENCES_PATH,
       );
-
       // Keys beside the wrapper, or a second entry, are refused rather than dropped or merged.
       for (const ambiguous of [
         { Forced: [{ mcx_preference_settings: settings }], limits: { telemetry: false } },
@@ -162,7 +150,6 @@ describe("readManagedPolicy", () => {
           "does not match the policy schema",
         );
       }
-
       assert.equal(yield* read("darwin", file), managedPolicyPath("darwin"));
       const typo = JSON.stringify({ ...settings, limits: { maxRuntimeMod: "auto" } });
       assert.include(
@@ -187,17 +174,14 @@ describe("readManagedPolicy", () => {
     () =>
       Effect.gen(function* () {
         const file = { [managedPolicyPath("win32")]: policy };
-
         const win32 = (files: Readonly<Record<string, string>>, registry: RegistryAnswer) =>
           read("win32", files, {}, registry);
-
         const json = policyKey([text("Policy", policy)]);
 
         assert.equal(yield* win32({}, json), WINDOWS_POLICY_KEY);
         assert.isUndefined(yield* win32({}, {}));
         assert.equal(yield* win32(file, {}), managedPolicyPath("win32"));
         assert.include(yield* win32(file, json), "deploy the policy one way");
-
         // A read that fails, here access denied, is not read as no policy, file or not.
         for (const files of [{}, file]) {
           assert.include(
@@ -205,7 +189,6 @@ describe("readManagedPolicy", () => {
             "the registry cannot be read (Windows error 5)",
           );
         }
-
         assert.include(
           yield* win32({}, new WindowsRegistryError({})),
           "cannot load its registry reader; reinstall Winograd",
@@ -218,14 +201,12 @@ describe("readManagedPolicy", () => {
           yield* win32({}, policyKey([text("Policy", "{ not json")])),
           "does not match the policy schema",
         );
-
         for (const both of [
           policyKey([text("Policy", policy), text("Organization", "Example")]),
           policyKey([text("Policy", policy)], { Clients: { desktop: 1 } }),
         ]) {
           assert.include(yield* win32({}, both), "both a Policy value and Group Policy settings");
         }
-
         // Not Configured clears a list policy's values but can leave its empty subkey behind.
         assert.equal(
           yield* win32({}, policyKey([text("Policy", policy)], { Clients: {} })),
@@ -237,11 +218,9 @@ describe("readManagedPolicy", () => {
   it.effect("builds the policy from the values the Group Policy template writes", () =>
     Effect.gen(function* () {
       const organization = text("Organization", "Société 日本 ✓");
-
-      // Compared structurally against plain literals, so the decoded type is not kept.
-      const document = (registry: RegistryAnswer): Effect.Effect<unknown> =>
+      const document = (registry: RegistryAnswer) =>
         readManagedPolicy("win32", ["codex", "claudeAgent"]).pipe(
-          Effect.map((found) => found?.document),
+          Effect.map((found): unknown => found?.document),
           Effect.catchTags({
             ManagedPolicyFileError: (error) => Effect.succeed(`error: ${error.reason}`),
           }),
@@ -290,7 +269,6 @@ describe("readManagedPolicy", () => {
         Clients: { desktop: 0, "local-browser": 0, remote: 0 },
         AllowedDrivers: { codex: 0, claudeAgent: 0 },
       };
-
       assert.deepStrictEqual(
         yield* document(
           policyKey(
@@ -357,21 +335,17 @@ describe("readManagedPolicy", () => {
     () =>
       Effect.gen(function* () {
         const registry = yield* WindowsRegistry;
-
         const version = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
         );
-
         const value = (name: string) => version?.values.find((entry) => entry.name === name);
         const product = value("ProductName");
         assert.match(product?.type === "REG_SZ" ? product.data : "", /Windows/);
         assert.equal(value("CurrentMajorVersionNumber")?.type, "REG_DWORD");
         assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\T3CodeNoSuchKey"));
-
         const windows = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
         );
-
         // REG_EXPAND_SZ, which would otherwise expand the user's variables.
         assert.equal(
           windows?.values.find((entry) => entry.name === "ProgramFilesPath")?.type,

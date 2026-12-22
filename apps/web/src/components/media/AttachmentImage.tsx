@@ -22,7 +22,6 @@ export function AttachmentImage({
     isHeicImageFile({ name, type: mimeType ?? "" }) ||
     /\.tiff?$/i.test(name) ||
     /^image\/tiff$/i.test(mimeType ?? "");
-
   return fallback ? (
     <DecodedImage
       key={JSON.stringify([props.src, allowLargeFile])}
@@ -61,21 +60,18 @@ function DecodedImage({
     void loadImageDecoder()
       .then(async ({ decodeImagePreview }) => {
         if (signal.aborted) return;
-
         const blob = await decodeImagePreview(
           src,
           /\.hei[cf]$/i.test(name) || /^image\/hei[cf]$/i.test(mimeType ?? ""),
           signal,
           allowLargeFile,
         );
-
         if (signal.aborted) return;
         attempt.objectUrl = URL.createObjectURL(blob);
         setPreviewUrl(attempt.objectUrl);
       })
       .catch((cause: unknown) => {
         if (signal.aborted) return;
-
         if (onDecodeError) onDecodeError(cause);
         else onError?.(event);
       });
@@ -85,10 +81,8 @@ function DecodedImage({
   useEffect(
     () => () => {
       const attempt = decodeRef.current;
-
       if (attempt === null) return;
       attempt.controller.abort();
-
       if (attempt.objectUrl) URL.revokeObjectURL(attempt.objectUrl);
     },
     [],

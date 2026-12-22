@@ -44,7 +44,6 @@ export function useDraftGitMenu(
   const m = useMessages();
   const cwd = project === null || project.workspaceRoot === "" ? null : project.workspaceRoot;
   const environmentId = project?.environmentId ?? null;
-
   const status = AsyncResult.getOrElse(
     useAtomValue<AsyncResult.AsyncResult<VcsStatusResult | null, unknown>>(
       environmentId === null || cwd === null
@@ -53,20 +52,16 @@ export function useDraftGitMenu(
     ),
     () => null,
   );
-
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-
   const operationLabel = vcsActionLabelText(
     useAtomValue(vcsActionManager.stateAtom({ environmentId, cwd })),
     m,
   );
-
   if (project === null || environmentId === null || cwd === null) return null;
 
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project.trackedFolders?.length ?? 0) > 0;
   const repositoriesOnly = !isRepo && tracksRepositories;
-
   const resolved = isRepo
     ? resolveQuickAction(
         status,
@@ -81,7 +76,6 @@ export function useDraftGitMenu(
         kind: "show_hint" as const,
         hint: m(msg("This workspace is not a git repository.")),
       };
-
   const quickAction =
     !canWrite && (resolved.kind === "run_pull" || resolved.kind === "run_action")
       ? {
@@ -93,16 +87,12 @@ export function useDraftGitMenu(
 
   const fail = (result: Parameters<typeof commandError>[0]) =>
     alert(mNow(msg("Git action failed")), commandError(result) ?? mNow(msg("An error occurred.")));
-
   const runQuickAction = async () => {
     if (quickAction.disabled) return;
-
     if (quickAction.kind === "open_pr") {
       openExistingPullRequest(navigation, { environmentId, projectId: project.id }, status);
-
       return;
     }
-
     if (quickAction.kind === "run_pull") {
       const result = await runAtomCommand(
         appAtomRegistry,
@@ -110,14 +100,10 @@ export function useDraftGitMenu(
         { environmentId, input: { cwd } },
         { reportFailure: false },
       );
-
       if (AsyncResult.isFailure(result)) fail(result);
-
       return;
     }
-
     if (quickAction.kind !== "run_action" || !quickAction.action) return;
-
     if (
       status?.refName &&
       quickAction.action !== "commit" &&
@@ -127,30 +113,24 @@ export function useDraftGitMenu(
         mNow(msg("Choose a feature branch")),
         mNow(msg("Switch branches before publishing changes from this draft.")),
       );
-
       return;
     }
-
-    const actionInput = {
-      actionId: randomUUID(),
-      action: quickAction.action,
-      projectId: project.id,
-    };
-
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction({ environmentId, cwd }),
-      // The server refuses if the checkout moved off the branch this menu showed.
-      status?.refName ? { ...actionInput, expectedBranch: status.refName } : actionInput,
+      {
+        actionId: randomUUID(),
+        action: quickAction.action,
+        projectId: project.id,
+        // The server refuses if the checkout moved off the branch this menu showed.
+        ...(status?.refName ? { expectedBranch: status.refName } : {}),
+      },
       { reportFailure: false },
     );
-
     if (AsyncResult.isFailure(result)) {
       fail(result);
-
       return;
     }
-
     const { title, description } = result.value.toast;
     clearTimeout(toastTimer);
     showToast({
@@ -159,30 +139,11 @@ export function useDraftGitMenu(
       onAction: () => {},
       onDismiss: () => clearTimeout(toastTimer),
     });
+    // oxlint-disable-next-line react/globals -- one toast shows app-wide, so its hide timer is module state; this runs in the menu action handler, not during render
     toastTimer = setTimeout(hideToast, 5_000);
   };
 
   const afterFirstMessage = m(msg("Available after the first message"));
-
-  const quickActionItem = () => {
-    const base = {
-      id: "git-quick-action",
-      title: quickAction.label,
-      icon: quickActionIcon(quickAction.kind, quickAction.action),
-      disabled: quickAction.disabled,
-    };
-
-    const onPress = () => void runQuickAction();
-
-    return quickAction.disabled
-      ? {
-          ...base,
-          subtitle: quickAction.hint ?? m(msg("This action is unavailable.")),
-          onPress,
-        }
-      : { ...base, onPress };
-  };
-
   return {
     id: "git",
     title: m(msg("Git controls")),
@@ -199,7 +160,16 @@ export function useDraftGitMenu(
               subtitle: compactStatus(status, m),
               onPress: () => {},
             },
-            quickActionItem(),
+            {
+              id: "git-quick-action",
+              title: quickAction.label,
+              icon: quickActionIcon(quickAction.kind, quickAction.action),
+              disabled: quickAction.disabled,
+              ...(quickAction.disabled
+                ? { subtitle: quickAction.hint ?? m(msg("This action is unavailable.")) }
+                : {}),
+              onPress: () => void runQuickAction(),
+            },
           ]),
       {
         id: "git-review",

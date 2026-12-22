@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -13,9 +15,12 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillHasFile,
+  providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
@@ -23,7 +28,6 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
-  ComposerContextId,
   type ComposerContextRecord,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -54,13 +58,13 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import * as Match from "effect/Match";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
@@ -76,12 +80,19 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  addComposerDraftRecord,
+  composerDraftContext,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
@@ -111,7 +122,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret";
       readonly label: string;
       readonly description: string;
     }
@@ -168,16 +179,21 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  expectedDraftKey?: string,
+) => boolean;
+/** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
+export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
-const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
-
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
     readonly links: ReadonlyArray<{
@@ -190,32 +206,36 @@ const NO_PEER_LINK_NAMES = Atom.make(
 /** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
 function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
-
+  const normalizedQuery = providerSkillSearchText(query);
   const skillQuery =
-    query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
-
+    normalizedQuery === "skill"
+      ? ""
+      : normalizedQuery.startsWith("skill:")
+        ? normalizedQuery.slice("skill:".length)
+        : normalizedQuery;
   if (!skillQuery) return 0;
-
   const scores = [
     scoreQueryMatch({
-      value: skill.name.toLowerCase(),
+      value: providerSkillSearchText(skill.name),
       query: skillQuery,
       exactBase: 0,
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,
+      fuzzyBase: 100,
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: skill.displayName?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.displayName),
       query: skillQuery,
       exactBase: 1,
       prefixBase: 3,
       boundaryBase: 5,
       includesBase: 7,
+      fuzzyBase: 110,
     }),
     scoreQueryMatch({
-      value: skill.shortDescription?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.shortDescription),
       query: skillQuery,
       exactBase: 20,
       prefixBase: 22,
@@ -223,7 +243,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 26,
     }),
     scoreQueryMatch({
-      value: skill.description?.toLowerCase() ?? "",
+      value: providerSkillSearchText(skill.description),
       query: skillQuery,
       exactBase: 30,
       prefixBase: 32,
@@ -231,7 +251,6 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       includesBase: 36,
     }),
   ].filter((score): score is number => score !== null);
-
   return scores.length > 0 ? Math.min(...scores) : null;
 }
 
@@ -256,15 +275,17 @@ const PULL_REQUEST_STATE_LABELS = {
 /** `/`: apps/mobile's T3 and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
+  readonly offersSecret: boolean;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
   const query = input.trigger.query.toLowerCase();
-
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -275,11 +296,12 @@ function slashItems(input: {
         },
       ]
     : [];
-
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (
+    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -290,40 +312,39 @@ function slashItems(input: {
       });
     }
   };
-
+  // Like /model, /secret works anywhere in a message.
+  if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
-  if (input.trigger.rangeStart === 0 && input.local.sideChatUnavailableReason === null) {
+  if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
-
-  if (input.trigger.rangeStart === 0 && input.local.offersFreshSession) {
+  if (input.atPromptStart && input.local.forkLatest) {
+    local("fork", resolve(msg("Fork from the last response")));
+  }
+  if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-
-  if (input.trigger.rangeStart === 0 && input.provider) {
+  if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
+      input.provider.driver,
     );
-
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
-
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+      if (name === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
-
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
         if (input.local.offersUsageLimits) local("usage", command.description ?? "");
         continue;
       }
-
       if (command.name === "compact" && !input.local.hasCompactableConversation) continue;
-
       if (!input.hasThread && input.provider.driver === "codex" && command.name === "feedback") {
         continue;
       }
-
       items.push({
         id: `pcmd:${command.name}`,
         type: "provider-slash-command",
@@ -333,41 +354,40 @@ function slashItems(input: {
       });
     }
   }
-
   const ranked = visibleSkills
     .flatMap((skill) => {
       const score = scoreSlashSkillQuery(skill, query);
-
       return score === null ? [] : [{ skill, score }];
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-
-  return [...items, ...ranked];
+  return dedupeSlashMenuItems([...items, ...ranked]);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
+function skillItems(
+  trigger: ComposerTrigger,
+  provider: ServerProvider | null,
+  cwd: string | null,
+  expandsSkillText: boolean,
+) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
+  ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
+  const query = providerSkillSearchText(
+    normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
-
-  const query = normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u });
-
   if (!query) {
     return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
-
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
-
   for (const skill of skills) {
-    const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
-
+    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
     const scores = [
       scoreQueryMatch({
-        value: skill.name.toLowerCase(),
+        value: providerSkillSearchText(skill.name),
         query,
         exactBase: 0,
         prefixBase: 2,
@@ -386,7 +406,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         fuzzyBase: 110,
       }),
       scoreQueryMatch({
-        value: skill.shortDescription?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.shortDescription),
         query,
         exactBase: 20,
         prefixBase: 22,
@@ -394,7 +414,7 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         includesBase: 26,
       }),
       scoreQueryMatch({
-        value: skill.description?.toLowerCase() ?? "",
+        value: providerSkillSearchText(skill.description),
         query,
         exactBase: 30,
         prefixBase: 32,
@@ -402,7 +422,6 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
         includesBase: 36,
       }),
     ].filter((score): score is number => score !== null);
-
     if (scores.length > 0) {
       insertRankedSearchResult(
         ranked,
@@ -415,7 +434,6 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
       );
     }
   }
-
   return ranked.map(({ item }) => skillItem(item, item.displayName ?? item.name));
 }
 
@@ -426,21 +444,22 @@ function modelItems(
   query: string,
 ): CommandItem[] {
   const ready = new Set(
-    providers.flatMap((provider) =>
-      provider.installed &&
-      provider.status === "ready" &&
-      provider.auth.status !== "unauthenticated" &&
-      provider.availability !== "unavailable"
-        ? [provider.instanceId]
-        : [],
-    ),
+    providers
+      .filter(
+        (provider) =>
+          provider.installed &&
+          provider.status === "ready" &&
+          provider.auth.status !== "unauthenticated" &&
+          provider.availability !== "unavailable",
+      )
+      .map((provider) => provider.instanceId),
   );
-
   return rankComposerModelMentions(
     options.filter((option) => ready.has(option.selection.instanceId) && !option.isLegacy),
     query,
     (option) => ({
       name: option.label,
+      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -481,11 +500,9 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
   const [settled, setSettled] = useState(target);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(target), PATH_SEARCH_DEBOUNCE_MS);
-
     return () => clearTimeout(timer);
   }, [target]);
   const [settledCwd, settledQuery] = settled?.split("\u0000") ?? [];
-
   const result = useAtomValue(
     canReadFiles && settledCwd !== undefined && settledQuery !== undefined
       ? projectEnvironment.searchEntries({
@@ -498,9 +515,7 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
         })
       : NO_ENTRIES,
   );
-
   const sameCheckout = settledCwd === cwd;
-
   return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
 }
 
@@ -518,44 +533,34 @@ function usePullRequestSearch(input: {
   const [settled, setSettled] = useState(input.query);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
-
     return () => clearTimeout(timer);
   }, [input.query]);
-
   const ready =
     settled === input.query &&
     settled !== null &&
     input.projectId !== null &&
     input.repository !== null;
-
   const numeric = settled !== null && /^\d*$/.test(settled);
-
   const result = useAtomValue(
     ready
       ? pullRequests.list({
           environmentId: input.environmentId,
-          input:
-            !numeric && settled
-              ? {
-                  projectId: input.projectId!,
-                  state: "all",
-                  limit: 200,
-                  query: settled.slice(0, 200),
-                }
-              : { projectId: input.projectId!, state: "all", limit: 200 },
+          input: {
+            projectId: input.projectId!,
+            state: "all",
+            limit: 200,
+            ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),
+          },
         })
       : NO_PULL_REQUESTS,
   );
-
   if (input.query === null || input.projectId === null || input.repository === null) {
     return { entries: [], pending: false };
   }
-
   const repository = input.repository.toLowerCase();
   const linked = composerPullRequestsFromLinks(input.links, input.projectId);
   const listed = ready ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
   const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
-
   if (/^\d*$/.test(input.query)) {
     return {
       entries: filterComposerPullRequestMatches({
@@ -570,24 +575,22 @@ function usePullRequestSearch(input: {
       pending,
     };
   }
-
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
-
   for (const entry of listed) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
       words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+        foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        ).includes(word),
       )
     ) {
       const key = threadPullRequestKeyOf(entry);
-
       if (!unique.has(key)) unique.set(key, entry);
     }
   }
-
   return {
     entries: withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
@@ -613,32 +616,27 @@ const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
 
 function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) {
   const { item, theme } = props;
-
-  if (item.type === "model") return <ProviderIcon driver={item.option.driver} size={16} />;
-
+  if (item.type === "model") {
+    return (
+      <ProviderIcon driver={item.option.driver} iconUrl={item.option.providerIconUrl} size={16} />
+    );
+  }
   if (item.type === "pull-request") {
     const status = pullRequestStatus(item.pullRequest);
-
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
-
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
-
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
   }
-
-  const name = Match.value(item).pipe(
-    Match.when({ type: "path" }, (pathItem) =>
-      pathItem.kind === "directory" ? "folder" : fileIconName(pathItem.path),
-    ),
-    Match.when(
-      { type: "skill" },
-      (skillItem) => SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(skillItem.skill)],
-    ),
-    Match.orElse(() => "terminal"),
-  );
-
+  const name =
+    item.type === "path"
+      ? item.kind === "directory"
+        ? "folder"
+        : fileIconName(item.path)
+      : item.type === "skill"
+        ? SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(item.skill)]
+        : "terminal";
   return <Icon name={name} size={item.type === "path" ? 16 : 14} color={theme.iconSubtle} />;
 }
 
@@ -668,7 +666,6 @@ function Row(props: {
 }) {
   const theme = useTheme();
   const { item } = props;
-
   return (
     <Pressable
       onPress={props.onPress}
@@ -685,10 +682,22 @@ function Row(props: {
       <ItemIcon item={item} theme={theme} />
       {props.slashSkill && item.type === "skill" ? (
         <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text fontSize={16} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             skill:
           </Text>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {formatProviderSkillDisplayName(item.skill)}
           </Text>
         </View>
@@ -698,6 +707,7 @@ function Row(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
@@ -708,6 +718,7 @@ function Row(props: {
           fontSize={13}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
@@ -722,6 +733,7 @@ function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -731,25 +743,25 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
+  readonly onExpandSkill: ComposerSkillExpand;
+  readonly onAddSecret: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
-
   const pathEntries = usePathSearch(
     environmentId,
     trigger.kind === "path" ? props.cwd : null,
     trigger.kind === "path" ? trigger.query : null,
   );
-
   const threadShell = useAtomValue(
     trigger.kind === "pull-request"
       ? environmentThreadShells.threadShellAtom(props.threadRef)
       : NO_SHELL,
   );
-
   const pullRequestSearch = usePullRequestSearch({
     environmentId,
     projectId: props.projectId,
@@ -757,22 +769,23 @@ function MenuPopover(props: {
     links: threadShell?.pullRequests ?? [],
     query: trigger.kind === "pull-request" ? trigger.query : null,
   });
-
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
-
   const shells = useAtomValue(
     trigger.kind === "path" && trigger.query.trim() !== ""
       ? environmentThreadShells.threadShellsAtom
       : NO_SHELLS,
   );
-
+  const projects = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? environmentProjects.projectsAtom
+      : NO_PROJECTS,
+  );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
       ? environmentPresentations.presentationsAtom
       : NO_PRESENTATIONS,
   );
-
   const environments: ComposerEnvironmentCandidate[] = [...presentations].map(
     ([candidateId, presentation]) => ({
       environmentId: candidateId,
@@ -780,90 +793,91 @@ function MenuPopover(props: {
       machine: resolveEnvironmentMachineKind(presentation.serverConfig),
     }),
   );
-
   const peerLinkNamesResult = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
       ? peerLinkEnvironment.names({ environmentId, input: {} })
       : NO_PEER_LINK_NAMES,
   );
-
   const linkedEnvironments = new Map<EnvironmentId, string>(
     (AsyncResult.getOrElse(peerLinkNamesResult, () => null)?.links ?? []).map((link) => [
       link.environmentId,
       link.label,
     ]),
   );
-
-  const items: CommandItem[] = Match.value(trigger.kind).pipe(
-    Match.when("slash-command", () =>
-      slashItems({
-        trigger,
-        provider: props.provider,
-        cwd: props.cwd,
-        hasThread: props.hasThread,
-        local: props.local,
-        resolve: m,
-      }),
-    ),
-    Match.when("skill", () => skillItems(trigger, props.provider, props.cwd)),
-    Match.when("pull-request", () =>
-      pullRequestSearch.entries.map((entry): CommandItem => ({
-        id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-        type: "pull-request",
-        pullRequest: {
-          number: entry.number,
-          title: entry.title,
-          url: entry.url,
-          headBranch: entry.headBranch,
-          baseBranch: entry.baseBranch,
-          state: entry.state,
-          isDraft: entry.isDraft,
-        },
-        label: `#${entry.number}`,
-        description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-          entry.repository.toLowerCase() === props.repository?.toLowerCase()
-            ? ""
-            : `${entry.repository} · `
-        }${entry.title}`,
-      })),
-    ),
-    Match.orElse(() => [
-      ...matchComposerThreadItems(
-        {
-          shells,
-          environmentId,
-          linkedEnvironments,
-          excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
-          query: trigger.query,
-          now,
-        },
-        m,
-      ),
-      ...matchComposerEnvironmentItems(
-        {
-          environments,
-          linkedEnvironments,
-          environmentId,
-          query: trigger.query,
-        },
-        m,
-      ),
-      ...modelItems(props.options, props.providers, trigger.query),
-      ...pathEntries.map((entry): CommandItem => {
-        const parts = entry.path.normalize("NFC").split("/");
-
-        return {
-          id: `path:${entry.path}`,
-          type: "path",
-          path: entry.path,
-          kind: entry.kind,
-          label: parts[parts.length - 1] ?? entry.path,
-          description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-        };
-      }),
-    ]),
-  );
-
+  const items: CommandItem[] =
+    trigger.kind === "slash-command"
+      ? slashItems({
+          trigger,
+          atPromptStart: props.atPromptStart,
+          provider: props.provider,
+          cwd: props.cwd,
+          hasThread: props.hasThread,
+          local: props.local,
+          offersSecret: props.onAddSecret !== null,
+          resolve: m,
+        })
+      : trigger.kind === "skill"
+        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
+        : trigger.kind === "pull-request"
+          ? pullRequestSearch.entries.map((entry): CommandItem => ({
+              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+              type: "pull-request",
+              pullRequest: {
+                number: entry.number,
+                title: entry.title,
+                url: entry.url,
+                headBranch: entry.headBranch,
+                baseBranch: entry.baseBranch,
+                state: entry.state,
+                isDraft: entry.isDraft,
+              },
+              label: `#${entry.number}`,
+              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+                entry.repository.toLowerCase() === props.repository?.toLowerCase()
+                  ? ""
+                  : `${entry.repository} · `
+              }${entry.title}`,
+            }))
+          : [
+              ...matchComposerThreadItems(
+                {
+                  shells,
+                  environmentId,
+                  linkedEnvironments,
+                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  threadOpens: appThreadOpens,
+                  query: trigger.query,
+                  now,
+                },
+                m,
+              ),
+              ...matchComposerEnvironmentItems(
+                {
+                  environments,
+                  linkedEnvironments,
+                  environmentId,
+                  query: trigger.query,
+                },
+                m,
+              ),
+              ...modelItems(props.options, props.providers, trigger.query),
+              ...matchComposerProjectItems({
+                projects,
+                environmentId,
+                query: trigger.query,
+              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
+              ...pathEntries.map((entry): CommandItem => {
+                const parts = entry.path.normalize("NFC").split("/");
+                return {
+                  id: `path:${entry.path}`,
+                  type: "path",
+                  path: entry.path,
+                  kind: entry.kind,
+                  label: parts[parts.length - 1] ?? entry.path,
+                  description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+                };
+              }),
+            ];
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
       ? null
@@ -872,10 +886,8 @@ function MenuPopover(props: {
         : pullRequestSearch.pending
           ? m(msg("Loading…"))
           : m(msg("No matching pull requests."));
-
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
-
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -883,13 +895,10 @@ function MenuPopover(props: {
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );
-
       return;
     }
-
     props.onEdit(trigger, `${formatComposerContextReference(record)} `);
   };
-
   const select = (item: CommandItem) => {
     switch (item.type) {
       case "thread": {
@@ -898,54 +907,61 @@ function MenuPopover(props: {
             candidate.environmentId === item.thread.environmentId &&
             candidate.id === item.thread.threadId,
         );
-
         if (shell) attach(threadContextRecord(item.thread, shell.title));
-
         return;
       }
-
       case "environment":
         attach({
           version: 1,
           kind: "environment",
-          contextId: ComposerContextId.make(`environment_${item.environmentId}`, {
-            disableChecks: true,
-          }),
+          contextId: `environment_${item.environmentId}` as ComposerContextRecord["contextId"],
           label: sanitizeComposerContextLabel(item.label, "environment"),
           environmentId: item.environmentId,
         });
-
         return;
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
-
         return;
+      case "skill":
+        if (props.expandsSkillText) {
+          props.onExpandSkill(trigger, item.skill.path);
+          return;
+        }
+        break;
       default:
         break;
     }
-
+    if (item.type === "command" && item.command === "fork") {
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      const draftKey = props.draftKey;
+      void props.local.forkLatest?.(
+        () =>
+          readDraftAttachments(draftKey).length === 0 &&
+          !draftImportsPending(draftKey) &&
+          composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          props.onEdit(trigger, "", draftKey),
+      );
+      return;
+    }
+    if (item.type === "command" && item.command === "secret") {
+      if (props.onEdit(trigger, "")) props.onAddSecret?.();
+      return;
+    }
     props.onEdit(trigger, replacementFor(item));
-
     if (item.type === "model-picker") openModelPicker(props.threadRef);
-
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
     }
-
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
-
-  const androidStyle = {
-    background: theme.glassFallback,
-    borderWidth: 1,
-    borderColor: theme.border,
-  };
-
   return (
     <View
-      style={
-        Platform.OS === "android" ? { cornerRadius: 16, ...androidStyle } : { cornerRadius: 16 }
-      }
+      style={{
+        cornerRadius: 16,
+        ...(Platform.OS === "android"
+          ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
+          : {}),
+      }}
       layout={{ overflow: "hidden" }}
     >
       {Platform.OS === "android" ? null : (
@@ -999,21 +1015,23 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
-/** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
-  const picks = useThreadPicks(threadRef);
-  const environmentId = threadRef.environmentId;
+const WORKSPACE_REFRESH_DEFER_MS = 500;
 
+/** The project a composer's thread belongs to and the checkout its files and skills come from. */
+export function useComposerWorkspace(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
+  const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
       ? environmentProjects.projectAtom({ environmentId, projectId: picks.projectId })
       : NO_PROJECT,
   );
-
   const worktree = useAtomValue(
     hasThread ? environmentThreadDetails.worktreePathAtom(threadRef) : NO_WORKTREE,
   );
-
   return { project, cwd: worktree ?? (project?.workspaceRoot || null) };
 }
 
@@ -1030,33 +1048,57 @@ export const ComposerCommandMenu = memo(
     readonly draftKey: string;
     /** Null hides the popover. */
     readonly trigger: ComposerTrigger | null;
+    /** Whether only whitespace comes before the trigger in the draft. */
+    readonly atPromptStart: boolean;
+    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
+    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly picks: ReturnType<typeof useThreadPicks>;
+    readonly local: LocalCommands;
+    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
+    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
+    /** Must keep its identity across renders. */
+    readonly onExpandSkill: ComposerSkillExpand;
+    /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
+    readonly onAddSecret: (() => void) | null;
   }) {
-    const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
-    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
-
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
-
-    useAtomValue(
-      cwd && provider
-        ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId: provider.instanceId, cwd })
-        : IDLE_REFRESH,
-    );
-
+    const instanceId = provider?.instanceId ?? null;
+    const open = props.trigger !== null;
+    // Defer pre-scanning checkout skills past the thread-open transition unless the menu is open.
+    useEffect(() => {
+      if (!cwd || !instanceId) return;
+      let unmount: (() => void) | null = null;
+      const refreshAtom = providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd });
+      const start = () => {
+        unmount = appAtomRegistry.mount(refreshAtom);
+      };
+      if (open) {
+        start();
+        // A mount reuses the atom's last plan; opening the menu is the check that renews it.
+        appAtomRegistry.refresh(refreshAtom);
+        return () => unmount?.();
+      }
+      const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);
+      return () => {
+        clearTimeout(timer);
+        unmount?.();
+      };
+    }, [environmentId, instanceId, cwd, open]);
     if (props.trigger === null) return null;
-
     return (
       <MenuPopover
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
+        atPromptStart={props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -1066,15 +1108,37 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
+        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
+        onExpandSkill={props.onExpandSkill}
+        onAddSecret={props.onAddSecret}
       />
     );
   },
-  (previous, next) =>
-    previous.trigger === next.trigger &&
-    previous.hasThread === next.hasThread &&
-    previous.onEdit === next.onEdit &&
-    previous.draftKey === next.draftKey &&
-    previous.threadRef.environmentId === next.threadRef.environmentId &&
-    previous.threadRef.threadId === next.threadRef.threadId,
+  (previous, next) => {
+    if (previous.trigger === null && next.trigger === null) {
+      return (
+        previous.cwd === next.cwd &&
+        previous.picks.selection?.instanceId === next.picks.selection?.instanceId &&
+        previous.threadRef.environmentId === next.threadRef.environmentId &&
+        previous.threadRef.threadId === next.threadRef.threadId
+      );
+    }
+    return (
+      previous.trigger === next.trigger &&
+      previous.atPromptStart === next.atPromptStart &&
+      previous.expandsSkillText === next.expandsSkillText &&
+      previous.hasThread === next.hasThread &&
+      previous.onEdit === next.onEdit &&
+      previous.onExpandSkill === next.onExpandSkill &&
+      previous.onAddSecret === next.onAddSecret &&
+      previous.draftKey === next.draftKey &&
+      previous.picks === next.picks &&
+      previous.local === next.local &&
+      previous.project === next.project &&
+      previous.cwd === next.cwd &&
+      previous.threadRef.environmentId === next.threadRef.environmentId &&
+      previous.threadRef.threadId === next.threadRef.threadId
+    );
+  },
 );

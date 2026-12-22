@@ -22,11 +22,10 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
-import { Predicate, Match } from "effect";
 
 type Reply = { readonly status?: number; readonly body: unknown };
-
 interface Sent {
   readonly host: string;
   readonly path: string;
@@ -37,14 +36,7 @@ interface Sent {
 
 const HOUR = 3_600_000;
 
-interface SessionOverrides {
-  readonly accessToken?: string;
-  readonly accessTokenExpiresAt?: number;
-  readonly refreshToken?: string;
-  readonly refreshTokenExpiresAt?: number;
-}
-
-const session = (overrides: SessionOverrides = {}) =>
+const session = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({
     accessToken: "ghu_current",
     accessTokenExpiresAt: 8 * HOUR,
@@ -68,26 +60,20 @@ function harness(options: {
   readonly clientId?: string | null;
 }) {
   const requests: Array<Sent> = [];
-
   const http = HttpClient.make((request) => {
     const url = new URL(request.url);
-
     const sent: Sent = {
       host: url.host,
       path: url.pathname,
       form: new URLSearchParams(
-        Predicate.isTagged(request.body, "Uint8Array")
-          ? new TextDecoder().decode(request.body.body)
-          : "",
+        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
       ),
       token: request.headers["authorization"]?.replace(/^Bearer /, ""),
     };
-
     return Effect.suspend(() => options.gate?.(sent) ?? Effect.void).pipe(
       Effect.map(() => {
         requests.push(sent);
         const reply = options.handle(sent);
-
         return HttpClientResponse.fromWeb(
           request,
           new Response(JSON.stringify(reply.body), {
@@ -98,7 +84,6 @@ function harness(options: {
       }),
     );
   });
-
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = () =>
     Effect.succeed({
       exitCode: ChildProcessSpawner.ExitCode(0),
@@ -107,7 +92,6 @@ function harness(options: {
       stdoutTruncated: false,
       stderrTruncated: false,
     });
-
   const host = TestSourceControlHost.layer({
     settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       sourceControlHosts: {
@@ -116,7 +100,6 @@ function harness(options: {
     }),
     process: { run },
   });
-
   const failingWrites = Layer.effect(
     SourceControlHost.SourceControlHost,
     Effect.map(Effect.service(SourceControlHost.SourceControlHost), (service) => ({
@@ -130,7 +113,6 @@ function harness(options: {
       },
     })),
   ).pipe(Layer.provideMerge(host));
-
   const layer = GitHubAppAccess.layer.pipe(
     Layer.provideMerge(GitHubRest.layerWithDependencies),
     Layer.provideMerge(SourceControlRateLimit.layer),
@@ -146,14 +128,12 @@ function harness(options: {
     Layer.provide(FileSystem.layerNoop({})),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
   );
-
   return { layer, requests };
 }
 
 const savedSignIns = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;
   const settings = yield* host.settings.get;
-
   return readSourceControlHostSettings(GitHubClient.settings, settings.sourceControlHosts.github)
     .signIns;
 });
@@ -161,7 +141,6 @@ const savedSignIns = Effect.gen(function* () {
 /** A REST read through the request policy, answering with the token it went out with. */
 const readUser = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
-
   return yield* api.rest({ host: "github.com", operation: "test", path: "user" });
 });
 
@@ -174,25 +153,22 @@ const deviceCode = {
 };
 
 const installedOn = (sent: Sent): Reply =>
-  Match.value(sent.path).pipe(
-    Match.when("/user/installations", () => ({
-      body: {
-        installations: [
-          { id: 1, repository_selection: "all", account: { login: "pingdotgg" } },
-          { id: 2, repository_selection: "selected", account: { login: "acme" } },
-        ],
-      },
-    })),
-    Match.when("/user/installations/2/repositories", () => ({
-      body: { repositories: [{ full_name: "acme/one" }] },
-    })),
-    Match.orElse(() => ({ status: 404, body: {} })),
-  );
+  sent.path === "/user/installations"
+    ? {
+        body: {
+          installations: [
+            { id: 1, repository_selection: "all", account: { login: "pingdotgg" } },
+            { id: 2, repository_selection: "selected", account: { login: "acme" } },
+          ],
+        },
+      }
+    : sent.path === "/user/installations/2/repositories"
+      ? { body: { repositories: [{ full_name: "acme/one" }] } }
+      : { status: 404, body: {} };
 
 beforeEach(() => {
   for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) vi.stubEnv(name, "");
 });
-
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -209,12 +185,10 @@ describe("GitHubAppSignIn", () => {
         refresh_token_expires_in: 15_897_600,
       },
     ];
-
     const { layer, requests } = harness({
       handle: (sent) =>
         sent.path === "/login/device/code" ? { body: deviceCode } : { body: answers.shift() },
     });
-
     return Effect.gen(function* () {
       const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
       expect(yield* signIn.start("github.com")).toEqual({
@@ -247,7 +221,6 @@ describe("GitHubAppSignIn", () => {
           ? { body: { ...deviceCode, expires_in: 12 } }
           : { body: { error: "authorization_pending" } },
     });
-
     return Effect.gen(function* () {
       const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
       yield* signIn.start("github.com");
@@ -264,7 +237,6 @@ describe("GitHubAppSignIn", () => {
           ? { body: deviceCode }
           : { body: { access_token: "ghu_new", expires_in: 28_800 } },
     });
-
     return Effect.gen(function* () {
       const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
       yield* signIn.start("github.com");
@@ -283,7 +255,6 @@ describe("GitHubAppSignIn", () => {
       signIns: { "github.com": session() },
       handle: () => ({ body: { login: "octocat" } }),
     });
-
     return Effect.gen(function* () {
       const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
       expect(signIn.enabled).toBe(false);
@@ -311,14 +282,11 @@ describe("GitHubAppSignIn", () => {
         signIns: { "github.com": session({ accessTokenExpiresAt: 3 * 60_000 }) },
         handle: () => ({ body: refreshed }),
       });
-
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-
         const tokens = yield* Effect.all([signIn.token("github.com"), signIn.token("github.com")], {
           concurrency: "unbounded",
         });
-
         expect(tokens).toEqual([Option.some("ghu_refreshed"), Option.some("ghu_refreshed")]);
         expect(requests).toHaveLength(1);
         expect(requests[0]?.form.get("grant_type")).toBe("refresh_token");
@@ -331,7 +299,6 @@ describe("GitHubAppSignIn", () => {
         signIns: { "github.com": session() },
         handle: () => ({ body: refreshed }),
       });
-
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
         yield* signIn.invalidate("github.com", "gh-token");
@@ -347,7 +314,6 @@ describe("GitHubAppSignIn", () => {
         signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
         handle: () => ({ body: { error: "bad_refresh_token" } }),
       });
-
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
         expect(yield* signIn.token("github.com")).toEqual(Option.none());
@@ -360,7 +326,6 @@ describe("GitHubAppSignIn", () => {
         signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
         handle: () => ({ body: { error: "unauthorized_client" } }),
       });
-
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
         expect((yield* Effect.flip(signIn.token("github.com")))._tag).toBe("GitHubAppSessionError");
@@ -371,14 +336,12 @@ describe("GitHubAppSignIn", () => {
     it.effect("does not bring a session back that was signed out while it refreshed", () => {
       const released = Deferred.makeUnsafe<void>();
       const requested = Deferred.makeUnsafe<void>();
-
       const { layer } = harness({
         signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
         gate: () =>
           Deferred.succeed(requested, undefined).pipe(Effect.andThen(Deferred.await(released))),
         handle: () => ({ body: refreshed }),
       });
-
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
         const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
@@ -399,18 +362,21 @@ describe("GitHub requests with the app sign-in", () => {
   it.effect("uses the app before GH_TOKEN and gh, and a saved token before the app", () => {
     vi.stubEnv("GH_TOKEN", "from-env");
     const signedIn = harness({ signIns: { "github.com": session() }, handle: answerUser });
-
     const withToken = harness({
       signIns: { "github.com": session() },
       tokens: { "github.com": "saved-pat" },
       handle: answerUser,
     });
-
     return Effect.gen(function* () {
       yield* readUser.pipe(Effect.provide(signedIn.layer));
       yield* readUser.pipe(Effect.provide(withToken.layer));
       expect(signedIn.requests.map((sent) => sent.token)).toEqual(["ghu_current"]);
       expect(withToken.requests.map((sent) => sent.token)).toEqual(["saved-pat"]);
+      const admitsRead = Effect.flatMap(GitHubRequestPolicy.GitHubRequestPolicy, (policy) =>
+        policy.admitsRead("github.com", "acme/web"),
+      );
+      expect(yield* admitsRead.pipe(Effect.provide(signedIn.layer))).toBe(false);
+      expect(yield* admitsRead.pipe(Effect.provide(withToken.layer))).toBe(true);
     });
   });
 
@@ -420,7 +386,6 @@ describe("GitHub requests with the app sign-in", () => {
       handle: (sent) =>
         sent.token === "ghu_current" ? { status: 404, body: {} } : answerUser(sent),
     });
-
     return Effect.gen(function* () {
       const response = yield* readUser;
       expect(JSON.parse(response.body)).toEqual({ login: "gh-token" });
@@ -436,7 +401,6 @@ describe("GitHub requests with the app sign-in", () => {
           ? { status: 403, body: { message: "Resource not accessible by integration" } }
           : answerUser(sent),
     });
-
     return Effect.gen(function* () {
       yield* readUser;
       expect(requests.map((sent) => sent.token)).toEqual(["ghu_current", "gh-token"]);
@@ -448,7 +412,6 @@ describe("GitHub requests with the app sign-in", () => {
       signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
       handle: (sent) => (sent.host === "github.com" ? { status: 502, body: {} } : answerUser(sent)),
     });
-
     return Effect.gen(function* () {
       yield* readUser;
       expect(requests.filter((sent) => sent.path === "/user").map((sent) => sent.token)).toEqual([
@@ -460,24 +423,19 @@ describe("GitHub requests with the app sign-in", () => {
 
   it.effect("refreshes the app token after GitHub rejects it", () => {
     let rejected = false;
-
     const { layer, requests } = harness({
       signIns: { "github.com": session() },
       handle: (sent) => {
         if (sent.path === "/login/oauth/access_token") {
           return { body: { access_token: "ghu_refreshed", expires_in: 28_800 } };
         }
-
         if (sent.token === "ghu_current" && !rejected) {
           rejected = true;
-
           return { status: 401, body: {} };
         }
-
         return answerUser(sent);
       },
     });
-
     return Effect.gen(function* () {
       expect((yield* Effect.flip(readUser))._tag).toBe("GitHubApiAuthenticationError");
       yield* readUser;
@@ -497,7 +455,6 @@ describe("GitHubAppAccess", () => {
       tokens: { "github.com": "saved-pat" },
       handle: installedOn,
     });
-
     return Effect.gen(function* () {
       const access = yield* GitHubAppAccess.GitHubAppAccess;
       expect(yield* access.reach("github.com", "pingdotgg/t3code")).toBe("covered");
@@ -512,28 +469,23 @@ describe("GitHubAppAccess", () => {
 
   it.effect("answers signed out without a session, and covered while GitHub fails", () => {
     const signedOut = harness({ handle: installedOn });
-
     const failing = harness({
       signIns: { "github.com": session() },
       handle: () => ({ status: 502, body: {} }),
     });
-
     return Effect.gen(function* () {
       expect(
         yield* Effect.flatMap(Effect.service(GitHubAppAccess.GitHubAppAccess), (access) =>
           access.reach("github.com", "acme/one"),
         ).pipe(Effect.provide(signedOut.layer)),
       ).toBe("signed-out");
-
       const answers = yield* Effect.gen(function* () {
         const access = yield* GitHubAppAccess.GitHubAppAccess;
-
         return [
           yield* access.reach("github.com", "acme/one"),
           yield* access.reach("github.com", "acme/two"),
         ];
       }).pipe(Effect.provide(failing.layer));
-
       expect(answers).toEqual(["covered", "covered"]);
       // A failed read is kept briefly instead of asked again per request.
       expect(failing.requests).toHaveLength(1);
@@ -542,15 +494,12 @@ describe("GitHubAppAccess", () => {
 
   it.effect("gives work on a repository the app cannot reach the user's credential", () => {
     const { layer } = harness({ signIns: { "github.com": session() }, handle: installedOn });
-
     return Effect.gen(function* () {
       const access = yield* GitHubAppAccess.GitHubAppAccess;
-
       const tokenFor = (repository: string) =>
         access
           .credentialFor("github.com", repository)
           .pipe(Effect.map((held) => Redacted.value(held.token)));
-
       expect(yield* tokenFor("pingdotgg/t3code")).toBe("ghu_current");
       expect(yield* tokenFor("someone/else")).toBe("gh-token");
     }).pipe(Effect.provide(layer));

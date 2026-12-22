@@ -26,7 +26,6 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 
 function LanguageIcon(props: { language: string; theme: "light" | "dark" }) {
   const fileName = props.language ? syntheticFileNameForLanguageId(props.language) : "file.txt";
-
   return (
     <PierreEntryIcon pathValue={fileName} kind="file" theme={props.theme} className="size-3.5" />
   );
@@ -42,16 +41,13 @@ export function ComposerCodeBlockLanguagePicker(props: {
   const messages = useMessages();
   const [query, setQuery] = useState("");
   const current = codeLanguageEntry(props.language)?.id ?? props.language;
-
   const languages = CODE_BLOCK_LANGUAGES.map((entry) => ({
     ...entry,
     label: messages(entry.label),
   }));
-
   const items: CodeBlockLanguage[] = languages.some((entry) => entry.id === current)
     ? languages
     : [{ id: current, label: current }, ...languages];
-
   const filteredItems = filterCodeLanguages(items, query);
   const selected = items.find((entry) => entry.id === current) ?? null;
 

@@ -14,7 +14,6 @@ export function WorkspaceEntryIcon(props: {
   theme: "light" | "dark";
 }) {
   const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
-
   return (
     <PierreEntryIcon
       pathValue={props.path}
@@ -34,7 +33,6 @@ export function WorkspaceEntryTooltip(props: {
   const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
   const messages = useMessages();
   const locale = useFormattingLocale();
-
   return (
     <>
       <TooltipPath>{props.label ?? props.path}</TooltipPath>

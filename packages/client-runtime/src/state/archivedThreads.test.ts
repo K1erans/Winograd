@@ -17,7 +17,6 @@ describe("archived delegated tasks follow their parent on another machine", () =
   const parentEnvironmentId = EnvironmentId.make("env-parent");
   const taskEnvironmentId = EnvironmentId.make("env-task");
   const parentId = ThreadId.make("thread-parent");
-
   const page = (
     threads: OrchestrationV2ArchivedShellSnapshot["threads"],
   ): OrchestrationV2ArchivedShellSnapshot => ({
@@ -26,7 +25,6 @@ describe("archived delegated tasks follow their parent on another machine", () =
     projects: [v2Project],
     threads,
   });
-
   const taskPage = page([
     {
       ...v2ThreadShell,
@@ -34,7 +32,6 @@ describe("archived delegated tasks follow their parent on another machine", () =
       delegatedFrom: { environmentId: parentEnvironmentId, threadId: parentId, title: "p" },
     },
   ]);
-
   const archivedTaggedParent = page([{ ...v2ThreadShell, id: parentId, tags: ["private"] }]);
 
   it.each([
@@ -69,9 +66,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
       anyEnvironmentHidingAtom: Atom.make(true),
       labelPrefix: "test:archived-thread-snapshots",
     });
-
     const registry = AtomRegistry.make();
-
     const { snapshots } = registry.get(
       snapshotsAtom(
         makeArchivedThreadsEnvironmentKey(
@@ -79,9 +74,42 @@ describe("archived delegated tasks follow their parent on another machine", () =
         ),
       ),
     );
-
     const taskSnapshot = snapshots.find((entry) => entry.environmentId === taskEnvironmentId);
     expect(taskSnapshot?.snapshot.threads.length).toBe(tasks);
     registry.dispose();
   });
+});
+
+it("drops a thread another client unarchived, keeping one with the same id on another machine", () => {
+  const environmentId = EnvironmentId.make("env-a");
+  const unarchivedId = ThreadId.make("thread-unarchived");
+  const archivedId = ThreadId.make("thread-archived");
+  const snapshotsAtom = createArchivedThreadSnapshotsAtomFamily<Error>({
+    getSnapshotAtom: () =>
+      Atom.make(
+        AsyncResult.success<OrchestrationV2ArchivedShellSnapshot>({
+          schemaVersion: 1,
+          snapshotSequence: 1,
+          projects: [v2Project],
+          threads: [
+            { ...v2ThreadShell, id: unarchivedId },
+            { ...v2ThreadShell, id: archivedId },
+          ],
+        }),
+      ),
+    hiddenThreadTagsAtom: () => Atom.make(null),
+    hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+    liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => [
+      { environmentId, threadId: unarchivedId },
+      { environmentId: EnvironmentId.make("env-b"), threadId: archivedId },
+    ]),
+    anyEnvironmentHidingAtom: Atom.make(false),
+    labelPrefix: "test:archived-thread-snapshots",
+  });
+  const registry = AtomRegistry.make();
+  const { snapshots } = registry.get(
+    snapshotsAtom(makeArchivedThreadsEnvironmentKey([environmentId])),
+  );
+  expect(snapshots[0]?.snapshot.threads.map((thread) => thread.id)).toEqual([archivedId]);
+  registry.dispose();
 });

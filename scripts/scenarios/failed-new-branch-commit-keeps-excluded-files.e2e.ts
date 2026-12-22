@@ -26,14 +26,12 @@ test(
       }),
     );
 
-    await t3.open(thread);
-
+    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
     const openCommit = async () => {
       await screen.getByRole("button", "Git action options").tap();
       await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
       await screen.getByRole("button", "Open later.txt in editor").waitFor();
     };
-
     const laterFile = screen.getByRole("button", "Open later.txt in editor");
     await openCommit();
     await screen.getByRole("button", "Edit", { exact: true }).tap();

@@ -11,9 +11,9 @@ import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
 import {
   selectedThreadRowColors,
-  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
-  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
-} from "../threads/thread-list-v2-row-appearance";
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+} from "../threads/thread-list-row-appearance";
 import {
   PullRequestAvatar,
   PullRequestConflictBadge,
@@ -39,11 +39,10 @@ export function ListRowLabel(props: {
   readonly textClassName: string;
 }) {
   const color = pullRequestLabelColor(props.label.color);
-
   return (
     <View
       className="min-w-0 shrink flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5"
-      style={color ? { maxWidth: 160, backgroundColor: `${color}20` } : { maxWidth: 160 }}
+      style={{ maxWidth: 160, ...(color ? { backgroundColor: `${color}20` } : {}) }}
     >
       {color ? (
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
@@ -66,31 +65,26 @@ export const PullRequestListRow = memo(
     readonly onAction: (item: EnvironmentPullRequestListEntry, action: string) => void;
   }) {
     const { item } = props;
-
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar
         ? "text-drawer-foreground"
         : "text-foreground";
-
     const mutedForeground = props.selected
       ? selectedThreadRowColors.mutedForegroundClassName
       : props.sidebar
         ? "text-drawer-foreground-muted"
         : "text-foreground-muted";
-
     const tertiaryForeground = props.selected
       ? selectedThreadRowColors.mutedForegroundClassName
       : props.sidebar
         ? "text-drawer-foreground-muted"
         : "text-foreground-tertiary";
-
     const gt = useGT();
     const m = useMessages();
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
-
     const checksSpoken = item.checksState
       ? {
           passing: gt`checks passing`,
@@ -98,7 +92,6 @@ export const PullRequestListRow = memo(
           pending: gt`checks pending`,
         }[item.checksState]
       : null;
-
     const checksLabel = item.checksState
       ? {
           passing: gt`Checks passing`,
@@ -106,11 +99,9 @@ export const PullRequestListRow = memo(
           pending: gt`Checks pending`,
         }[item.checksState]
       : undefined;
-
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
-
     return (
-      <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+      <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu
           shouldOpenOnLongPress
           title={`#${item.number} · ${item.repository}`}
@@ -151,7 +142,7 @@ export const PullRequestListRow = memo(
             accessibilityHint={gt`Double tap to open. Touch and hold for quick actions.`}
             onPress={() => props.onSelect(item)}
             disabled={props.busy}
-            style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
+            style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_STYLE : undefined}
             className={cn(
               "flex-row gap-3 overflow-hidden",
               !props.sidebar && "px-4 active:bg-row-hover",
@@ -226,7 +217,7 @@ export const PullRequestListRow = memo(
               >
                 {item.title}
               </Text>
-              <View className="flex-row items-center gap-1.5">
+              <View className="min-h-[20px] flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">
                   {item.labels.slice(0, 2).map((label) => (
                     <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />

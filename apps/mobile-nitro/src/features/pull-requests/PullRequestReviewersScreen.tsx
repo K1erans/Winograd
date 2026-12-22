@@ -16,7 +16,6 @@ import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -67,21 +66,17 @@ const NO_CANDIDATES = Atom.make(
 export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
-  // SAFETY: this screen is only registered as the PullRequestReviewers detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const allowed = permissions.canRequestReviewers;
   const listCandidates = pr?.capabilities.reviewers.listCandidates === true;
-
   const result = useAtomValue(
     listCandidates ? pullRequests.reviewerCandidates(target) : NO_CANDIDATES,
   );
-
   const loaded = AsyncResult.getOrElse(result, () => null);
   const [query, setQuery] = useState("");
-
   // The bar's search field debounces, so its text is already the settled query.
   const searchInput = {
     loaded,
@@ -89,45 +84,30 @@ export function PullRequestReviewersScreen() {
     query,
     debouncedQuery: query.trim(),
   };
-
   const hostQuery = hostReviewerQuery(searchInput);
-
   const searchResult = useAtomValue(
     hostQuery === null
       ? NO_CANDIDATES
       : pullRequests.reviewerSearch({ ...target, input: { ...target.input, query: hostQuery } }),
   );
-
   const searched = AsyncResult.getOrElse(searchResult, () => null);
-
   const view = reviewerCandidateView({
     ...searchInput,
     search: {
       data: searched,
-      isPending: searchResult.waiting || Predicate.isTagged(searchResult, "Initial"),
-      error: Predicate.isTagged(searchResult, "Failure")
-        ? formatQueryError(searchResult.cause)
-        : null,
+      isPending: searchResult.waiting || searchResult._tag === "Initial",
+      error: searchResult._tag === "Failure" ? formatQueryError(searchResult.cause) : null,
     },
   });
-
   const candidates = [...view.candidates].sort(
     (a, b) => Number(b.isRequested) - Number(a.isRequested) || a.login.localeCompare(b.login),
   );
-
   const loadError =
-    Predicate.isTagged(result, "Failure") && loaded === null
-      ? formatQueryError(result.cause)
-      : null;
-
+    result._tag === "Failure" && loaded === null ? formatQueryError(result.cause) : null;
   const queryError = loadError ?? view.searchError;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
-  const latest = useRef<{
-    draft: typeof draft;
-    known: ReadonlyArray<PullRequestReviewerCandidate>;
-  }>({ draft, known: [] });
-
+  const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
   useLayoutEffect(() => {
     latest.current = {
       draft,
@@ -138,14 +118,12 @@ export function PullRequestReviewersScreen() {
   useEffect(
     () => () => {
       const { draft: picks, known } = latest.current;
-
       const { add, remove } = selectionChanges(
         picks,
         (key, person) =>
           known.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
           person.isRequested,
       );
-
       const send = async (
         people: ReadonlyArray<PullRequestReviewerCandidate>,
         requested: boolean,
@@ -164,9 +142,7 @@ export function PullRequestReviewersScreen() {
             },
             { reportFailure: false },
           );
-
           const failure = commandError(response);
-
           if (failure === null) continue;
           const logins = batch.map((person) => person.login).join(", ");
           showAlert(
@@ -177,7 +153,6 @@ export function PullRequestReviewersScreen() {
           );
         }
       };
-
       if (add.length + remove.length === 0) return;
       // Removing first lets a host that keeps one reviewer take the new one.
       void send(remove, false)
@@ -208,7 +183,7 @@ export function PullRequestReviewersScreen() {
       {pr !== null && !listCandidates ? (
         <ReviewerById params={params} allowed={allowed} />
       ) : (
-        <ScrollPage gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        <ScrollPage lazy gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
           <Text key="hint" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {m(
               msg(
@@ -228,7 +203,6 @@ export function PullRequestReviewersScreen() {
               {candidates.map((person) => {
                 const id = `${person.kind}:${person.id}`;
                 const requested = isSelected(draft, id, person.isRequested);
-
                 return (
                   <SelectionRow
                     key={id}
@@ -244,10 +218,10 @@ export function PullRequestReviewersScreen() {
                     trailing={
                       requested ? (
                         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Text fontSize={12} color={theme.secondary}>
+                          <Text fontSize={12} color={theme.muted}>
                             {m(msg({ context: "reviewer state" })`Requested`)}
                           </Text>
-                          <Icon name="checkmark" size={14} color={theme.foreground} />
+                          <Icon name="checkmark" size={14} color={theme.icon} />
                         </View>
                       ) : (
                         <Icon name="plus" size={16} color={theme.iconMuted} />
@@ -318,10 +292,8 @@ function ReviewerById(props: {
   const [id, setId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const update = (requested: boolean) => {
     const reviewer = id.trim();
-
     if (!props.allowed || reviewer === "" || busy) return;
     setBusy(true);
     setError(null);
@@ -337,15 +309,12 @@ function ReviewerById(props: {
       setBusy(false);
       const failure = commandError(response);
       setError(failure);
-
       if (failure === null) appAtomRegistry.refresh(pullRequests.detail(target));
     });
   };
-
   const enabled = props.allowed && id.trim() !== "" && !busy;
-
   return (
-    <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
       <Text key="hint" fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(msg("This provider accepts a reviewer ID but cannot list candidates."))}
       </Text>
@@ -364,13 +333,14 @@ function ReviewerById(props: {
       <PrimaryButton
         key="request"
         label={m(msg("Request review"))}
+        tone="secondary"
         enabled={enabled}
         onPress={() => update(true)}
       />
       <TextButton
         key="remove"
         label={m(msg("Remove review request"))}
-        {...(enabled ? {} : { color: theme.tertiary })}
+        color={enabled ? theme.primaryText : theme.tertiary}
         onPress={() => update(false)}
       />
       <ErrorText key="error" message={error} />

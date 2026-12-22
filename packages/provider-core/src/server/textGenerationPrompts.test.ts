@@ -25,7 +25,6 @@ describe("buildPrContentPrompt", () => {
     diffSummary: "math.ts | 4 ++++",
     diffPatch: "+export function subtract(a: number, b: number) {",
   };
-
   const requiredHeadings =
     "body must be markdown and include headings '## Summary' and '## Testing'";
 
@@ -39,7 +38,6 @@ describe("buildPrContentPrompt", () => {
           "Always leave the PR/MR description completely empty. Do not include headings, summaries, testing notes, or attribution.",
       },
     });
-
     expect(prompt).toContain("Always leave the PR/MR description completely empty.");
     expect(prompt).not.toContain(requiredHeadings);
   });

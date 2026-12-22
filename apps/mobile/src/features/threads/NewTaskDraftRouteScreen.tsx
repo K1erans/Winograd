@@ -7,7 +7,7 @@ import {
   usePreventRemoveContext,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { msg, T, useGT } from "gt-react-native";
+import { getMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -18,7 +18,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -30,7 +29,7 @@ import { resolveNewTaskBranchWorktreePath } from "./new-task-context-presentatio
 import {
   type BranchCheckoutResult,
   branchCheckoutRequestKey,
-  createNewTaskBranchCheckouts,
+  makeNewTaskBranchCheckouts,
 } from "./new-task-branch-checkout";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "./new-task-flow-state";
 import { AppBar } from "../../components/ui/AppBar";
@@ -40,10 +39,9 @@ import { ThreadScreenFallback } from "./ThreadScreenHost";
 import { NewTaskDraftScreen } from "./NewTaskDraftScreen";
 
 import type { NewTaskDraftRouteParams } from "./thread-route-state";
-
 export type { NewTaskDraftRouteParams } from "./thread-route-state";
 
-const branchCheckouts = createNewTaskBranchCheckouts({
+const branchCheckouts = makeNewTaskBranchCheckouts({
   run: (request) =>
     checkoutNewTaskBranch({
       branch: {
@@ -70,12 +68,13 @@ const branchCheckouts = createNewTaskBranchCheckouts({
   onFailure: (request, result) => {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not switch branch")),
-        errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
+      void getMessages().then((m) =>
+        Dialog.alert(
+          m(msg("Could not switch branch")),
+          errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
+        ),
       );
     }
-
     rootNavigationRef.dispatch({
       ...CommonActions.goBack(),
       source: request.routeKey,
@@ -117,14 +116,12 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
       candidate.environmentId === initialProjectRef.environmentId &&
       candidate.id === initialProjectRef.projectId,
   );
-
   // A project can drop out of the list and come back while its catalog stays ready. The checkout
   // keeps the last project this route resolved, so that gap reads the same checkout.
   const [resolvedProject, setResolvedProject] = useState<Pick<
     NonNullable<typeof project>,
     "environmentId" | "workspaceRoot"
   > | null>(null);
-
   if (
     project &&
     (resolvedProject?.environmentId !== project.environmentId ||
@@ -135,11 +132,9 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
       workspaceRoot: project.workspaceRoot,
     });
   }
-
   const checkoutProject = project ?? resolvedProject;
   const workspaceRoot = project?.workspaceRoot;
   const needsPreparation = Boolean(initialProjectRef.branch && !draftId);
-
   const waitingForProject =
     !project &&
     (catalogState.isLoadingConnections ||
@@ -150,7 +145,6 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   // The checkout is keyed by its request, so a reconnect that drops and
   // restores the project reads the same checkout instead of running another.
   const flowKey = newTaskFlowKey(currentRoute);
-
   const checkoutKey =
     needsPreparation && initialProjectRef.branch && !waitingForProject && flowKey !== undefined
       ? branchCheckoutRequestKey({
@@ -162,11 +156,9 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
           worktreePath: initialProjectRef.worktreePath ?? null,
         })
       : null;
-
   const checkout = useAtomValue(
     checkoutKey === null ? idleBranchCheckoutAtom : branchCheckouts.atom(checkoutKey),
   );
-
   const result = AsyncResult.isSuccess(checkout) ? checkout.value : null;
   // The native-stack guard covers iOS swipe dismissal as well as back actions.
   const checkoutPending = needsPreparation && result === null;
@@ -193,7 +185,6 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
           }),
         }
       : null;
-
   const preparedBranch = prepared ? prepared.branch : initialProjectRef.branch;
   const preparedWorktreePath = prepared ? prepared.worktreePath : initialProjectRef.worktreePath;
   // NewTaskDraftScreen re-applies the route project (and rewrites the draft's
@@ -201,7 +192,6 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   // every render, so read its fields first: the compiler then memoizes this
   // object on them, instead of on initialProjectRef.
   const { environmentId, projectId, cloning } = initialProjectRef;
-
   const preparedProjectRef = {
     environmentId,
     projectId,
@@ -209,7 +199,6 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
     worktreePath: preparedWorktreePath,
     cloning,
   };
-
   const preparingBranch = checkoutPending || (needsPreparation && result?._tag !== "Success");
 
   return (

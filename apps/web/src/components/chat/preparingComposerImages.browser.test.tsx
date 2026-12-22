@@ -28,20 +28,17 @@ function Probe(props: {
 }) {
   const draftImages = useStore(props.draftImagesStore, (state) => state.ids);
   const answer = useStore(props.draftImagesStore, (state) => state.answer);
-
   const queue = useSubmitAfterPreparingImages(
     props.targetKey,
     props.blocked ?? false,
     answer,
     draftImages,
   );
-
   const { onCommit } = props;
   useEffect(() => {
     onCommit?.(draftImages);
   }, [onCommit, draftImages]);
   props.onReady(queue);
-
   return null;
 }
 
@@ -55,15 +52,12 @@ it("sends after pasted images finish compressing, with the compressed image in t
   const draftImagesStore = createDraftImagesStore();
   let queueSubmit: QueueSubmit | undefined;
   let committedImages: ReadonlyArray<string> = [];
-
   const onCommit = (images: ReadonlyArray<string>) => {
     committedImages = images;
   };
-
   const onReady = (queue: QueueSubmit) => {
     queueSubmit = queue;
   };
-
   await using screen = await render(
     <Probe
       targetKey={target}
@@ -74,7 +68,6 @@ it("sends after pasted images finish compressing, with the compressed image in t
     // A bare hook probe; nothing here navigates.
     { router: false },
   );
-
   const submit = vi.fn(() => committedImages);
 
   expect(queueSubmit?.(submit)).toBe(false);

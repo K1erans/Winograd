@@ -15,9 +15,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 
-import { createCursorAccountUsageReader } from "./accountUsage.ts";
+import { makeCursorAccountUsageReader } from "./accountUsage.ts";
 import type { CursorCredentialSource } from "./accountCache.ts";
-import { Predicate } from "effect";
 
 interface DashboardRequest {
   readonly url: string;
@@ -26,24 +25,16 @@ interface DashboardRequest {
   readonly headers: Headers;
 }
 
-interface DashboardMembership {
-  readonly userId: number;
-  readonly teamIds: readonly number[];
-}
-
 const dashboard = (
   answer: (request: DashboardRequest) => Response | Promise<Response>,
-  membership: DashboardMembership = { userId: 1, teamIds: [] },
+  membership = { userId: 1, teamIds: [] as number[] },
 ) =>
   HttpClient.make((request, url, signal, fiber) =>
     Effect.tryPromise({
       try: async () => {
         const init = Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit);
-
-        const body = Predicate.isTagged(request.body, "Uint8Array")
-          ? new TextDecoder().decode(request.body.body)
-          : "";
-
+        const body =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         if (
           url.pathname === "/auth/exchange_user_api_key" &&
           request.headers.authorization?.startsWith("Bearer header.")
@@ -53,25 +44,21 @@ const dashboard = (
             Response.json({ accessToken: request.headers.authorization.slice(7) }),
           );
         }
-
         if (url.pathname.endsWith("/GetMe")) {
           return HttpClientResponse.fromWeb(request, Response.json({ userId: membership.userId }));
         }
-
         if (url.pathname.endsWith("/GetTeams")) {
           return HttpClientResponse.fromWeb(
             request,
             Response.json({ teams: membership.teamIds.map((id) => ({ id })) }),
           );
         }
-
         const response = await answer({
           url: url.toString(),
           init: { ...init, signal, body },
           page: JSON.parse(body).page,
           headers: new Headers(request.headers),
         });
-
         return HttpClientResponse.fromWeb(request, response);
       },
       catch: (cause) =>
@@ -88,7 +75,7 @@ const readAccountUsage = (
   answer: (request: DashboardRequest) => Response | Promise<Response>,
   membership?: { userId: number; teamIds: number[] },
 ) =>
-  createCursorAccountUsageReader.pipe(
+  makeCursorAccountUsageReader.pipe(
     Effect.flatMap((read) => read(credentialSource, sinceMs, endDate)),
     Effect.provideService(HttpClient.HttpClient, dashboard(answer, membership)),
   );
@@ -102,7 +89,6 @@ describe("Cursor account history", () => {
         const credential = { kind: "apiKey", apiKey: accessToken } as const;
         const pages: number[] = [];
         const signals: AbortSignal[] = [];
-
         const request = ({ url, init, headers, page }: DashboardRequest) => {
           assert.strictEqual(
             url,
@@ -114,9 +100,7 @@ describe("Cursor account history", () => {
           assert.strictEqual(headers.get("authorization"), `Bearer ${accessToken}`);
           const body = { page };
           pages.push(body.page);
-
           if (init.signal) signals.push(init.signal);
-
           return Response.json({
             totalUsageEventsCount: 1001,
             usageEventsDisplay: Array.from({ length: body.page === 1 ? 1000 : 1 }, (_, index) => ({
@@ -135,7 +119,6 @@ describe("Cursor account history", () => {
             })),
           });
         };
-
         const result = yield* readAccountUsage(credential, 0, 1781000000000, request);
         assert.isNull(result.error);
         assert.deepStrictEqual(pages, [1, 2]);
@@ -163,7 +146,6 @@ describe("Cursor account history", () => {
     Effect.gen(function* () {
       const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
       const scopes: unknown[] = [];
-
       const result = yield* readAccountUsage(
         { kind: "apiKey", apiKey: accessToken },
         0,
@@ -172,7 +154,6 @@ describe("Cursor account history", () => {
           const body = JSON.parse(String(init.body));
           scopes.push([body.teamId, body.userId]);
           const team = body.teamId !== undefined;
-
           return Response.json({
             totalUsageEventsCount: 1,
             usageEventsDisplay: [
@@ -187,7 +168,6 @@ describe("Cursor account history", () => {
         },
         { userId: 42, teamIds: [7, 8, 7] },
       );
-
       assert.isNull(result.error);
       assert.deepStrictEqual(scopes, [
         [undefined, undefined],
@@ -209,18 +189,15 @@ describe("Cursor account history", () => {
         const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo", exp })).toString("base64url")}.signature`;
         const requests: string[] = [];
         let rejected = false;
-
         const client = dashboard(
           () => (rejected ? new Response(null, { status: 401 }) : Response.json({})),
           { userId: 42, teamIds: [7] },
         ).pipe(
           HttpClient.mapRequest((request) => {
             requests.push(request.url.split("/").at(-1)!);
-
             return request;
           }),
         );
-
         yield* Effect.gen(function* () {
           const reader = yield* CursorAccountReader.CursorAccountReader;
           const credential = { kind: "apiKey", apiKey: accessToken } as const;
@@ -255,7 +232,6 @@ describe("Cursor account history", () => {
     Effect.gen(function* () {
       const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
       const credential = { kind: "apiKey", apiKey: accessToken } as const;
-
       for (const body of [
         {},
         { totalUsageEventsCount: 0 },
@@ -264,12 +240,10 @@ describe("Cursor account history", () => {
         const result = yield* readAccountUsage(credential, 0, 1781000000000, async () =>
           Response.json(body),
         );
-
         assert.isNull(result.error);
         assert.deepStrictEqual(result.records, []);
         assert.isFalse(result.missing);
       }
-
       for (const body of [
         { error: "upstream error" },
         { detail: "unknown error envelope" },
@@ -282,7 +256,6 @@ describe("Cursor account history", () => {
         const result = yield* readAccountUsage(credential, 0, 1781000000000, async () =>
           Response.json(body),
         );
-
         assert.isNotNull(result.error);
         assert.deepStrictEqual(result.records, []);
       }
@@ -295,21 +268,17 @@ describe("Cursor account history", () => {
       Effect.gen(function* () {
         const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo", exp: 4102444800 })).toString("base64url")}.signature`;
         const credential = { kind: "apiKey", apiKey: accessToken } as const;
-
         const truncated = yield* readAccountUsage(credential, 0, 1781000000000, async () =>
           Response.json({ totalUsageEventsCount: 101, usageEventsDisplay: [] }),
         );
-
         assert.isNotNull(truncated.error);
         assert.deepStrictEqual(truncated.records, []);
-
         const denied = yield* readAccountUsage(
           credential,
           0,
           1781000000000,
           async () => new Response(accessToken, { status: 401 }),
         );
-
         assert.isNotNull(denied.error);
         assert.isFalse(denied.error?.includes(accessToken) ?? true);
         assert.deepStrictEqual(denied.records, []);
@@ -322,14 +291,12 @@ describe("readCursorAccountUsage", () => {
     Effect.gen(function* () {
       const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
       const requests: Array<readonly [string, string | null]> = [];
-
       const result = yield* readAccountUsage(
         { kind: "apiKey", apiKey: "api-key" },
         0,
         1781000000000,
         ({ url, headers }) => {
           requests.push([url, headers.get("authorization")]);
-
           return url.endsWith("/auth/exchange_user_api_key")
             ? Response.json({ accessToken })
             : Response.json({
@@ -340,7 +307,6 @@ describe("readCursorAccountUsage", () => {
               });
         },
       );
-
       assert.isNull(result.error);
       assert.deepStrictEqual(requests, [
         ["https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer api-key"],
@@ -363,7 +329,6 @@ describe("readCursorAccountUsage", () => {
           () => new Promise<Response>(() => {}),
         ),
       );
-
       yield* TestClock.adjust("10 seconds");
       const result = yield* Fiber.join(read);
       assert.strictEqual(result.error, "Cursor account usage could not be read.");
@@ -381,15 +346,12 @@ describe("readCursorAccountUsage", () => {
         let delayedRequests = 0;
         let inFlight = 0;
         let mostInFlight = 0;
-
         const client = dashboard(
           async ({ page }) => {
             inFlight++;
             mostInFlight = Math.max(mostInFlight, inFlight);
-
             for (let turn = page; turn < 9; turn++) await Promise.resolve();
             inFlight--;
-
             return Response.json({
               totalUsageEventsCount: 8001,
               usageEventsDisplay: Array.from({ length: page === 9 ? 1 : 1000 }, (_, index) => ({
@@ -403,32 +365,27 @@ describe("readCursorAccountUsage", () => {
         ).pipe(
           HttpClient.transform((response, request) => {
             if (!queued || !request.url.endsWith("/GetFilteredUsageEvents")) return response;
-
-            const body = Predicate.isTagged(request.body, "Uint8Array")
-              ? JSON.parse(new TextDecoder().decode(request.body.body))
-              : {};
-
+            const body =
+              request.body._tag === "Uint8Array"
+                ? JSON.parse(new TextDecoder().decode(request.body.body))
+                : {};
             if (body.page === 1) return response;
-
             return Effect.gen(function* () {
               const batch = delayedRequests++ < 6 ? firstBatch : secondBatch;
               yield* Queue.offer(started, undefined);
               yield* Deferred.await(batch);
-
               return yield* response;
             });
           }),
         );
-
         const read = yield* Effect.forkChild(
-          createCursorAccountUsageReader.pipe(
+          makeCursorAccountUsageReader.pipe(
             Effect.flatMap((reader) =>
               reader({ kind: "apiKey", apiKey: accessToken }, 0, 1781000000000),
             ),
             Effect.provideService(HttpClient.HttpClient, client),
           ),
         );
-
         if (queued) {
           yield* Effect.all(Array.from({ length: 6 }, () => Queue.take(started)));
           yield* TestClock.adjust("6 seconds");
@@ -437,7 +394,6 @@ describe("readCursorAccountUsage", () => {
           yield* TestClock.adjust("6 seconds");
           yield* Deferred.succeed(secondBatch, undefined);
         }
-
         const result = yield* Fiber.join(read);
         assert.isNull(result.error);
         assert.strictEqual(mostInFlight, 6);

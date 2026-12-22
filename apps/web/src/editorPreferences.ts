@@ -16,8 +16,8 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 import { getClientSettings } from "./hooks/useSettings";
-import { m } from "./i18n/messages";
 import {
   createOpenInDispatchExecutor,
   executeOpenInDispatch,
@@ -57,9 +57,13 @@ class PreferredEditorUnavailableError extends Schema.TaggedError<PreferredEditor
   },
 ) {
   override get message(): string {
-    return m(
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
       msg`No available editor can open ${{ targetPath: this.targetPath }} in environment ${{ environmentId: this.environmentId }}.`,
-    );
+    ];
   }
 }
 
@@ -114,6 +118,7 @@ export function useOpenInPreferredEditor(
     options?: {
       readonly isFile?: boolean | undefined;
       readonly workspaceRoot?: string | undefined;
+      readonly exactPath?: boolean | undefined;
     },
   ): Promise<
     AtomCommandResult<
@@ -162,6 +167,7 @@ export function useOpenInPreferredEditor(
       targetPath,
       projectRoot: (options?.workspaceRoot ?? projectRoot) || undefined,
       isFile: options?.isFile,
+      ...(options?.exactPath && { exactPath: true }),
     };
 
     const pid = parseCustomOpenProfileTargetId(editor);

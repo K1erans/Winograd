@@ -2,12 +2,11 @@ import {
   codexFeedbackNotice,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
-import { Match } from "effect";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -15,19 +14,14 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 export function feedbackBannerItem(
   submission: CodexFeedbackSubmission,
   onDismiss: () => void,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem | null {
   const notice = codexFeedbackNotice(submission, resolve);
-
   if (!notice) return null;
-
-  const item: ComposerBannerStackItem = {
+  return {
     id: `feedback:${submission.id}`,
-    variant: Match.value(submission.status).pipe(
-      Match.when("failed", () => "error" as const),
-      Match.when("sent", () => "success" as const),
-      Match.orElse(() => "info" as const),
-    ),
+    variant:
+      submission.status === "failed" ? "error" : submission.status === "sent" ? "success" : "info",
     icon: <MessageSquareIcon />,
     ...notice,
     actions:
@@ -42,11 +36,12 @@ export function feedbackBannerItem(
                 "Clipboard API is unavailable while copying Codex feedback thread ID.",
               ),
               failureMessage: msg("Failed to copy Codex feedback thread ID to the clipboard."),
-            }).catch((cause: unknown) => {
+            }).catch((error: unknown) => {
               toastManager.add({
                 type: "error",
-                title: m(msg("Could not copy thread ID")),
-                description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
+                title: resolve(msg("Could not copy thread ID")),
+                description:
+                  error instanceof Error ? error.message : resolve(msg("An error occurred.")),
               });
             });
           }}
@@ -54,9 +49,8 @@ export function feedbackBannerItem(
           {resolve(msg("Copy ID"))}
         </Button>
       ) : undefined,
+    ...(submission.status !== "uploading"
+      ? { dismissLabel: resolve(msg("Dismiss feedback notice")), onDismiss }
+      : {}),
   };
-
-  return submission.status !== "uploading"
-    ? { ...item, dismissLabel: resolve(msg("Dismiss feedback notice")), onDismiss }
-    : item;
 }

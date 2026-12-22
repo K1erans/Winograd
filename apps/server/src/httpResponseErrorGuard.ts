@@ -1,12 +1,13 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+import { rawAsset } from "./rawAsset.ts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,
-  onError?: (error: Error) => void,
+  onError?: (error: unknown) => void,
 ): T {
   server.on("request", (_request, response) => {
     response.on("error", (error) => {
@@ -18,7 +19,6 @@ export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
       onError?.(error);
     });
   });
-
   return server;
 }
 
@@ -40,13 +40,63 @@ export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
     response.once("close", () => {
       const left = (responsesInFlight.get(socket) ?? 1) - 1;
       responsesInFlight.set(socket, left);
-
       // Pipelined requests share the socket, so the last response ends it.
       if (left === 0 && !server.listening) socket.end();
     });
   });
-
   return server;
+}
+
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+const longUploadSockets = new WeakSet<object>();
+
+/**
+ * Node ends a request whose body is not complete within `requestTimeout`, which a large upload
+ * on a slow link exceeds. Node reports that as a `clientError` and closes the socket only when
+ * nothing takes the event, so taking it for a socket `allowLongUpload` marked keeps that upload
+ * open and leaves the limit on every other request.
+ */
+export function exemptLongUploadsFromRequestTimeout<T extends NodeHttp.Server>(server: T): T {
+  const emit = server.emit.bind(server);
+  server.emit = (event: string, ...args: unknown[]) => {
+    const [error, socket] = args;
+    return event === "clientError" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_HTTP_REQUEST_TIMEOUT" &&
+      typeof socket === "object" &&
+      socket !== null &&
+      longUploadSockets.has(socket)
+      ? true
+      : emit(event, ...args);
+  };
+  return server;
+}
+
+/** Call once an upload is accepted. A socket that goes quiet is closed instead. */
+export function allowLongUpload(request: {
+  readonly socket: NodeStream.Duplex;
+  setTimeout(msecs: number): unknown;
+  once(event: "close", listener: () => void): unknown;
+}): void {
+  const { socket } = request;
+  longUploadSockets.add(socket);
+  request.setTimeout(UPLOAD_STALL_TIMEOUT_MS);
+  // A kept-alive socket carries other requests next, which keep the usual limit.
+  request.once("close", () => longUploadSockets.delete(socket));
+}
+
+const startupTemplate = rawAsset("startup.raw.html");
+
+const LONG_MIGRATION_HINT =
+  "This step can take a while with a lot of chat history. Winograd opens when it's done.";
+
+// The hint always takes its space, so a long step does not shift the centered page.
+function startupPage(migration: DatabaseMigrationProgress | null): string {
+  const content = migration
+    ? `<h1>Finishing update</h1><div class="track"><div style="width:${((migration.current - 1) / migration.total) * 100}%"></div></div><p>Step ${migration.current} of ${migration.total}</p><p class="hint${migration.long ? "" : " off"}">${LONG_MIGRATION_HINT}</p>`
+    : "<h1>Starting Winograd…</h1><p>The app opens when startup finishes.</p>";
+  return startupTemplate.replace("__content__", () => content);
 }
 
 /**
@@ -62,15 +112,7 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
     const migration = migrationProgress();
     const html = request.headers.accept?.includes("text/html") === true;
     const status: ServerStartupStatus = { status: "starting", migration };
-
-    const message = migration
-      ? `Upgrading database (${migration.current} of ${migration.total})`
-      : "Starting Winograd…";
-
-    const body = html
-      ? `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1"><title>Starting Winograd</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:16px system-ui}h1{font-size:20px}p{opacity:.7}</style></head><body><h1>${message}</h1><p>The app will open when startup finishes.</p></body></html>`
-      : JSON.stringify(status);
-
+    const body = html ? startupPage(migration) : JSON.stringify(status);
     response
       .writeHead(503, {
         "retry-after": "1",
@@ -83,23 +125,18 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
       })
       .end(body);
   };
-
   const rejectUpgrade = (_request: NodeHttp.IncomingMessage, socket: NodeStream.Duplex) => {
     socket.end(
       "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
     );
   };
-
   server.on("request", rejectRequest);
   server.on("upgrade", rejectUpgrade);
   // Node emits newListener before adding the handler, making the handoff synchronous.
   server.on("newListener", function onNewListener(event) {
     if (!server.listening) return;
-
     if (event === "request") server.off("request", rejectRequest);
-
     if (event === "upgrade") server.off("upgrade", rejectUpgrade);
-
     if (
       !server.listeners("request").includes(rejectRequest) &&
       !server.listeners("upgrade").includes(rejectUpgrade)
@@ -107,6 +144,5 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
       server.off("newListener", onNewListener);
     }
   });
-
   return server;
 }

@@ -5,7 +5,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 
-// SAFETY: both fields start as `undefined`, which their declared types admit; tests assign values of those types before they are read.
 const state = vi.hoisted(() => ({
   preview: vi.fn(),
   openLink: vi.fn(),
@@ -14,16 +13,12 @@ const state = vi.hoisted(() => ({
     | Readonly<Record<string, { projectId: string; worktreePath: string | null }>>
     | undefined,
 }));
-
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
-
 vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
-
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
 }));
-
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readProjects: () => state.projects ?? [project],
@@ -32,10 +27,8 @@ vi.mock("../state/entities", async (original) => ({
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threadShells?.[scopedThreadKey(ref)] ?? { projectId: "project", worktreePath: null },
 }));
-
 vi.mock("../state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     ...(await original<typeof import("../state/server")>()),
     environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
@@ -51,7 +44,6 @@ import { useOpenChangeRequestLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
-
 const project = {
   id: "project",
   environmentId,
@@ -67,7 +59,6 @@ const project = {
     },
   },
 };
-
 const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?plain=1#diff-original`;
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
 
@@ -79,7 +70,6 @@ function CommitLink({
   targetRef?: ScopedThreadRef;
 }) {
   const open = useOpenChangeRequestLink(targetRef);
-
   return (
     <a href={url} onClick={(event) => open(event, url)}>
       Commit
@@ -89,7 +79,6 @@ function CommitLink({
 
 function ThreadPullRequestLink() {
   const open = useOpenChangeRequestLink(threadRef);
-
   return (
     <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
       Pull request
@@ -120,13 +109,11 @@ it("opens an available commit in the closed Diff pane without the pane resetting
   state.preview.mockResolvedValue(
     AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }),
   );
-
   await using screen = await render(
     <AppAtomRegistryProvider>
       <CommitLink />
     </AppAtomRegistryProvider>,
   );
-
   await screen.getByRole("link", { name: "Commit" }).click();
   await vi.waitFor(() =>
     expect(useDiffPanelStore.getState().byThreadKey).toEqual({
@@ -138,13 +125,11 @@ it("opens an available commit in the closed Diff pane without the pane resetting
 it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {
   setup();
   state.projects = [{ ...project, repositoryIdentity: null }];
-
   await using screen = await render(
     <AppAtomRegistryProvider>
       <ThreadPullRequestLink />
     </AppAtomRegistryProvider>,
   );
-
   await screen.getByRole("link", { name: "Pull request" }).click();
   expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
     isOpen: true,

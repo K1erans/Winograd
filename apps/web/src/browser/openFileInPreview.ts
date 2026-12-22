@@ -31,9 +31,8 @@ import {
 } from "~/rightPanelStore";
 
 import { resolveBrowserDefaults } from "./browserDefaults";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
-import { Predicate } from "effect";
+import { getMessages, msg } from "gt-react";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 export const isBrowserPreviewFile = (path: string): boolean => /\.(?:html?|pdf)$/i.test(path);
 
@@ -47,7 +46,11 @@ export class BrowserSettingsReadError extends Schema.TaggedError<BrowserSettings
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Saved browser settings could not be loaded."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Saved browser settings could not be loaded.")];
   }
 }
 
@@ -67,52 +70,35 @@ export async function openUrlInPreview<E>(input: {
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
-
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
-
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
-
   const runtime = previewRuntimeFor(threadRef.environmentId);
   const previousActiveTabId = readThreadPreviewState(threadRef).activeTabId;
-
   // The server changes the active tab, not panel selection; selection changes come from the user.
   const selectedSurface = () =>
     selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.id ??
     null;
-
   const surfaceBeforeOpen = selectedSurface();
-
   const result = await input.openPreview({
     environmentId: threadRef.environmentId,
-    input:
-      runtime === undefined
-        ? {
-            threadId: threadRef.threadId,
-            url: input.url,
-            viewport: defaults.viewport,
-            profileId: input.profileId ?? defaults.profileId,
-          }
-        : {
-            threadId: threadRef.threadId,
-            url: input.url,
-            viewport: defaults.viewport,
-            profileId: input.profileId ?? defaults.profileId,
-            runtime,
-            zoomFactor: defaults.zoomFactor,
-            colorScheme: defaults.appearance,
-          },
+    input: {
+      threadId: threadRef.threadId,
+      url: input.url,
+      viewport: defaults.viewport,
+      profileId: input.profileId ?? defaults.profileId,
+      ...(runtime === undefined
+        ? {}
+        : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
+    },
   });
-
   return mapAtomCommandResult(result, (snapshot) => {
     rememberPreviewUrl(threadRef, input.url);
-
     if (input.background) {
       updatePreviewServerSnapshot(threadRef, snapshot);
-
       // Restore focus unless the user picked a tab while opening this one.
       if (
         previousActiveTabId &&
@@ -121,10 +107,8 @@ export async function openUrlInPreview<E>(input: {
       ) {
         setActivePreviewTab(threadRef, previousActiveTabId);
       }
-
       return;
     }
-
     applyPreviewServerSnapshot(threadRef, snapshot);
     useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
   });
@@ -150,17 +134,16 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     return AsyncResult.failure(
       Cause.fail(
         new BrowserPreviewUnavailableError({
-          message: m(msg("The integrated browser is unavailable in this runtime.")),
+          message: (await getMessages())(
+            msg("The integrated browser is unavailable in this runtime."),
+          ),
         }),
       ),
     );
   }
-
   const hostRef = rightPanelHostRef(input.threadRef);
-
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
-
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
     input: {
@@ -171,19 +154,15 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       },
     },
   });
-
-  if (Predicate.isTagged(assetResult, "Failure")) {
+  if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
   }
-
   const assetUrl = resolveAssetUrl(input.httpBaseUrl, assetResult.value.relativeUrl);
-
   if (assetUrl === null) {
     return AsyncResult.failure(
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
-
   return openUrlInPreview({
     threadRef: hostRef,
     url: assetUrl,

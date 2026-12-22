@@ -44,7 +44,6 @@ export function takePendingTerminalLaunch(
 ): PendingTerminalLaunch | null {
   const key = pendingTerminalLaunchKey(target);
   const launch = pendingTerminalLaunches.get(key) ?? null;
-
   if (launch) {
     pendingTerminalLaunches.delete(key);
   }
@@ -65,19 +64,20 @@ export function resolveTerminalOpenLocation(input: {
   readonly workspaceRoot: string;
   readonly threadShellWorktreePath: string | null;
   readonly threadDetailWorktreePath: string | null;
-}): TerminalLocationLike {
+}): {
+  readonly cwd: string;
+  readonly worktreePath: string | null;
+} {
   const sessionLocation = input.terminalLocation ?? input.activeSessionLocation;
 
   // Keep cwd paired with its identity; null identifies the project checkout.
   if (sessionLocation !== null) {
     return { cwd: sessionLocation.cwd, worktreePath: sessionLocation.worktreePath };
   }
-
   const preferredThreadWorktreePath = resolvePreferredThreadWorktreePath({
     threadShellWorktreePath: input.threadShellWorktreePath,
     threadDetailWorktreePath: input.threadDetailWorktreePath,
   });
-
   return {
     cwd: preferredThreadWorktreePath ?? input.workspaceRoot,
     worktreePath: preferredThreadWorktreePath,
@@ -95,7 +95,6 @@ export function useInitialTerminalLaunchLocation(input: {
   readonly location: Parameters<typeof resolveTerminalOpenLocation>[0] | null;
 }) {
   let candidate: TerminalLocationLike | null = null;
-
   if (input.location !== null && input.isAuthenticated && (input.canRead || input.canOperate)) {
     if (input.pendingLaunch !== null) {
       candidate = {
@@ -107,14 +106,10 @@ export function useInitialTerminalLaunchLocation(input: {
       candidate = resolveTerminalOpenLocation(input.location);
     }
   }
-
   const [entry, setEntry] = useState(() => ({ key: input.targetKey, location: candidate }));
-
   if (entry.key !== input.targetKey || (entry.location === null && candidate !== null)) {
     setEntry({ key: input.targetKey, location: candidate });
-
     return candidate;
   }
-
   return entry.location;
 }

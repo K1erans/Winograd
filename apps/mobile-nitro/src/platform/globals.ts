@@ -2,10 +2,10 @@
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
 import { randomUUID, t3Platform } from "./native.ts";
-import { markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
+import { markPerf, markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 
 setStartupTraceSink(t3Platform());
-
+markPerf("js-start");
 markStartupPhase("JavaScript globals installing");
 
 /**
@@ -18,7 +18,6 @@ function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
   if (array === null) return array;
   const random = new Uint8Array(t3Platform().randomBytes(array.byteLength));
   new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(random);
-
   return array;
 }
 
@@ -26,22 +25,26 @@ function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
 // and shared client-runtime code clears timers it may never have set.
 const nitroClearTimeout = globalThis.clearTimeout;
 const nitroClearInterval = globalThis.clearInterval;
-
-// SAFETY: the wrapper only forwards a defined id unchanged to the original clearTimeout and returns void, so widening its parameter to accept a missing id keeps that signature's contract.
 globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
   if (id !== undefined && id !== null) nitroClearTimeout(id);
 }) as typeof clearTimeout;
-
-// SAFETY: the wrapper only forwards a defined id unchanged to the original clearInterval and returns void, so widening its parameter to accept a missing id keeps that signature's contract.
 globalThis.clearInterval = ((id?: Parameters<typeof clearInterval>[0]) => {
   if (id !== undefined && id !== null) nitroClearInterval(id);
 }) as typeof clearInterval;
 
+// JSZip's bundle calls a bare `setImmediate`. Its own shim installs on `self` or `global`, which
+// Android's runtime does not have, so every ZIP that needs JSZip failed there. A zero-delay timer
+// also gives the host a turn, which React Native's microtask version does not.
+if (typeof globalThis.setImmediate !== "function") {
+  (globalThis as { setImmediate: unknown }).setImmediate = (
+    callback: (...args: Array<unknown>) => void,
+    ...args: Array<unknown>
+  ) => setTimeout(() => callback(...args), 0);
+}
+
 // Hermes here declares `crypto` as a non-configurable global holding undefined, so assign it.
 if (globalThis.crypto === undefined) {
-  // SAFETY: the assertion only exposes `crypto` for assignment, because Hermes declares it as a writable-by-assignment global holding undefined; the assigned object supplies the getRandomValues and randomUUID members this runtime needs.
   (globalThis as { crypto: unknown }).crypto = { getRandomValues, randomUUID };
-
   if (globalThis.crypto === undefined) throw new Error("Could not install globalThis.crypto");
 }
 
@@ -83,6 +86,5 @@ class NitroFormData {
 }
 
 if (typeof globalThis.FormData === "undefined") {
-  // SAFETY: the assertion only exposes `FormData` for assignment on a runtime where it is undefined; NitroFormData implements the string-and-Blob subset of FormData that Effect's HttpApiClient checks and Nitro's multipart bodies use.
   (globalThis as { FormData: unknown }).FormData = NitroFormData;
 }

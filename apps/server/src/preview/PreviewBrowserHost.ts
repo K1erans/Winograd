@@ -8,7 +8,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 export const SETUP_SUBCOMMAND = "browser setup";
 
 export const NO_SANDBOX_SIGNATURE = "No usable sandbox";
-
 /** What chrome-headless-shell prints itself when started sandboxed as root. */
 const ROOT_SANDBOX_SIGNATURE = "Running as root without --no-sandbox";
 
@@ -76,7 +75,7 @@ export class PreviewBrowserRootError extends Schema.TaggedError<PreviewBrowserRo
   {},
 ) {
   override get message(): string {
-    return "T3 server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the T3 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T3CODE_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=T3CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `wino browser setup` cannot fix root sandboxing.";
+    return "T3 server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the T3 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T3CODE_SERVER_BROWSER_SANDBOX=0 wino serve`. Systemd: add `Environment=T3CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `wino browser setup` cannot fix root sandboxing.";
   }
 }
 
@@ -95,19 +94,15 @@ export const diagnoseLaunchFailure = Effect.fn("PreviewBrowserHost.diagnoseLaunc
     readonly setupCommand: string;
   }) {
     const { setupCommand } = input;
-
     if (input.output.includes(ROOT_SANDBOX_SIGNATURE)) return new PreviewBrowserRootError();
-
     if (input.output.includes(NO_SANDBOX_SIGNATURE)) {
       // Playwright reports Chrome's refusal to sandbox as root as a sandbox failure too.
       return (yield* HostProcess.UserId) === 0
         ? new PreviewBrowserRootError()
         : new PreviewBrowserSandboxError({ setupCommand });
     }
-
     if ((yield* HostProcess.Platform) !== "linux") return undefined;
     const libraries = yield* missingLibraries(input.executable);
-
     return libraries.length === 0
       ? undefined
       : new PreviewBrowserLibrariesError({ setupCommand, libraries });
@@ -119,7 +114,6 @@ export const missingLibraries = Effect.fn("PreviewBrowserHost.missingLibraries")
   executable: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
   const run = (command: string, args: ReadonlyArray<string>) =>
     spawner
       .string(ChildProcess.make(command, args, { stdin: "ignore" }), { includeStderr: true })
@@ -127,22 +121,17 @@ export const missingLibraries = Effect.fn("PreviewBrowserHost.missingLibraries")
         Effect.timeout("5 seconds"),
         Effect.orElseSucceed(() => ""),
       );
-
   const loaderError = LOADER_ERROR.exec(yield* run(executable, ["--version"]))?.[1];
-
   if (loaderError === undefined) return [];
-
   const listed = [...(yield* run("ldd", [executable])).matchAll(MISSING_LIBRARY)].map(
     (match) => match[1]!,
   );
-
   return listed.length > 0 ? listed : [loaderError];
 });
 
 export const usernsRestricted = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) !== "linux") return false;
   const fs = yield* FileSystem.FileSystem;
-
   return yield* fs.readFileString(USERNS_RESTRICTION).pipe(
     Effect.map((value) => value.trim() === "1"),
     Effect.orElseSucceed(() => false),
@@ -153,6 +142,5 @@ export const usernsRestricted = Effect.gen(function* () {
 export const sandboxBlocked = Effect.gen(function* () {
   if (!(yield* usernsRestricted)) return false;
   const fs = yield* FileSystem.FileSystem;
-
   return !(yield* fs.exists(APPARMOR_PROFILE_PATH).pipe(Effect.orElseSucceed(() => false)));
 }).pipe(Effect.withSpan("PreviewBrowserHost.sandboxBlocked"));

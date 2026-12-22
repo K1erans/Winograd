@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import ghosttyKeyHeader from "../../../../../native/libghostty-vt/include/ghostty/vt/key/event.h?raw";
 
-import { ghosttyConsumedMods, ghosttyKeyForCode, ghosttyUnshiftedCodepoint } from "./keyCodes";
+import {
+  ghosttyConsumedMods,
+  ghosttyKeyForCode,
+  ghosttyUnshiftedCodepoint,
+} from "@t3tools/terminal-ghostty/keyCodes";
 
 describe("ghosttyKeyForCode", () => {
   it("matches the pinned native key enum after the function keys", () => {
@@ -9,9 +13,7 @@ describe("ghosttyKeyForCode", () => {
       ghosttyKeyHeader.indexOf("GHOSTTY_KEY_UNIDENTIFIED"),
       ghosttyKeyHeader.indexOf("GHOSTTY_KEY_MAX_VALUE"),
     );
-
     const keys = [...enumBody.matchAll(/GHOSTTY_KEY_([A-Z0-9_]+)/g)].map((match) => match[1]);
-
     for (const [code, native] of [
       ["F24", "F24"],
       ["F25", "F25"],

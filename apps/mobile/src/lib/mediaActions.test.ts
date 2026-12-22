@@ -2,10 +2,8 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   ThreadId,
-  type AssetResource,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import { Match } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -27,78 +25,59 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
-
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
   Platform: { OS: "android" },
   ToastAndroid: { show: state.toast, SHORT: 0 },
 }));
-
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   // The testing entry renders the English source with no provider and no React.
   const sourceGT = await gt.getGT();
-
-  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
-
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
 }));
-
 vi.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
 }));
-
 vi.mock("../state/assets", () => ({
-  useRefreshAssetUrl: (environmentId: string, resource: AssetResource) => () =>
+  useRefreshAssetUrl: (environmentId: string, resource: unknown) => () =>
     state.refresh(environmentId, resource),
 }));
-
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
 }));
-
 vi.mock("../state/query", () => ({
   useEnvironmentQuery: (environmentId: string) => ({
     data: state.sessions.get(environmentId) ?? null,
     error: null,
   }),
 }));
-
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) => {
       const session = state.sessions.get(environmentId);
-
       return session === undefined ? AsyncResult.initial() : AsyncResult.success(session);
     },
   },
 }));
-
 vi.mock("./attachmentDownload", () => ({
   downloadAndShareAttachment: state.download,
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
-
 vi.mock("./saveToMediaLibrary", () => ({
   mediaLibraryKind: (mimeType: string) =>
-    Match.value(mimeType).pipe(
-      Match.when("image/png", () => "image"),
-      Match.when("video/mp4", () => "video"),
-      Match.orElse(() => null),
-    ),
+    mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
   saveToMediaLibrary: state.saveImage,
 }));
-
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
   NotificationFeedbackType: { Success: "success" },
 }));
-
 vi.mock("./copyTextWithHaptic", () => ({ copyTextWithHaptic: state.copy }));
-
 vi.mock("./localAttachmentPreview", () => ({
   loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: vi.fn() }),
 }));
@@ -109,12 +88,10 @@ import type { MediaActionsSource } from "./mediaActionsSource";
 const environmentId = EnvironmentId.make("media-environment");
 const otherEnvironmentId = EnvironmentId.make("other-environment");
 const threadId = ThreadId.make("media-thread");
-
 const granted: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [AuthFilesystemReadScope],
 };
-
 const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [],

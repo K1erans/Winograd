@@ -1,11 +1,14 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cursorSdkModelSelection } from "./sdkModel.ts";
+import {
+  cursorContextWindowTokens,
+  cursorSdkModelSelection,
+  cursorSdkReasoningEffort,
+} from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 
 const instanceId = ProviderInstanceId.make("cursor");
-
 const models = buildCursorDiscoveredModelsFromSdk([
   {
     id: "grok-4.5",
@@ -54,12 +57,9 @@ describe("cursorSdkModelSelection", () => {
     },
   ])("$name", ({ options, params }) => {
     const selection = cursorSdkModelSelection(
-      options === undefined
-        ? { instanceId, model: "grok-4.5" }
-        : { instanceId, model: "grok-4.5", options },
+      { instanceId, model: "grok-4.5", ...(options === undefined ? {} : { options }) },
       models,
     );
-
     expect({
       ...selection,
       params: selection.params?.toSorted((a, b) => a.id.localeCompare(b.id)),
@@ -89,19 +89,15 @@ describe("cursorSdkModelSelection", () => {
         ],
       },
     ];
-
     const selection = cursorSdkModelSelection(
-      context === undefined
-        ? { instanceId, model: "gemini-4-neon" }
-        : {
-            instanceId,
-            model: "gemini-4-neon",
-            options: [{ id: "contextWindow", value: context }],
-          },
+      {
+        instanceId,
+        model: "gemini-4-neon",
+        ...(context === undefined ? {} : { options: [{ id: "contextWindow", value: context }] }),
+      },
       buildCursorDiscoveredModelsFromSdk(sdkModels),
       sdkModels,
     );
-
     expect(selection.maxMode).toBe(maxMode);
   });
 
@@ -109,5 +105,63 @@ describe("cursorSdkModelSelection", () => {
     expect(cursorSdkModelSelection({ instanceId, model: "auto" }, models)).toEqual({
       id: "default",
     });
+  });
+
+  it("resolves catalog defaults, maxMode, effort, and context window by alias", () => {
+    const sdkModels = [
+      {
+        id: "gemini-4-neon",
+        displayName: "Gemini 4 Neon",
+        aliases: ["neon"],
+        parameters: [
+          { id: "effort", values: [{ value: "medium" }, { value: "high" }] },
+          { id: "context", values: [{ value: "300k" }, { value: "1m" }] },
+        ],
+        variants: [
+          {
+            displayName: "1M High",
+            isDefault: true,
+            isMaxMode: true,
+            params: [
+              { id: "effort", value: "high" },
+              { id: "context", value: "1m" },
+            ],
+          },
+        ],
+      },
+    ];
+    const discovered = buildCursorDiscoveredModelsFromSdk(sdkModels);
+    const selection = cursorSdkModelSelection({ instanceId, model: "neon" }, discovered, sdkModels);
+    expect(selection).toEqual({
+      id: "neon",
+      params: [
+        { id: "effort", value: "high" },
+        { id: "context", value: "1m" },
+      ],
+      maxMode: true,
+    });
+    expect(cursorSdkReasoningEffort(selection)).toBe("high");
+    expect(cursorContextWindowTokens({ instanceId, model: "neon" }, discovered)).toBe(1_000_000);
+  });
+});
+
+describe("cursorSdkReasoningEffort", () => {
+  it("names the effort a run sends, including the catalog default", () => {
+    const effort = (model: string, options?: ReadonlyArray<{ id: string; value: string }>) =>
+      cursorSdkReasoningEffort(
+        cursorSdkModelSelection(
+          { instanceId, model, ...(options === undefined ? {} : { options }) },
+          models,
+        ),
+      );
+    expect(effort("grok-4.5")).toBe("high");
+    expect(effort("grok-4.5", [{ id: "effort", value: "low" }])).toBe("low");
+    expect(effort("composer-2.5")).toBeUndefined();
+    expect(
+      cursorSdkReasoningEffort({
+        id: "grok-4.7",
+        params: [{ id: "reasoning_effort", value: "xhigh" }],
+      }),
+    ).toBe("xhigh");
   });
 });

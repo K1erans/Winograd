@@ -36,7 +36,7 @@ import * as EventSink from "../EventSink.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
-const TRANSCRIPT_EVENT_BATCH_SIZE = 100;
+const TRANSCRIPT_MESSAGE_BATCH_SIZE = 50;
 
 interface LegacyThreadRow {
   readonly thread_id: string;
@@ -82,6 +82,11 @@ interface LegacyMessageRow {
   readonly ordinal: number;
 }
 
+type MessageCursor = Pick<LegacyMessageRow, "created_at" | "message_id">;
+type TranscriptRow =
+  | (MessageCursor & { readonly imported: 1 })
+  | (Omit<LegacyMessageRow, "ordinal"> & { readonly imported: 0 });
+
 interface LegacyImportRow {
   readonly thread_id: string;
   readonly transcript_imported_at: string | null;
@@ -107,7 +112,7 @@ export class LegacyV1ThreadImportError extends Schema.TaggedError<LegacyV1Thread
   }
 }
 
-export interface LegacyV1ThreadImporterService {
+export interface LegacyV1ThreadImporterShape {
   readonly pendingThreadCount: Effect.Effect<number, LegacyV1ThreadImportError>;
   readonly reconcileShells: Effect.Effect<LegacyV1ImportSummary, LegacyV1ThreadImportError>;
   readonly ensureTranscript: (
@@ -118,37 +123,31 @@ export interface LegacyV1ThreadImporterService {
 
 export class LegacyV1ThreadImporter extends Context.Service<
   LegacyV1ThreadImporter,
-  LegacyV1ThreadImporterService
+  LegacyV1ThreadImporterShape
 >()("wino/orchestration-v2/legacy/LegacyV1ThreadImporter") {}
 
-const decodeModelSelection = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
-
-const decodeAttachments = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(ChatAttachment)),
-);
-
-const decodePullRequests = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(ThreadPullRequestLink)),
-);
-
-const decodeLinkedPullRequest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(ThreadLinkedPullRequest),
-);
-
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
+const decodeAttachments = Schema.decodeUnknownOption(Schema.Array(ChatAttachment));
+const decodePullRequests = Schema.decodeUnknownOption(Schema.Array(ThreadPullRequestLink));
+const decodeLinkedPullRequest = Schema.decodeUnknownOption(ThreadLinkedPullRequest);
 const decodeStoredThread = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
+const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
 
-const decodeMessageContext = Schema.decodeUnknownOption(
-  Schema.fromJsonString(OrchestrationMessageContext),
-);
+function parseJson(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+}
 
 function modelSelectionFor(row: LegacyThreadRow) {
   const decoded =
     row.model_selection_json === null
       ? Option.none()
-      : decodeModelSelection(row.model_selection_json);
-
+      : decodeModelSelection(parseJson(row.model_selection_json));
   return Option.getOrElse(decoded, () => ({
     instanceId: ProviderInstanceId.make("codex"),
     model: DEFAULT_MODEL,
@@ -157,33 +156,22 @@ function modelSelectionFor(row: LegacyThreadRow) {
 
 function attachmentsFor(row: LegacyMessageRow) {
   if (row.attachments_json === null) return [];
-
-  return Option.getOrElse(decodeAttachments(row.attachments_json), () => []);
+  return Option.getOrElse(decodeAttachments(parseJson(row.attachments_json)), () => []);
 }
 
 function contextFor(row: LegacyMessageRow) {
   if (!row.context_json) return undefined;
-
-  return Option.getOrUndefined(decodeMessageContext(row.context_json));
+  return Option.getOrUndefined(decodeMessageContext(parseJson(row.context_json)));
 }
 
 function linkedPullRequestFor(row: LegacyThreadRow) {
   if (row.linked_pull_request_json === null) return null;
-
-  return Option.getOrNull(decodeLinkedPullRequest(row.linked_pull_request_json));
+  return Option.getOrNull(decodeLinkedPullRequest(parseJson(row.linked_pull_request_json)));
 }
 
 function branchPullRequestFor(row: LegacyThreadRow) {
   if (row.branch_pull_request_json === null) return null;
-
-  return Option.getOrNull(decodeLinkedPullRequest(row.branch_pull_request_json));
-}
-
-function withContext<T extends object>(
-  context: OrchestrationMessageContext | undefined,
-  value: T,
-): T {
-  return context === undefined ? value : { ...value, context };
+  return Option.getOrNull(decodeLinkedPullRequest(parseJson(row.branch_pull_request_json)));
 }
 
 function runtimeModeFor(value: string): OrchestrationV2AppThread["runtimeMode"] {
@@ -220,18 +208,17 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
   const modelSelection = modelSelectionFor(row);
   const branch = row.branch?.trim() || null;
   const worktreePath = row.worktree_path?.trim() || null;
-
-  const pullRequests = Option.getOrElse(decodePullRequests(row.pull_requests_json), () => []);
-
+  const pullRequests = Option.getOrElse(
+    decodePullRequests(parseJson(row.pull_requests_json)),
+    () => [],
+  );
   const linkedPullRequest = linkedPullRequestFor(row);
   const legacyLink = threadPullRequestsOf({ linkedPullRequest })[0];
-
   const importedPullRequests =
     legacyLink !== undefined &&
     !pullRequests.some((link) => threadPullRequestKeysEqual(link, legacyLink))
       ? [...pullRequests, legacyLink]
       : pullRequests;
-
   return {
     createdBy: "system",
     creationSource: "server",
@@ -282,8 +269,7 @@ function messageEvents(
   const updatedAt = dateTimeOr(row.updated_at, createdAt);
   const attachments = attachmentsFor(row);
   const context = contextFor(row);
-
-  const message = withContext<OrchestrationV2ConversationMessage>(context, {
+  const message: OrchestrationV2ConversationMessage = {
     createdBy: row.role === "user" ? "user" : "agent",
     creationSource: "server",
     id: messageId,
@@ -292,12 +278,12 @@ function messageEvents(
     nodeId: null,
     role: row.role,
     text: row.text,
+    ...(context !== undefined ? { context } : {}),
     attachments,
     streaming: false,
     createdAt,
     updatedAt,
-  });
-
+  };
   const baseTurnItem = {
     id: TurnItemId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${row.message_id}`),
     threadId,
@@ -314,9 +300,7 @@ function messageEvents(
     completedAt: updatedAt,
     updatedAt,
   };
-
-  const turnItem = withContext<OrchestrationV2TurnItem>(
-    context,
+  const turnItem: OrchestrationV2TurnItem =
     row.role === "user"
       ? {
           ...baseTurnItem,
@@ -326,6 +310,7 @@ function messageEvents(
           messageId,
           inputIntent: "turn_start",
           text: row.text,
+          ...(context !== undefined ? { context } : {}),
           attachments,
         }
       : {
@@ -333,10 +318,9 @@ function messageEvents(
           type: "assistant_message",
           messageId,
           text: row.text,
+          ...(context !== undefined ? { context } : {}),
           streaming: false,
-        },
-  );
-
+        };
   return [
     {
       id: EventId.make(`${IMPORT_EVENT_PREFIX}:message:${row.message_id}`),
@@ -355,41 +339,39 @@ function messageEvents(
   ];
 }
 
-function chunks<A>(items: ReadonlyArray<A>, size: number): Array<ReadonlyArray<A>> {
-  const result: Array<ReadonlyArray<A>> = [];
-
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-
-  return result;
-}
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const eventSink = yield* EventSink.EventSinkV2;
   const transcriptImports = yield* KeyedLock.make<ThreadId>();
 
-  const listMessages = (threadId: ThreadId) =>
-    sql<LegacyMessageRow>`
+  // The sink commits the message and turn item together. A reservation can survive a
+  // failed batch, and pruning can remove the message event before we mark the import.
+  const listMessageBatch = (threadId: ThreadId, after: MessageCursor | undefined) =>
+    sql<TranscriptRow>`
       SELECT
-        message_id,
-        thread_id,
-        role,
-        text,
-        attachments_json,
-        context_json,
-        is_streaming,
-        created_at,
-        updated_at,
-        ROW_NUMBER() OVER (
-          PARTITION BY thread_id
-          ORDER BY created_at ASC, message_id ASC
-        ) AS ordinal
-      FROM projection_thread_messages
-      WHERE thread_id = ${threadId}
-        AND role IN ('user', 'assistant')
-      ORDER BY created_at ASC, message_id ASC
+        message.message_id,
+        message.thread_id,
+        message.role,
+        CASE WHEN item.turn_item_id IS NULL THEN message.text END AS text,
+        CASE WHEN item.turn_item_id IS NULL THEN message.attachments_json END AS attachments_json,
+        CASE WHEN item.turn_item_id IS NULL THEN message.context_json END AS context_json,
+        message.is_streaming,
+        message.created_at,
+        message.updated_at,
+        item.turn_item_id IS NOT NULL AS imported
+      FROM projection_thread_messages AS message
+      LEFT JOIN orchestration_v2_projection_turn_items AS item
+        ON item.turn_item_id = ${`${IMPORT_EVENT_PREFIX}:turn-item:`} || message.message_id
+       AND item.thread_id = message.thread_id
+      WHERE message.thread_id = ${threadId}
+        AND message.role IN ('user', 'assistant')
+        ${
+          after === undefined
+            ? sql``
+            : sql`AND (message.created_at, message.message_id) > (${after.created_at}, ${after.message_id})`
+        }
+      ORDER BY message.created_at, message.message_id
+      LIMIT ${TRANSCRIPT_MESSAGE_BATCH_SIZE}
     `.pipe(NodeSqliteClient.readOnly);
 
   const listShellMessages = Effect.fn("LegacyV1ThreadImporter.listShellMessages")(function* (
@@ -425,7 +407,6 @@ const make = Effect.gen(function* () {
         ORDER BY message.created_at DESC, message.message_id DESC
         LIMIT 1
       `.pipe(NodeSqliteClient.readOnly);
-
     const latestUser = yield* sql<LegacyMessageRow>`
         SELECT
           message.message_id,
@@ -456,7 +437,6 @@ const make = Effect.gen(function* () {
         ORDER BY message.created_at DESC, message.message_id DESC
         LIMIT 1
       `.pipe(NodeSqliteClient.readOnly);
-
     return [latestUser[0], latest[0]].filter(
       (message, index, selected): message is LegacyMessageRow =>
         message !== undefined &&
@@ -466,7 +446,6 @@ const make = Effect.gen(function* () {
 
   const reconcileShellsBase = Effect.gen(function* () {
     const now = yield* DateTime.now;
-
     const repairRows = yield* sql<LegacyRepairRow>`
       SELECT
         thread.thread_id,
@@ -494,11 +473,13 @@ const make = Effect.gen(function* () {
         thread.active_order_key,
         thread.deleted_at,
         projection.payload_json
-      FROM orchestration_v2_legacy_imports AS legacy_import
-      INNER JOIN projection_threads AS thread
-        ON thread.thread_id = legacy_import.thread_id
-      INNER JOIN orchestration_v2_projection_threads AS projection
+      -- Read markers in import order to keep V2 lookups near each other. CROSS JOIN
+      -- checks only imported shells and reads V1 metadata only for repairs.
+      FROM orchestration_v2_legacy_imports AS legacy_import NOT INDEXED
+      CROSS JOIN orchestration_v2_projection_threads AS projection
         ON projection.thread_id = legacy_import.thread_id
+      CROSS JOIN projection_threads AS thread
+        ON thread.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
          OR json_type(projection.payload_json, '$.snoozedUntil') IS NULL
@@ -510,17 +491,13 @@ const make = Effect.gen(function* () {
          OR json_type(projection.payload_json, '$.activeOrderKey') IS NULL
       ORDER BY thread.created_at ASC, thread.thread_id ASC
     `.pipe(NodeSqliteClient.readOnly);
-
     let repairedThreadCount = 0;
-
     for (const row of repairRows) {
       const decoded = decodeStoredThread(row.payload_json);
-
       if (Option.isNone(decoded)) continue;
       const current = decoded.value;
       const legacy = importedThread(row, now);
       const legacyPullRequests = legacy.pullRequests ?? [];
-
       const repaired: OrchestrationV2AppThread = {
         ...current,
         pinnedAt: current.pinnedAt === undefined ? legacy.pinnedAt : current.pinnedAt,
@@ -557,7 +534,6 @@ const make = Effect.gen(function* () {
         activeOrderKey:
           current.activeOrderKey === undefined ? legacy.activeOrderKey : current.activeOrderKey,
       };
-
       // Later schema additions can require another repair for the same thread.
       const repairId = yield* randomUuidV4;
       yield* eventSink.write({
@@ -576,7 +552,6 @@ const make = Effect.gen(function* () {
       });
       repairedThreadCount += 1;
     }
-
     const rows = yield* sql<LegacyThreadRow>`
       SELECT
         thread.thread_id,
@@ -614,14 +589,11 @@ const make = Effect.gen(function* () {
       )
       ORDER BY thread.created_at ASC, thread.thread_id ASC
     `.pipe(NodeSqliteClient.readOnly);
-
     let importedThreadCount = repairedThreadCount;
     let importedMessageCount = 0;
-
     for (const row of rows) {
       const thread = importedThread(row, now);
       const previews = yield* listShellMessages(thread.id);
-
       const events: Array<OrchestrationV2DomainEvent> = [
         {
           id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${row.thread_id}:created`),
@@ -641,7 +613,6 @@ const make = Effect.gen(function* () {
           payload: thread,
         },
       ];
-
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* Effect.forEach(
@@ -687,7 +658,6 @@ const make = Effect.gen(function* () {
       importedThreadCount += 1;
       importedMessageCount += previews.length;
     }
-
     return { importedThreadCount, importedMessageCount };
   });
 
@@ -734,35 +704,24 @@ const make = Effect.gen(function* () {
           WHERE thread_id = ${threadId}
           LIMIT 1
         `.pipe(NodeSqliteClient.readOnly);
-
         const imported = imports[0];
-
         if (imported === undefined || imported.transcript_imported_at !== null) {
           confirmedTranscriptThreadIds.add(threadId);
-
           return { importedThreadCount: 0, importedMessageCount: 0 };
         }
-
         const importedAt = yield* DateTime.now;
-        const messages = yield* listMessages(threadId);
-
-        // Hint the index to skip V1 events without scanning their payloads.
-        const existingRows = yield* sql<{ readonly event_id: string }>`
-          SELECT event_id
-          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
-          WHERE application_event_version = 2
-            AND aggregate_kind = 'thread'
-            AND stream_id = ${threadId}
-            AND event_id LIKE ${`${IMPORT_EVENT_PREFIX}:message:%`}
-        `.pipe(NodeSqliteClient.readOnly);
-
-        const existing = new Set(existingRows.map((row) => row.event_id));
-
-        const missing = messages.filter(
-          (message) => !existing.has(`${IMPORT_EVENT_PREFIX}:message:${message.message_id}`),
-        );
-
-        for (const batch of chunks(missing, TRANSCRIPT_EVENT_BATCH_SIZE / 2)) {
+        let cursor: MessageCursor | undefined;
+        let messageCount = 0;
+        let importedMessageCount = 0;
+        do {
+          const messages = yield* listMessageBatch(threadId, cursor);
+          cursor = messages.length === TRANSCRIPT_MESSAGE_BATCH_SIZE ? messages.at(-1) : undefined;
+          const batch: Array<LegacyMessageRow> = [];
+          for (const message of messages) {
+            messageCount += 1;
+            if (message.imported === 0) batch.push({ ...message, ordinal: messageCount });
+          }
+          if (batch.length === 0) continue;
           yield* Effect.forEach(
             batch,
             (message) =>
@@ -784,23 +743,22 @@ const make = Effect.gen(function* () {
           yield* eventSink.write({
             events: batch.flatMap((message) => messageEvents(message, importedAt)),
           });
+          importedMessageCount += batch.length;
           yield* Effect.yieldNow;
-        }
-
+        } while (cursor !== undefined);
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql`
           UPDATE orchestration_v2_legacy_imports
           SET
             transcript_imported_at = ${now},
-            imported_message_count = ${messages.length},
+            imported_message_count = ${messageCount},
             last_error = NULL
           WHERE thread_id = ${threadId}
         `;
         confirmedTranscriptThreadIds.add(threadId);
-
         return {
           importedThreadCount: 1,
-          importedMessageCount: missing.length,
+          importedMessageCount,
         };
       }),
     );
@@ -826,10 +784,8 @@ const make = Effect.gen(function* () {
       WHERE transcript_imported_at IS NULL
       ORDER BY shell_imported_at ASC, thread_id ASC
     `.pipe(NodeSqliteClient.readOnly);
-
     let importedThreadCount = 0;
     let importedMessageCount = 0;
-
     for (const row of rows) {
       const result = yield* ensureTranscript(ThreadId.make(row.thread_id)).pipe(
         Effect.catchCauseIf(
@@ -855,12 +811,10 @@ const make = Effect.gen(function* () {
             ),
         ),
       );
-
       importedThreadCount += result.importedThreadCount;
       importedMessageCount += result.importedMessageCount;
       yield* Effect.yieldNow;
     }
-
     return { importedThreadCount, importedMessageCount };
   }).pipe(
     Effect.catchCause((cause) =>

@@ -6,7 +6,6 @@ import { highlightCode, tokenizeCode } from "./highlights";
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("./highlights.testing");
   const highlights = createWasmHighlightsModule();
-
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
 
@@ -32,7 +31,6 @@ describe("highlightCode", () => {
           fontStyle: token.fontStyle ?? null,
         })),
       );
-
       expect(highlightCode(code, "tsx", scheme)).toEqual(expected);
     }
   });
@@ -42,13 +40,11 @@ it("normalizes only requested lines from full-source records, including CRLF and
   const code = `const first = 1;\r\n${" ".repeat(1_001)}/*\r\ninside\r\n*/\r\nconst last = 2;`;
   const source = tokenizeCode(code, "typescript");
   expect(source.byteLength).toBeGreaterThan(0);
-
   for (let line = 0; line < 5; line++) {
     expect(source.highlightLine(line, "dark")).toEqual(
       highlightCode(code, "typescript", "dark")[line],
     );
   }
-
   expect(source.highlightLine(2, "dark")?.[0]?.color).toBe("#737373");
   expect(source.highlightLine(100, "dark")).toBeUndefined();
 });

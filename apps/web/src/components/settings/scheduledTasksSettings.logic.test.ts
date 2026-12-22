@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
+  ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +14,7 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
+  changeDraftProject,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
@@ -20,7 +22,6 @@ import {
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
-
 const environments = [
   { environmentId: laptopId, label: "Laptop" },
   { environmentId: serverId, label: "Server" },
@@ -73,7 +74,6 @@ function group(
 
 const sameIdElsewhere = member("first", serverId);
 const groups = [group("t3code", [first, second, third]), group("other", [other, sameIdElsewhere])];
-
 const tasks = [first, second, third, other, sameIdElsewhere].map((project, index) => ({
   id: `task-${index}`,
   environmentId: project.environmentId,
@@ -89,9 +89,9 @@ describe("scheduled task settings scope", () => {
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
     expect(
-      tasks.flatMap((task) =>
-        matchesScheduledTaskScope(scope, task.environmentId, task.projectId) ? [task.id] : [],
-      ),
+      tasks
+        .filter((task) => matchesScheduledTaskScope(scope, task.environmentId, task.projectId))
+        .map((task) => task.id),
     ).toEqual(expected);
   });
 });
@@ -104,6 +104,7 @@ const legacyTask: ScheduledTask = {
   schedule: { type: "interval", everyMs: 60_000 },
   projectId: ProjectId.make("project"),
   threadId: null,
+  sendMode: "queue",
   workspaceStrategy: { type: "worktree", baseRef: "release" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
@@ -120,12 +121,28 @@ const legacyTask: ScheduledTask = {
 };
 
 describe("fixed-time scheduled tasks", () => {
+  it("restores the saved thread and checkout when the project changes back", () => {
+    const task: ScheduledTask = {
+      ...legacyTask,
+      threadId: ThreadId.make("thread:bound"),
+      threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/checkout" },
+    };
+    const moved = changeDraftProject(taskToDraft(task), "project:other", task);
+    expect(moved.threadId).toBe("");
+    const restored = changeDraftProject(moved, task.projectId, task);
+    expect(restored.threadId).toBe("thread:bound");
+    expect(restored.existingWorktreePath).toBe("/repos/checkout");
+    expect(
+      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task),
+    ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
+  });
+
   it("keeps a fixed run time and rejects a cleared one", () => {
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "fixed_time", timeOfDay: "14:30" },
     });
-
     expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
     // A native time input reports "" when it is cleared or only partly filled.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
@@ -147,24 +164,20 @@ describe("one-time scheduled tasks", () => {
 
   it("rejects a time skipped by daylight saving", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
-
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "once", runAt: "2027-03-14T18:00:00.000Z" },
     });
-
     expect(scheduleFromDraft({ ...draft, runAt: "2027-03-14T02:30" })).toBeNull();
   });
 
   it("keeps the saved offset when an edit stays in an hour that repeats", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
-
     // 01:30 PST, the second 01:30 on 2026-11-01.
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "once", runAt: "2026-11-01T09:30:00.000Z" },
     });
-
     expect(scheduleFromDraft({ ...draft, runAt: "2026-11-01T01:35" })).toEqual({
       type: "once",
       runAt: "2026-11-01T09:35:00.000Z",
@@ -174,7 +187,6 @@ describe("one-time scheduled tasks", () => {
 
 describe("webhook scheduled tasks", () => {
   const signature = { header: "x-signature", encoding: "base64", prefix: "" } as const;
-
   const webhookTask: ScheduledTask = {
     ...legacyTask,
     schedule: { type: "webhook", signature },
@@ -189,14 +201,35 @@ describe("webhook scheduled tasks", () => {
       type: "webhook",
       signature,
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " new " })).toEqual({
       type: "webhook",
       signature: { ...signature, secret: "new" },
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
+  });
+
+  it("omits untouched dedupe settings when renaming a webhook", () => {
+    const dedupe = {
+      replayKey: "{{headers.delivery-id}}",
+      coalesceKey: "{{body.id}}",
+      coalesceWindowSeconds: 120,
+    };
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: { type: "webhook", signature, dedupe },
+    });
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).toStrictEqual({
+      type: "webhook",
+      signature,
+      maxDeliveryAgeMinutes: null,
+    });
+    expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "240" })).toMatchObject({
+      dedupe: { ...dedupe, coalesceWindowSeconds: 240 },
+    });
+    expect(
+      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
+    ).toStrictEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
   });
 
   it("sends filters only when the form changed them", () => {
@@ -204,12 +237,10 @@ describe("webhook scheduled tasks", () => {
       { path: "headers.x-github-event", op: "equals", value: "pull_request" },
       { path: "body.action", op: "in", value: ["opened", "reopened"] },
     ] as const;
-
     const draft = taskToDraft({
       ...webhookTask,
       schedule: { type: "webhook", signature, filters },
     });
-
     expect(draft.filters.map((filter) => filter.op)).toEqual(["equals", "in"]);
     // A title-only save leaves the key out, so the server keeps whatever is stored now.
     expect(scheduleFromDraft({ ...draft, title: "Renamed" })).not.toHaveProperty("filters");
@@ -224,5 +255,25 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
+  });
+
+  it("keeps untouched legacy filter paths when editing other fields, but rejects submitting them", () => {
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: {
+        type: "webhook",
+        signature,
+        filters: [{ path: "body.action.", op: "exists" }],
+      },
+    });
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).not.toHaveProperty("filters");
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" }, undefined, true)).toBeNull();
+    expect(
+      scheduleFromDraft({
+        ...draft,
+        filters: [...draft.filters, { id: "f2", path: "body.repo", op: "exists", value: "" }],
+      }),
+    ).toBeNull();
+    expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
   });
 });

@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -6,13 +5,12 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { useMessages, T, useGT, Var } from "gt-react";
 
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useEnvironmentScope } from "../state/session";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
-import { Predicate } from "effect";
 
 export function KeybindingsConfigWarning({
   message,
@@ -25,6 +23,7 @@ export function KeybindingsConfigWarning({
   configPath: string | null;
   availableEditors: readonly EditorId[];
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canOpenEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors);
@@ -40,8 +39,7 @@ export function KeybindingsConfigWarning({
           onClick={async () => {
             if (!configPath) return;
             const result = await openInEditor(configPath);
-
-            if (Predicate.isTagged(result, "Success")) return;
+            if (result._tag === "Success") return;
             const error = squashAtomCommandFailure(result);
             toastManager.add(
               stackedThreadToast({

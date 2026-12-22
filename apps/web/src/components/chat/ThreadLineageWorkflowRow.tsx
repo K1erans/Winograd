@@ -10,12 +10,13 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronDownIcon, SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { AgentElapsed } from "./AgentElapsed";
+import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "../../lib/utils";
+import { textDirection } from "~/textDirection";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -26,17 +27,15 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
 
-function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
+export function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
   const instants = (key: "startedAt" | "completedAt") =>
     phase.members
       .map((member) => member[key])
       .filter((value) => value !== null)
       .sort();
-
   const running = phase.state === "running";
   const startedAt = instants("startedAt")[0] ?? null;
   const completedAt = running ? null : (instants("completedAt").at(-1) ?? null);
-
   return {
     status: running ? ("running" as const) : ("completed" as const),
     startedAt: running || completedAt !== null ? startedAt : null,
@@ -54,15 +53,12 @@ const PHASE_STATUS_LABEL = {
 
 function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
   if (phase.state === "running") return "running";
-
   if (phase.members.some((member) => member.status === "failed")) return "failed";
-
   if (
     phase.members.some((member) => member.status === "cancelled" || member.status === "interrupted")
   ) {
     return "stopped";
   }
-
   return phase.state === "done" ? "done" : "not started";
 }
 
@@ -87,7 +83,6 @@ function WorkflowMemberRow({
   const trigger = useSideThreadTrigger();
   const threadId = member.childThreadId;
   const canOpen = threadId !== null;
-
   return (
     <li>
       <Tooltip>
@@ -108,11 +103,13 @@ function WorkflowMemberRow({
             providerEntries={providerEntries}
             status={member.status}
           />
-          <span className="min-w-0 flex-1 truncate">{member.title}</span>
+          <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
+            {member.title}
+          </span>
           <span className="sr-only">{member.status}</span>
-          {member.startedAt ? (
+          {member.cached || member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <AgentElapsed agent={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -126,7 +123,7 @@ function WorkflowMemberRow({
             provider={provider}
             providers={providers}
             driver={driver}
-            elapsed={<AgentElapsed agent={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
@@ -168,7 +165,6 @@ export function ThreadLineageWorkflowRow({
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
   const label = group.workflow.workflowName ?? group.workflow.title;
   const phases = group.phases.filter((phase) => phase.members.length > 0);
-
   return (
     <li className="group" data-workflow-expanded={expanded ? "" : undefined}>
       <div className={cn("relative", THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS)}>
@@ -225,7 +221,6 @@ export function ThreadLineageWorkflowRow({
           {phases.map((phase) => {
             const open = phaseOpen.get(phase.index) ?? phase.state === "running";
             const status = phaseStatusLabel(phase);
-
             return (
               <li key={phase.index}>
                 <CollapsibleSectionHeader

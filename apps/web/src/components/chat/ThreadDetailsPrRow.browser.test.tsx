@@ -10,12 +10,12 @@ import {
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import type { useEnvironmentQuerySelector } from "~/state/query";
+import { page, userEvent } from "vite-plus/test/browser";
 
-type QuerySelectorAtom = Parameters<typeof useEnvironmentQuerySelector>[0];
+import "~/index.css";
 
-// SAFETY: tests seed these with only the fields the rows read.
 const state = vi.hoisted(() => ({
+  title: "Test PR",
   issuesSupported: false,
   isDraft: false,
   headSha: "shown-head",
@@ -33,12 +33,10 @@ const state = vi.hoisted(() => ({
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
 }));
 
-// SAFETY: every command the rows run resolves through `state.perform`.
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
-// SAFETY: these mocks return the fields of each hook result the rows read.
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
@@ -49,11 +47,11 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
         { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
       ],
     ])) as never,
+  useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
   useProjects: (() => state.projects) as never,
-  useQuietThreadShell: ((ref: ScopedThreadRef | null) =>
+  useQuietThreadShell: ((ref: unknown) =>
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
-
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
 const queryData = () => ({
@@ -61,7 +59,7 @@ const queryData = () => ({
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
-  title: "Test PR",
+  title: state.title,
   state: "open",
   isDraft: state.isDraft,
   headSha: state.headSha,
@@ -85,14 +83,10 @@ const queryData = () => ({
     rebase: state.mergeMethods.includes("rebase"),
   },
 });
-
-// SAFETY: each query answers with fixture data shaped like the real result.
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: (<B,>(
-    _atom: QuerySelectorAtom,
-    select: (result: AsyncResult.AsyncResult<ReturnType<typeof queryData>, never>) => B,
-  ) => select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
+    select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -106,25 +100,16 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
     isPending: false,
   })) as never,
 }));
-
-// SAFETY: the resolver reads the merge method each test seeds for a project.
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  usePullRequestDefaultMergeMethodResolver: ((
-    _environmentId: EnvironmentId,
-    projectId: ProjectId,
-  ) =>
-    () =>
-      state.projectMergeMethods[String(projectId)]) as never,
+  usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
+    state.projectMergeMethods[String(projectId)]) as never,
 }));
 
-// SAFETY: the rows only call the returned handler.
 vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => state.newThread) as never,
 }));
-
-// SAFETY: the rows read only run, isAllowed and error from the action.
 vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
@@ -133,11 +118,8 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
     error: state.checkoutError,
   })) as never,
 }));
-
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
-
-  // SAFETY: the rows call only add and update on the toast manager.
   return {
     ...actual,
     toastManager: {
@@ -159,7 +141,6 @@ const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
-
 const scratchProject = {
   id: ProjectId.make("scratch"),
   environmentId: EnvironmentId.make("environment"),
@@ -167,7 +148,6 @@ const scratchProject = {
   workspaceRoot: "/home/user/.t3/scratch",
   scripts: [],
 };
-
 const repositoryProject = {
   id: ProjectId.make("repository"),
   environmentId: EnvironmentId.make("environment"),
@@ -203,7 +183,6 @@ it("merges with the last selected merge method", async () => {
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-
   const rerender = () =>
     act(async () => {
       await screen.rerender(
@@ -218,16 +197,13 @@ it("merges with the last selected merge method", async () => {
         />,
       );
     });
-
   await rerender();
-
   const clickMerge = async (scope: ParentNode) =>
     await act(async () => {
       [...scope.querySelectorAll("button")]
         .find((button) => button.textContent?.trim() === "Merge")!
         .click();
     });
-
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
@@ -247,7 +223,7 @@ it("merges with the last selected merge method", async () => {
 });
 
 async function setup() {
-  state.perform.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.checkoutError = null;
   state.newThread.mockReset().mockResolvedValue({
     draftId: DraftId.make("new-draft"),
@@ -258,6 +234,7 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
+  state.title = "Test PR";
   state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
@@ -269,7 +246,6 @@ async function setup() {
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   removeThreadDetailsExpanded(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
-
   return renderUi(null);
 }
 
@@ -330,7 +306,6 @@ it.each([
     },
   ];
   await act(async () => {
-    // SAFETY: the rows read only the project fields this fixture sets.
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
     );
@@ -339,4 +314,35 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
+  await using screen = await setup();
+  const title =
+    "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة في الحساب";
+  state.title = title;
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="#1"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  await userEvent.hover(screen.getByText(title));
+  const label = page.getByText(title, { exact: true }).nth(1);
+  await expect.element(label).toBeVisible();
+  const element = label.element() as HTMLElement;
+  const range = document.createRange();
+  range.setStart(element.firstChild!, 0);
+  range.setEnd(element.firstChild!, "إصلاح".length);
+  const word = range.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
+  expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
 });

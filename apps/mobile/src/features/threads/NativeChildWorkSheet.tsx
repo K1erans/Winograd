@@ -16,7 +16,6 @@ import { useEnvironmentQuery } from "../../state/query";
 
 const stepLabel = (type: string) => {
   const words = type.toLowerCase().replaceAll("_", " ");
-
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
@@ -28,16 +27,13 @@ export function NativeChildWorkSheet(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-
   const query = useEnvironmentQuery<OrchestrationV2GetNativeChildWorkResult, unknown>(
     orchestrationEnvironment.nativeChildWork({
       environmentId: props.environmentId,
       input: { threadId: props.threadId },
     }),
   );
-
   const children = query.data?.children;
-
   return (
     <Sheet title={gt`Subagent work`} onClose={props.onClose}>
       <ScrollView
@@ -83,7 +79,6 @@ export function NativeChildWorkSheet(props: {
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
   const gt = useGT();
   const { child } = props;
-
   return (
     <View className="gap-2">
       <Text className="font-t3-bold text-sm text-foreground">{child.role || gt`Subagent`}</Text>

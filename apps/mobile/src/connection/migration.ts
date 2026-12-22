@@ -31,7 +31,6 @@ const LegacySavedRemoteConnection = Schema.Struct({
 const LegacyConnectionDocument = Schema.Struct({
   connections: Schema.optionalKey(Schema.Array(LegacySavedRemoteConnection)),
 });
-
 const decodeLegacyConnectionDocument = Schema.decodeUnknownEffect(LegacyConnectionDocument);
 
 export class LegacyConnectionMigrationError extends Schema.TaggedError<LegacyConnectionMigrationError>()(
@@ -66,7 +65,6 @@ function migrateConnection(
   }
 
   const connectionId = `bearer:${connection.environmentId}`;
-
   return registerConnectionInCatalog(
     document,
     new BearerConnectionRegistration({
@@ -102,7 +100,6 @@ export const migrateLegacyConnectionCatalog = Effect.fn(
         }),
     ),
   );
-
   const legacy = yield* decodeLegacyConnectionDocument(parsed).pipe(
     Effect.mapError(
       (cause) =>

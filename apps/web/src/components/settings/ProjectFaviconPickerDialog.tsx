@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -22,7 +22,6 @@ import { useProjectFilePickerQuery } from "../files/projectFilesQueryState";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "../ui/command";
 import { toastManager } from "../ui/toast";
 import { ProjectFaviconThumbnail } from "./ProjectFaviconThumbnail";
-import { Predicate } from "effect";
 
 function emptyMessage(
   query: string,
@@ -31,17 +30,14 @@ function emptyMessage(
   resolve: MessageResolver,
 ): string {
   if (error) return error;
-
   if (isPending)
     return query.trim()
       ? resolve(msg("Searching project files…"))
       : resolve(msg("Indexing project files…"));
-
   return query.trim()
     ? resolve(msg("No matching image files."))
     : resolve(msg("No image files found."));
 }
-
 export function canPickExternalProjectFavicon(cwd: string, platform: string): boolean {
   return !isWindowsPlatform(platform) || isWindowsAbsolutePath(cwd);
 }
@@ -60,7 +56,6 @@ export function ProjectFaviconPickerDialog(props: {
   const [query, setQuery] = useState("");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const [isPickingExternal, setIsPickingExternal] = useState(false);
-
   const result = useProjectFilePickerQuery(
     props.environmentId,
     props.cwd,
@@ -68,16 +63,13 @@ export function ProjectFaviconPickerDialog(props: {
     PROJECT_FILE_PICKER_RESULT_LIMIT,
     { imageOnly: true },
   );
-
   const { resolvedTheme } = useTheme();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { onPickExternal: pickExternal, onSelect } = props;
-
   const fileManagerName = getLocalFileManagerName(
     typeof navigator === "undefined" ? "" : navigator.platform,
     m,
   );
-
   const items: CommandPaletteActionItem[] = getProjectFilePickerMatches(
     result.entries,
     result.matchedQuery,
@@ -128,13 +120,13 @@ export function ProjectFaviconPickerDialog(props: {
                         props.onOpenChange(false);
                         onSelect(path);
                       })
-                      .catch((cause: unknown) => {
+                      .catch((error: unknown) => {
                         toastManager.add({
                           type: "error",
                           title: gt`Could not open image picker`,
                           description:
-                            cause instanceof Error
-                              ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
+                            error instanceof Error
+                              ? (thrownErrorMessage(error, m) ?? error.message)
                               : gt`An error occurred.`,
                         });
                       })
@@ -149,7 +141,7 @@ export function ProjectFaviconPickerDialog(props: {
             mode="none"
             items={items.map((item) => item.value)}
             onItemHighlighted={(value) => {
-              setHighlightedItemValue(Predicate.isString(value) ? value : null);
+              setHighlightedItemValue(typeof value === "string" ? value : null);
             }}
             onValueChange={(value) => {
               setHighlightedItemValue(null);

@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 type DesktopSshDiscoveryBridge = Pick<DesktopBridge, "discoverSshHosts">;
 
@@ -13,15 +13,12 @@ export function filterDiscoveredSshHosts(
   query: string,
 ): ReadonlyArray<DesktopDiscoveredSshHost> {
   const normalizedQuery = query.trim().toLowerCase();
-
   if (normalizedQuery.length === 0) return hosts;
 
   const prefixMatches: Array<DesktopDiscoveredSshHost> = [];
   const substringMatches: Array<DesktopDiscoveredSshHost> = [];
-
   for (const host of hosts) {
     const alias = host.alias.toLowerCase();
-
     if (alias.startsWith(normalizedQuery)) {
       prefixMatches.push(host);
     } else if (
@@ -40,7 +37,11 @@ class DesktopSshDiscoveryUnavailableError extends Schema.TaggedError<DesktopSshD
   {},
 ) {
   override get message(): string {
-    return m(msg("Desktop SSH host discovery is unavailable."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Desktop SSH host discovery is unavailable.")];
   }
 }
 
@@ -49,7 +50,11 @@ class DesktopSshDiscoveryError extends Schema.TaggedError<DesktopSshDiscoveryErr
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Failed to discover SSH hosts."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Failed to discover SSH hosts.")];
   }
 }
 
@@ -60,11 +65,9 @@ function getDesktopSshDiscoveryBridge(): DesktopSshDiscoveryBridge | undefined {
 function createDesktopSshHostsStateAtom(getBridge: () => DesktopSshDiscoveryBridge | undefined) {
   const discoverDesktopSshHosts = Effect.fn("discoverDesktopSshHosts")(function* () {
     const bridge = getBridge();
-
     if (!bridge) {
       return yield* new DesktopSshDiscoveryUnavailableError();
     }
-
     return yield* Effect.tryPromise({
       try: (): Promise<ReadonlyArray<DesktopDiscoveredSshHost>> => bridge.discoverSshHosts(),
       catch: (cause) => new DesktopSshDiscoveryError({ cause }),

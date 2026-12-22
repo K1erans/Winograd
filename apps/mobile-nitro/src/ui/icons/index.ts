@@ -10,6 +10,7 @@ import glyph_tabler_circle_dot from "./tabler-circle-dot.svg";
 import glyph_tabler_git_pull_request_closed from "./tabler-git-pull-request-closed.svg";
 import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft.svg";
 import glyph_tabler_robot from "./tabler-robot.svg";
+import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
@@ -77,7 +78,7 @@ import file_zig from "./files/zig.svg";
 import file_zip from "./files/zip.svg";
 
 /** Monochrome glyphs by the SF Symbol-style names apps/mobile gives them; drawn as a tinted mask. */
-const glyphIcons = {
+export const glyphIcons: Record<string, ImageLoader> = {
   "arrow.branch": glyph_tabler_git_branch,
   "arrow.triangle.branch": glyph_tabler_git_branch,
   "arrow.triangle.merge": glyph_tabler_git_merge,
@@ -88,11 +89,12 @@ const glyphIcons = {
   "git.pull-request.closed": glyph_tabler_git_pull_request_closed,
   "git.pull-request.draft": glyph_tabler_git_pull_request_draft,
   robot: glyph_tabler_robot,
+  "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
-} satisfies Record<string, ImageLoader>;
+};
 
 /** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */
-export const fileIcons = {
+export const fileIcons: Record<string, ImageLoader> = {
   agents: file_agents,
   astro: file_astro,
   babel: file_babel,
@@ -157,14 +159,4 @@ export const fileIcons = {
   yml: file_yml,
   zig: file_zig,
   zip: file_zip,
-} satisfies Record<string, ImageLoader>;
-
-const isGlyphIconName = (name: string): name is keyof typeof glyphIcons => name in glyphIcons;
-
-/** The glyph named `name`, if the app draws one. */
-export const glyphIcon = (name: string) => (isGlyphIconName(name) ? glyphIcons[name] : undefined);
-
-const isFileIconName = (name: string): name is keyof typeof fileIcons => name in fileIcons;
-
-/** The file icon for the token `name`, if there is one. */
-export const fileIcon = (name: string) => (isFileIconName(name) ? fileIcons[name] : undefined);
+};

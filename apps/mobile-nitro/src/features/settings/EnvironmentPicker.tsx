@@ -4,6 +4,11 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isSettingsConfigPending,
+  isSettingsScopeConfigPending,
+} from "@t3tools/client-runtime/state/shared-settings";
+import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -29,12 +34,10 @@ export interface SettingsTarget {
 /** Connected environments whose server config has arrived, the ones server settings can show. */
 export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
   const targets: SettingsTarget[] = [];
-
   for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
     if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
       continue;
     }
-
     targets.push({
       environmentId,
       label: presentation.entry.target.label,
@@ -42,9 +45,12 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
       serverConfig: presentation.serverConfig,
     });
   }
-
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
+
+export const settingsConfigPendingAtom = Atom.make((get): boolean =>
+  isSettingsConfigPending(get(environmentPresentations.presentationsAtom).values()),
+).pipe(Atom.withLabel("nitro:settings-config-pending"));
 
 /** `null` means every connected environment is selected (multi-environment scope). */
 const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(null).pipe(
@@ -76,7 +82,13 @@ export function toggleSettingsScopeEnvironment(
   availableTargets: ReadonlyArray<SettingsTarget>,
 ): void {
   const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
-  const next = toggleSettingsEnvironment(current, availableTargets, environmentId);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const next = toggleSettingsEnvironment(
+    current,
+    availableTargets,
+    environmentId,
+    Array.from(presentations.values(), (presentation) => presentation.entry.target),
+  );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
   appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }
@@ -116,6 +128,16 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
+  const scopeConfigPending = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) =>
+      isSettingsScopeConfigPending(presentations, {
+        selectedIds,
+        selectedProjectKey,
+        projectGroups,
+      }),
+  );
+
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -129,6 +151,7 @@ export function useSettingsScopeFilter() {
   return {
     availableTargets,
     selectedTargets,
+    scopeConfigPending,
     selectedIds,
     projectGroups,
     selectableProjectGroups,
@@ -140,35 +163,31 @@ export function useSettingsScopeFilter() {
   };
 }
 
-interface SettingsTargetState {
+/** The environment single-target pages edit: the one picked last, else the first connected. */
+export function useSettingsTarget(): {
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly target: SettingsTarget | null;
-}
-
-/** The environment single-target pages edit: the one picked last, else the first connected. */
-export function useSettingsTarget(): SettingsTargetState {
+} {
   const targets = useAtomValue(settingsTargetsAtom);
   const chosen = useAtomValue(chosenEnvironmentAtom);
   const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
-
   return { targets, target };
-}
-
-interface SettingsEnvironmentMenu {
-  readonly filters: {
-    readonly items: ReadonlyArray<NavigationFilter>;
-    readonly onSelect: (id: string) => void;
-  } | null;
-  readonly noServerTargets: boolean;
 }
 
 /**
  * The Settings header filter menu: chooses which connected environments and optional project scope
  * server-backed pages edit.
  */
-export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
+export function useSettingsEnvironmentMenu(): {
+  readonly filters: {
+    readonly items: ReadonlyArray<NavigationFilter>;
+    readonly onSelect: (id: string) => void;
+  } | null;
+  readonly noServerTargets: boolean;
+  readonly hasAgentFeedback: boolean;
+  readonly hasToolsSettings: boolean;
+} {
   const m = useMessages();
-
   const {
     availableTargets,
     selectedIds,
@@ -184,14 +203,17 @@ export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
 
-  if (availableTargets.length >= 2) {
+  // A selection whose environments are all gone keeps the menu so the user can pick a remaining one.
+  if (
+    availableTargets.length >= 2 ||
+    (availableTargets.length > 0 && selectedTargets.length === 0)
+  ) {
     items.push({
       id: "env:all",
       title: m(msg("All environments")),
       group: envGroup,
       on: selectedIds === null,
     });
-
     for (const entry of availableTargets) {
       items.push({
         id: `env:${entry.environmentId}`,
@@ -209,7 +231,6 @@ export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
       group: projectGroup,
       on: selectedProjectKey === null,
     });
-
     for (const group of selectableProjectGroups) {
       items.push({
         id: `project:${group.key}`,
@@ -222,6 +243,13 @@ export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
 
   return {
     noServerTargets: selectedTargets.length === 0,
+    // As on web, Tools shows once an environment has MCP servers or the Labs gateway on.
+    hasToolsSettings: selectedTargets.some((target) =>
+      hasToolsSettings(target.serverConfig.settings),
+    ),
+    hasAgentFeedback:
+      selectedProjectKey === null &&
+      selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
     filters:
       items.length === 0
         ? null
@@ -230,24 +258,17 @@ export function useSettingsEnvironmentMenu(): SettingsEnvironmentMenu {
             onSelect: (id) => {
               if (id === "env:all") {
                 selectAll();
-
                 return;
               }
-
               if (id.startsWith("env:")) {
-                // SAFETY: "env:"-prefixed ids are only built above as `env:${entry.environmentId}` (plus "env:all", handled earlier), so the remainder is an EnvironmentId.
                 const envId = id.slice(4) as EnvironmentId;
                 toggleEnvironment(envId);
-
                 return;
               }
-
               if (id === "project:all") {
                 selectProject(null);
-
                 return;
               }
-
               if (id.startsWith("project:")) {
                 const key = id.slice(8);
                 selectProject(selectedProjectKey === key ? null : key);
@@ -263,9 +284,7 @@ export function EnvironmentPicker(props: {
   readonly selected: SettingsTarget | null;
 }) {
   const m = useMessages();
-
   if (props.targets.length < 2) return null;
-
   return (
     <GroupedSection title={m(msg("Environment"))}>
       {props.targets.map((target) => (

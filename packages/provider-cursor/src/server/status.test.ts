@@ -12,7 +12,6 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { loadCursorSdk } from "./sdk.ts";
-import { Predicate } from "effect";
 
 const { CursorSdkError } = loadCursorSdk();
 
@@ -23,21 +22,24 @@ function selectDescriptor(
   label: string,
   options: ReadonlyArray<{ id: string; label: string; isDefault?: boolean }>,
 ) {
-  return options.find((option) => option.isDefault)?.id
-    ? {
-        id,
-        label,
-        type: "select" as const,
-        options: [...options],
-        currentValue: options.find((option) => option.isDefault)?.id,
-      }
-    : { id, label, type: "select" as const, options: [...options] };
+  return {
+    id,
+    label,
+    type: "select" as const,
+    options: [...options],
+    ...(options.find((option) => option.isDefault)?.id
+      ? { currentValue: options.find((option) => option.isDefault)?.id }
+      : {}),
+  };
 }
 
 function booleanDescriptor(id: string, label: string, currentValue?: boolean) {
-  return Predicate.isBoolean(currentValue)
-    ? { id, label, type: "boolean" as const, currentValue }
-    : { id, label, type: "boolean" as const };
+  return {
+    id,
+    label,
+    type: "boolean" as const,
+    ...(typeof currentValue === "boolean" ? { currentValue } : {}),
+  };
 }
 
 const baseCursorSettings: CursorSettings = decodeCursorSettings({
@@ -124,7 +126,6 @@ describe("checkCursorProviderStatus", () => {
         Effect.provide(
           CursorSdkCatalog.layerTest((apiKey) => {
             expect(apiKey).toBe("test-cursor-key");
-
             return Effect.succeed({
               user: {
                 apiKeyName: "test-key",
@@ -151,6 +152,29 @@ describe("checkCursorProviderStatus", () => {
           { slug: "internal/cursor-model", isCustom: true },
         ],
       });
+    }),
+  );
+
+  it.effect("reports the bundled Cursor SDK version once the SDK answers", () =>
+    Effect.gen(function* () {
+      const provider = yield* checkCursorProviderStatus(baseCursorSettings, {
+        CURSOR_API_KEY: "test-cursor-key",
+      }).pipe(
+        Effect.provide(
+          CursorSdkCatalog.layerTest(() =>
+            Effect.succeed({
+              user: {
+                apiKeyName: "test-key",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              models: [sdkParameterizedModel],
+            }),
+          ),
+        ),
+      );
+
+      expect(provider.status).toBe("ready");
+      expect(provider.version).toMatch(/^\d+\.\d+\.\d+/);
     }),
   );
 
@@ -219,29 +243,18 @@ describe("checkCursorProviderStatus", () => {
     },
   ])("$name", ({ meFailure, expected }) =>
     Effect.gen(function* () {
-      interface MutableCatalogErrorInput {
-        authenticationFailure: boolean;
-        status?: number;
-        code?: string;
-        cause: unknown;
-      }
-
       const catalog = yield* CursorSdkCatalog.makeCursorSdkCatalog({
-        readUser: () => {
-          const errorInput: MutableCatalogErrorInput = {
-            authenticationFailure: meFailure.status === 401,
-            cause: meFailure,
-          };
-
-          if (meFailure.status !== undefined) errorInput.status = meFailure.status;
-
-          if (meFailure.code !== undefined) errorInput.code = meFailure.code;
-
-          return Effect.fail(new CursorSdkCatalog.CursorSdkCatalogError(errorInput));
-        },
+        readUser: () =>
+          Effect.fail(
+            new CursorSdkCatalog.CursorSdkCatalogError({
+              authenticationFailure: meFailure.status === 401,
+              ...(meFailure.status === undefined ? {} : { status: meFailure.status }),
+              ...(meFailure.code === undefined ? {} : { code: meFailure.code }),
+              cause: meFailure,
+            }),
+          ),
         readModels: () => Effect.succeed([sdkParameterizedModel]),
       });
-
       const provider = yield* checkCursorProviderStatus(baseCursorSettings, {
         CURSOR_API_KEY: "enterprise-key",
       }).pipe(Effect.provideService(CursorSdkCatalog.CursorSdkCatalog, catalog));
@@ -253,14 +266,12 @@ describe("checkCursorProviderStatus", () => {
   it.effect("does not report a single slow catalog read as a provider error", () =>
     Effect.gen(function* () {
       let reads = 0;
-
       const fiber = yield* checkCursorProviderStatus(baseCursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       }).pipe(
         Effect.provide(
           CursorSdkCatalog.layerTest(() => {
             reads += 1;
-
             return reads === 1
               ? Effect.never
               : Effect.succeed({
@@ -275,7 +286,6 @@ describe("checkCursorProviderStatus", () => {
         ),
         Effect.forkChild({ startImmediately: true }),
       );
-
       yield* TestClock.adjust("1 minute");
       const provider = yield* Fiber.join(fiber);
 

@@ -16,19 +16,15 @@ export function threadRouteIsHydrating(input: {
   if (input.detailStatus === "deleted" || input.shellHasError || input.detailHasError) {
     return false;
   }
-
   if (input.isLoadingConnections) {
     return true;
   }
-
   if (!input.environmentRegistered) {
     return false;
   }
-
   if (!input.localCacheRead) {
     return true;
   }
-
   // Only a first attempt is worth waiting out; a reconnecting environment has already failed.
   if (
     input.connectionState === "available" ||
@@ -38,7 +34,6 @@ export function threadRouteIsHydrating(input: {
   ) {
     return false;
   }
-
   return (
     input.connectionState === "connecting" ||
     input.shellStatus === "synchronizing" ||
@@ -68,7 +63,6 @@ export function threadRouteConnectionWait(input: {
   if (!input.environmentActive || input.detailStatus === "deleted") {
     return null;
   }
-
   switch (input.connectionState) {
     case "available":
     case "connecting":
@@ -95,9 +89,7 @@ export function threadUnavailableReason(input: {
   readonly connectionState: EnvironmentConnectionPhase;
 }): ThreadUnavailableReason {
   if (!input.environmentRegistered) return "unknown-environment";
-
   if (!input.environmentEnabled) return "switched-off";
-
   return input.connectionState === "unsupported" ? "unsupported" : "missing";
 }
 
@@ -115,4 +107,40 @@ export function threadDetailErrorIsCurrent<E>(input: {
     Option.isSome(input.error) &&
     !(input.connectionState === "connected" && input.error === input.errorBeforeConnected)
   );
+}
+
+/**
+ * What a chat the workspace reopened by itself does while no shell row proves it. A removal the
+ * shell applied, or its detail, says it is archived or deleted. Cached detail can predate an
+ * unarchive elsewhere, so it closes the chat only when no synced read is coming. A chat with a
+ * page the user opened on it or in it is left alone: closing would take that page along.
+ */
+export function reopenedThreadOutcome(input: {
+  readonly alone: boolean;
+  /** The shell applied the chat's removal in this session, after the app reopened it. */
+  readonly removed: boolean;
+  readonly isLoadingConnections: boolean;
+  readonly environmentRegistered: boolean;
+  readonly connectionState: EnvironmentConnectionPhase;
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly detailHasError: boolean;
+  readonly thread: {
+    readonly archivedAt: string | null;
+    readonly deletedAt: string | null;
+  } | null;
+}): "keep" | "wait" | "close" {
+  const gone =
+    input.thread === null
+      ? input.detailStatus === "deleted"
+      : input.thread.archivedAt !== null || input.thread.deletedAt !== null;
+  if (!input.alone) return "keep";
+  if (input.removed) return "close";
+  if (!gone) return "keep";
+  const synced = input.thread === null || input.detailStatus === "live";
+  const syncComing =
+    !input.detailHasError &&
+    (input.isLoadingConnections ||
+      (input.environmentRegistered &&
+        (input.connectionState === "connecting" || input.connectionState === "connected")));
+  return !synced && syncComing ? "wait" : "close";
 }

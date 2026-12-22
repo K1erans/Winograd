@@ -1,18 +1,9 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
-
-const decodeGlibcProcessReport = Schema.decodeUnknownOption(
-  Schema.Struct({
-    header: Schema.Struct({
-      glibcVersionRuntime: Schema.String,
-    }),
-  }),
-);
 
 export const Platform = Context.Reference<NodeJS.Platform>("@t3tools/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
@@ -32,18 +23,40 @@ export const KernelRelease = Context.Reference<string>(
   },
 );
 
+// Both defaults need the same process report. A failed read can be transient.
+let cachedGlibcVersionRuntime: string | undefined;
+
+// Without excludeNetwork, getReport() does a synchronous reverse DNS lookup per open socket.
+function readGlibcVersionRuntime(): string | undefined {
+  if (cachedGlibcVersionRuntime !== undefined) return cachedGlibcVersionRuntime;
+  const report = process.report as (NodeJS.ProcessReport & { excludeNetwork: boolean }) | undefined;
+  if (!report) return undefined;
+  const excludeNetwork = report.excludeNetwork;
+  try {
+    report.excludeNetwork = true;
+    const header = (report.getReport() as { header?: { glibcVersionRuntime?: unknown } }).header;
+    if (typeof header?.glibcVersionRuntime !== "string") return undefined;
+    cachedGlibcVersionRuntime = header.glibcVersionRuntime;
+    return cachedGlibcVersionRuntime;
+  } catch {
+    return undefined;
+  } finally {
+    report.excludeNetwork = excludeNetwork;
+  }
+}
+
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   "@t3tools/shared/HostProcess/LinuxLibc",
   {
-    defaultValue: () => {
-      try {
-        return Option.isSome(decodeGlibcProcessReport(process.report?.getReport()))
-          ? "gnu"
-          : "musl";
-      } catch {
-        return "musl";
-      }
-    },
+    defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
+  },
+);
+
+/** The running glibc, such as `2.39`; undefined off glibc. */
+export const GlibcVersion = Context.Reference<string | undefined>(
+  "@t3tools/shared/HostProcess/GlibcVersion",
+  {
+    defaultValue: readGlibcVersionRuntime,
   },
 );
 
@@ -123,19 +136,55 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
       const interfaces = Object.values(NodeOS.networkInterfaces())
         .flat()
         .flatMap((entry) => (entry ? [entry.address] : []));
-
       const hostname = NodeOS.hostname();
-
       const resolved = yield* Effect.tryPromise({
         try: () => NodeDns.promises.lookup(hostname, { all: true }),
         catch: (cause) => new HostnameLookupError({ hostname, cause }),
       }).pipe(
         Effect.map((entries) => entries.map((entry) => entry.address)),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
       );
-
       return new Set([...interfaces, ...resolved]);
     }),
+  },
+);
+
+/**
+ * Addresses on interfaces with no link-layer address: VPN and other tunnels
+ * (macOS utun, WireGuard, tun), which no LAN peer reaches.
+ */
+export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
+  "@t3tools/shared/HostProcess/TunnelAddresses",
+  {
+    defaultValue: () =>
+      Effect.sync(
+        () =>
+          new Set(
+            Object.values(NodeOS.networkInterfaces())
+              .flat()
+              .flatMap((entry) =>
+                entry && entry.mac === "00:00:00:00:00:00" ? [entry.address] : [],
+              ),
+          ),
+      ),
+  },
+);
+
+export const NetworkInterfaces = Context.Reference<
+  () => ReturnType<typeof NodeOS.networkInterfaces>
+>("@t3tools/shared/HostProcess/NetworkInterfaces", {
+  defaultValue: () => NodeOS.networkInterfaces,
+});
+
+export const AvailableMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/AvailableMemoryBytes",
+  { defaultValue: () => process.availableMemory },
+);
+
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/TotalMemoryBytes",
+  {
+    defaultValue: () => NodeOS.totalmem,
   },
 );
 

@@ -1,11 +1,15 @@
-import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import {
+  NodeViewContent,
+  NodeViewWrapper,
+  useEditorState,
+  type NodeViewProps,
+} from "@tiptap/react";
 
 import { languageOfInfoString, withInfoStringLanguage } from "~/composer-code-languages";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { MarkdownCodeBlockFrame } from "./MarkdownCodeBlock";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
-import { Predicate } from "effect";
 
 export function ComposerCodeBlockNodeView({
   node,
@@ -14,14 +18,18 @@ export function ComposerCodeBlockNodeView({
   updateAttributes,
 }: NodeViewProps) {
   const resolvedTheme = useRenderedAppearance();
-  const info = Predicate.isString(node.attrs.language) ? node.attrs.language : "";
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: current }) => current.isEditable,
+  });
+  const info = typeof node.attrs.language === "string" ? node.attrs.language : "";
   const language = languageOfInfoString(info);
 
   const changeLanguage = (next: string) => {
+    if (!editor.isEditable) return;
     updateAttributes({ language: withInfoStringLanguage(info, next) });
     const position = getPos();
-
-    if (Predicate.isNumber(position)) {
+    if (typeof position === "number") {
       editor
         .chain()
         .focus(position + 1 + node.content.size)
@@ -40,7 +48,7 @@ export function ComposerCodeBlockNodeView({
         <ComposerCodeBlockLanguagePicker
           language={language}
           theme={resolvedTheme}
-          disabled={!editor.isEditable}
+          disabled={!isEditable}
           onChange={changeLanguage}
         />
       }

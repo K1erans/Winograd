@@ -47,6 +47,5 @@ export function useProviderRuntimeModeLimits(
           mountScope,
         ),
   );
-
   return data?.limits ?? NO_LIMITS;
 }

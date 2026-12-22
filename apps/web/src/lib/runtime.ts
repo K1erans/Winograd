@@ -22,7 +22,6 @@ function configuredRelayUrl(): string {
 }
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
-
 const layerRelayTracing = RelayTracing.layer(
   resolveRelayTracingConfig(),
   {

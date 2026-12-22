@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalDate:off globalTimers:off nodeBuiltinImport:off -- Shared Desktop UtilityProcess Local Mirror layout, connection, fs, containment, schema, and WS transport helpers.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/node-builtin-import -- Shared Desktop UtilityProcess Local Mirror layout, connection, fs, containment, schema, and WS transport helpers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

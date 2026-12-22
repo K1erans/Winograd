@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const HOST = "forgejo.scenario.invalid";
 const REPOSITORY = "demo/release";
@@ -56,7 +56,7 @@ test(
         cwd: repository,
       }),
     );
-    const added = await runPromise(createState(T3_HOME).cli(["project", "add", repository]));
+    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
 
     if (!id) throw new Error("The fixture project was not added.");

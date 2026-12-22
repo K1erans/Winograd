@@ -26,7 +26,7 @@ interface MediaVideoPlayerProps {
   readonly stateClassName?: string | undefined;
   readonly style?: CSSProperties | undefined;
   readonly copyMarkdown?: string | undefined;
-  readonly onRetry?: (() => Promise<string | null>) | undefined;
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
 }
 
@@ -49,12 +49,10 @@ export function MediaVideoPlayer({
   actionsSource,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
-
   const [playbackSource, setPlaybackSource] = useState<{
     src: string;
     revision: string | null;
   } | null>(null);
-
   const [playing, setPlaying] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -84,19 +82,22 @@ export function MediaVideoPlayer({
       const fullscreen =
         document.fullscreenElement?.contains(video) ||
         ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
-
       if (document.hidden && !fullscreen) video.pause();
     };
-
     document.addEventListener("visibilitychange", pauseWhenHidden);
     document.addEventListener("fullscreenchange", pauseWhenHidden);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
-
     return () => {
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       document.removeEventListener("fullscreenchange", pauseWhenHidden);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
       video.pause();
+      // Pausing leaves the download open. React can reattach the ref in the same commit.
+      queueMicrotask(() => {
+        if (video.isConnected) return;
+        video.removeAttribute("src");
+        video.load();
+      });
       // A detached element's pause event never reaches onPause.
       setPlaying(false);
     };
@@ -105,7 +106,6 @@ export function MediaVideoPlayer({
   // On the wrapper, not the video: re-running the video's ref callback would pause playback.
   const observePreload = (player: HTMLSpanElement) => {
     if (src === null || failed || preload === "metadata" || preloaded) return;
-
     return observeIntersection(
       player,
       (entry) => {
@@ -118,11 +118,9 @@ export function MediaVideoPlayer({
   const retry = async () => {
     if (retrying) return;
     setRetrying(true);
-
     const result = await settlePromise(async () => {
       await onRetry?.();
     });
-
     if (AsyncResult.isSuccess(result)) {
       setPlaybackSource(null);
       setFailedSrc(null);
@@ -130,7 +128,6 @@ export function MediaVideoPlayer({
     } else {
       setFailedSrc(src);
     }
-
     setRetrying(false);
   };
 
@@ -188,7 +185,6 @@ export function MediaVideoPlayer({
           style={style}
           onLoadedMetadata={(event) => {
             prepareVideoFirstFrame(event.currentTarget);
-
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
           onPlay={() => {
@@ -200,7 +196,6 @@ export function MediaVideoPlayer({
           onError={() => {
             setPlaying(false);
             setPlaybackSource(null);
-
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);
           }}
         />
@@ -226,6 +221,5 @@ export function MediaVideoPlayer({
       ) : null}
     </span>
   );
-
   return actionsSource ? <MediaActions source={actionsSource}>{player}</MediaActions> : player;
 }

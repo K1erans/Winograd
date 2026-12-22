@@ -2,17 +2,15 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
-const themeJson = (css?: string) => {
-  const theme = {
+const themeJson = (css?: string) =>
+  JSON.stringify({
     version: 1,
     name: "Nyx",
     // The scenario browser is in light mode, and a one-appearance theme only fills that half.
     appearance: "light",
     colors: { canvas: "#f4f1ff", accent: "#6d5ae6" },
-  };
-
-  return JSON.stringify(css ? { ...theme, css } : theme);
-};
+    ...(css ? { css } : {}),
+  });
 
 const NYX_CSS =
   ":root { --keep-both-marker: applied; } [data-settings-page-scroll] { outline: 8px solid #ff2d95; outline-offset: -8px; }";
@@ -29,7 +27,6 @@ test(
       const dialog = screen.getByRole("dialog", "Add a theme");
       await dialog.getByRole("textbox", "Theme JSON").fill(json);
       await dialog.getByRole("button", "Add theme", { exact: true }).tap();
-
       return dialog;
     };
 

@@ -12,7 +12,6 @@ import {
   type BrowserViewportLayout,
   type BrowserViewportResizeDirection,
 } from "./browserViewportLayout";
-import { Match } from "effect";
 
 interface Props {
   readonly layout: BrowserViewportLayout;
@@ -31,7 +30,6 @@ type HandleKind = "horizontal" | "vertical" | "corner";
 
 const EDGE_BUTTON_CLASS =
   "group absolute z-20 touch-none border-0 bg-transparent p-0 outline-none before:absolute before:-inset-1 before:content-[''] focus-visible:bg-foreground/[0.04]";
-
 const EDGE_GRIP_CLASS =
   "pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center text-muted-foreground/55 transition-colors duration-150 group-hover:text-foreground/85 group-focus-visible:text-foreground group-active:text-foreground";
 
@@ -57,9 +55,7 @@ function ResizeHandle(props: {
     onPointerDown,
     onKeyDown,
   } = props;
-
   const gt = useGT();
-
   return (
     <button
       type="button"
@@ -78,28 +74,24 @@ function ResizeHandle(props: {
           active && "text-foreground",
         )}
       >
-        {Match.value(kind).pipe(
-          Match.when("vertical", () => (
-            <span className="flex gap-px" aria-hidden="true">
-              <span className="h-6 w-px rounded-full bg-current" />
-              <span className="h-6 w-px rounded-full bg-current" />
-            </span>
-          )),
-          Match.when("horizontal", () => (
-            <span className="flex flex-col gap-px" aria-hidden="true">
-              <span className="h-px w-6 rounded-full bg-current" />
-              <span className="h-px w-6 rounded-full bg-current" />
-            </span>
-          )),
-          Match.orElse(() => (
-            <span
-              className={cn("relative block size-3", mirrorCorner && "-scale-x-100")}
-              aria-hidden="true"
-            >
-              <span className="absolute bottom-[3px] left-0 h-px w-3 -rotate-45 rounded-full bg-current" />
-              <span className="absolute bottom-0 left-[5px] h-px w-2 -rotate-45 rounded-full bg-current" />
-            </span>
-          )),
+        {kind === "vertical" ? (
+          <span className="flex gap-px" aria-hidden="true">
+            <span className="h-6 w-px rounded-full bg-current" />
+            <span className="h-6 w-px rounded-full bg-current" />
+          </span>
+        ) : kind === "horizontal" ? (
+          <span className="flex flex-col gap-px" aria-hidden="true">
+            <span className="h-px w-6 rounded-full bg-current" />
+            <span className="h-px w-6 rounded-full bg-current" />
+          </span>
+        ) : (
+          <span
+            className={cn("relative block size-3", mirrorCorner && "-scale-x-100")}
+            aria-hidden="true"
+          >
+            <span className="absolute bottom-[3px] left-0 h-px w-3 -rotate-45 rounded-full bg-current" />
+            <span className="absolute bottom-0 left-[5px] h-px w-2 -rotate-45 rounded-full bg-current" />
+          </span>
         )}
       </span>
     </button>
@@ -120,7 +112,6 @@ export function BrowserViewportResizeHandles({
 
   const gt = useGT();
   const shared = { activeDirection, onPointerDown, onKeyDown };
-
   return (
     <>
       <ResizeHandle

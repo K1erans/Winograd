@@ -1,12 +1,11 @@
 import { fakeTimers, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { commands, userEvent } from "vite-plus/test/browser";
 
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 function MergeButton({ scopeKey, onConfirm }: { scopeKey: string; onConfirm: () => void }) {
   const confirm = useInlineActionConfirm(scopeKey);
-
   return (
     <button type="button" {...confirm.props("merge", onConfirm)}>
       {confirm.isArmed("merge") ? "Confirm merge?" : "Merge"}
@@ -17,8 +16,14 @@ function MergeButton({ scopeKey, onConfirm }: { scopeKey: string; onConfirm: () 
 function pressEscape(): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   window.dispatchEvent(event);
-
   return event;
+}
+
+// userEvent.click advances fake timers in real time while Playwright waits, so a slow click
+// can outlast the 3s disarm. A raw press where the arming click left the pointer takes no fake time.
+async function clickAgain(): Promise<void> {
+  await commands.pointerDown();
+  await commands.pointerUp();
 }
 
 it("confirms on the second click and disarms on Escape", async () => {
@@ -34,7 +39,7 @@ it("confirms on the second click and disarms on Escape", async () => {
   await expect.element(button).toHaveTextContent("Merge");
 
   await userEvent.click(button);
-  await userEvent.click(button);
+  await clickAgain();
   expect(onConfirm).toHaveBeenCalledTimes(1);
   await expect.element(button).toHaveTextContent("Merge");
 });
@@ -59,7 +64,6 @@ it.each(["merge", "enable-auto-merge"] as const)(
   async (primaryAction) => {
     const perform = vi.fn(async () => true);
     const { PullRequestPrimaryAction } = await import("./PullRequestDetailActions");
-
     const control = (mergeBlockedReason: string | null) => (
       <PullRequestPrimaryAction
         pullRequestKey="owner/repo/7"
@@ -76,7 +80,6 @@ it.each(["merge", "enable-auto-merge"] as const)(
         resolveConflicts={null}
       />
     );
-
     await using screen = await render(control("Checking stack membership…"));
     using _timers = fakeTimers();
     const button = screen.getByRole("button");
@@ -88,7 +91,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
     await screen.rerender(control(null));
     await userEvent.click(button);
     expect(perform).not.toHaveBeenCalled();
-    await userEvent.click(button);
+    await clickAgain();
     expect(perform).toHaveBeenCalledExactlyOnceWith(primaryAction, "squash");
   },
 );

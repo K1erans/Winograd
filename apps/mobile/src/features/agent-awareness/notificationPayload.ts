@@ -1,27 +1,37 @@
-import type { NotificationContent } from "expo-notifications";
-import { Predicate } from "effect";
-
-type AgentNotificationResponse = {
-  readonly notification?: {
-    readonly request?: {
-      readonly identifier?: string;
-      readonly content?: Pick<NotificationContent, "data">;
-    };
-  };
-};
-
-function dataFromNotificationResponse(
-  response: AgentNotificationResponse,
-): NotificationContent["data"] | null {
-  const data = response.notification?.request?.content?.data;
-
-  return Predicate.isObjectOrArray(data) ? data : null;
+function dataFromNotificationResponse(response: unknown): Record<string, unknown> | null {
+  if (typeof response !== "object" || response === null) {
+    return null;
+  }
+  const notification = (response as { readonly notification?: unknown }).notification;
+  if (typeof notification !== "object" || notification === null) {
+    return null;
+  }
+  const request = (notification as { readonly request?: unknown }).request;
+  if (typeof request !== "object" || request === null) {
+    return null;
+  }
+  const content = (request as { readonly content?: unknown }).content;
+  if (typeof content !== "object" || content === null) {
+    return null;
+  }
+  const data = (content as { readonly data?: unknown }).data;
+  return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : null;
 }
 
-function identifierFromNotificationResponse(response: AgentNotificationResponse): string | null {
-  const identifier = response.notification?.request?.identifier;
-
-  return Predicate.isString(identifier) ? identifier : null;
+function identifierFromNotificationResponse(response: unknown): string | null {
+  if (typeof response !== "object" || response === null) {
+    return null;
+  }
+  const notification = (response as { readonly notification?: unknown }).notification;
+  if (typeof notification !== "object" || notification === null) {
+    return null;
+  }
+  const request = (notification as { readonly request?: unknown }).request;
+  if (typeof request !== "object" || request === null) {
+    return null;
+  }
+  const identifier = (request as { readonly identifier?: unknown }).identifier;
+  return typeof identifier === "string" ? identifier : null;
 }
 
 function encodeThreadDeepLink(input: {
@@ -31,7 +41,6 @@ function encodeThreadDeepLink(input: {
   if (input.environmentId.length === 0 || input.threadId.length === 0) {
     return null;
   }
-
   try {
     return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
   } catch {
@@ -50,7 +59,6 @@ function normalizeThreadDeepLink(value: string): string | null {
   }
 
   const parts = value.split("/");
-
   if (parts.length !== 4 || parts[0] !== "" || parts[1] !== "threads") {
     return null;
   }
@@ -67,23 +75,17 @@ function normalizeThreadDeepLink(value: string): string | null {
 
 export function threadDeepLinkOnScreen(pathname: string): string | null {
   const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
-
   if (!match?.[1] || !match[2]) {
     return null;
   }
-
   return `/threads/${match[1]}/${match[2]}`;
 }
 
-export function extractAgentNotificationDeepLink(
-  response: AgentNotificationResponse,
-): string | null {
+export function extractAgentNotificationDeepLink(response: unknown): string | null {
   const data = dataFromNotificationResponse(response);
   const deepLink = data?.deepLink;
-
-  if (Predicate.isString(deepLink)) {
+  if (typeof deepLink === "string") {
     const normalizedDeepLink = normalizeThreadDeepLink(deepLink);
-
     if (normalizedDeepLink) {
       return normalizedDeepLink;
     }
@@ -91,31 +93,25 @@ export function extractAgentNotificationDeepLink(
 
   const environmentId = data?.environmentId;
   const threadId = data?.threadId;
-
-  if (Predicate.isString(environmentId) && Predicate.isString(threadId)) {
+  if (typeof environmentId === "string" && typeof threadId === "string") {
     return encodeThreadDeepLink({ environmentId, threadId });
   }
-
   return null;
 }
 
 export function routeAgentNotificationResponseOnce(input: {
   readonly handledResponseIds: Set<string>;
-  readonly response: AgentNotificationResponse;
+  readonly response: unknown;
   readonly navigate: (deepLink: string) => void;
 }): void {
   const responseId = identifierFromNotificationResponse(input.response);
-
   if (responseId && input.handledResponseIds.has(responseId)) {
     return;
   }
-
   const deepLink = extractAgentNotificationDeepLink(input.response);
-
   if (deepLink) {
     input.navigate(deepLink);
   }
-
   if (responseId) {
     input.handledResponseIds.add(responseId);
   }

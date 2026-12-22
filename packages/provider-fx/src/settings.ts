@@ -34,5 +34,4 @@ export const FxSettings = makeProviderSettingsSchema(
     order: ["binaryPath"],
   },
 );
-
 export type FxSettings = typeof FxSettings.Type;

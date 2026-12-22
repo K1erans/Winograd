@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:zlib Zstd/gzip framing for streaming Local Mirror packs.
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 

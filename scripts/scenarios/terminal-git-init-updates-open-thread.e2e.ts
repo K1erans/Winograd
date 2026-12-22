@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "An open thread detects a Git repository initialized in the terminal",
@@ -18,14 +18,14 @@ test(
 
     try {
       const added = await runPromise(
-        createState(T3_HOME).cli(["project", "add", project, "--title", "demo"]),
+        makeState(T3_HOME).cli(["project", "add", project, "--title", "demo"]),
       );
 
       const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
 
       if (!projectId) throw new Error("The fixture project was not added.");
       t3.trackProject(projectId);
-      await t3.open();
+      await t3.open("/", { threadDetailsItems: { gitActions: true } });
       await screen.getByRole("button", "New thread in demo", { exact: true }).first().tap();
       const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
 

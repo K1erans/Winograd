@@ -50,7 +50,6 @@ function layerTelemetryFor(
       sampleIntervalMs: 1_000,
     }),
   });
-
   const layerDesktop = desktopSnapshot
     ? DesktopTelemetryReceiver.layerTest({
         latest: Effect.succeedSome(desktopSnapshot),
@@ -61,7 +60,6 @@ function layerTelemetryFor(
         }),
       })
     : DesktopTelemetryReceiver.layerTest();
-
   return ResourceTelemetry.layer.pipe(
     Layer.provide(Layer.mergeAll(layerNative, layerDesktop, ResourceAttribution.layer)),
   );
@@ -101,7 +99,6 @@ describe("ProcessDiagnostics", () => {
       const sampledAtUnixMs = DateTime.toEpochMillis(
         DateTime.makeUnsafe("2026-05-05T10:00:00.000Z"),
       );
-
       const snapshot = makeNativeSnapshot([
         {
           pid: CHILD_PID,
@@ -120,9 +117,7 @@ describe("ProcessDiagnostics", () => {
           ioSemantics: "storage",
         },
       ]);
-
       const sampledAt = DateTime.makeUnsafe(sampledAtUnixMs);
-
       const layerTelemetry = layerTelemetryFor(snapshot, {
         version: 1,
         type: "desktopTelemetry",
@@ -155,7 +150,6 @@ describe("ProcessDiagnostics", () => {
           },
         ],
       });
-
       const layer = ProcessDiagnostics.layer.pipe(Layer.provide(layerTelemetry));
 
       const result = yield* Effect.service(ProcessDiagnostics.ProcessDiagnostics).pipe(
@@ -180,7 +174,6 @@ describe("ProcessDiagnostics", () => {
         Effect.flatMap((processDiagnostics) => processDiagnostics.read),
         Effect.provide(layer),
       );
-
       expect(diagnostics.processes).toEqual([]);
       expect(diagnostics.processCount).toBe(0);
       expect(diagnostics.totalCpuPercent).toBe(0);

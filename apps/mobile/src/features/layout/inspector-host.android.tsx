@@ -18,7 +18,6 @@ function PaneContent(props: {
 }) {
   const gt = useGT();
   const { slot } = useInspectorBarSlot();
-
   return (
     <WorkspaceSlotOptionsContext value={slot}>
       <RenderErrorBoundary
@@ -39,14 +38,12 @@ export function InspectorPanes(props: {
   readonly onClose: () => void;
 }) {
   const panes = useMountedInspectorPanes(props.content);
-
   return (
     <InspectorCloseContext value={props.onClose}>
       <PaneContext value="inspector">
         <View className="flex-1">
           {panes.map((pane) => {
             const visible = pane.key === props.content?.active;
-
             return (
               <View
                 key={pane.key}

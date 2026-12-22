@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
   { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
@@ -20,7 +22,6 @@ const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
 export function attachmentUploadError(cause: unknown): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
-
   return new AttachmentUploadError({
     ...(cause instanceof Error
       ? messageFromError(cause)
@@ -33,7 +34,7 @@ export type AttachmentUploadStatus =
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
-  | { readonly status: "failed"; readonly reason: string };
+  | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
@@ -48,7 +49,7 @@ class UploadKey<Request> implements Equal.Equal {
     this.request = request;
     this.retry = retry;
   }
-  [Equal.symbol](that: Equal.Equal): boolean {
+  [Equal.symbol](that: unknown): boolean {
     return that instanceof UploadKey && that.id === this.id;
   }
   [Hash.symbol](): number {
@@ -56,10 +57,13 @@ class UploadKey<Request> implements Equal.Equal {
   }
 }
 
-type UploadOwner = { readonly key: string };
-
-interface AttachmentUploadStatuses {
-  readonly [key: string]: AttachmentUploadStatus;
+interface Owner {
+  /** Its transfer has begun and has not failed. */
+  started: boolean;
+  /** The environment lost its connection during the transfer. */
+  lostConnection: boolean;
+  /** Where the transfer sends to. */
+  address: string | undefined;
 }
 
 /**
@@ -72,6 +76,8 @@ export function createAttachmentUploadRegistry<Request>(options: {
   readonly environmentId: (request: Request) => EnvironmentId;
   /** Uploads running at once against one environment; the rest wait their turn. */
   readonly concurrencyPerEnvironment: number;
+  /** Where the environment is connected; a reconnect can change it. */
+  readonly address?: (request: Request) => string | undefined;
   /** Uploads one attachment and returns its uploaded id; interrupting it cancels the transfer. */
   readonly upload: (
     request: Request,
@@ -84,11 +90,9 @@ export function createAttachmentUploadRegistry<Request>(options: {
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange?: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
 }) {
-  let statuses: AttachmentUploadStatuses = {};
-
+  let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
   function setStatus(key: string, status: AttachmentUploadStatus | undefined) {
     const previous = statuses[key];
-
     if (
       previous === status ||
       (previous?.status === "uploading" &&
@@ -98,7 +102,6 @@ export function createAttachmentUploadRegistry<Request>(options: {
     )
       return;
     const next = { ...statuses };
-
     if (status) next[key] = status;
     else delete next[key];
     statuses = next;
@@ -106,39 +109,30 @@ export function createAttachmentUploadRegistry<Request>(options: {
   }
 
   const permits = new Map<EnvironmentId, Semaphore.Semaphore>();
-
   const permitsFor = (environmentId: EnvironmentId) => {
     let semaphore = permits.get(environmentId);
-
     if (semaphore === undefined) {
       semaphore = Semaphore.makeUnsafe(options.concurrencyPerEnvironment);
       permits.set(environmentId, semaphore);
     }
-
     return semaphore;
   };
-
   const running = new Map<string, Fiber.Fiber<string, AttachmentUploadError>>();
   // The entry that owns each key's status: an invalidated entry finishing or closing late must
   // not overwrite or clear the status of the entry that replaced it.
-  const owners = new Map<string, UploadOwner>();
-
-  const setOwnStatus = (
-    owner: UploadOwner,
-    key: string,
-    status: AttachmentUploadStatus | undefined,
-  ) => {
+  const owners = new Map<string, Owner>();
+  const setOwnStatus = (owner: Owner, key: string, status: AttachmentUploadStatus | undefined) => {
     if (owners.get(key) === owner) setStatus(key, status);
   };
 
-  const transfer = (key: UploadKey<Request>, owner: UploadOwner) => {
+  const transfer = (key: UploadKey<Request>, owner: Owner) => {
     const request = key.request!;
-
     return Effect.suspend(() => {
+      owner.started = true;
+      owner.address = options.address?.(request);
       if (statuses[key.id]?.status !== "uploading") {
         setOwnStatus(owner, key.id, uploading(0, key.retry));
       }
-
       return options.upload(request, (progress) =>
         setOwnStatus(
           owner,
@@ -151,53 +145,60 @@ export function createAttachmentUploadRegistry<Request>(options: {
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
       Effect.tapError((error) =>
-        Effect.sync(() => setOwnStatus(owner, key.id, { status: "failed", reason: error.message })),
+        Effect.sync(() => {
+          owner.started = false;
+          if (
+            owner.lostConnection &&
+            owners.get(key.id) === owner &&
+            shouldRetryThreadOutboxDelivery(error)
+          ) {
+            // It broke with its connection, so it starts over, now or on the next one.
+            restart(key.id);
+            return;
+          }
+          setOwnStatus(owner, key.id, {
+            status: "failed",
+            reason: error.message,
+            ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
+          });
+        }),
       ),
     );
   };
 
   const scope = Scope.makeUnsafe();
-
   const uploads = Effect.runSync(
     Scope.provide(scope)(
       RcMap.make({
         lookup: Effect.fn("AttachmentUploads.lookup")(function* (key: UploadKey<Request>) {
-          const owner: UploadOwner = { key: key.id };
+          const owner: Owner = { started: false, lostConnection: false, address: undefined };
           owners.set(key.id, owner);
           setStatus(key.id, uploading(0, key.retry));
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               setOwnStatus(owner, key.id, undefined);
-
               if (owners.get(key.id) === owner) owners.delete(key.id);
             }),
           );
-
           // Starts in the holder's call, so an upload begins as soon as something holds it.
           const fiber = yield* Effect.forkScoped(transfer(key, owner), {
             startImmediately: true,
           });
-
           running.set(key.id, fiber);
           fiber.addObserver(() => {
             if (running.get(key.id) === fiber) running.delete(key.id);
           });
-
           return fiber;
         }),
       }),
     ),
   );
-
   let disposed = false;
-
   function holdUpload(key: UploadKey<Request>): () => void {
     if (disposed) return () => {};
-
     const holder = Scope.makeUnsafe();
     Effect.runSync(Scope.provide(holder)(RcMap.get(uploads, key)));
     let released = false;
-
     return () => {
       if (released) return;
       released = true;
@@ -207,19 +208,34 @@ export function createAttachmentUploadRegistry<Request>(options: {
 
   const synced = new Map<string, () => void>();
   let requested: ReadonlyArray<Request> = [];
-
+  let lost: ReadonlySet<EnvironmentId> = new Set();
+  function letGo(id: string) {
+    synced.get(id)?.();
+    synced.delete(id);
+  }
+  /** The connection came back at another address, and the transfer still sends to the old one. */
+  const isStranded = (owner: Owner | undefined, request: Request) => {
+    if (!owner?.lostConnection || owner.address === undefined) return false;
+    const address = options.address?.(request);
+    return address !== undefined && address !== owner.address;
+  };
   function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string) {
     if (disposed) return;
     requested = requests;
     const keys = new Map(requests.map((request) => [options.key(request), request]));
-
-    for (const [id, release] of synced) {
-      if (keys.has(id)) continue;
-      synced.delete(id);
-      release();
-    }
-
+    for (const id of synced.keys()) if (!keys.has(id)) letGo(id);
     for (const [id, request] of keys) {
+      const owner = owners.get(id);
+      if (lost.has(options.environmentId(request))) {
+        if (!owner?.started) {
+          letGo(id);
+          continue;
+        }
+        owner.lostConnection = true;
+      } else if (statuses[id]?.status === "uploading" && isStranded(owner, request)) {
+        // Starts over below, unless a send still waits for this transfer.
+        letGo(id);
+      }
       if (!synced.has(id)) synced.set(id, holdUpload(new UploadKey(id, request, id === retryKey)));
     }
   }
@@ -233,8 +249,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
   function restart(key: string) {
     const retry = statuses[key]?.status === "failed";
     invalidate(key);
-    synced.get(key)?.();
-    synced.delete(key);
+    letGo(key);
     syncUploads(requested, retry ? key : undefined);
   }
 
@@ -243,8 +258,13 @@ export function createAttachmentUploadRegistry<Request>(options: {
     hold(request: Request): () => void {
       return holdUpload(new UploadKey(options.key(request), request));
     },
-    /** Holds exactly these uploads; anything no longer requested and held nowhere else stops. */
-    sync(requests: ReadonlyArray<Request>) {
+    /**
+     * Holds exactly these uploads; anything no longer requested and held nowhere else stops. In a
+     * disconnected environment a transfer that has begun goes on, because its bytes travel on
+     * their own request. The others start on the next connection.
+     */
+    sync(requests: ReadonlyArray<Request>, disconnected: ReadonlySet<EnvironmentId> = new Set()) {
+      lost = disconnected;
       syncUploads(requests);
     },
     invalidate,
@@ -258,9 +278,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
         if (disposed) return Effect.fail(attachmentUploadError(new Error("Upload cancelled.")));
         const key = options.key(request);
         const retry = statuses[key]?.status === "failed";
-
         if (retry) restart(key);
-
         return RcMap.get(uploads, new UploadKey(key, request, retry)).pipe(
           Effect.flatMap(Fiber.join),
           Effect.scoped,

@@ -7,11 +7,9 @@ import { FileSaveCoordinator } from "./fileSaveCoordinator";
 
 function deferred() {
   let resolve!: (result: AtomCommandResult<void, never>) => void;
-
   const promise = new Promise<AtomCommandResult<void, never>>((resolvePromise) => {
     resolve = resolvePromise;
   });
-
   return { promise, resolve };
 }
 
@@ -23,14 +21,11 @@ describe("FileSaveCoordinator", () => {
   it("keeps pending state until an edit made during a write is also saved", async () => {
     vi.useFakeTimers();
     const firstWrite = deferred();
-
     const persist = vi
       .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
       .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValueOnce(AsyncResult.success(undefined));
-
     const onPendingChange = vi.fn();
-
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
       persist,
@@ -53,11 +48,9 @@ describe("FileSaveCoordinator", () => {
 
   it("saves an edit made inside the debounce window when the editor closes", async () => {
     vi.useFakeTimers();
-
     const persist = vi
       .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
       .mockResolvedValue(AsyncResult.success(undefined));
-
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
       persist,
@@ -76,12 +69,10 @@ describe("FileSaveCoordinator", () => {
   it("flushes an edit made while a write was in flight when the editor closes", async () => {
     vi.useFakeTimers();
     const inFlight = deferred();
-
     const persist = vi
       .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
       .mockReturnValueOnce(inFlight.promise)
       .mockResolvedValue(AsyncResult.success(undefined));
-
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
       persist,
@@ -100,10 +91,36 @@ describe("FileSaveCoordinator", () => {
     expect(persist).toHaveBeenLastCalledWith("latest");
   });
 
+  it("debounces edits made after a flush instead of writing each one immediately", async () => {
+    vi.useFakeTimers();
+    const inFlight = deferred();
+    const persist = vi
+      .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
+      .mockReturnValueOnce(inFlight.promise)
+      .mockResolvedValue(AsyncResult.success(undefined));
+    const coordinator = new FileSaveCoordinator({
+      debounceMs: 500,
+      persist,
+      onPendingChange: vi.fn(),
+      onConfirmed: vi.fn(),
+    });
+
+    coordinator.change("first");
+    await vi.advanceTimersByTimeAsync(500);
+    coordinator.flush();
+    coordinator.change("typed after flush");
+    inFlight.resolve(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith("typed after flush");
+  });
+
   it("leaves the file pending when the latest write fails", async () => {
     vi.useFakeTimers();
     const onPendingChange = vi.fn();
-
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
       persist: vi

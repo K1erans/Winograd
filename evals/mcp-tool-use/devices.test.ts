@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads and gunzips recorded fixtures synchronously at module load
 import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -8,26 +8,18 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  AGENT_DEVICE_SHELL,
-  deviceFailure,
-  type DeviceWorld,
-  makeDeviceTools,
-  type ShellCall,
-} from "./devices.ts";
+import { AGENT_DEVICE_SHELL, deviceFailure, makeDeviceTools, type ShellCall } from "./devices.ts";
 import {
   buildBase,
   buildMessages,
   makeSample,
   McpToolUseCase,
-  type Serializable,
   t3SubagentContext,
   t3SystemAppend,
 } from "./run.ts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
-
 const world = {
   devices: [
     {
@@ -41,16 +33,15 @@ const world = {
     },
   ],
   deviceHosts: { [MAC]: "build-mac" },
-} satisfies DeviceWorld;
-
-// A device mock as a case file writes it.
-const screenshotFailure: Serializable = JSON.parse(
-  '{"_tag": "DeviceOperationError", "operation": "screenshot", "reason": "request_failed", "cause": null}',
-);
-
+};
+const screenshotFailure = {
+  _tag: "DeviceOperationError",
+  operation: "screenshot",
+  reason: "request_failed",
+  cause: null,
+};
 const decodeCase = Schema.decodeUnknownSync(McpToolUseCase);
-
-const deviceCase = (setup: Readonly<Record<string, Serializable>>) =>
+const deviceCase = (setup: object) =>
   decodeCase({
     id: "device-case",
     area: "device-manager",
@@ -61,13 +52,11 @@ const deviceCase = (setup: Readonly<Record<string, Serializable>>) =>
     prompt: "Show a fresh screenshot of the iPhone on build-mac.",
     expect: {},
   });
-
 const capture = JSON.parse(
   NodeZlib.gunzipSync(
     NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
   ).toString(),
 ).request.provider_native;
-
 const model = "claude-opus-5-5";
 const base = buildBase(capture, { model, keepUserInstructions: false });
 const json = (text: string) => JSON.parse(text);
@@ -105,22 +94,17 @@ it.effect("answers device calls with T3's handlers over the case's world", () =>
 it.effect("gives a native subagent T3's SubagentStart context instead of T3's append", () =>
   Effect.gen(function* () {
     const subagentContext = yield* Effect.promise(() => t3SubagentContext(model));
-
     const native = {
       ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
       subagentContext,
     };
-
     const system = (blocks: typeof base.system) =>
       blocks.map((block) => String(block.text)).join("");
-
     assert.include(system(base.system), t3SystemAppend(model));
     assert.notInclude(system(native.system), t3SystemAppend(model));
     const testCase = deviceCase({ role: "native-subagent" });
-
     const shown = (sample: typeof native) =>
       buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
-
     const reminders = shown(native)?.join("\n") ?? "";
     // A ref without T3's hook gives the subagent nothing.
     assert.equal(
@@ -129,11 +113,11 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
     );
     assert.include(reminders, subagentContext);
     // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
-    const blocks = shown({ ...native, subagentContext: "## Winograd devices" }) ?? [];
+    const blocks = shown({ ...native, subagentContext: "## T3 Code devices" }) ?? [];
     assert.equal(blocks.at(-2), testCase.prompt);
     assert.equal(
       blocks.at(-1),
-      "<system-reminder>\nSubagentStart hook additional context: ## Winograd devices\n</system-reminder>",
+      "<system-reminder>\nSubagentStart hook additional context: ## T3 Code devices\n</system-reminder>",
     );
   }),
 );
@@ -145,21 +129,17 @@ it("pins agent-device's help to the version T3 installs", () => {
       "utf8",
     ),
   );
-
   assert.include(AGENT_DEVICE_SHELL, `agent-device ${versions["agent-device"]} prints this help`);
 });
 
 // agent-device 0.21.31's errors as a real Mac printed them (stderr, exit status 1).
 const NO_SESSION =
   "Error (SESSION_NOT_FOUND): No active session. Run open first.\nHint: Run open first or pass an explicit device selector.";
-
 const APP_RECORDING_BEFORE_OPEN =
   "Error (INVALID_ARGS): record start with app scope and an explicit session requires an active app session; run open <app> first, or use --scope device to record the full screen\nHint: Check command arguments and run --help for usage examples.";
-
 /** agent-device 0.21.31's snapshot-runtime-binding refusal, with the CLI's default hint. */
 const iosSnapshotRefused = (session: string) =>
   `Error (SESSION_NOT_FOUND): iOS snapshot requires an active app session on the target device. Run open first (for example: open --session ${session} --platform ios --device "<name>" <app>).\nHint: Run open first or pass an explicit device selector.`;
-
 const APP_RECORDING_WITHOUT_APP =
   "Error (UNKNOWN): App-scoped recording requires an active app session; open the app under test before recording.\nHint: Unexpected internal error. Retry with --debug and report the diagnostics log if it persists.";
 
@@ -171,13 +151,10 @@ it.effect("answers the returned launcher as agent-device does before and after o
     const { command, targetArgs, session: bound } = opened.agentDevice;
     // This ref's launcher: a bound one names its session; the shared one takes device_open's flags.
     const session: string = bound ?? targetArgs[targetArgs.indexOf("--session") + 1];
-
     const line = (args: string) =>
       bound === undefined ? `${command} ${args} ${targetArgs.join(" ")}` : `${command} ${args}`;
-
     const history: Array<ShellCall> = [];
     const answer = (args: string) => tools.sessionError(history, line(args));
-
     const ran = (args: string, output: string) =>
       history.push({ tool: "Bash", input: { command: line(args) }, output });
 
@@ -189,15 +166,12 @@ it.effect("answers the returned launcher as agent-device does before and after o
         `\\nDiagnostics Log: /home/user/\\.agent-device/remote-diagnostics/${session}/requests/[\\da-f]{16}\\.ndjson$`,
       ),
     );
-
     for (const args of ["press @e3 --settle", 'fill @e5 "hello world"', "scroll down", "home"]) {
       assert.include(answer(args), NO_SESSION, args);
     }
-
     assert.include(answer("record start /tmp/run.mp4"), APP_RECORDING_BEFORE_OPEN);
     // An iOS snapshot needs an app open in the session.
     assert.include(answer("snapshot -i"), iosSnapshotRefused("sim"));
-
     // With the device selector both refs pass, these run without a session.
     for (const args of [
       "open",
@@ -210,7 +184,6 @@ it.effect("answers the returned launcher as agent-device does before and after o
     ]) {
       assert.isUndefined(answer(args), args);
     }
-
     // Unknown flags, JSON output and compound commands stay with the simulator.
     assert.isUndefined(answer("screenshot --bogus /tmp/shot.png"));
     assert.isUndefined(answer("screenshot --json /tmp/shot.png"));

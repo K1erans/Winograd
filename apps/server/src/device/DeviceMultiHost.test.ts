@@ -8,7 +8,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerSettings from "../serverSettings.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
-import { createDeviceHubOperations } from "./DeviceHubOperations.ts";
+import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import * as DeviceService from "./DeviceService.ts";
 
 it.effect("keeps hosts independent when serials collide and another host fails", () =>
@@ -37,7 +37,6 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         ),
       ),
     );
-
     const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
       const run = (command: string) =>
         Effect.succeed({
@@ -45,11 +44,10 @@ it.effect("keeps hosts independent when serials collide and another host fails",
           stderr: "",
           code: 0,
         });
-
       const ready: DeviceHost.DeviceHostAgentReady = {
         nodePath: process.execPath,
         hub: { origin: `http://${id}` },
-        devices: createDeviceHubOperations({
+        devices: makeDeviceHubOperations({
           hostId: id,
           origin: `http://${id}`,
           http,
@@ -64,7 +62,6 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         run,
         helpers: { serveSimAxSettings: null, serveSimCli: null },
       };
-
       return {
         id,
         label: id,
@@ -93,29 +90,27 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         stop: Effect.void,
       };
     };
-
     const hosts = new Map(["a", "b", "offline"].map((id) => [id, host(id, id === "offline")]));
     const writeStarted = yield* Deferred.make<void>();
     const finishWrite = yield* Deferred.make<void>();
     const order: string[] = [];
-
     const service = yield* DeviceService.makeWithHosts(hosts, undefined, () =>
       Effect.gen(function* () {
         order.push("write started");
         yield* Deferred.succeed(writeStarted, undefined);
         yield* Deferred.await(finishWrite);
         order.push("write finished");
-
         return "/host-config.json";
       }),
     ).pipe(Effect.provide(NodeCrypto.layer));
-
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ enableDeviceSupport: true });
     expect(yield* service.agentReadinessIfSupported("b")).not.toBeNull();
     const listed = yield* service.list;
     expect(listed.devices.map((device) => device.hostId).sort()).toEqual(["a", "b"]);
+    expect(listed.hostStatus).toBe("idle");
     expect(listed.hostStatuses.offline?.status).toBe("failed");
     const threadId = ThreadId.make("thread");
-
     for (const hostId of ["a", "b"])
       yield* service.open({ threadId, hostId, deviceId: "emulator-5554", platform: "android" });
     yield* service.close({ threadId, hostId: "a", deviceId: "emulator-5554" });
@@ -124,13 +119,10 @@ it.effect("keeps hosts independent when serials collide and another host fails",
     expect(state.sessions.map((session) => session.hostId)).toEqual(["b"]);
     expect(state.hostStatuses.a?.status).toBe("ready");
     expect(state.hostStatuses.offline?.status).toBe("failed");
-
     const targeting = yield* service
       .agentTarget({ threadId, hostId: "b", deviceId: "emulator-5554" })
       .pipe(Effect.forkChild);
-
     yield* Deferred.await(writeStarted);
-
     const replacing = yield* service
       .withLifecycleLock(
         Effect.gen(function* () {
@@ -140,7 +132,6 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         }),
       )
       .pipe(Effect.forkChild);
-
     yield* Deferred.succeed(finishWrite, undefined);
     yield* Fiber.join(targeting);
     yield* Fiber.join(replacing);
@@ -162,7 +153,7 @@ it.effect("keeps hosts independent when serials collide and another host fails",
   }).pipe(
     Effect.provide(
       ServerSettings.layerTest({
-        enableDeviceSupport: true,
+        enableDeviceSupport: false,
         enableAgentDeviceAccess: true,
       }),
     ),

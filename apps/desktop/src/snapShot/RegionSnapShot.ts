@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Child-process deadlines run outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
+// oxlint-disable effecttsgo/global-timers -- Child-process deadlines run outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Electron from "electron";
@@ -9,7 +9,6 @@ import type { ActiveWindow } from "./ActiveWindow.ts";
 const CAPTURE_TIMEOUT_MS = 15_000;
 
 export type RegionSnapShotRequest = { readonly region: Electron.Rectangle };
-
 export type RegionSnapShotResult =
   | {
       readonly type: "result";
@@ -19,8 +18,6 @@ export type RegionSnapShotResult =
     }
   | { readonly type: "error"; readonly message: string };
 
-export type RegionSnapShotMessage = "ready" | RegionSnapShotResult;
-
 export type RegionSnapShotSource = {
   readonly appIcon?: Electron.NativeImage;
   readonly name: string;
@@ -28,7 +25,7 @@ export type RegionSnapShotSource = {
 
 export type RegionSnapShotChild = {
   readonly send: (request: RegionSnapShotRequest) => void;
-  readonly onMessage: (listener: (message: RegionSnapShotMessage) => void) => void;
+  readonly onMessage: (listener: (message: unknown) => void) => void;
   readonly onExit: (listener: () => void) => void;
   readonly kill: () => void;
 };
@@ -39,14 +36,9 @@ function forkRegionSnapShotChild(workerPath: string): RegionSnapShotChild {
     execArgv: [],
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
-
   return {
     send: (request) => child.send(request),
-    onMessage: (listener) =>
-      child.on("message", (message) =>
-        // SAFETY: RegionSnapShotWorker posts only "ready" or a RegionSnapShotResult.
-        listener(message as RegionSnapShotMessage),
-      ),
+    onMessage: (listener) => child.on("message", listener),
     onExit: (listener) => {
       child.once("exit", listener);
       child.once("error", listener);
@@ -68,7 +60,6 @@ export function startRegionSnapShotProcess(
   fork: (workerPath: string) => RegionSnapShotChild = forkRegionSnapShotChild,
 ): RegionSnapShotProcess {
   let child: RegionSnapShotChild;
-
   try {
     child = fork(workerPath);
   } catch {
@@ -78,30 +69,23 @@ export function startRegionSnapShotProcess(
       close: () => undefined,
     };
   }
-
   const ready = Promise.withResolvers<void>();
   const result = Promise.withResolvers<{ width: number; height: number; png: Buffer }>();
   let settled = false;
-
   const finish = (error?: Error, value?: { width: number; height: number; png: Buffer }) => {
     if (settled) return;
     settled = true;
     ready.resolve();
-
     if (value) result.resolve(value);
     else result.reject(error ?? new Error("Windows window capture failed."));
     child.kill();
   };
-
   child.onMessage((message) => {
     if (message === "ready") {
       ready.resolve();
-
       return;
     }
-
-    const response = message;
-
+    const response = message as RegionSnapShotResult;
     if (response.type === "error") finish(new Error(response.message));
     else if (response.type === "result") {
       finish(undefined, {
@@ -120,20 +104,15 @@ export function startRegionSnapShotProcess(
     },
     capture: async (region) => {
       if (settled) throw new Error("Windows window capture helper already used.");
-
       const timeout = setTimeout(
         () => finish(new Error("Windows window capture timed out. Try again.")),
         CAPTURE_TIMEOUT_MS,
       );
-
       timeout.unref();
-
       try {
         await ready.promise;
-
         if (settled) return await result.promise;
         child.send({ region });
-
         return await result.promise;
       } finally {
         clearTimeout(timeout);
@@ -152,43 +131,41 @@ export type RegionSnapShotPool = {
   readonly close: () => void;
 };
 
-export function createRegionSnapShotPool(
+export function makeRegionSnapShotPool(
   workerPath: string,
   start: (workerPath: string) => RegionSnapShotProcess = startRegionSnapShotProcess,
 ): RegionSnapShotPool {
   let standby: RegionSnapShotProcess | undefined;
   let inFlight: RegionSnapShotProcess | undefined;
   let closed = false;
-
+  let keepWarm = true;
   const warm = () => {
-    if (closed || standby?.alive) return;
+    if (closed) return;
+    keepWarm = true;
+    if (standby?.alive) return;
     standby = start(workerPath);
   };
-
   const cool = () => {
+    keepWarm = false;
     standby?.close();
     standby = undefined;
   };
-
   return {
     warm,
     cool,
     capture: async (region) => {
       if (closed) throw new Error("Windows window capture is unavailable.");
-
       if (inFlight?.alive) {
         throw new Error("Windows window capture is still in progress. Try again.");
       }
-
       const current = standby?.alive ? standby : start(workerPath);
       standby = undefined;
       inFlight = current;
-
       try {
         return await current.capture(region);
       } finally {
         if (inFlight === current) inFlight = undefined;
-        warm();
+        if (keepWarm) warm();
       }
     },
     close: () => {
@@ -206,7 +183,6 @@ export async function captureRegionWindowSnapshot(
 ): Promise<{ readonly source: RegionSnapShotSource; readonly png: Buffer }> {
   const shot = await pool.capture(active.bounds);
   const scale = Math.min(maxSize.width / shot.width, maxSize.height / shot.height, 1);
-
   const png =
     scale < 1
       ? Electron.nativeImage
@@ -218,7 +194,6 @@ export async function captureRegionWindowSnapshot(
           })
           .toPNG()
       : shot.png;
-
   return {
     source: {
       name: active.title.trim() || active.owner.name.trim() || "Window",

@@ -7,7 +7,6 @@ import {
   type ServerConfig,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -17,6 +16,8 @@ export interface ThreadRowPermissions {
   readonly triageOnly: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
+  /** The machine has Thread groups on and this connection may change its threads. */
+  readonly canGroupThreads: boolean;
 }
 
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
@@ -24,6 +25,7 @@ export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   triageOnly: true,
   canShareWithGuest: false,
   canMoveThreads: false,
+  canGroupThreads: false,
 };
 
 function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions): boolean {
@@ -31,15 +33,15 @@ function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions
     left.canOperateThread === right.canOperateThread &&
     left.triageOnly === right.triageOnly &&
     left.canShareWithGuest === right.canShareWithGuest &&
-    left.canMoveThreads === right.canMoveThreads
+    left.canMoveThreads === right.canMoveThreads &&
+    left.canGroupThreads === right.canGroupThreads
   );
 }
 
 function sessionHasOperateScope(result: AsyncResult.AsyncResult<AuthSessionState, unknown>) {
   const session = AsyncResult.getOrElse(result, () => null);
-
   return (
-    !Predicate.isTagged(result, "Failure") &&
+    result._tag !== "Failure" &&
     session !== null &&
     sessionGrantsScope(session, AuthOrchestrationOperateScope)
   );
@@ -55,21 +57,17 @@ export function createThreadRowPermissionsAtom(input: {
   readonly moveThreadPermissionAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }): Atom.Atom<ReadonlyMap<EnvironmentId, ThreadRowPermissions>> {
   let previous = new Map<EnvironmentId, ThreadRowPermissions>();
-
   return Atom.make((get) => {
     const configs = get(input.configsAtom);
     const next = new Map<EnvironmentId, ThreadRowPermissions>();
     let changed = false;
-
     for (const environmentId of get(input.environmentIdsAtom)) {
       const session = get(input.sessionStateAtom(environmentId));
       const config = configs.get(environmentId);
       const canOperateThread = sessionHasOperateScope(session);
-
       // Until the host answers, only settle, snooze and their undo are offered: they can queue.
       const triageOnly =
         !sessionDeniesScope(session, AuthOrchestrationOperateScope) && !canOperateThread;
-
       const computed: ThreadRowPermissions = {
         canOperateThread,
         triageOnly,
@@ -79,10 +77,9 @@ export function createThreadRowPermissionsAtom(input: {
         ),
         canMoveThreads:
           get(input.moveThreadPermissionAtom(environmentId)) && offersLinkedEnvironments(config),
+        canGroupThreads: canOperateThread && config?.settings.threadGroupsEnabled === true,
       };
-
       const prior = previous.get(environmentId);
-
       if (prior !== undefined && samePermissions(prior, computed)) {
         next.set(environmentId, prior);
       } else {
@@ -90,11 +87,9 @@ export function createThreadRowPermissionsAtom(input: {
         changed = true;
       }
     }
-
     if (changed || next.size !== previous.size) {
       previous = next;
     }
-
     return previous;
   }).pipe(Atom.withLabel("thread-row-permissions"));
 }

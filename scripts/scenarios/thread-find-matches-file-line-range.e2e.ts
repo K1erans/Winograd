@@ -7,13 +7,11 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo", { "src/notes.ts": "// Notes\n".repeat(64) });
-
     const thread = await t3.thread({
       project,
       title: "File review",
       messages: ["See [src/notes.ts](src/notes.ts#L42-L64)"],
     });
-
     await t3.open(thread);
     await screen.getByRole("button", /^Agent See/).tap();
     await browser
@@ -23,7 +21,6 @@ test(
 
     await browser.keyboard.press("Control+f");
     await screen.getByRole("searchbox", "Find in thread").fill("L42–64");
-
     try {
       await expect
         .poll(

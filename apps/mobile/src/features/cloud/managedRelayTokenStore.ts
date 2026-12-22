@@ -28,7 +28,6 @@ const ManagedRelayAccessTokenCacheSchema = Schema.fromJsonString(
 const decodeManagedRelayAccessTokenCache = Schema.decodeUnknownEffect(
   ManagedRelayAccessTokenCacheSchema,
 );
-
 const encodeManagedRelayAccessTokenCache = Schema.encodeEffect(ManagedRelayAccessTokenCacheSchema);
 
 export class ManagedRelayTokenStoreError extends Schema.TaggedError<ManagedRelayTokenStoreError>()(

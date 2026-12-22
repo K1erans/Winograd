@@ -29,7 +29,6 @@ import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 const fixture = vi.hoisted(() => ({
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   environment: undefined as EnvironmentRegistry.EnvironmentRegistry["Service"] | undefined,
   active: "active",
   listeners: new Set<() => void>(),
@@ -42,17 +41,14 @@ vi.mock("react-native", () => ({
     },
     addEventListener: (_event: string, listener: () => void) => {
       fixture.listeners.add(listener);
-
       return { remove: () => fixture.listeners.delete(listener) };
     },
   },
 }));
-
 vi.mock("../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
   const { EnvironmentRegistry } = await import("@t3tools/client-runtime/connection");
-
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.suspend(() =>
@@ -61,11 +57,9 @@ vi.mock("../connection/runtime", async () => {
     ),
   };
 });
-
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make({ environment: { capabilities: { threadPullRequests: true } } });
-
   return {
     environmentServerConfigsAtom: Atom.make(new Map()),
     serverEnvironment: { configValueAtom: () => config },
@@ -76,16 +70,13 @@ import { ThreadPrDemandProvider } from "./thread-pr-demand";
 import { useThreadPr } from "./use-thread-pr";
 
 const environmentId = EnvironmentId.make("sidebar-environment");
-
 const reference = {
   projectId: ProjectId.make("project"),
   repository: "acme/app",
   number: 12,
   url: "https://github.com/acme/app/pull/12",
 };
-
 function thread(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
-  // SAFETY: the pull-request demand hook only reads the shell fields set here and in overrides.
   return {
     environmentId,
     id: ThreadId.make("thread"),
@@ -97,7 +88,6 @@ function thread(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThr
 }
 
 const setup = Effect.fn("TestThreadPr.setup")(function* () {
-  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
@@ -108,96 +98,82 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
   const requests: Array<{ environmentId: EnvironmentId; input: PullRequestRef }> = [];
   let state = "open";
   let replyGate: Latch.Latch | null = null;
-
   const target = new PrimaryConnectionTarget({
     environmentId,
     label: "Sidebar environment",
     httpBaseUrl: "https://sidebar.test",
     wsBaseUrl: "wss://sidebar.test",
   });
-
-  const supervisor = yield* Effect.gen(function* () {
-    return EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target,
-      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-        ...AVAILABLE_CONNECTION_STATE,
-        phase: "connected" as const,
-        desired: true,
-        network: "online" as const,
-        attempt: 1,
-        generation: 1,
-      }),
-      session: yield* SubscriptionRef.make(
-        // SAFETY: the summary hook only calls these two client methods and awaits `ready`.
-        Option.some<RpcSession>({
-          client: {
-            [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
-              Effect.gen(function* () {
-                requests.push({ environmentId: currentEnvironment, input });
-
-                if (replyGate !== null) yield* replyGate.await;
-
-                return {
-                  ...input,
-                  provider: "github",
-                  state,
-                  title: `Change ${input.number}`,
-                  url: `https://github.com/${input.repository}/pull/${input.number}`,
-                  baseBranch: "main",
-                  headBranch: "feature",
-                  isDraft: false,
-                  updatedAt: null,
-                };
-              }),
-            [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
-          },
-          ready: Effect.void,
-        } as never),
-      ),
-      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    });
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target,
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connected" as const,
+      desired: true,
+      network: "online" as const,
+      attempt: 1,
+      generation: 1,
+    }),
+    session: yield* SubscriptionRef.make(
+      Option.some({
+        client: {
+          [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
+            Effect.gen(function* () {
+              requests.push({ environmentId: currentEnvironment, input });
+              if (replyGate !== null) yield* replyGate.await;
+              return {
+                ...input,
+                provider: "github",
+                state,
+                title: `Change ${input.number}`,
+                url: `https://github.com/${input.repository}/pull/${input.number}`,
+                baseBranch: "main",
+                headBranch: "feature",
+                isDraft: false,
+                updatedAt: null,
+              };
+            }),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+        },
+        ready: Effect.void,
+      } as unknown as RpcSession),
+    ),
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
   });
-
   let currentEnvironment = environmentId;
-
-  const environment: Pick<
-    EnvironmentRegistry.EnvironmentRegistry["Service"],
-    "entries" | "run" | "followStream" | "stateChanges"
-  > = {
+  const environment = {
     entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
       new Map(),
     ),
     run: (id, effect) => {
       currentEnvironment = id;
-
       return Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
     },
     followStream: (_id, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     stateChanges: () => SubscriptionRef.changes(supervisor.state),
-  };
-
-  // SAFETY: the hook under test only uses the four registry members implemented above.
-  fixture.environment = environment as EnvironmentRegistry.EnvironmentRegistry["Service"];
+  } satisfies Pick<
+    EnvironmentRegistry.EnvironmentRegistry["Service"],
+    "entries" | "run" | "followStream" | "stateChanges"
+  >;
+  fixture.environment =
+    environment as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
   const registry = AtomRegistry.make();
   const container = document.createElement("div");
   const root = createRoot(container);
   let mounts = 0;
-
   function Row({ value, name }: { value: EnvironmentThreadShell; name: string }) {
     const [passive] = useState(() => ++mounts);
     const pr = useThreadPr(value);
-
     return (
       <output data-name={name} data-passive={passive}>
         {pr?.accessibilityLabel ?? "none"}
       </output>
     );
   }
-
   return {
     requests,
     get mounts() {
@@ -253,7 +229,6 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
     async appState(next: string) {
       await act(async () => {
         fixture.active = next;
-
         for (const listener of fixture.listeners) listener();
       });
     },

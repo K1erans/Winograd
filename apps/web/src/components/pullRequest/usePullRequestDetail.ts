@@ -9,7 +9,6 @@ import {
   type PullRequestRef,
   type ProjectId,
 } from "@t3tools/contracts";
-import type { Types } from "effect";
 import { useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
@@ -36,14 +35,12 @@ export function pullRequestPanelReference(target: {
   readonly number: number;
   readonly host?: string | undefined;
 }): PullRequestRef {
-  return target.host
-    ? {
-        projectId: target.projectId,
-        repository: target.repository,
-        number: target.number,
-        host: target.host,
-      }
-    : { projectId: target.projectId, repository: target.repository, number: target.number };
+  return {
+    projectId: target.projectId,
+    repository: target.repository,
+    number: target.number,
+    ...(target.host ? { host: target.host } : {}),
+  };
 }
 
 const internedReferences = new Map<string, PullRequestRef>();
@@ -61,15 +58,11 @@ export function internPullRequestReference(reference: PullRequestRef): PullReque
     reference.expectedAccountId ?? null,
     reference.allowStale ?? null,
   ]);
-
   const interned = internedReferences.get(key);
-
   if (interned !== undefined) return interned;
-
   // Losing old entries only costs those pull requests one extra render.
   if (internedReferences.size >= 500) internedReferences.clear();
   internedReferences.set(key, reference);
-
   return reference;
 }
 
@@ -85,35 +78,30 @@ export function usePullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   listEntry: PullRequestListEntry | null,
+  options?: { readonly loadActivity?: boolean },
 ) {
+  const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
-
   const activityQuery = useEnvironmentQuery(
-    pullRequestEnvironment.activity({ environmentId, input: reference }),
+    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
-
   const serverConfigs = useServerConfigs();
-
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
-
   const checksQuery = useEnvironmentQuery(
     supportsChecks && detailQuery.data !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null,
   );
-
   const liveDetail = resolvePullRequestDetailChecks(
     detailQuery.data,
     checksQuery.data,
     checksQuery.dataUpdatedAt >= detailQuery.dataUpdatedAt,
   );
-
   usePullRequestChecksRefresh({
     refresh: () => {
       if (!checksQuery.isPending && !detailQuery.isPending) checksQuery.refresh();
@@ -125,7 +113,6 @@ export function usePullRequestDetail(
     key: `workspace-pr-checks:${environmentId}:${reference.projectId}:${reference.host}:${reference.repository}:${reference.number}`,
     checks: liveDetail?.checks ?? [],
   });
-
   const [cachedDetail, setCachedDetail] = useState(() =>
     readPullRequestDetailSnapshot(
       typeof window === "undefined" ? undefined : window.localStorage,
@@ -133,9 +120,7 @@ export function usePullRequestDetail(
       reference,
     ),
   );
-
   const [cachedDetailKey, setCachedDetailKey] = useState(scopeKey);
-
   if (cachedDetailKey !== scopeKey) {
     setCachedDetailKey(scopeKey);
     setCachedDetail(
@@ -149,24 +134,30 @@ export function usePullRequestDetail(
   } else if (detailQuery.data !== null && detailQuery.data !== cachedDetail) {
     setCachedDetail(detailQuery.data);
   }
-
   const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
     restoreDetail: true,
   });
-
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const activity = activityQuery.data;
-
+  // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
+  const [retainedActivity, setRetainedActivity] = useState<{
+    readonly key: string;
+    readonly data: PullRequestActivity | null;
+  }>(() => ({ key: scopeKey, data: activityQuery.data }));
+  const currentRetainedActivity = retainedActivity.key === scopeKey ? retainedActivity.data : null;
+  if (retainedActivity.key !== scopeKey) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  } else if (activityQuery.data !== null && activityQuery.data !== retainedActivity.data) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  }
+  const activity = activityQuery.data ?? currentRetainedActivity;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
     cached: cachedDetail,
     reference,
   });
-
   // Every hook runs above this line: a hook between the merge and the panel's plain readers of
   // `detail` would cost it its cache scope.
   const listSummary = listEntry === null ? null : pullRequestListEntryToSummary(listEntry);
-
   // The row can come from the page's stored snapshot, which no answer has published yet.
   const sharedSummary = newestDisplayedPullRequestSummary(
     resolvedCoreDetail,
@@ -175,7 +166,8 @@ export function usePullRequestDetail(
     reference,
     pendingEdits,
   );
-
+  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
+  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
   const coreDetail =
     resolvedCoreDetail === null || sharedSummary === null || sharedSummary === resolvedCoreDetail
       ? resolvedCoreDetail
@@ -201,18 +193,6 @@ export function usePullRequestDetail(
               : sharedSummary.mergedAt,
           isDraft: sharedSummary.isDraft ?? resolvedCoreDetail.isDraft,
         };
-
-  const optionalActivity: Pick<
-    Types.Mutable<PullRequestActivity>,
-    "reviewThreadsTruncated" | "overviewThreads"
-  > = {};
-
-  if (activity?.reviewThreadsTruncated !== undefined)
-    optionalActivity.reviewThreadsTruncated = activity.reviewThreadsTruncated;
-
-  if (activity?.overviewThreads !== undefined)
-    optionalActivity.overviewThreads = activity.overviewThreads;
-
   const detail =
     coreDetail === null
       ? null
@@ -251,22 +231,23 @@ export function usePullRequestDetail(
           ),
           commentsTruncated: activity?.commentsTruncated ?? false,
           reviewThreads: activity?.reviewThreads ?? [],
-          ...optionalActivity,
+          ...(activity?.reviewThreadsTruncated === undefined
+            ? {}
+            : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),
+          ...(activity?.overviewThreads === undefined
+            ? {}
+            : { overviewThreads: activity.overviewThreads }),
           commits: activity?.commits ?? [],
           reactions: activity?.reactions ?? [],
         };
-
   // Keep the shown detail through refreshes that only restamp it, so the panel's tree can skip
   // re-rendering. Code that orders local edits against observations reads `observedAt` instead.
   const [shownDetail, setShownDetail] = useState(detail);
-
   const stableDetail =
     detail !== shownDetail && samePullRequestReadExceptStamps(shownDetail, detail)
       ? shownDetail
       : detail;
-
   if (stableDetail !== shownDetail) setShownDetail(stableDetail);
-
   return {
     canWriteSourceControl,
     detailQuery,

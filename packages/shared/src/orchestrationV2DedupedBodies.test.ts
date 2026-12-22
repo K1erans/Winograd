@@ -3,30 +3,30 @@ import {
   CheckpointScopeId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
   TurnItemId,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   boundedSnapshotProjection,
   omitLocalVisibleTurnItems,
 } from "./orchestrationV2BoundedSnapshot.ts";
-import { dedupeSnapshotBodies, restoreSnapshotBodies } from "./orchestrationV2DedupedBodies.ts";
+import {
+  dedupeSnapshotBodies,
+  restoreSnapshotBodies,
+  restoreSubagentBodies,
+  restoreTurnItemBodies,
+} from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
 const PARENT = ThreadId.make("thread:bodies-parent");
-const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+const at = "2026-10-01T00:00:00.000Z";
 
-function item(id: string, fields: Partial<OrchestrationV2TurnItem>, threadId = THREAD) {
-  // SAFETY: wire-form fixture (ISO string timestamps) standing in for a decoded item; dedupe
-  // only reads ids, type, and body fields, and tests compare it structurally.
+function item(id: string, fields: Record<string, unknown>, threadId = THREAD) {
   return {
     id: TurnItemId.make(id),
     threadId,
@@ -43,7 +43,7 @@ function item(id: string, fields: Partial<OrchestrationV2TurnItem>, threadId = T
     completedAt: at,
     updatedAt: at,
     ...fields,
-  } as OrchestrationV2TurnItem;
+  } as unknown as OrchestrationV2TurnItem;
 }
 
 const message = (id: string, role: "user" | "assistant", text: string) => ({
@@ -60,14 +60,12 @@ const message = (id: string, role: "user" | "assistant", text: string) => ({
   createdAt: at,
   updatedAt: at,
 });
-
 const files = [{ path: "src/a.ts", kind: "modified", additions: 3, deletions: 1 }];
-
 const subagent = {
   id: NodeId.make("node:task"),
   prompt: "do the task",
   result: "final result",
-} satisfies Partial<OrchestrationV2Subagent>;
+} as Partial<OrchestrationV2Subagent>;
 
 const userMessage = (id: string, messageId: string, text: string) =>
   item(id, {
@@ -79,14 +77,12 @@ const userMessage = (id: string, messageId: string, text: string) =>
     createdBy: "user",
     creationSource: "web",
   });
-
 const assistantMessage = (id: string, messageId: string, text: string, threadId = THREAD) =>
   item(
     id,
     { type: "assistant_message", messageId: MessageId.make(messageId), text, streaming: false },
     threadId,
   );
-
 const checkpoint = (id: string, checkpointId: string, itemFiles: typeof files) =>
   item(id, {
     type: "checkpoint",
@@ -100,26 +96,30 @@ const local: OrchestrationV2TurnItem[] = [
   assistantMessage("assistant", "m-assistant", "hi there"),
   assistantMessage("stale", "m-stale", "older text"),
   userMessage("empty", "m-empty", ""),
-  checkpoint("checkpoint", "c-1", files),
+  checkpoint(
+    "checkpoint",
+    "c-1",
+    files.map((file) => ({ ...file })),
+  ),
+  checkpoint("stale-checkpoint", "c-1", [
+    { path: "src/a.ts", kind: "modified", additions: 3, deletions: 2 },
+  ]),
   checkpoint("orphan-checkpoint", "c-missing", files),
   checkpoint("no-files", "c-empty", []),
   item("task", {
     type: "subagent",
     subagentId: subagent.id,
     origin: "app_owned",
-    driver: ProviderDriverKind.make("codex"),
-    providerInstanceId: ProviderInstanceId.make("codex"),
+    driver: "codex",
+    providerInstanceId: "codex",
     childThreadId: null,
     prompt: "do the task",
     result: "partial result",
   }),
 ];
-
 // A fork's inherited row may name a message id this thread also has; its record lives elsewhere.
 const inherited = assistantMessage("inherited", "m-assistant", "hi there", PARENT);
 
-// SAFETY: wire-form partial projection (string timestamps); body dedupe reads only messages,
-// checkpoints, subagents, turnItems, and visibleTurnItems.
 const projection = {
   thread: { id: THREAD },
   messages: [
@@ -158,7 +158,6 @@ function markers(value: OrchestrationV2ThreadProjection) {
       const marked = ["textOmitted", "filesOmitted", "promptOmitted", "resultOmitted"].filter(
         (key) => key in item,
       );
-
       return marked.length === 0 ? [] : [[String(item.id), marked]];
     }),
   );
@@ -185,5 +184,86 @@ describe("deduped snapshot bodies", () => {
     expect(
       boundedSnapshotProjection({ projection: compact!, turnItemsOmitLocalVisible: true }),
     ).toEqual(projection);
+  });
+  it("restores a compacted preview from a marked record while preserving omission markers", () => {
+    const dedupedItem = {
+      prompt: "",
+      result: null,
+      promptOmitted: true as const,
+      resultOmitted: true as const,
+    };
+    const compactedRecord = {
+      prompt: "preview prompt…",
+      result: "preview result…",
+      promptOmitted: true as const,
+      resultOmitted: true as const,
+    };
+
+    expect(restoreSubagentBodies(dedupedItem, compactedRecord)).toEqual({
+      prompt: "preview prompt…",
+      result: "preview result…",
+      promptOmitted: true,
+      resultOmitted: true,
+    });
+  });
+
+  it("does not clobber a compacted non-null result preview when previous result was null", () => {
+    const settledCompacted = {
+      prompt: "",
+      result: "settled result preview…",
+      promptOmitted: true as const,
+      resultOmitted: true as const,
+    };
+    const previousRunning = {
+      prompt: "full running prompt",
+      result: null,
+    };
+
+    expect(restoreSubagentBodies(settledCompacted, previousRunning)).toEqual({
+      prompt: "full running prompt",
+      result: "settled result preview…",
+      resultOmitted: true,
+    });
+  });
+
+  it("preserves filesOmitted on empty or partial checkpoint restores and strips markers only when complete", () => {
+    const emptySource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [],
+      subagent: () => undefined,
+    };
+    const compacted = {
+      ...checkpoint("cp-empty-record", "c-missing-files", []),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true as const,
+    };
+    expect(restoreTurnItemBodies(compacted, emptySource)).toBe(compacted);
+
+    const completeSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [
+        { path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 },
+        { path: "src/b.ts", kind: "modified", additions: 4, deletions: 1 },
+      ],
+      subagent: () => undefined,
+    };
+    const completeRestored = restoreTurnItemBodies(compacted, completeSource);
+    expect(completeRestored).toMatchObject({
+      files: completeSource.checkpointFiles(),
+    });
+    expect("filesOmitted" in completeRestored).toBe(false);
+    expect("filesTotal" in completeRestored).toBe(false);
+
+    const cappedSource = {
+      messageText: () => undefined,
+      checkpointFiles: () => [{ path: "src/a.ts", kind: "modified", additions: 6, deletions: 2 }],
+      subagent: () => undefined,
+    };
+    const cappedRestored = restoreTurnItemBodies(compacted, cappedSource);
+    expect(cappedRestored).toMatchObject({
+      files: cappedSource.checkpointFiles(),
+      filesTotal: { count: 2, additions: 10, deletions: 3 },
+      filesOmitted: true,
+    });
   });
 });

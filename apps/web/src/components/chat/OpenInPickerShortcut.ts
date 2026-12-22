@@ -4,14 +4,15 @@ import {
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { parseCustomOpenProfileTargetId, usePreferredOpenTarget } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
-import { m } from "../../i18n/messages";
+
 import { announce } from "../../lib/announce";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { Predicate } from "effect";
@@ -24,14 +25,16 @@ export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
  * exactly what the button on screen would. A missing or disabled button leaves the chord to the
  * bubble-phase fallback below. Capture phase, so a focused terminal does not swallow the chord.
  */
-export function registerOpenFavoriteEditorCommand(): () => void {
+export function registerOpenFavoriteEditorCommand(view: Window = window): () => void {
   return registerCommands(
     {
       "editor.openFavorite": (event) => {
         if (event.repeat) return false;
 
         const button = [
-          ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
+          ...view.document.querySelectorAll<HTMLButtonElement>(
+            `[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`,
+          ),
         ].at(-1);
 
         if (button === undefined || button.disabled) return false;
@@ -39,7 +42,7 @@ export function registerOpenFavoriteEditorCommand(): () => void {
         button.click();
       },
     },
-    { capture: true },
+    { view, capture: true },
   );
 }
 
@@ -56,6 +59,7 @@ export function useOpenFavoriteEditorShortcut({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
 }) {
+  const m = useMessages();
   const openIn = useOpenInDispatch(environmentId, "open in editor");
   const { customProfiles } = openIn;
 
@@ -69,6 +73,8 @@ export function useOpenFavoriteEditorShortcut({
     }),
     customProfiles,
   );
+  // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
+  const view = useOwnerWindow();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
@@ -97,6 +103,7 @@ export function useOpenFavoriteEditorShortcut({
             action: "open-profile",
             targetPath: openInCwd,
             profileId: profile.id,
+            exactPath: true,
           })
           .then((result) => {
             if (Predicate.isTagged(result, "Success"))
@@ -108,13 +115,14 @@ export function useOpenFavoriteEditorShortcut({
 
       // SAFETY: preferredTarget is not a custom profile id, so it is a built-in EditorId.
       const editor = preferredTarget as EditorId;
-      const label = editorLabelForPlatform(editor, navigator.platform);
+      const label = editorLabelForPlatform(editor, navigator.platform, m);
 
       void openIn
         .dispatch({
           action: "open-editor",
           targetPath: openInCwd,
           editor,
+          exactPath: true,
         })
         .then((result) => {
           if (Predicate.isTagged(result, "Success"))
@@ -122,8 +130,8 @@ export function useOpenFavoriteEditorShortcut({
         });
     };
 
-    window.addEventListener("keydown", handler);
+    view.addEventListener("keydown", handler);
 
-    return () => window.removeEventListener("keydown", handler);
-  }, [customProfiles, enabled, keybindings, openIn, openInCwd, preferredTarget]);
+    return () => view.removeEventListener("keydown", handler);
+  }, [m, view, customProfiles, enabled, keybindings, openIn, openInCwd, preferredTarget]);
 }

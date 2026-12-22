@@ -10,7 +10,6 @@ import {
   type ProviderInstanceMutation,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -23,6 +22,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   claudeConfigDir,
@@ -37,25 +37,20 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   async function run(providerInstanceMutation: ProviderInstanceMutation) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.mutateProviderInstance,
       { environmentId: environment.environmentId, input: { patch: {}, providerInstanceMutation } },
       { reportFailure: false, reportDefect: false },
     );
-
     pendingRef.current = false;
     setPending(false);
-
-    if (AsyncResult.isSuccess(result)) return true;
-
+    if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(
@@ -64,10 +59,8 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
           : m(msg`Could not save the ${{ provider: "Claude" }} account.`),
       );
     }
-
     return false;
   }
-
   return { run, pending, error, setError };
 }
 
@@ -83,7 +76,6 @@ export function ClaudeAccount(props: {
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-
   const status = !provider.enabled
     ? m(msg("Turned off"))
     : provider.auth.status === "authenticated"
@@ -93,14 +85,12 @@ export function ClaudeAccount(props: {
         : !provider.installed
           ? m(msg("Not installed"))
           : null;
-
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
       environment.serverConfig.managedPolicy,
       `providerInstances.${provider.instanceId}`,
     );
-
   const remove = async () => {
     const choice = await showAlert(
       m(msg`Remove ${{ account: name }}?`),
@@ -112,10 +102,8 @@ export function ClaudeAccount(props: {
         { title: m(msg("Remove")), style: "destructive" },
       ],
     );
-
     if (choice === 1) void run({ operation: "remove", instanceId: provider.instanceId });
   };
-
   return (
     <View>
       <View
@@ -130,12 +118,19 @@ export function ClaudeAccount(props: {
           paddingBottom: 12,
         }}
       >
+        <ProviderIcon driver={provider.driver} size={22} />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+          <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
             {name}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-            {[status, configDir || m(msg("Default config folder"))].filter(Boolean).join(" · ")}
+            {[
+              name === "Claude" ? null : "Claude",
+              status,
+              configDir || m(msg("Default config folder")),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </Text>
         </View>
         {editing ? null : (
@@ -158,7 +153,6 @@ export function ClaudeAccount(props: {
             ]}
             onSelect={(id) => {
               if (pending) return;
-
               if (id === "edit") setEditing(true);
               else if (id === "remove") void remove();
             }}
@@ -190,7 +184,6 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
   const m = useMessages();
   const theme = useTheme();
   const [adding, setAdding] = useState(false);
-
   if (adding) {
     return (
       <ClaudeAccountForm
@@ -201,8 +194,7 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
       />
     );
   }
-
-  // apps/mobile's ListActionRow: a tinted icon and label with a description under it.
+  // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
     <Pressable
       onPress={() => setAdding(true)}
@@ -217,12 +209,12 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
         paddingBottom: 10,
       }}
     >
-      <Icon name="plus" size={22} color={theme.primary} />
+      <Icon name="plus" size={22} color={theme.icon} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={theme.primary} numberOfLines={0}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
           {m(msg`Add ${{ provider: "Claude" }} account`)}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(
             msg`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`,
           )}
@@ -239,7 +231,6 @@ function AccountField(props: {
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
-
   return (
     <TextInput
       placeholder={props.placeholder}
@@ -263,7 +254,6 @@ function ClaudeAccountForm(props: {
   const theme = useTheme();
   const [draft, setDraft] = useState(props.initial);
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
-
   const save = () => {
     const plan = planClaudeAccountSave(
       {
@@ -274,18 +264,14 @@ function ClaudeAccountForm(props: {
       },
       m,
     );
-
     if ("error" in plan) {
       setError(plan.error);
-
       return;
     }
-
     void run(plan.mutation).then((saved) => {
       if (saved) onDone();
     });
   };
-
   return (
     <View layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>

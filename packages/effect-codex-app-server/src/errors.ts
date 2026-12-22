@@ -1,7 +1,5 @@
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import type * as SchemaIssue from "effect/SchemaIssue";
-import { Predicate } from "effect";
 
 const CodexAppServerRequestOperation = Schema.Literals([
   "decode-payload",
@@ -9,7 +7,6 @@ const CodexAppServerRequestOperation = Schema.Literals([
   "handle-request",
   "receive-response",
 ]);
-
 type CodexAppServerRequestOperation = typeof CodexAppServerRequestOperation.Type;
 
 const CodexAppServerSchemaIssueKind = Schema.Literals([
@@ -25,7 +22,6 @@ const CodexAppServerSchemaIssueKind = Schema.Literals([
   "Forbidden",
   "OneOf",
 ]);
-
 type CodexAppServerSchemaIssueKind = typeof CodexAppServerSchemaIssueKind.Type;
 
 interface CodexAppServerSchemaIssueDiagnostics {
@@ -43,23 +39,22 @@ const schemaIssueDiagnostics = (root: SchemaIssue.Issue): CodexAppServerSchemaIs
     issueCount += 1;
     issueKinds.add(issue._tag);
     maximumPathDepth = Math.max(maximumPathDepth, pathDepth);
-
-    Match.value(issue).pipe(
-      Match.tag("Filter", "Encoding", (nested) => {
-        visit(nested.issue, pathDepth);
-      }),
-      Match.tag("Pointer", (pointer) => {
-        visit(pointer.issue, pathDepth + pointer.path.length);
-      }),
-      Match.tag("Composite", "AnyOf", (group) => {
-        for (const child of group.issues) visit(child, pathDepth);
-      }),
-      Match.orElse(() => {}),
-    );
+    switch (issue._tag) {
+      case "Filter":
+      case "Encoding":
+        visit(issue.issue, pathDepth);
+        break;
+      case "Pointer":
+        visit(issue.issue, pathDepth + issue.path.length);
+        break;
+      case "Composite":
+      case "AnyOf":
+        for (const child of issue.issues) visit(child, pathDepth);
+        break;
+    }
   };
 
   visit(root, 0);
-
   return {
     issueCount,
     issueKinds: [...issueKinds],
@@ -79,29 +74,12 @@ const CodexAppServerPayloadKind = Schema.Literals([
   "function",
   "undefined",
 ]);
-
 type CodexAppServerPayloadKind = typeof CodexAppServerPayloadKind.Type;
 
-const payloadKind = <Payload>(payload: Payload): CodexAppServerPayloadKind => {
+const payloadKind = (payload: unknown): CodexAppServerPayloadKind => {
   if (payload === null) return "null";
-
-  if (payload === undefined) return "undefined";
-
   if (Array.isArray(payload)) return "array";
-
-  if (Predicate.isString(payload)) return "string";
-
-  if (Predicate.isNumber(payload)) return "number";
-
-  if (Predicate.isBoolean(payload)) return "boolean";
-
-  if (Predicate.isBigInt(payload)) return "bigint";
-
-  if (Predicate.isSymbol(payload)) return "symbol";
-
-  if (Predicate.isFunction(payload)) return "function";
-
-  return "object";
+  return typeof payload;
 };
 
 const protocolMessageFields = ["id", "method", "params", "result", "error"] as const;
@@ -127,7 +105,6 @@ export const CodexAppServerProtocolParseOperation = Schema.Literals([
   "decode-request-payload",
   "decode-response-payload",
 ]);
-
 export type CodexAppServerProtocolParseOperation = typeof CodexAppServerProtocolParseOperation.Type;
 
 export const CodexAppServerTransportOperation = Schema.Literals([
@@ -135,30 +112,12 @@ export const CodexAppServerTransportOperation = Schema.Literals([
   "write-output-stream",
   "read-process-exit-status",
 ]);
-
 export type CodexAppServerTransportOperation = typeof CodexAppServerTransportOperation.Type;
 
-export interface CodexAppServerProtocolErrorPayload {
+export interface CodexAppServerProtocolErrorShape {
   readonly code: number;
   readonly message: string;
   readonly data?: unknown;
-}
-
-interface ParseErrorFromRequestArgs {
-  operation: CodexAppServerProtocolParseOperation;
-  method: string;
-  cause: CodexAppServerRequestError;
-  issueCount?: number;
-  issueKinds?: ReadonlyArray<CodexAppServerSchemaIssueKind>;
-  maximumPathDepth?: number;
-}
-
-interface UnroutableMessageErrorArgs {
-  operation: "route-wire-message";
-  payloadKind: CodexAppServerPayloadKind;
-  presentFields: ReadonlyArray<typeof CodexAppServerProtocolMessageField.Type>;
-  method?: string;
-  requestId?: string;
 }
 
 export class CodexAppServerSpawnError extends Schema.TaggedError<CodexAppServerSpawnError>()(
@@ -179,6 +138,7 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
   "CodexAppServerProcessExitedError",
   {
     code: Schema.optional(Schema.Number),
+    signal: Schema.optionalKey(Schema.String),
     pid: Schema.optionalKey(Schema.Int),
     stderr: Schema.optionalKey(Schema.String),
     cause: Schema.optional(Schema.Defect()),
@@ -186,10 +146,11 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
 ) {
   override get message() {
     const base =
-      this.code === undefined
-        ? "Codex App Server process exited"
-        : `Codex App Server process exited with code ${this.code}`;
-
+      this.signal !== undefined
+        ? `Codex App Server process exited after signal ${this.signal}`
+        : this.code === undefined
+          ? "Codex App Server process exited"
+          : `Codex App Server process exited with code ${this.code}`;
     return this.stderr ? `${base}: ${this.stderr}` : base;
   }
 }
@@ -210,7 +171,6 @@ export class CodexAppServerProtocolParseError extends Schema.TaggedError<CodexAp
 ) {
   override get message() {
     const method = this.method === undefined ? "" : ` for method '${this.method}'`;
-
     return `Codex App Server protocol operation '${this.operation}' failed${method}.`;
   }
 
@@ -232,21 +192,19 @@ export class CodexAppServerProtocolParseError extends Schema.TaggedError<CodexAp
     method: string,
     cause: CodexAppServerRequestError,
   ) {
-    const fields: ParseErrorFromRequestArgs = { operation, method, cause };
-
-    if (cause.issueCount !== undefined) fields.issueCount = cause.issueCount;
-
-    if (cause.issueKinds !== undefined) fields.issueKinds = cause.issueKinds;
-
-    if (cause.maximumPathDepth !== undefined) fields.maximumPathDepth = cause.maximumPathDepth;
-
-    return new CodexAppServerProtocolParseError(fields);
+    return new CodexAppServerProtocolParseError({
+      operation,
+      method,
+      ...(cause.issueCount === undefined ? {} : { issueCount: cause.issueCount }),
+      ...(cause.issueKinds === undefined ? {} : { issueKinds: cause.issueKinds }),
+      ...(cause.maximumPathDepth === undefined ? {} : { maximumPathDepth: cause.maximumPathDepth }),
+      cause,
+    });
   }
 
-  static fromUnroutableMessage(message: Schema.Json) {
+  static fromUnroutableMessage(message: unknown) {
     const diagnostics = { payloadKind: payloadKind(message) };
-
-    if (!Predicate.isObject(message)) {
+    if (typeof message !== "object" || message === null || Array.isArray(message)) {
       return new CodexAppServerProtocolParseError({
         operation: "route-wire-message",
         ...diagnostics,
@@ -254,26 +212,19 @@ export class CodexAppServerProtocolParseError extends Schema.TaggedError<CodexAp
     }
 
     const presentFields = protocolMessageFields.filter((field) => field in message);
-
     const method =
-      "method" in message && Predicate.isString(message.method) ? message.method : undefined;
-
+      "method" in message && typeof message.method === "string" ? message.method : undefined;
     const requestId =
-      "id" in message && (Predicate.isString(message.id) || Predicate.isNumber(message.id))
+      "id" in message && (typeof message.id === "string" || typeof message.id === "number")
         ? String(message.id)
         : undefined;
-
-    const fields: UnroutableMessageErrorArgs = {
+    return new CodexAppServerProtocolParseError({
       operation: "route-wire-message",
       ...diagnostics,
       presentFields,
-    };
-
-    if (method !== undefined) fields.method = method;
-
-    if (requestId !== undefined) fields.requestId = requestId;
-
-    return new CodexAppServerProtocolParseError(fields);
+      ...(method === undefined ? {} : { method }),
+      ...(requestId === undefined ? {} : { requestId }),
+    });
   }
 }
 
@@ -320,37 +271,25 @@ export class CodexAppServerRequestError extends Schema.TaggedError<CodexAppServe
   }
 
   static fromProtocolError(
-    error: CodexAppServerProtocolErrorPayload,
+    error: CodexAppServerProtocolErrorShape,
     method: string,
     requestId: string,
   ) {
-    return new CodexAppServerRequestError(
-      error.data !== undefined
-        ? {
-            code: error.code,
-            errorMessage: error.message,
-            data: error.data,
-            method,
-            requestId,
-            operation: "receive-response",
-            cause: error,
-          }
-        : {
-            code: error.code,
-            errorMessage: error.message,
-            method,
-            requestId,
-            operation: "receive-response",
-            cause: error,
-          },
-    );
+    return new CodexAppServerRequestError({
+      code: error.code,
+      errorMessage: error.message,
+      ...(error.data !== undefined ? { data: error.data } : {}),
+      method,
+      requestId,
+      operation: "receive-response",
+      cause: error,
+    });
   }
 
   static fromAppServerError(error: CodexAppServerError, method: string) {
-    if (Predicate.isTagged(error, "CodexAppServerRequestError")) {
+    if (error._tag === "CodexAppServerRequestError") {
       return error;
     }
-
     return CodexAppServerRequestError.internalError(
       `Codex App Server request handler failed for method '${method}'`,
       undefined,
@@ -375,7 +314,6 @@ export class CodexAppServerRequestError extends Schema.TaggedError<CodexAppServe
     cause: Schema.SchemaError,
   ) {
     const diagnostics = schemaIssueDiagnostics(cause.issue);
-
     return new CodexAppServerRequestError({
       code: -32602,
       errorMessage: `Invalid payload for method '${method}' during '${operation}'`,
@@ -387,13 +325,12 @@ export class CodexAppServerRequestError extends Schema.TaggedError<CodexAppServe
     });
   }
 
-  static unexpectedPayload<Payload>(
+  static unexpectedPayload(
     method: string,
     operation: "decode-payload" | "encode-payload",
-    payload: Payload,
+    payload: unknown,
   ) {
     const diagnostics = { payloadKind: payloadKind(payload) };
-
     return new CodexAppServerRequestError({
       code: -32602,
       errorMessage: `Method '${method}' does not accept a payload during '${operation}'`,
@@ -404,30 +341,33 @@ export class CodexAppServerRequestError extends Schema.TaggedError<CodexAppServe
     });
   }
 
-  static internalError<Data = undefined>(
+  static internalError(
     message = "Internal error",
-    data?: Data,
+    data?: unknown,
     diagnostics: CodexAppServerRequestDiagnostics = {},
   ) {
-    return new CodexAppServerRequestError(
-      data !== undefined
-        ? { code: -32603, errorMessage: message, data, ...diagnostics }
-        : { code: -32603, errorMessage: message, ...diagnostics },
-    );
+    return new CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: message,
+      ...(data !== undefined ? { data } : {}),
+      ...diagnostics,
+    });
   }
 
-  static overloaded<Data = undefined>(message = "Server overloaded; retry later.", data?: Data) {
-    return new CodexAppServerRequestError(
-      data !== undefined
-        ? { code: -32001, errorMessage: message, data }
-        : { code: -32001, errorMessage: message },
-    );
+  static overloaded(message = "Server overloaded; retry later.", data?: unknown) {
+    return new CodexAppServerRequestError({
+      code: -32001,
+      errorMessage: message,
+      ...(data !== undefined ? { data } : {}),
+    });
   }
 
-  toProtocolError(): CodexAppServerProtocolErrorPayload {
-    return this.data !== undefined
-      ? { code: this.code, message: this.errorMessage, data: this.data }
-      : { code: this.code, message: this.errorMessage };
+  toProtocolError(): CodexAppServerProtocolErrorShape {
+    return {
+      code: this.code,
+      message: this.errorMessage,
+      ...(this.data !== undefined ? { data: this.data } : {}),
+    };
   }
 }
 

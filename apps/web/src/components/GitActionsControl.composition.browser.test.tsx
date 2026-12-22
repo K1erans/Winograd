@@ -174,8 +174,9 @@ it("draws the Changes split as a bar and counts comments only once it is expande
   expect(review.lineBreakdownInputs).toEqual([]);
 
   await bar.click();
-  await expect.element(page.getByText("Comments (approx.)")).toBeVisible();
-  await expect.element(page.getByText("Generated")).toBeVisible();
+  // Each label also holds its counts in words for screen readers.
+  await expect.element(page.getByText("Comments (approx.)", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("Generated", { exact: false })).toBeVisible();
   await expect.element(page.getByText("+900")).toBeVisible();
   await expect
     .element(page.getByText("Some files were too large to read, so comments may be undercounted."))

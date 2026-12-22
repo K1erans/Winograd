@@ -13,7 +13,6 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowQuestion } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import * as Match from "effect/Match";
 import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -32,12 +31,13 @@ const SUB_ROW = 32;
 const LINE = 2;
 
 const toneColor = (theme: Theme, tone: StepTone) =>
-  Match.value(tone).pipe(
-    Match.when("working", () => theme.primary),
-    Match.when("input", () => theme.warningForeground),
-    Match.when("failed", () => theme.danger),
-    Match.orElse(() => theme.muted),
-  );
+  tone === "working"
+    ? theme.primary
+    : tone === "input"
+      ? theme.warningForeground
+      : tone === "failed"
+        ? theme.danger
+        : theme.muted;
 
 /** A step's place on the rail: a ring, filled while it works, ticked when it is done. */
 function StepMark(props: { readonly tone: StepTone }) {
@@ -45,7 +45,6 @@ function StepMark(props: { readonly tone: StepTone }) {
   const { tone } = props;
   const ring = toneColor(theme, tone);
   const faded = tone === "done" || tone === "quiet" || tone === "ended";
-
   return (
     <View
       layout={{
@@ -85,7 +84,6 @@ function StepDot(props: { readonly tone: StepTone }) {
   const theme = useTheme();
   const color = toneColor(theme, props.tone);
   const filled = props.tone !== "quiet";
-
   return (
     <View
       layout={{ width: 10, height: 10, borderWidth: filled ? 0 : 2 }}
@@ -119,20 +117,18 @@ function TimelineRow(props: {
   const theme = useTheme();
   const live = props.tone === "working" || props.tone === "input";
   const verbTone = props.verbTone ?? "working";
-
-  const verbColor = Match.value(verbTone).pipe(
-    Match.when("working", () => theme.primary),
-    Match.when("input", () => theme.warningForeground),
-    Match.orElse(() => theme.muted),
-  );
-
+  const verbColor =
+    verbTone === "working"
+      ? theme.primary
+      : verbTone === "input"
+        ? theme.warningForeground
+        : theme.muted;
   const layout = {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     height: props.sub === true ? SUB_ROW : ROW,
   } as const;
-
   const body = (
     <>
       {props.sub === true ? (
@@ -152,6 +148,7 @@ function TimelineRow(props: {
           fontWeight={live ? "medium" : "regular"}
           color={live ? theme.foreground : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
           // apps/mobile caps the name at 60% of the row; Nitro's layout takes points only.
           layout={{ flexShrink: 1, maxWidth: 180 }}
         >
@@ -162,6 +159,7 @@ function TimelineRow(props: {
             fontSize={12}
             color={props.asideFailed === true ? theme.danger : theme.muted}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {props.aside}
@@ -178,7 +176,6 @@ function TimelineRow(props: {
       </Text>
     </>
   );
-
   return props.onPress === undefined ? (
     <View layout={layout}>{body}</View>
   ) : (
@@ -197,7 +194,6 @@ function Line(props: {
   readonly bottom?: number;
 }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -218,7 +214,6 @@ function Line(props: {
 function Rail(props: { readonly first: boolean; readonly last: boolean }) {
   if (props.first && props.last) return null;
   const top = props.first ? ROW / 2 : 0;
-
   return props.last ? (
     <Line left={9} top={top} height={props.first ? 0 : ROW / 2} />
   ) : (
@@ -251,7 +246,6 @@ function BranchBack() {
 /** The dashed rail below a run that goes on. */
 function OpenEnd() {
   const theme = useTheme();
-
   return (
     <View layout={{ marginLeft: 9, gap: 3, height: 20 }}>
       {[0, 1, 2, 3].map((index) => (
@@ -290,10 +284,8 @@ export function WorkflowTimeline(props: {
   const { run } = node;
   const m = useMessages();
   const locale = useLocale();
-
   const needsYou = () =>
     m(msg({ context: "workflow run status: it waits on a person" })`Needs you`);
-
   const asks = (beat: WorkflowBeat) =>
     beat.status === "running" && (beat.kind === "ask" || props.question(beat) !== null);
 
@@ -307,12 +299,9 @@ export function WorkflowTimeline(props: {
             ? "quiet"
             : "working"
           : "done";
-
   const verbOf = (beat: WorkflowBeat): string | null => {
     if (beat.status !== "running") return null;
-
     if (asks(beat)) return props.question(beat) === null ? null : needsYou();
-
     switch (beat.kind) {
       case "agent":
         return m(msg("working"));
@@ -330,22 +319,16 @@ export function WorkflowTimeline(props: {
         return m(msg("under way"));
     }
   };
-
   const asideOf = (beat: WorkflowBeat): string | null => {
     if (beat.status === "failed") return workflowOneLine(beat.detail ?? m(msg("failed")));
-
     if (beat.status === "running") return null;
-
     switch (beat.kind) {
       case "agent": {
         const said = workflowAgentSummary(beat).said;
-
         return said === null ? null : workflowOneLine(said);
       }
-
       case "ask": {
         const answer = workflowAnswer(beat.result);
-
         if (answer !== null)
           return isOwnWorkflowAnswer(answer, props.sessionId)
             ? m(msg`You answered ${{ choice: answer.choice }}`)
@@ -353,42 +336,34 @@ export function WorkflowTimeline(props: {
               ? m(msg`Answered ${{ choice: answer.choice }}`)
               : m(msg`${{ who: answer.answeredBy }} answered ${{ choice: answer.choice }}`);
         const withdrawal = workflowWithdrawal(beat.result);
-
         return withdrawal === null
           ? m(msg("nobody answered"))
           : m(msg`withdrawn by ${{ by: withdrawal.by }}`);
       }
-
       case "run": {
         const child = node.children.find(
           (candidate) => candidate.run.runId === beat.childRun?.runId,
         );
-
         return child === undefined ? null : workflowRunNow(child, m);
       }
-
       case "step": {
         const first = workflowResultLines(beat.result)[0];
-
         return first === undefined
           ? null
           : first.label === null
             ? first.value
             : `${first.label}: ${first.value}`;
       }
-
       default:
         return null;
     }
   };
-
   // The page has no ticking clock, so a step under way shows no time.
   const timeOf = (beat: WorkflowBeat) =>
     beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
 
   const beatRow = (beat: WorkflowBeat, sub = false) => {
     const name = beat.childRun?.title ?? beat.name;
-
     return (
       <TimelineRow
         tone={toneOf(beat)}
@@ -409,10 +384,8 @@ export function WorkflowTimeline(props: {
       />
     );
   };
-
   const under = (beat: WorkflowBeat) => {
     const asked = props.question(beat);
-
     return (
       <>
         {asked === null ? null : (
@@ -428,7 +401,6 @@ export function WorkflowTimeline(props: {
     readonly branch?: boolean;
     readonly body: ReactNode;
   }> = [];
-
   for (const row of props.rows) {
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
@@ -458,10 +430,8 @@ export function WorkflowTimeline(props: {
       });
       continue;
     }
-
     if (row.kind === "together") {
       const running = row.beats.filter((beat) => beat.status === "running").length;
-
       const working = row.beats.some(
         (beat) =>
           beat.status === "running" &&
@@ -469,7 +439,6 @@ export function WorkflowTimeline(props: {
           beat.kind !== "wait" &&
           beat.kind !== "queue",
       );
-
       const startMs = Math.min(...row.beats.map((beat) => beat.startMs));
       const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
       items.push({
@@ -499,7 +468,6 @@ export function WorkflowTimeline(props: {
               {row.beats.map((beat, index) => {
                 const first = index === 0;
                 const last = index === row.beats.length - 1;
-
                 return (
                   <View key={beat.name}>
                     {first && last ? null : last ? (
@@ -519,7 +487,6 @@ export function WorkflowTimeline(props: {
       });
       continue;
     }
-
     items.push({
       key: row.name,
       body: (
@@ -530,7 +497,6 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   for (const asked of props.loose) {
     items.push({
       key: asked.name,
@@ -549,7 +515,6 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   if (run.status === "paused" && props.pausedAt === null) {
     items.push({
       key: "pause",
@@ -567,9 +532,7 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   const ended = run.endedAt !== null;
-
   // A finished run needs no closing row; one that stopped another way says how.
   if (ended && run.status !== "completed") {
     items.push({
@@ -577,11 +540,13 @@ export function WorkflowTimeline(props: {
       body: (
         <TimelineRow
           tone="ended"
-          name={Match.value(run.status).pipe(
-            Match.when("stopped", () => m(msg({ context: "how a workflow run ended" })`Stopped`)),
-            Match.when("skipped", () => m(msg({ context: "how a workflow run ended" })`Skipped`)),
-            Match.orElse(() => m(msg({ context: "how a workflow run ended" })`Cancelled`)),
-          )}
+          name={
+            run.status === "stopped"
+              ? m(msg({ context: "how a workflow run ended" })`Stopped`)
+              : run.status === "skipped"
+                ? m(msg({ context: "how a workflow run ended" })`Skipped`)
+                : m(msg({ context: "how a workflow run ended" })`Cancelled`)
+          }
           aside={run.detail}
           verb={null}
           time={null}

@@ -2,14 +2,14 @@ import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Opening the branch picker offline keeps branches available after reload",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("local-demo");
-    const second = createState(SECOND_HOME);
+    const second = makeState(SECOND_HOME);
 
     // Read in a readwrite transaction so earlier app writes to the store have committed.
     const topicSaved = () =>

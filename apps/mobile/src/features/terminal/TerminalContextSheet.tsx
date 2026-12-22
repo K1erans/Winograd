@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { msg, T, useGT } from "gt-react-native";
+import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +14,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Sheet } from "../../components/ui/Sheet";
 import { Button } from "../../components/ui/Button";
 import { uuidv4 } from "../../lib/uuid";
-import { m } from "../../i18n/messages";
+
 import { insertComposerDraftContext } from "../../state/use-composer-drafts";
 
 export function TerminalContextSheet(props: {
@@ -26,6 +26,7 @@ export function TerminalContextSheet(props: {
   onClose: () => void;
   onAttach: () => void;
 }) {
+  const m = useMessages();
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const lines = props.text.replace(/\n+$/, "").split("\n");
@@ -33,10 +34,8 @@ export function TerminalContextSheet(props: {
   const [anchor, setAnchor] = useState<number | null>(null);
   const selectedText = lines.slice(range.start, range.end + 1).join("\n");
   const tooLarge = selectedText.length > COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS;
-
   const attach = () => {
     if (!selectedText.trim() || tooLarge) return;
-
     const record = {
       version: 1 as const,
       kind: "terminal" as const,
@@ -50,7 +49,6 @@ export function TerminalContextSheet(props: {
       lineEnd: range.end + 1,
       text: selectedText,
     };
-
     if (
       !insertComposerDraftContext(`${props.environmentId}:${props.threadId}`, {
         text: formatComposerContextReference(record),
@@ -61,13 +59,10 @@ export function TerminalContextSheet(props: {
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );
-
       return;
     }
-
     props.onAttach();
   };
-
   return (
     <Sheet title={gt`Terminal output`} onClose={props.onClose}>
       <ScrollView

@@ -1,7 +1,5 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { type M, getMessages, msg } from "gt-react";
 
 type ExternalLinkContextMenuAction =
   | "open-in-preview"
@@ -32,18 +30,19 @@ const EXTERNAL_LINK_CONTEXT_MENU_ITEMS = [
   { id: "copy-link", label: msg("Copy Link") },
 ] as const satisfies readonly ContextMenuItem<ExternalLinkContextMenuAction>[];
 
-function externalLinkContextMenuItems(options: {
-  readonly canOpenInPreview: boolean;
-  readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
-}): readonly ContextMenuItem<ExternalLinkContextMenuAction>[] {
+function externalLinkContextMenuItems(
+  options: {
+    readonly canOpenInPreview: boolean;
+    readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+  },
+  m: M,
+): readonly ContextMenuItem<ExternalLinkContextMenuAction>[] {
   const items = (
     options.canOpenInPreview
       ? EXTERNAL_LINK_CONTEXT_MENU_ITEMS
       : EXTERNAL_LINK_CONTEXT_MENU_ITEMS.filter((item) => item.id !== "open-in-preview")
   ).map((item) => ({ id: item.id, label: m(item.label) }));
-
   if (options.threadLinkAction === undefined) return items;
-
   return [
     {
       id: options.threadLinkAction,
@@ -67,7 +66,7 @@ interface ShowExternalLinkContextMenuOptions {
   ) => Promise<ExternalLinkContextMenuAction | null>;
   readonly openInPreview: (href: string) => Promise<void>;
   readonly openExternal: (href: string) => Promise<void>;
-  readonly copyLink: (href: string) => Promise<boolean>;
+  readonly copyLink: (href: string) => Promise<unknown>;
   readonly updateThreadLink?: (href: string, linked: boolean) => Promise<void>;
   readonly reportFailure: (
     operation: ExternalLinkContextMenuFailureOperation,
@@ -77,12 +76,9 @@ interface ShowExternalLinkContextMenuOptions {
 
 function resolveExternalWebLink(href: string | null | undefined): URL | null {
   if (!href) return null;
-
   try {
     const url = new URL(href.startsWith("//") ? `https:${href}` : href);
-
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-
     return url;
   } catch {
     return null;
@@ -109,16 +105,15 @@ export async function showExternalLinkContextMenu({
   updateThreadLink,
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
+  const m = await getMessages();
   let action: ExternalLinkContextMenuAction | null;
-
   try {
     action = await showContextMenu(
-      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }),
+      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }, m),
       position,
     );
   } catch (cause) {
     reportFailure("show-link-context-menu", cause);
-
     return;
   }
 

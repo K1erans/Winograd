@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -7,7 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -28,7 +28,6 @@ import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 const PENDING_MESSAGES_NOTICE = msg(
   "Send or dismiss pending guest messages in the thread before creating a new link.",
 );
-
 const COPY_FEEDBACK_MS = 1200;
 
 type CreateState =
@@ -40,7 +39,6 @@ type CreateState =
 /** apps/mobile's useCanShareWithGuest: may create links here, with the Guest links beta on. */
 export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
   const permitted = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-
   return useAtomValue(environmentServerConfigsAtom, (configs) =>
     canShareWithGuest(permitted, configs.get(environmentId)),
   );
@@ -51,15 +49,12 @@ function useDeadlinePassed(deadlineMs: number | null): boolean {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (deadlineMs === null || deadlineMs <= Date.now()) return;
-
     const timer = setTimeout(
       () => setNow(Date.now()),
       Math.min(deadlineMs - Date.now() + 50, 2 ** 31 - 1),
     );
-
     return () => clearTimeout(timer);
   }, [deadlineMs]);
-
   return deadlineMs !== null && deadlineMs <= now;
 }
 
@@ -67,30 +62,23 @@ function useDeadlinePassed(deadlineMs: number | null): boolean {
 export function ThreadGuestShareScreen() {
   const theme = useTheme();
   const m = useMessages();
-  // SAFETY: this screen is only registered as the ThreadGuestShare detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadGuestShare"];
   const { environmentId, threadId } = params;
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   // Read the share as the detail has it; from the thread list the detail loads only now.
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-
   const threadDeleted = useAtomValue(
     environmentThreadDetails.statusAtom(threadRef),
     (status) => status === "deleted",
   );
-
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const guestShare = thread?.projection.thread.guestShare ?? null;
-
   const shareExpired = useDeadlinePassed(
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
-
   const activeShare = shareExpired ? null : guestShare;
-
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
-
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
@@ -102,31 +90,23 @@ export function ThreadGuestShareScreen() {
   const create = async () => {
     if (hasPendingMessages) {
       void showAlert(m(msg("Guest messages are waiting")), m(PENDING_MESSAGES_NOTICE));
-
       return;
     }
-
     setState({ status: "creating" });
-
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.createGuestShare,
       { environmentId, input: { threadId } },
       { reportFailure: false },
     );
-
-    if (Predicate.isTagged(result, "Success")) {
+    if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
-
       return;
     }
-
     if (isAtomCommandInterrupted(result)) {
       setState({ status: "idle" });
-
       return;
     }
-
     const error = squashAtomCommandFailure(result);
     setState({
       status: "failed",
@@ -137,7 +117,6 @@ export function ThreadGuestShareScreen() {
   const createdExpired = useDeadlinePassed(
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
-
   // A link stays shown until the thread moves on past it, or a guest redeems it.
   const createdLink =
     state.status === "created" &&
@@ -227,7 +206,9 @@ export function ThreadGuestShareScreen() {
                 {!threadLoaded
                   ? threadDeleted
                     ? m(msg("This thread was deleted."))
-                    : (threadLoadError ?? m(msg("Checking for an active link…")))
+                    : threadLoadError !== null
+                      ? threadErrorText(threadLoadError, m)
+                      : m(msg("Checking for an active link…"))
                   : activeShare !== null
                     ? activeShare.guestName !== null
                       ? m(

@@ -44,6 +44,7 @@ import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
+import { threadSelectionDeferral } from "./deferred-navigation";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
@@ -80,12 +81,9 @@ import {
   WorkspaceSlotOptionsContext,
   slotScreenOptions,
 } from "../../native/v5-workspace-context";
-import { Predicate } from "effect";
 
 type ViewProps = ComponentProps<typeof NativeStackView>;
-
 type Descriptor = ViewProps["descriptors"][string];
-
 type Route = ViewProps["state"]["routes"][number];
 
 const isPullRequestRoute = (route: Route) =>
@@ -94,12 +92,6 @@ const isPullRequestRoute = (route: Route) =>
   route.name === "PullRequestFiles";
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
-
-// Every step of starting a task, from the project picker to the draft thread itself.
-const isNewTaskRoute = (route: Route) =>
-  route.name.startsWith("NewTask") ||
-  route.name.startsWith("AddProject") ||
-  (route.params !== undefined && "draft" in route.params && Boolean(route.params.draft));
 
 /** Beside the list, the first Settings page shows on one native screen that swaps its content. */
 const SETTINGS_DETAIL_SCREEN = "settings-detail";
@@ -118,7 +110,6 @@ function ColumnScreen(props: {
     type: "willAppear" | "didAppear" | "willDisappear" | "didDisappear",
     key: string,
   ) => void;
-  readonly onCompose?: () => void;
   readonly navigation: ViewProps["navigation"];
   readonly footer?: ReactNode;
 }) {
@@ -126,16 +117,13 @@ function ColumnScreen(props: {
   const { layout } = useAdaptiveWorkspaceLayout();
   // A collapsed split shows the primary column as the page itself, not as a sidebar.
   const sidebar = props.primary === true && layout.usesSplitView;
-
   // Options a screen set inside this workspace tab slot, over its route's.
   const options = slotScreenOptions(
     use(WorkspaceSlotOptionsContext),
     descriptor.route.key,
     descriptor.options,
   );
-
   const [presented, setPresented] = useState(false);
-
   const primaryColumn = props.primary
     ? {
         presented,
@@ -144,9 +132,7 @@ function ColumnScreen(props: {
         selectedIssueKey: props.selectedIssueKey ?? null,
       }
     : null;
-
   const key = descriptor.route.key;
-
   return (
     <Stack.Screen
       screenKey={props.screenKey ?? key}
@@ -180,13 +166,11 @@ function ColumnScreen(props: {
               options={options}
               canGoBack={!props.primary}
               column={props.primary ? "primary" : "detail"}
-              onCompose={isNewTaskRoute(descriptor.route) ? undefined : props.onCompose}
             />
             <ColumnContent
               primary={sidebar}
               column={props.primary ? "primary" : undefined}
               insetHorizontally={
-                // SAFETY: this navigator's descriptors are built from AppNativeStackNavigationOptions.
                 (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
               }
             >
@@ -203,9 +187,8 @@ function ColumnScreen(props: {
   );
 }
 
-function EmptyDetailHeader(props: { readonly onCompose: (() => void) | undefined }) {
+function EmptyDetailHeader() {
   const sidebarItem = useWorkspaceSidebarHeaderItem();
-
   return (
     <V5StackHeader
       options={{
@@ -215,7 +198,6 @@ function EmptyDetailHeader(props: { readonly onCompose: (() => void) | undefined
       }}
       canGoBack={false}
       column="detail"
-      onCompose={props.onCompose}
     />
   );
 }
@@ -224,7 +206,6 @@ function WorkspaceColumns(
   props: ViewProps & { readonly primary: Route; readonly detail: Route[] },
 ) {
   const gt = useGT();
-
   const {
     layout,
     setPrimarySidebarVisible,
@@ -234,15 +215,12 @@ function WorkspaceColumns(
     nativeInspectorWidth,
     setNativeInspectorWidth,
   } = useAdaptiveWorkspaceLayout();
-
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
   const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
-
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
-
   // Split screens must remain mounted while UIKit animates a detached route away.
   const [screens, setScreens] = useState({
     routes: props.detail,
@@ -251,19 +229,16 @@ function WorkspaceColumns(
     observedDescriptors: props.descriptors,
     completed: new Set<string>(),
   });
-
   if (
     screens.observedRoutes !== props.detail ||
     screens.observedDescriptors !== props.descriptors
   ) {
     const active = new Set(props.detail.map((route) => route.key));
     const settingsSlot = settingsDetailIn(props.detail);
-
     const routes = reconcileStackScreens(screens.routes, props.detail, screens.completed).filter(
       // The slot's native screen stays; the pages it showed, and any above them, just go.
       (route) => !settingsSlot || active.has(route.key) || !isSettingsRoute(route.name),
     );
-
     const retained = new Set(routes.map((route) => route.key));
     setScreens({
       routes,
@@ -283,28 +258,23 @@ function WorkspaceColumns(
   const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
-  // The unfolded Duo keeps compose in its detail bar.
   const compose = useWorkspaceCompose();
-  const detailCompose = deviceType === "duo-unfolded" ? compose?.onPress : undefined;
-  // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
+  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
+  // The page a tab opens with should also appear in place on first selection.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
-
   if (shownPages.headerOnly !== headerOnly)
     setShownPages({
       headerOnly,
       keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
     });
   const inspector = use(NativeWorkspaceInspectorContext);
-
   const hideInspector = () => {
     if (inspector.visible) toggleAuxiliaryPane();
   };
-
   const activeDetailKey = props.detail.at(-1)?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
-
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
@@ -312,57 +282,48 @@ function WorkspaceColumns(
     primaryKey: props.primary.key,
     navigation: props.navigation,
   });
-
   const threadParams = props.detail.findLast((route) => route.name === "Thread")?.params;
   const pullRequestParams = props.detail.findLast(isPullRequestRoute)?.params;
-
   const selectedPullRequestKey =
     pullRequestParams &&
     "environmentId" in pullRequestParams &&
     "host" in pullRequestParams &&
     "repository" in pullRequestParams &&
     "number" in pullRequestParams &&
-    Predicate.isString(pullRequestParams.environmentId) &&
-    Predicate.isString(pullRequestParams.host) &&
-    Predicate.isString(pullRequestParams.repository) &&
-    Predicate.isNumber(pullRequestParams.number)
+    typeof pullRequestParams.environmentId === "string" &&
+    typeof pullRequestParams.host === "string" &&
+    typeof pullRequestParams.repository === "string" &&
+    typeof pullRequestParams.number === "number"
       ? `${pullRequestParams.environmentId}:${pullRequestParams.host}:${pullRequestParams.repository}:${pullRequestParams.number}`
       : null;
-
   const selectedIssueKey = selectedIssueKeyOf(props.detail.findLast(isIssueRoute)?.params);
-
   const selectedThreadKey =
     threadParams &&
     "environmentId" in threadParams &&
     "threadId" in threadParams &&
-    Predicate.isString(threadParams.environmentId) &&
-    Predicate.isString(threadParams.threadId)
+    typeof threadParams.environmentId === "string" &&
+    typeof threadParams.threadId === "string"
       ? scopedThreadKey(
           EnvironmentId.make(threadParams.environmentId),
           ThreadId.make(threadParams.threadId),
         )
       : null;
-
   const handleNativeDismiss = (key: string, native: boolean) => {
     setScreens((current) => ({
       ...current,
       routes: current.routes.filter((route) => route.key !== key),
       completed: new Set([...current.completed, key]),
     }));
-
     if (native) {
       const state = props.navigation.getState();
       const action = nativeWorkspacePopAction(state, key);
-
       if (action) props.navigation.dispatch(action);
     }
   };
 
   const primary = props.descriptors[props.primary.key];
-
   if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
-
   return (
     <Split.Host
       ref={hostRef}
@@ -383,14 +344,11 @@ function WorkspaceColumns(
         // router state. An expanded split has columns, so its tab gets a page beside the list.
         const live = props.navigation.getState();
         const { workspace } = workspaceRoutesOf(live.routes.slice(0, live.index + 1));
-
         if (workspace.some((route) => route.name !== "Home" && route.name !== "Settings")) return;
-
         const tab = workspace.some((route) => route.name === "Settings")
           ? "settings"
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
-
-        openWorkspaceTab(tab ?? "threads", { columns: true });
+        openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
       preferredDisplayMode={
         sidebarByOrientation
@@ -407,7 +365,6 @@ function WorkspaceColumns(
       }
       onDisplayModeWillChange={({ nativeEvent }) => {
         if (layout.variant !== "medium") return;
-
         if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
         else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
       }}
@@ -449,14 +406,14 @@ function WorkspaceColumns(
             activityMode={layout.usesSplitView && !activeDetailKey ? "attached" : "detached"}
           >
             <PaneContext value="content">
-              <EmptyDetailHeader onCompose={detailCompose} />
+              <EmptyDetailHeader />
             </PaneContext>
             <ColumnContent column="empty-detail">
               <WorkspaceEmptyDetail
                 tab={settingsOpen ? "settings" : selectedTab}
                 onStartNewTask={
-                  // Duo provides compose in the detail bar; iPad uses the empty-state action.
-                  detailCompose ? undefined : openNewTask
+                  // The Duo's sidebar carries compose; iPad also offers the empty-state action.
+                  deviceType === "duo-unfolded" && compose ? undefined : openNewTask
                 }
               />
             </ColumnContent>
@@ -465,17 +422,15 @@ function WorkspaceColumns(
             const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
             const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
             const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
-
             return descriptor ? (
               <ColumnScreen
                 key={screenKey}
                 screenKey={screenKey}
                 descriptor={descriptor}
                 attached={props.detail.some((current) => current.key === route.key)}
-                animatesPush={!shownPages.keys.has(route.key)}
+                animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}
                 onAppearance={followAppearance}
-                onCompose={isPullRequestRoute(route) ? undefined : detailCompose}
                 navigation={props.navigation}
               />
             ) : null;
@@ -520,6 +475,16 @@ function WorkspaceColumns(
   );
 }
 
+/**
+ * Native Back takes a card off UIKit's stack when the pop starts. A selection that mounts before
+ * the pop ends makes react-native-screens drop Home in that card's place, leaving the selection
+ * with no Back, so thread selection waits until UIKit finishes or cancels the pop.
+ */
+function followNativeCardPop(key: string | null) {
+  setNativelyPoppingWorkspaceRoute(key);
+  threadSelectionDeferral.hold(key !== null);
+}
+
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
@@ -528,32 +493,25 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
   const metrics = useNativeLayoutMetrics();
-
   const projection = projectWorkspaceStack(props.state, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
-
   // The root's willDisappear reaches JS frames into the push, so hide the dock in the commit that
   // pushes; the native events still own every later change, including back gestures.
   const topDetailKey = projection.detail.at(-1)?.key;
   const [pushedDetailKey, setPushedDetailKey] = useState(topDetailKey);
-
   if (pushedDetailKey !== topDetailKey) {
     setPushedDetailKey(topDetailKey);
-
     if (topDetailKey !== undefined && primaryVisible) setPrimaryVisible(false);
   }
-
   // Detail-only histories must stay single-stack: placeholder descriptors cannot own sidebar actions or setOptions.
   const primaryRoute = projection.primary;
-
   if (!primaryRoute) return <V5StackView {...props} />;
   const primaryDescriptor = props.descriptors[primaryRoute.key]!;
   const descriptors = props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const visibleRoute = projection.detail.at(-1) ?? primaryRoute;
   const workspacePage = !workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
-
   const baseDescriptor: Descriptor = {
     ...primaryDescriptor,
     navigation: props.descriptors[visibleRoute.key]!.navigation,
@@ -575,8 +533,6 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
           // A tab not shown yet renders the page opening it shows, under the key it opens with,
           // so that page is already on screen in the tab when it's selected.
           const tab = slotWorkspace.settingsOpen ? "settings" : slotWorkspace.state.selectedTab;
-
-          // SAFETY: workspaceTabPage only builds routes of this root stack, which are this navigator's Route type.
           const page = headerOnly
             ? (workspaceTabPage(props.state, tab, currentWorkspaceSelections(), {
                 columns: workspaceTabColumns(Platform.OS, tab, layout.usesSplitView),
@@ -584,14 +540,11 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
                 seedPullRequest: withKnownPullRequestSummary,
               }) as Route | undefined)
             : undefined;
-
           const detail = headerOnly ? (page ? [page] : []) : projection.detail;
-
           const slotDescriptors =
             page && !descriptors[page.key]
               ? { ...descriptors, [page.key]: props.describe(page, true) }
               : descriptors;
-
           return props.nativeColumns &&
             workspaceUsesColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen) ? (
             <WorkspaceColumns
@@ -604,7 +557,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             <V5CardStackView
               {...props}
               onRootVisibilityChange={setPrimaryVisible}
-              onNativePopChange={setNativelyPoppingWorkspaceRoute}
+              onNativePopChange={followNativeCardPop}
               descriptors={slotDescriptors}
               state={{
                 ...props.state,
@@ -618,13 +571,10 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
       </WorkspaceNativeTabs>
     ),
   };
-
   const overlays = partitionStackPresentations(projection.overlays, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
-
   const routes = [baseRoute, ...overlays.map((group) => group[0]!)];
-
   return (
     <NativeStackView
       presentationEnvelope
@@ -636,7 +586,6 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             const route = group[0]!;
             const descriptor = props.descriptors[route.key]!;
             const visibleRoute = group.at(-1)!;
-
             return [
               route.key,
               {
@@ -682,7 +631,6 @@ function WorkspaceStackNavigator({
 }: NativeStackNavigatorProps) {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const nativeWorkspaceColumnsReady = useNativeWorkspaceColumnsReady();
-
   const { state, describe, descriptors, navigation, NavigationContent } = useNavigationBuilder<
     StackNavigationState<ParamListBase>,
     StackRouterOptions,
@@ -700,15 +648,12 @@ function WorkspaceStackNavigator({
     screenLayout,
     UNSTABLE_router,
   });
-
   if (!nativeWorkspaceColumnsReady) return null;
-
   const settingsOpen = settingsOpenIn(
     state.routes.slice(0, state.index + 1).filter((route) => {
       return !isPresentedRoute(descriptors[route.key]?.options);
     }),
   );
-
   return (
     <NativeWorkspaceModeContext value={usesNativeWorkspaceColumns}>
       <NavigationContent>
@@ -745,6 +690,5 @@ export function createWorkspaceStackNavigator<
 
 function sidebarDisplayMode(visible: boolean, overlay: boolean) {
   if (!visible) return "secondaryOnly";
-
   return overlay ? "oneOverSecondary" : "oneBesideSecondary";
 }

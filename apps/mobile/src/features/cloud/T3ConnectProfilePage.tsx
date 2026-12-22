@@ -17,19 +17,19 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { AsyncResult } from "effect/reactivity";
+import { HostRequestsSection } from "./HostRequestsSection";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
 } from "./managedRelayState";
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
-
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(
@@ -46,13 +46,15 @@ function endpointLabel(
     : resolve(msg("Activity publishing only"));
 }
 
-function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
+function confirmDeregister(
+  m: MessageResolver,
+  environment: RelayClientEnvironmentRecord,
+  onConfirm: () => void,
+) {
   const title = m(msg("Deregister server?"));
-
   const message = m(
     msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
   );
-
   Dialog.confirm({
     title,
     message,
@@ -67,20 +69,16 @@ export function T3ConnectProfilePage() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
-
+  const hostRequests = useManagedRelayHostRequests();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
-
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
-
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-
   const mutationPendingRef = useRef(false);
-
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores visibility.
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
@@ -89,42 +87,34 @@ export function T3ConnectProfilePage() {
 
   const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
-
     if (!accountId || mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
-
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
     });
-
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
-    if (AsyncResult.isSuccess(result)) {
+    if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
-
         return { accountId, linkedAtById };
       });
       environmentsState.refresh();
       void refreshRelayEnvironments();
-
       return;
     }
-
     if (isAtomCommandInterrupted(result)) return;
 
     const cause = squashAtomCommandFailure(result);
-
     const message =
       cause instanceof Error
         ? (errorDisplayMessage(cause, m) ?? cause.message)
         : gt`Could not deregister the server.`;
-
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -155,17 +145,13 @@ Trace ID: ${{ traceId }}`
     removedEnvironments.accountId === environmentsState.accountId
       ? removedEnvironments.linkedAtById
       : new Map<EnvironmentId, string>();
-
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
-
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
-
   const errorTraceId = environmentsState.errorTraceId;
-
   const environmentMenuActions = [
     {
       id: "deregister",
@@ -183,10 +169,14 @@ Trace ID: ${{ traceId }}`
       refreshControl={
         <RefreshControl
           refreshing={environmentsState.isPending && environmentsState.data !== null}
-          onRefresh={environmentsState.refresh}
+          onRefresh={() => {
+            environmentsState.refresh();
+            hostRequests.refresh();
+          }}
         />
       }
     >
+      <HostRequestsSection />
       <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
 
       {environmentsState.error ? (
@@ -229,7 +219,7 @@ Trace ID: ${{ traceId }}`
                     actions={environmentMenuActions}
                     isAnchoredToRight
                     onPressAction={() =>
-                      confirmDeregister(environment, () => void handleDeregister(environment))
+                      confirmDeregister(m, environment, () => void handleDeregister(environment))
                     }
                   >
                     <Pressable

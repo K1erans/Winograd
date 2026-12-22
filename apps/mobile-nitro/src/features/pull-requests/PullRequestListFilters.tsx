@@ -5,8 +5,6 @@ import {
   toggledPullRequestLabels,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
@@ -22,15 +20,12 @@ const STATES = {
   merged: msg({ context: "pull request state filter" })`Merged`,
   all: msg("All states"),
 };
-
 const INVOLVEMENT = {
   all: msg("All PRs"),
   reviewing: msg("Your review"),
   authored: msg("By you"),
 };
-
 const DRAFTS = { all: msg("All drafts"), only: msg("Drafts only"), hide: msg("Hide drafts") };
-
 const REVIEWS = {
   all: msg("All reviews"),
   approved: msg({ context: "review status filter" })`Approved`,
@@ -38,13 +33,11 @@ const REVIEWS = {
   "review-required": msg("Review required"),
   none: msg("No reviews"),
 };
-
 const CHECKS = {
   all: msg("All checks"),
   passing: msg({ context: "CI checks filter" })`Passing`,
   failing: msg({ context: "CI checks filter" })`Failing`,
 };
-
 const SORTS = {
   updated: msg("Recently updated"),
   created: msg("Newest created"),
@@ -57,10 +50,6 @@ const resolveOptions = (
 ) => Object.fromEntries(Object.entries(options).map(([key, title]) => [key, resolve(title)]));
 
 const id = (field: string, value: string) => JSON.stringify([field, value]);
-
-const decodeSelection = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
-);
 
 function choices(
   group: string,
@@ -82,7 +71,10 @@ export function usePullRequestListFilters(props: {
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
-  readonly onChange: (value: PullRequestListControls) => void;
+  /** Typed authors the menu cannot show still apply, so Reset stays available to clear them. */
+  readonly hidesAuthor: boolean;
+  /** `reset` also clears what the menu cannot show, like a hidden stored author. */
+  readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
   readonly labels: readonly string[];
   readonly projects: readonly { id: string; title: string; environmentId: string }[];
@@ -93,13 +85,21 @@ export function usePullRequestListFilters(props: {
   const m = useMessages();
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
-
   const select = (event: string) => {
-    const selection = decodeSelection(event);
-
-    if (Option.isNone(selection)) return;
-    const [field, next] = selection.value;
-
+    let selection: unknown;
+    try {
+      selection = JSON.parse(event);
+    } catch {
+      return;
+    }
+    if (
+      !Array.isArray(selection) ||
+      selection.length !== 2 ||
+      typeof selection[0] !== "string" ||
+      typeof selection[1] !== "string"
+    )
+      return;
+    const [field, next] = selection;
     switch (field) {
       case "environment":
         if (next === "") props.onEnvironmentChange(null);
@@ -107,25 +107,21 @@ export function usePullRequestListFilters(props: {
           props.onEnvironmentChange(next);
         break;
       case "reset":
-        props.onChange(DEFAULT_PR_LIST_CONTROLS);
+        props.onChange(DEFAULT_PR_LIST_CONTROLS, true);
         break;
       case "state":
-        // SAFETY: "state" ids are built by `choices` from the STATES keys, which are exactly the PullRequestListControls state values.
         props.onChange({ ...value, state: next as PullRequestListControls["state"] });
         break;
       case "involvement":
-        // SAFETY: "involvement" ids are built by `choices` from the INVOLVEMENT keys, which are exactly the PullRequestListControls involvement values.
         props.onChange({ ...value, involvement: next as PullRequestListControls["involvement"] });
         break;
       case "sort":
-        // SAFETY: "sort" ids are built by `choices` from the SORTS keys, which are exactly the PullRequestListControls sort values.
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
       case "project": {
         const project = projects.find(
           (candidate) => JSON.stringify([candidate.environmentId, candidate.id]) === next,
         );
-
         props.onChange({
           ...value,
           projectId: project?.id,
@@ -133,7 +129,6 @@ export function usePullRequestListFilters(props: {
         });
         break;
       }
-
       case "label": {
         const labels = toggledPullRequestLabels(selectedLabels, next);
         props.onChange({
@@ -145,7 +140,6 @@ export function usePullRequestListFilters(props: {
         });
         break;
       }
-
       case "labels":
         props.onChange({ ...value, filters: { ...value.filters, labels: undefined } });
         break;
@@ -156,7 +150,6 @@ export function usePullRequestListFilters(props: {
         if (next === "labels" || next === "authors") props.onSearch(next);
         break;
       case "draft":
-        // SAFETY: "draft" ids are built by `choices` from the DRAFTS keys; the "all" key is taken by the ternary, leaving only "only" and "hide".
         props.onChange({
           ...value,
           filters: {
@@ -166,7 +159,6 @@ export function usePullRequestListFilters(props: {
         });
         break;
       case "review":
-        // SAFETY: "review" ids are built by `choices` from the REVIEWS keys; the "all" key is taken by the ternary, leaving only the review filter values.
         props.onChange({
           ...value,
           filters: {
@@ -179,7 +171,6 @@ export function usePullRequestListFilters(props: {
         });
         break;
       case "checks":
-        // SAFETY: "checks" ids are built by `choices` from the CHECKS keys; the "all" key is taken by the ternary, leaving only "passing" and "failing".
         props.onChange({
           ...value,
           filters: {
@@ -190,7 +181,6 @@ export function usePullRequestListFilters(props: {
         break;
     }
   };
-
   const count =
     Number(value.state !== "open") +
     Number(value.involvement !== "all") +
@@ -200,7 +190,6 @@ export function usePullRequestListFilters(props: {
     Number(Boolean(value.filters.review)) +
     Number(Boolean(value.filters.checks)) +
     Number(Boolean(value.projectId));
-
   // UIKit menus here have no submenus, so each of apps/mobile's submenus is a titled section.
   const more: NavigationFilter[] = [
     ...choices(
@@ -240,18 +229,15 @@ export function usePullRequestListFilters(props: {
       value.sort,
     ),
     // A disabled item is not expressible here, so Reset only appears when it would change something.
-    ...(count > 0 || value.sort !== "updated"
+    ...(count > 0 || props.hidesAuthor || value.sort !== "updated"
       ? [{ id: id("reset", ""), title: m(msg("Reset filters")), group: "", on: false }]
       : []),
   ];
-
   const labels = distinctIgnoringCase([...selectedLabels, ...props.labels]).slice(0, 60);
-
   const authors = distinctIgnoringCase([
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
-
   const labelItems: NavigationFilter[] = [
     { id: id("search", "labels"), title: m(msg("Search labels…")), group: "", on: false },
     {
@@ -267,7 +253,6 @@ export function usePullRequestListFilters(props: {
       on: includesIgnoringCase(selectedLabels, label),
     })),
   ];
-
   const authorItems: NavigationFilter[] = [
     { id: id("search", "authors"), title: m(msg("Search authors…")), group: "", on: false },
     ...choices(
@@ -281,7 +266,6 @@ export function usePullRequestListFilters(props: {
       author ?? "",
     ),
   ];
-
   return {
     select,
     count,
@@ -329,7 +313,6 @@ export function PullRequestListFilters(props: {
   const { filters } = props;
   const m = useMessages();
   const { count, select, author, selectedLabelCount } = filters;
-
   return (
     <ChipRow>
       {props.savedViewsMenu}

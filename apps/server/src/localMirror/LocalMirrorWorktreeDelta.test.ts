@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off -- Integration tests drive real git worktrees and an ephemeral Node HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Integration tests drive real git worktrees and an ephemeral Node HTTP server.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

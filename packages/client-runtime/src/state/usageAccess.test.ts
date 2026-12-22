@@ -40,7 +40,6 @@ describe("resolveUsageAccess", () => {
       },
       hasSessionError: false,
     });
-
     const failed = resolveUsageAccess({
       connectionPhase: "connected",
       session: null,
@@ -63,22 +62,17 @@ describe("resolveUsageAccess", () => {
 describe("unansweredUsageAccessRequests", () => {
   const codex = ProviderInstanceId.make("codex");
   const custom = ProviderInstanceId.make("codex_work");
-
   const request = (instanceId: ProviderInstanceId) => ({
     instanceId,
     driver: ProviderDriverKind.make("codex"),
     provider: "codex" as const,
     paths: [],
   });
-
   const summary = { accessRequests: [request(codex), request(custom)] };
-
-  // SAFETY: unansweredUsageAccessRequests reads only settings.providerInstances and the provider instance ids and enabled flags.
   const config = (
     providerInstances: Record<string, { driver: string; usageAccess?: "allowed" | "denied" }>,
     providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
-  ): ServerConfig => ({ settings: { providerInstances }, providers }) as never;
-
+  ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
   const live = [
     { instanceId: codex, enabled: true },
     { instanceId: custom, enabled: true },

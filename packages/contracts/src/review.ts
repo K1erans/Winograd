@@ -24,6 +24,17 @@ export const ReviewDiffChangeType = Schema.Literals([
 
 export type ReviewDiffChangeType = typeof ReviewDiffChangeType.Type;
 
+const ReviewDiffFileInput = Schema.Struct({
+  path: Schema.NonEmptyString,
+  previousPath: Schema.NullOr(Schema.NonEmptyString),
+  sourceKind: Schema.Literals(["working-tree", "branch-range", "commit"]),
+  // The preview's change type; the server still confirms a tracked path before relying on it.
+  changeType: Schema.optionalKey(ReviewDiffChangeType),
+});
+export type ReviewDiffFileInput = typeof ReviewDiffFileInput.Type;
+
+export const REVIEW_FILE_GROUP_LIMIT = 32;
+
 export const ReviewDiffPreviewInput = Schema.Struct({
   cwd: NonBlankString,
   baseRef: Schema.optional(GitRefName),
@@ -35,15 +46,22 @@ export const ReviewDiffPreviewInput = Schema.Struct({
   trackedOnly: Schema.optionalKey(Schema.Boolean),
   /** From a trackedOnly result, so the complete read adds only the untracked files. */
   completionToken: Schema.optionalKey(Schema.String),
+  /** Opt into delta completion responses instead of resending tracked files. */
+  completionDelta: Schema.optionalKey(Schema.Boolean),
+  /** Attach per-file content fingerprints so patch caches survive unchanged refreshes. */
+  includeFileFingerprints: Schema.optionalKey(Schema.Boolean),
   metadataOnly: Schema.optionalKey(Schema.Boolean),
-  file: Schema.optionalKey(
-    Schema.Struct({
-      path: Schema.NonEmptyString,
-      previousPath: Schema.NullOr(Schema.NonEmptyString),
-      sourceKind: Schema.Literals(["working-tree", "branch-range", "commit"]),
-      // The preview's change type; the server still confirms a tracked path before relying on it.
-      changeType: Schema.optionalKey(ReviewDiffChangeType),
-    }),
+  file: Schema.optionalKey(ReviewDiffFileInput),
+  /**
+   * Files of one comparison, answered with one source each. A file with no source in the answer
+   * needs a read of its own. Send it only to a server with the `reviewFileGroups` capability:
+   * others ignore it and diff everything.
+   */
+  files: Schema.optionalKey(
+    Schema.Array(ReviewDiffFileInput).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(REVIEW_FILE_GROUP_LIMIT),
+    ),
   ),
 });
 
@@ -86,6 +104,8 @@ export const ReviewDiffFileStat = Schema.Struct({
   deletions: Schema.Number,
   // Set only when `.gitattributes` marks the file linguist-generated; older servers omit it.
   generated: Schema.optionalKey(Schema.Literal(true)),
+  // Content identity for patch cache invalidation; present only when requested.
+  fingerprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
 
 export type ReviewDiffFileStat = typeof ReviewDiffFileStat.Type;
@@ -133,6 +153,7 @@ export const ReviewDiffPreviewResult = Schema.Struct({
   sources: Schema.Array(ReviewDiffPreviewSource),
   incomplete: Schema.optionalKey(Schema.Boolean),
   completionToken: Schema.optionalKey(Schema.String),
+  completionMode: Schema.optionalKey(Schema.Literals(["unchanged", "append-files"])),
 });
 
 export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;

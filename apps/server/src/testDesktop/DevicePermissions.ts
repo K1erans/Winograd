@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // Only the native host prompt can designate a remote approver.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";

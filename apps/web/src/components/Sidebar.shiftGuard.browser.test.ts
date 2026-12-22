@@ -8,7 +8,6 @@ function mountList(container: HTMLElement, names: readonly string[]) {
   list.style.cssText = "position: relative; margin: 0; padding: 0; width: 200px; list-style: none";
   const pressed: string[] = [];
   const rows = new Map<string, HTMLLIElement>();
-
   const add = (name: string) => {
     const row = document.createElement("li");
     row.style.height = "40px";
@@ -19,11 +18,9 @@ function mountList(container: HTMLElement, names: readonly string[]) {
     list.append(row);
     rows.set(name, row);
   };
-
   for (const name of names) add(name);
   container.append(list);
   const guard = createSidebarShiftGuard(list);
-
   return {
     pressed,
     guard,
@@ -39,7 +36,6 @@ function mountList(container: HTMLElement, names: readonly string[]) {
 function manualClock() {
   let now = 0;
   const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
-
   return {
     advance: (ms: number) => void (now += ms),
     [Symbol.dispose]: () => spy.mockRestore(),

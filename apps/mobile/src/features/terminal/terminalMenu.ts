@@ -1,13 +1,15 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { MessageResolver } from "../../i18n/messages";
 
 export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 
@@ -22,11 +24,9 @@ export interface TerminalMenuSession {
 
 const terminalMenuSessionOrder = Order.make<TerminalMenuSession>((left, right) => {
   const comparison = left.terminalId.localeCompare(right.terminalId, undefined, { numeric: true });
-
   if (comparison === 0) {
     return 0;
   }
-
   return comparison < 0 ? -1 : 1;
 });
 
@@ -34,14 +34,11 @@ export function basename(input: string | null): string | null {
   if (!input) {
     return null;
   }
-
   // A backslash is a legal character in POSIX folder names, so only Windows paths split on it.
   if (isWindowsAbsolutePath(input)) {
     return fileBasename(input);
   }
-
   const normalized = input.replace(/\/+$/, "");
-
   return normalized.length === 0 ? "/" : normalized.slice(normalized.lastIndexOf("/") + 1);
 }
 
@@ -50,22 +47,19 @@ export function getTerminalStatusLabel(
     readonly status: TerminalMenuSession["status"];
     readonly hasRunningSubprocess?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.status === "running") {
     return input.hasRunningSubprocess
       ? resolve(msg({ context: "terminal status" })`Task running`)
       : resolve(msg({ context: "terminal status" })`Ready`);
   }
-
   if (input.status === "starting") {
     return resolve(msg({ context: "terminal status" })`Starting`);
   }
-
   if (input.status === "exited") {
     return resolve(msg({ context: "terminal status" })`Exited`);
   }
-
   if (input.status === "error") {
     return resolve(msg({ context: "terminal status" })`Error`);
   }
@@ -95,7 +89,7 @@ export function buildTerminalMenuSessions(
     readonly workspaceRoot: string | null;
     readonly currentSession?: TerminalMenuSession | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<TerminalMenuSession> {
   const sessionsById = new Map<string, TerminalMenuSession>();
 
@@ -142,7 +136,6 @@ export function previousLiveTerminalId(input: {
     ),
     terminalMenuSessionOrder,
   );
-
   if (live.length === 0) {
     return null;
   }
@@ -151,7 +144,6 @@ export function previousLiveTerminalId(input: {
     (session) =>
       session.terminalId.localeCompare(input.exitedTerminalId, undefined, { numeric: true }) < 0,
   );
-
   return (below[below.length - 1] ?? live[0])?.terminalId ?? null;
 }
 
@@ -169,14 +161,91 @@ export function resolveProjectScriptTerminalId(input: {
 
 export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
   if (icon === "test") return "flask";
-
   if (icon === "lint") return "checklist";
-
   if (icon === "configure") return "wrench.and.screwdriver";
-
   if (icon === "build") return "hammer";
-
   if (icon === "debug") return "ladybug";
-
   return "play";
+}
+
+export interface ThreadTerminalMenuInput {
+  readonly canOpenTerminal: boolean;
+  readonly canOperateTerminal: boolean;
+  readonly projectScripts: ReadonlyArray<ProjectScript>;
+  readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
+  readonly onOpenTerminal: (terminalId?: string | null) => void;
+  readonly onOpenNewTerminal: () => void;
+  readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
+}
+
+export function buildThreadTerminalMenu(
+  props: ThreadTerminalMenuInput,
+  resolve: MessageResolver = mSource,
+): AppBarMenu | null {
+  if (!props.canOpenTerminal) return null;
+  const terminalItems: AppBarMenuItem[] = [
+    ...props.terminalSessions.map((session) => ({
+      id: `terminal-${session.terminalId}`,
+      title: session.displayLabel,
+      icon: "terminal",
+      subtitle: [
+        getTerminalStatusLabel(
+          {
+            status: session.status,
+            hasRunningSubprocess: session.hasRunningSubprocess,
+          },
+          resolve,
+        ),
+        basename(session.cwd),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      onPress: () => props.onOpenTerminal(session.terminalId),
+    })),
+    {
+      id: "terminal-new",
+      title: resolve(msg("Open new terminal")),
+      icon: "plus",
+      subtitle: resolve(msg("Start another shell for this thread")),
+      disabled: !props.canOperateTerminal,
+      onPress: props.onOpenNewTerminal,
+    },
+  ];
+  const scriptItems: AppBarMenuItem[] =
+    props.projectScripts.length > 0
+      ? props.projectScripts.map((script) => ({
+          id: `script-${script.id}`,
+          title: projectScriptMenuLabel(script, resolve),
+          icon: projectScriptMenuIcon(script.icon),
+          subtitle: script.command,
+          disabled: !props.canOperateTerminal,
+          onPress: () => void props.onRunProjectScript(script),
+        }))
+      : [
+          {
+            id: "script-none",
+            title: resolve(msg("No project scripts")),
+            icon: "play",
+            subtitle: resolve(msg("This project has no saved scripts yet")),
+            disabled: true,
+            onPress: () => {},
+          },
+        ];
+  return {
+    title: resolve(msg("Terminal")),
+    icon: "terminal",
+    separateBackground: false,
+    items: [
+      {
+        id: "terminals",
+        inline: true,
+        items: terminalItems,
+      },
+      {
+        id: "scripts",
+        inline: true,
+        items: scriptItems,
+      },
+    ],
+  };
 }

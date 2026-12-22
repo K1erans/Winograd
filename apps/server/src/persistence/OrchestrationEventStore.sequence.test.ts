@@ -14,7 +14,6 @@ import * as SqlitePersistence from "./Sqlite.ts";
 const layerEventStore = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
-
 const occurredAt = "2026-09-03T00:00:00.000Z";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -58,7 +57,6 @@ const seedEvents = Effect.fn("test.seedSequenceEvents")(function* (
   rows: Arr.NonEmptyReadonlyArray<ReturnType<typeof eventRow>>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-
   return yield* sql<{
     readonly sequence: number;
     readonly aggregate_kind: string;
@@ -89,7 +87,6 @@ it.effect("keeps application and scoped agent high-water marks separate from leg
       eventRow(3, "thread", 2, target),
       eventRow(4, "thread", 2, "other"),
     ]);
-
     assert.ok(legacyProject);
     assert.ok(targetEvent);
     assert.ok(otherEvent);
@@ -102,7 +99,6 @@ it.effect("keeps application and scoped agent high-water marks separate from leg
       eventRow(6, "thread", 1, target),
       eventRow(7, "thread", 3, target),
     ]);
-
     assert.ok(projectEvent);
     assert.equal(yield* store.latestApplicationSequence, projectEvent.sequence);
     assert.equal(yield* store.latestAgentSequence(), otherEvent.sequence);
@@ -121,11 +117,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-
       const rows = yield* seedEvents(
         Arr.makeBy(1_560, (index) => {
           const kind = index % 3 === 1 ? "project" : "thread";
-
           return eventRow(
             index,
             kind,
@@ -135,18 +129,14 @@ it.effect(
           );
         }),
       );
-
       const afterSequence = rows[25]!.sequence;
       const throughSequence = rows[1_525]!.sequence;
-
       const retained = rows.filter(
         (row) => row.aggregate_kind === "project" || row.application_event_version === 2,
       );
-
       const replay = yield* store
         .readApplicationEvents({ afterSequence, throughSequence })
         .pipe(Stream.runCollect);
-
       assert.deepEqual(
         replay.map((event) => event.sequence),
         retained
@@ -163,7 +153,6 @@ it.effect(
           limit: 17,
         })
         .pipe(Stream.runCollect);
-
       assert.deepEqual(
         scoped.map((event) => event.sequence),
         retained
@@ -182,7 +171,6 @@ it.effect(
       const catchUp = retained.filter((row) => row.sequence > afterSequence);
       const highWater = catchUp.at(-1)!.sequence;
       let liveSequence = 0;
-
       const streamed = yield* store.streamApplicationEvents({ afterSequence }).pipe(
         Stream.tap((event) =>
           event.sequence !== highWater
@@ -202,7 +190,6 @@ it.effect(
                     },
                   ],
                 });
-
                 assert.ok(stored);
                 liveSequence = stored.sequence;
                 yield* store.publishCommitted([stored]);
@@ -211,7 +198,6 @@ it.effect(
         Stream.take(catchUp.length + 1),
         Stream.runCollect,
       );
-
       assert.deepEqual(
         streamed.map((event) => event.sequence),
         [...catchUp.map((row) => row.sequence), liveSequence],

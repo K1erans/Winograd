@@ -1,4 +1,3 @@
-import * as Match from "effect/Match";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
@@ -62,7 +61,6 @@ class SelectionNode {
     const getComputedStyle = (element: SelectionNode) => ({
       userSelect: element.closest("[data-select-none]") ? "none" : "auto",
     });
-
     return { defaultView: { getComputedStyle } };
   }
   get length() {
@@ -76,18 +74,15 @@ class SelectionNode {
   }
   get previousSibling(): SelectionNode | null {
     const siblings = this.parentElement?.childNodes;
-
     return siblings?.[siblings.indexOf(this) - 1] ?? null;
   }
   get nextSibling(): SelectionNode | null {
     const siblings = this.parentElement?.childNodes;
-
     return siblings?.[siblings.indexOf(this) + 1] ?? null;
   }
   append(...children: SelectionNode[]) {
     for (const child of children) child.parentElement = this;
     this.childNodes.push(...children);
-
     return this;
   }
   contains(node: SelectionNode): boolean {
@@ -95,9 +90,9 @@ class SelectionNode {
   }
   matches(selector: string) {
     return selector.split(", ").some((part) => {
+      if (part.startsWith(".")) return this.attributes.class?.split(" ").includes(part.slice(1));
       if (!part.startsWith("[")) return part === this.tagName.toLowerCase();
       const [attribute, value] = part.slice(1, -1).split("=");
-
       return (
         Object.hasOwn(this.attributes, attribute!) &&
         (value === undefined || this.attributes[attribute!] === value)
@@ -123,17 +118,14 @@ function nativeSelection(
   start: [SelectionNode, number],
   end: [SelectionNode, number],
   backwards = false,
-): Selection {
+) {
   let root = start[0];
-
   while (root.parentElement !== null) root = root.parentElement;
   const positions = new Map<SelectionNode, number[]>();
   let position = 0;
-
   const index = (node: SelectionNode) => {
     const offsets = [position++];
     positions.set(node, offsets);
-
     if (node.nodeType === 3) {
       for (let offset = 0; offset < node.length; offset++) offsets.push(position++);
     } else {
@@ -143,7 +135,6 @@ function nativeSelection(
       }
     }
   };
-
   index(root);
   const at = (node: SelectionNode, offset: number) => positions.get(node)![offset]!;
 
@@ -159,9 +150,7 @@ function nativeSelection(
     }
     get commonAncestorContainer() {
       let ancestor = this.startContainer;
-
       while (!ancestor.contains(this.endContainer)) ancestor = ancestor.parentElement!;
-
       return ancestor;
     }
     cloneRange() {
@@ -182,10 +171,8 @@ function nativeSelection(
     }
     intersectsNode(node: SelectionNode) {
       const parent = node.parentElement;
-
       if (parent === null) return true;
       const offset = parent.childNodes.indexOf(node);
-
       return (
         at(parent, offset) < at(this.endContainer, this.endOffset) &&
         at(parent, offset + 1) > at(this.startContainer, this.startOffset)
@@ -196,9 +183,6 @@ function nativeSelection(
   const range = new SelectionRange(...start, ...end);
   const anchor = backwards ? end : start;
   const focus = backwards ? start : end;
-
-  // SAFETY: captureAssistantTextSelection reads only these Selection members, and the
-  // SelectionNode fakes implement every Node member it touches.
   return {
     isCollapsed: range.collapsed,
     rangeCount: 1,
@@ -207,12 +191,11 @@ function nativeSelection(
     focusNode: focus[0],
     focusOffset: focus[1],
     getRangeAt: () => range,
-  } as never;
+  } as unknown as Selection;
 }
 
 function capture(viewport: SelectionNode, selection: Selection) {
-  // SAFETY: SelectionNode implements every HTMLElement member the capture walk reads.
-  return captureAssistantTextSelection(viewport as never, selection);
+  return captureAssistantTextSelection(viewport as unknown as HTMLElement, selection);
 }
 
 describe("captureAssistantTextSelection", () => {
@@ -227,13 +210,12 @@ describe("captureAssistantTextSelection", () => {
       const nextText = textNode("Another response.");
       const nextBlock = assistantSource(new SelectionNode("P").append(nextText));
       const viewport = new SelectionNode("MAIN").append(source, nextBlock);
-
-      const end = Match.value(boundary).pipe(
-        Match.when("next text", (): [SelectionNode, number] => [nextText, 0]),
-        Match.when("next block", (): [SelectionNode, number] => [nextBlock, 0]),
-        Match.orElse((): [SelectionNode, number] => [viewport, 1]),
-      );
-
+      const end: [SelectionNode, number] =
+        boundary === "next text"
+          ? [nextText, 0]
+          : boundary === "next block"
+            ? [nextBlock, 0]
+            : [viewport, 1];
       const selection = nativeSelection([quote, 0], end, backwards);
       const captured = capture(viewport, selection);
 
@@ -249,24 +231,20 @@ describe("captureAssistantTextSelection", () => {
   it.each([false])("rejects actual overlap with another response, backwards=%s", (backwards) => {
     const first = textNode("Repeated quote.");
     const second = textNode(first.data);
-
     const viewport = new SelectionNode("MAIN").append(
       assistantSource(first),
       assistantSource(second),
     );
-
     expect(capture(viewport, nativeSelection([first, 0], [second, 1], backwards))).toBeNull();
   });
 
   it("accepts a control endpoint only when none of its text is selected", () => {
     const quote = textNode("A paragraph.");
     const control = textNode("Copy");
-
     const source = assistantSource(
       new SelectionNode("P").append(quote),
       new SelectionNode("BUTTON").append(control),
     );
-
     expect(capture(source, nativeSelection([quote, 0], [control, 0]))?.selector).toEqual(
       selector(quote.data),
     );
@@ -276,17 +254,22 @@ describe("captureAssistantTextSelection", () => {
   it("keeps exact multiline Unicode text and omits interior controls and hidden text", () => {
     const first = textNode("Before 😀 ");
     const code = textNode("first line\r\n  second line\t🚀");
-
     const source = assistantSource(
       new SelectionNode("P").append(first, new SelectionNode("EM").append(textNode("cafe\u0301"))),
       new SelectionNode("BUTTON").append(textNode("Copy")),
       new SelectionNode("SPAN", "", { hidden: "" }).append(textNode("Hidden")),
+      new SelectionNode("H2", "", { class: "sr-only" }).append(textNode("Footnotes")),
+      new SelectionNode("DIV", "", { class: "chat-markdown-codeblock-header select-none" }).append(
+        textNode("text"),
+      ),
       new SelectionNode("PRE").append(new SelectionNode("CODE").append(code)),
     );
-
     expect(
       capture(source, nativeSelection([first, 0], [code, code.length], true))?.selector,
     ).toEqual(selector("Before 😀 cafe\u0301\nfirst line\r\n  second line\t🚀"));
+    expect(capture(source, nativeSelection([source, 3], [code, code.length]))?.selector.text).toBe(
+      code.data,
+    );
   });
 });
 

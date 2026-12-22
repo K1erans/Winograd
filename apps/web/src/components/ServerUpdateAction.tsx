@@ -6,7 +6,6 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import * as Predicate from "effect/Predicate";
 import type { AsyncResult } from "effect/reactivity";
 import { environmentSession } from "~/state/session";
 import type {
@@ -27,8 +26,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { CircleArrowUpIcon } from "lucide-react";
 import { type ComponentProps, useRef, useState } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type M, mSource, msg, T, useGT, useMessages } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -50,18 +49,17 @@ const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
   installing: msg("Downloading…"),
   resuming: msg("Restarting…"),
 };
-
 const pendingUpdateEnvironmentIds = new Set<EnvironmentId>();
 
 export function serverUpdateStageLabel(
   stage: ServerUpdateStage,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(UPDATE_STAGE_LABELS[stage]);
 }
 
 /** Why the environment's policy refuses server updates, read outside render. */
-function readUpdatesDenial(environmentId: EnvironmentId): string | undefined {
+function readUpdatesDenial(environmentId: EnvironmentId, m: M): string | undefined {
   return managedUpdatesDenial(
     appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
       ?.managedPolicy,
@@ -94,8 +92,8 @@ function CrossTrackNote() {
   );
 }
 
-function updateFailureMessage(cause: unknown): string {
-  return thrownErrorMessage(cause, m) ?? m(msg("Server update failed."));
+function updateFailureMessage(error: unknown, m: M): string {
+  return thrownErrorMessage(error, m) ?? m(msg("Server update failed."));
 }
 
 export interface ServerUpdateTarget {
@@ -124,15 +122,14 @@ export type ServerUpdateOutcome =
 
 /** Toasts its success or failure unless `quiet`; never rejects. */
 export function useServerUpdate() {
+  const m = useMessages();
   const updateServer = useAtomCommand(serverEnvironment.updateServer, { reportFailure: false });
-
   return async (
     target: ServerUpdateTarget,
     { quiet = false }: { readonly quiet?: boolean } = {},
   ): Promise<ServerUpdateOutcome> => {
     const { environmentId, serverLabel, selfUpdate, targetVersion } = target;
-    const denial = readUpdatesDenial(environmentId);
-
+    const denial = readUpdatesDenial(environmentId, m);
     if (denial !== undefined) {
       if (!quiet) {
         toastManager.add({
@@ -141,35 +138,28 @@ export function useServerUpdate() {
           description: denial,
         });
       }
-
       return { status: "failed", message: denial };
     }
-
     if (
       !canUpdateServer(appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId))) ||
       pendingUpdateEnvironmentIds.has(environmentId)
     )
       return { status: "skipped" };
     pendingUpdateEnvironmentIds.add(environmentId);
-
-    const versionInput = { targetVersion };
-
-    const channelInput =
-      target.channel === undefined ? versionInput : { ...versionInput, channel: target.channel };
-
-    const input =
-      target.targetDatabaseMigration === undefined
-        ? channelInput
-        : { ...channelInput, targetDatabaseMigration: target.targetDatabaseMigration };
-
-    const result = await updateServer({ environmentId, input });
-
+    const result = await updateServer({
+      environmentId,
+      input: {
+        targetVersion,
+        ...(target.channel === undefined ? {} : { channel: target.channel }),
+        ...(target.targetDatabaseMigration === undefined
+          ? {}
+          : { targetDatabaseMigration: target.targetDatabaseMigration }),
+      },
+    });
     pendingUpdateEnvironmentIds.delete(environmentId);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return { status: "skipped" };
-      const message = updateFailureMessage(squashAtomCommandFailure(result));
-
+      const message = updateFailureMessage(squashAtomCommandFailure(result), m);
       if (!quiet) {
         toastManager.add({
           type: "error",
@@ -177,10 +167,8 @@ export function useServerUpdate() {
           description: message,
         });
       }
-
       return { status: "failed", message };
     }
-
     if (!quiet) {
       toastManager.add({
         type: "success",
@@ -191,7 +179,6 @@ export function useServerUpdate() {
             : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
       });
     }
-
     return { status: "updated" };
   };
 }
@@ -211,7 +198,6 @@ export function ServerUpdatesAction({
   const serverConfigs = useServerConfigs();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-
   const eligible = targets.filter(
     (target) =>
       target.selfUpdate !== null &&
@@ -220,7 +206,6 @@ export function ServerUpdatesAction({
         undefined &&
       !refusedCrossing(target, serverConfigs.get(target.environmentId)?.environment.serverVersion),
   );
-
   const handleUpdate = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -229,25 +214,20 @@ export function ServerUpdatesAction({
       const available = eligible.filter(
         (target) => !pendingUpdateEnvironmentIds.has(target.environmentId),
       );
-
       const desktopTargets = available.filter((target) => target.selfUpdate === "desktop-managed");
-
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
             gt`Update the Winograd desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
             { initialFocus: "confirm" },
           )) ?? true;
-
         if (!confirmed) return;
       }
-
       await Promise.all(available.map((target) => update(target)));
     });
     pending.current = false;
     setIsPending(false);
   };
-
   return (
     <Button
       size={size}
@@ -264,8 +244,7 @@ export function ServerUpdatesAction({
 export function canUpdateServer(
   result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
 ): boolean {
-  if (!Predicate.isTagged(result, "Success") || !result.value.authenticated) return false;
-
+  if (result._tag !== "Success" || !result.value.authenticated) return false;
   return sessionGrantsScope(result.value, AuthEnvironmentMaintainScope);
 }
 
@@ -275,7 +254,6 @@ export function ServerUpdateProgress({
   readonly state: Exclude<ServerUpdateState, { status: "idle" }>;
 }) {
   const messages = useMessages();
-
   if (state.status === "failed") {
     return (
       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-destructive" role="alert">
@@ -289,7 +267,6 @@ export function ServerUpdateProgress({
       </div>
     );
   }
-
   return (
     <div className="mt-1 flex items-center gap-2 text-xs font-medium text-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-foreground" aria-hidden="true" />
@@ -321,10 +298,8 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
-
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
-
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
     target: updatesInstall
       ? {
@@ -350,7 +325,7 @@ export function ServerUpdateAction({
       toastManager.add({
         type: "error",
         title: gt`Could not copy update command`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       });
     },
   });
@@ -362,19 +337,16 @@ export function ServerUpdateAction({
     ) {
       return;
     }
-
     if (isDesktopAppUpdate) {
       const confirmed =
         (await requestConfirmDialog(
           gt`Update the Winograd desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
           { initialFocus: "confirm" },
         )) ?? true;
-
       if (!confirmed) {
         return;
       }
     }
-
     if (!canUpdateServer(appAtomRegistry.get(sessionStateAtom))) return;
     await update({
       environmentId,
@@ -411,14 +383,12 @@ export function ServerUpdateAction({
 
   const manualCommand =
     selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
-
   const actionLabel =
     manualCommand !== null
       ? updatesInstall
         ? gt`Copy update command`
         : gt`Copy relaunch command`
       : (label ?? gt({ context: "verb, updates the server" })`Update`);
-
   const onClick =
     manualCommand !== null
       ? () => copyToClipboard(manualCommand, { command: manualCommand })
@@ -463,51 +433,48 @@ export function OutdatedServerUpdateAction({
   serverLabel,
   fromVersion,
   targetVersion,
+  switchedOn,
   label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly serverLabel: string;
   readonly fromVersion: string | undefined;
   readonly targetVersion: string;
+  readonly switchedOn: boolean;
   readonly label?: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const update = useAtomCommand(updateOutdatedServer, { reportFailure: false });
-
   const handleUpdate = async () => {
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     pendingUpdateEnvironmentIds.add(environmentId);
-
-    const result = await update(
-      fromVersion === undefined
-        ? { environmentId, input: { targetVersion } }
-        : { environmentId, input: { targetVersion }, fromVersion },
-    );
-
+    const result = await update({
+      environmentId,
+      input: { targetVersion },
+      ...(fromVersion === undefined ? {} : { fromVersion }),
+    });
     pendingUpdateEnvironmentIds.delete(environmentId);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
         title: m(msg`${{ serverLabel }} update failed`),
-        description: updateFailureMessage(squashAtomCommandFailure(result)),
+        description: updateFailureMessage(squashAtomCommandFailure(result), m),
       });
-
       return;
     }
-
     toastManager.add({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
-      description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+      ...(switchedOn
+        ? { description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`) }
+        : {}),
     });
   };
-
   if (fromVersion !== undefined && crossesReleaseTrack(fromVersion, targetVersion)) {
     return <CrossTrackNote />;
   }
-
   return (
     <Button size="xs" variant="outline" onClick={() => void handleUpdate()}>
       {label ?? gt({ context: "verb, updates the server" })`Update`}

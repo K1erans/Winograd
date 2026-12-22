@@ -1,4 +1,3 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -23,7 +22,11 @@ import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { readLocalApi } from "../../localApi";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
+import {
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { makeThreadFixture } from "../../test-fixtures";
@@ -403,11 +406,8 @@ describe("sidebar topics", () => {
   });
 
   it("groups a thread dropped on an ungrouped thread after naming, and joins a topic dropped on its header", async () => {
-    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
-    // SAFETY: the sidebar reads only the config map's keys here.
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([[environmentId, {} as EnvironmentServerConfig]]),
-    );
+    onTestFinished(() => void vi.mocked(useServerConfigEnvironmentIds).mockReset());
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
 
     await using screen = await renderSidebar({
       groupBy: "topic",
@@ -536,11 +536,8 @@ describe("sidebar thread kind icon", () => {
   });
 
   it("marks settled project threads on their slim rows and leaves a settled Chat unmarked", async () => {
-    onTestFinished(() => void vi.mocked(useServerConfigs).mockReset());
-    // SAFETY: the sidebar reads only the config map's keys here.
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([[environmentId, {} as EnvironmentServerConfig]]),
-    );
+    onTestFinished(() => void vi.mocked(useServerConfigEnvironmentIds).mockReset());
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
 
     await using screen = await renderSidebar({
       groupBy: "project",

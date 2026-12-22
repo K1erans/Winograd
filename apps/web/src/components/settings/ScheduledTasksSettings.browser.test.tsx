@@ -1,5 +1,4 @@
 import { RegistryContext } from "@effect/atom-react";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -34,6 +33,7 @@ const task: ScheduledTask = {
   schedule: { type: "interval", everyMs: 60_000 },
   projectId,
   threadId: ThreadId.make("older-thread"),
+  sendMode: "queue",
   workspaceStrategy: { type: "root" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
@@ -61,23 +61,17 @@ const threadFamilyRead = {
   ],
 };
 
-const state = vi.hoisted(() => {
-  // SAFETY: setup() assigns providers and settings before any render reads them.
-  const assignedInSetup = <T,>(): T => null as never;
-  const tasks: ScheduledTask[] = [];
-
-  return {
-    connected: true,
-    tasksLoaded: true,
-    remove: vi.fn(),
-    tasks,
-    secondary: false,
-    providers: assignedInSetup<Atom.Writable<ReadonlyArray<ServerProvider>>>(),
-    settings: assignedInSetup<UnifiedSettings>(),
-    upsert: vi.fn(),
-  };
-});
-
+const state = vi.hoisted(() => ({
+  connected: true,
+  pendingPhase: null as "connecting" | "connected" | null,
+  tasksLoaded: true,
+  remove: vi.fn(),
+  tasks: [] as ScheduledTask[],
+  secondary: false,
+  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  settings: null as unknown as UnifiedSettings,
+  upsert: vi.fn(),
+}));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
 
@@ -98,6 +92,7 @@ function taskList(id: string) {
 
 function setup() {
   state.connected = true;
+  state.pendingPhase = null;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
@@ -125,15 +120,8 @@ function environment() {
   return {
     environmentId,
     label: "Laptop",
-    entry: {
-      target: new PrimaryConnectionTarget({
-        environmentId,
-        label: "Laptop",
-        httpBaseUrl: "http://laptop.test",
-        wsBaseUrl: "ws://laptop.test",
-      }),
-    },
-    connection: { phase: state.connected ? "connected" : "disconnected" },
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
+    connection: { phase: state.pendingPhase ?? (state.connected ? "connected" : "disconnected") },
     serverConfig: state.connected
       ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
       : null,
@@ -171,13 +159,13 @@ vi.mock(import("../../state/server"), async (original) => {
   // SAFETY: each fake returns what the matching atom yields for these fixtures.
   return {
     ...actual,
+    providersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       deleteScheduledTask: {
         ...actual.serverEnvironment.deleteScheduledTask,
         run: state.remove,
       },
-      providersValueAtom: (() => state.providers) as never,
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
         taskList(environmentId)) as never,
       upsertScheduledTask: {
@@ -388,6 +376,27 @@ describe("ScheduledTasksSettings", () => {
       }),
     );
   });
+
+  it("shows loading instead of disconnected while a machine's config is pending", async () => {
+    setup();
+    state.connected = false;
+    await using screen = await render(<ScheduledTasksSettings />);
+    for (const phase of ["connecting", "connected"] as const) {
+      state.pendingPhase = phase;
+      await screen.rerender(<ScheduledTasksSettings key={phase} />);
+      await expect
+        .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
+        .toBeVisible();
+      await expect.element(screen.getByText("Environment disconnected")).not.toBeInTheDocument();
+    }
+    state.secondary = true;
+    await screen.rerender(<ScheduledTasksSettings key="multi" />);
+    await expect.element(screen.getByText(/Not connected/)).not.toBeInTheDocument();
+    state.pendingPhase = null;
+    await screen.rerender(<ScheduledTasksSettings key="disconnected" />);
+    await expect.element(screen.getByText(/Not connected: Laptop/)).toBeVisible();
+  });
+
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;

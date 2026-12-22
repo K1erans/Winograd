@@ -2,18 +2,16 @@ import type {
   NativeStackHeaderItem,
   NativeStackHeaderItemMenu,
 } from "@react-navigation/native-stack";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 type NativeHeaderMenuItems = NativeStackHeaderItemMenu["menu"]["items"];
-
 type NativeHeaderIcon = NonNullable<Extract<NativeStackHeaderItem, { type: "button" }>["icon"]>;
 
 function sfSymbolIcon(name: string): NativeHeaderIcon {
-  // SAFETY: callers pass SF Symbol names from our own icon tables; the typings model them as a literal union.
   return { type: "sfSymbol", name: name as never };
 }
 
@@ -28,6 +26,7 @@ function toNativeHeaderMenuItems(items: ReadonlyArray<AppBarMenuItem>): NativeHe
       : {
           type: "action" as const,
           label: item.title,
+          icon: item.icon ? sfSymbolIcon(item.icon) : undefined,
           description: item.subtitle,
           onPress: item.onPress,
           state: item.selected ? ("on" as const) : undefined,
@@ -46,8 +45,7 @@ export function createWorkspaceListHeaderItems(input: {
   readonly onOpenSettings?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
-  const resolve = input.resolve ?? m;
-
+  const resolve = input.resolve ?? mSource;
   return [
     withNativeGlassHeaderItem({
       type: "menu",

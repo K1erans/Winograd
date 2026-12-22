@@ -15,7 +15,6 @@ function recordModelOptionsInState(
   if (options.length === 0) {
     return state;
   }
-
   return {
     ...state,
     [instanceId]: {
@@ -41,10 +40,8 @@ export function rememberModelOptions(
   if (options.length === 0) {
     return;
   }
-
   const current = appAtomRegistry.get(modelOptionMemoryAtom);
   const next = recordModelOptionsInState(current, String(instanceId), model, options);
-
   if (next !== current) {
     appAtomRegistry.set(modelOptionMemoryAtom, next);
     schedulePersistComposerState();
@@ -70,13 +67,11 @@ export function withRememberedModelOptions<
   },
 >(selection: T): T {
   const remembered = rememberedModelOptions(selection.instanceId, selection.model);
-
   if (
     remembered === undefined ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
   ) {
     return selection;
   }
-
   return { ...selection, options: remembered };
 }

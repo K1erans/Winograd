@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Cross-OS filesystem translation helpers (NFC, case conflicts, two-step case renames, exec bit, portable symlinks, capability probing, EBUSY/EACCES/EPERM rename retries).
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Cross-OS filesystem translation helpers (NFC, case conflicts, two-step case renames, exec bit, portable symlinks, capability probing, EBUSY/EACCES/EPERM rename retries).
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

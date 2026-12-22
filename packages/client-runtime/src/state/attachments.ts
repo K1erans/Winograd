@@ -1,21 +1,24 @@
 import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   WS_METHODS,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
-  type AssetResource,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableDetail } from "../errors/translatable.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -23,7 +26,6 @@ import {
   runAtomCommand,
   type AtomCommand,
 } from "./runtime.ts";
-import { Predicate } from "effect";
 
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -46,17 +48,24 @@ export function createAttachmentEnvironmentAtoms<R, E>(
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed
  * RPC is not guaranteed to be a decoded error class instance, only a tagged value.
  */
-export function isAssetAttachmentNotFoundFailure(
-  error: unknown,
-): error is { readonly _tag: "AssetAttachmentNotFoundError" } {
+export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   return (
-    Predicate.isObjectOrArray(error) &&
+    typeof error === "object" &&
+    error !== null &&
     "_tag" in error &&
-    Predicate.isTagged(error, "AssetAttachmentNotFoundError")
+    error._tag === "AssetAttachmentNotFoundError"
   );
 }
 
-const AssetResources = Data.taggedEnum<AssetResource>();
+/** Typed as transient, so a send that needs the upload keeps its message and tries again. */
+const notConnected = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    ...translatableDetail(msg("The environment is not connected.")),
+  });
+
+const requestError = (cause: Cause.Cause<unknown>): unknown =>
+  isLostTransportCause(cause) ? notConnected() : Cause.squash(cause);
 
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
@@ -78,7 +87,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     input.registry,
     input.createAssetUrl({
       environmentId: input.environmentId,
-      input: { resource: AssetResources.attachment({ attachmentId: input.attachmentId }) },
+      input: { resource: { _tag: "attachment", attachmentId: input.attachmentId } },
     }),
     // `refresh` forces a server round trip: the asset URL query atom caches
     // results (SWR), so a retry right after a transient failure would
@@ -88,8 +97,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
-
+        const error = requestError(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -157,31 +165,26 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           input: input.upload,
         }),
       );
-
       if (Exit.isFailure(minted)) {
         return {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: requestError(minted.cause),
         } as const;
       }
-
       const attachmentId = minted.value.attachmentId;
-
       return yield* restore(
         Effect.suspend(() => {
           const url = input.resolveUploadUrl(minted.value.relativeUrl);
-
           if (!url) {
             return Effect.succeed<AttachmentUploadCycleResult>({
               status: "failed",
               step: "resolve-url",
               attachmentId,
-              error: new Error("The environment is not connected."),
+              error: notConnected(),
             });
           }
-
           return input.transport(url).pipe(
             Effect.as<AttachmentUploadCycleResult>({ status: "uploaded", attachmentId }),
             Effect.catch((error) =>
@@ -218,21 +221,35 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
+/**
+ * A server offers more than the usual cap to a client on a direct route. A client takes the
+ * offer only when it can stream the file and its own route is direct.
+ */
+export function directFileAttachmentUploadBytes(
+  advertisedMaxUploadBytes: number,
+  directRoute: boolean,
+): number {
+  return directRoute
+    ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
+    : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
-
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return resolve(msg`${{ size }} KB`);
+  }
   let format = megabyteFormats.get(locale);
-
   if (!format) {
     format = new Intl.NumberFormat(locale, {
       minimumFractionDigits: 1,
@@ -241,14 +258,13 @@ export function formatAttachmentSize(
     });
     megabyteFormats.set(locale, format);
   }
-
   return resolve(msg`${{ size: format.format(sizeBytes / (1024 * 1024)) }} MB`);
 }
 
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
@@ -264,6 +280,22 @@ export function fileAttachmentTooLargeMessage(
               },
             )}`,
           );
-
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
+}
+
+/**
+ * The type a previewed file is added to a draft with: what its source reported, except that an
+ * image reported as nothing or as a generic type takes the type its first bytes show.
+ */
+export function previewFileMimeType(input: {
+  readonly kind: "image" | "video";
+  readonly reportedType: string;
+  readonly head: Uint8Array;
+}): string {
+  const reported = input.reportedType.split(";", 1)[0]?.trim() ?? "";
+  const sniffed =
+    input.kind === "image" && (reported === "" || GENERIC_MIME_TYPES.has(reported))
+      ? imageMimeTypeFromBytes(input.head)
+      : null;
+  return sniffed ?? reported;
 }

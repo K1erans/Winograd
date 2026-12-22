@@ -4,7 +4,6 @@ import { start, stop } from "./device-stream.browser";
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
-
   return [
     length >>> 24,
     (length >>> 16) & 0xff,
@@ -48,9 +47,7 @@ function viewerFixture(supported: boolean) {
   const requested: string[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     requested.push(new URL(url).pathname);
-
     if (!url.includes("stream.avcc")) return Promise.resolve(new Response(null));
-
     return Promise.resolve(
       new Response(
         new ReadableStream<Uint8Array>({
@@ -85,7 +82,6 @@ function viewerFixture(supported: boolean) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-
   return { configured, requested, videoBodies };
 }
 
@@ -110,4 +106,21 @@ describe("native iOS simulator viewer", () => {
       }
     },
   );
+
+  it("lets Tab and Shift+Tab leave the screen before input connects", async () => {
+    try {
+      viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      for (const shiftKey of [false, true]) {
+        const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true });
+        screen.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(false);
+      }
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

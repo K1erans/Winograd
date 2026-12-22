@@ -1,9 +1,8 @@
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
-import { msg, useGT } from "gt-react-native";
+import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import type {
   FilePreviewImage,
   FilePreviewModalProps,
@@ -40,6 +39,8 @@ const NativeControls = requireNativeModule<{
 const nativeUri = (image: FilePreviewImage) => (image.failed ? null : image.uri);
 
 function NativeFilePreview(props: FilePreviewViewerProps) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const identifier = useId();
   // Later URLs reach the native presentation through updateFile instead of presenting again.
@@ -47,9 +48,8 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
-
-  const onOpenError = useEffectEvent((cause: unknown) => {
-    if (props.onOpenError) props.onOpenError(cause);
+  const onOpenError = useEffectEvent((error: unknown) => {
+    if (props.onOpenError) props.onOpenError(error);
     else
       Dialog.alert(gt`Could not open preview`, gt`The file could not be loaded. Please try again.`);
   });
@@ -58,7 +58,6 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   useEffect(() => {
     let canceled = false;
     let presentation: Promise<void>;
-
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
@@ -66,7 +65,8 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       presentation = NativeControls.presentFiles(
         images.map((image) => image.uri ?? null),
         images.map(
-          (image) => image.name ?? m(msg({ context: "noun, preview window title" })`Preview`),
+          (image) =>
+            image.name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         ),
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
@@ -76,21 +76,19 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       const { uri, name, sourceIdentifier } = presented;
       presentation = NativeControls.presentFile(
         uri,
-        name ?? m(msg({ context: "noun, preview window title" })`Preview`),
+        name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         sourceIdentifier ?? "",
         identifier,
       );
     }
-
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
     void presentation
-      .catch((cause: unknown) => {
-        if (!canceled) onOpenError(cause);
+      .catch((error: unknown) => {
+        if (!canceled) onOpenError(error);
       })
       .finally(() => {
         if (!canceled) onRequestClose();
       });
-
     return () => {
       canceled = true;
       void NativeControls.dismissFile(identifier).catch(() => undefined);
@@ -102,7 +100,6 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   useEffect(() => {
     images?.forEach((image, index) => {
       const uri = nativeUri(image);
-
       if (uri === undefined || delivered.current[index] === uri) return;
       delivered.current[index] = uri;
       void NativeControls.updateFile(identifier, index, uri).catch(() => undefined);

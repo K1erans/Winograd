@@ -3,7 +3,6 @@ import { assert, describe } from "@effect/vitest";
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
 const rule = createOxlintRuleHarness("t3code/no-raw-mcp-registration");
-
 const testFile = createOxlintRuleHarness("t3code/no-raw-mcp-registration", {
   filename: "server.test.ts",
 });

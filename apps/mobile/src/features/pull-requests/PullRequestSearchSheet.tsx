@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import type { AppBarSearch } from "../../components/ui/AppBar.types";
 import { useSearchToolbarInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
@@ -18,7 +19,6 @@ export function PullRequestSearchSheet(props: {
   readonly children: (list: { readonly paddingBottom: number }) => ReactNode;
 }) {
   const navigation = useNavigation();
-
   const search: AppBarSearch = {
     mode: "inline",
     compactToolbar: true,
@@ -27,11 +27,9 @@ export function PullRequestSearchSheet(props: {
     placeholder: props.placeholder,
     clearAccessibilityLabel: props.clearAccessibilityLabel,
   };
-
   // The compact search toolbar floats over the end of the list.
   const searchToolbarInset = useSearchToolbarInset(search);
   const bottomInset = useUnadjustedBottomInset();
-
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar
@@ -41,10 +39,12 @@ export function PullRequestSearchSheet(props: {
         hideBottomBorder
         search={search}
       />
-      {props.children({
-        // Android's bottom inset also covers the floating workspace tabs while Settings is open.
-        paddingBottom: bottomInset + searchToolbarInset + 16,
-      })}
+      <KeyboardPaddedBody>
+        {props.children({
+          // Android's bottom inset also covers the floating workspace tabs while Settings is open.
+          paddingBottom: bottomInset + searchToolbarInset + 16,
+        })}
+      </KeyboardPaddedBody>
     </View>
   );
 }

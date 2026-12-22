@@ -1,10 +1,8 @@
 import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useState } from "react";
-
-import { m } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -13,7 +11,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { toastManager } from "../../ui/toast";
 import { readableFailure } from "../pullRequestDetail.logic";
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
-import { Predicate } from "effect";
 
 export function useReviewGuideWriter({
   environmentId,
@@ -24,18 +21,16 @@ export function useReviewGuideWriter({
   reference: PullRequestRef;
   title: string | null;
 }) {
+  const m = useMessages();
   const query = useEnvironmentQuery(
     pullRequestEnvironment.reviewGuide({ environmentId, input: reference }),
   );
-
   const canWrite = useAtomValue(
     pullRequestEnvironment.generateReviewGuide.permissionAtom(environmentId),
   );
-
   const generate = useAtomCommand(pullRequestEnvironment.generateReviewGuide, {
     reportFailure: false,
   });
-
   const [starting, setStarting] = useState(false);
   const data = query.data;
   // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
@@ -55,8 +50,7 @@ export function useReviewGuideWriter({
     });
     const result = await generate({ environmentId, input: reference });
     setStarting(false);
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (result._tag === "Failure") {
       useGuideRunStore.getState().settle(guideRunKey(environmentId, reference));
       toastManager.add({
         type: "error",

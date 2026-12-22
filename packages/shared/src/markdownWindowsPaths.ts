@@ -1,4 +1,3 @@
-import type { Token } from "micromark-util-types";
 import type { Processor } from "unified";
 import { decodeString } from "micromark-util-decode-string";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
@@ -7,14 +6,13 @@ import { isWindowsAbsolutePath } from "./path.ts";
 interface DestinationCompileContext {
   readonly stack: ReadonlyArray<{ readonly type: string; url?: string }>;
   resume(): string;
-  sliceSerialize(token: Token): string;
+  sliceSerialize(token: unknown): string;
 }
 
-function keepWindowsPathDestination(this: DestinationCompileContext, token: Token) {
+function keepWindowsPathDestination(this: DestinationCompileContext, token: unknown) {
   const decoded = this.resume();
   const authored = this.sliceSerialize(token);
   const node = this.stack.at(-1);
-
   if (node)
     node.url = isWindowsAbsolutePath(authored)
       ? decodeString(authored.replaceAll("\\", "\\\\"))
@@ -29,27 +27,24 @@ interface EscapeCompileContext {
 }
 
 const WHITESPACE = /\s/g;
-
 // Text nodes only grow by appending while parsing, so each one is scanned for whitespace once.
 const wordScans = new WeakMap<object, { scannedTo: number; wordStart: number }>();
 
 function keepWindowsPathEscape(this: EscapeCompileContext) {
   const text = this.stack.at(-1)?.children?.at(-1);
-
   if (text?.type !== "text" || text.value === undefined) return;
   let scan = wordScans.get(text);
-
   if (!scan) wordScans.set(text, (scan = { scannedTo: 0, wordStart: 0 }));
   WHITESPACE.lastIndex = scan.scannedTo;
-
   while (WHITESPACE.exec(text.value)) scan.wordStart = WHITESPACE.lastIndex;
   // A prose path cannot cross whitespace, so preceding words cannot affect this escape.
   const end = text.value.length - 1;
-
   if (UNFINISHED_DRIVE_PATH.test(text.value.slice(scan.wordStart, end))) {
     text.value = `${text.value.slice(0, end)}\\${text.value.slice(end)}`;
+  } else if (text.value[end] === ":") {
+    // An escaped colon (`C\:`) opts out of drive-path escaping for later escapes in this word.
+    scan.wordStart = text.value.length;
   }
-
   scan.scannedTo = text.value.length;
 }
 

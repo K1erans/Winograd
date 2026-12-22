@@ -4,13 +4,7 @@ import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { formatContextWindowCompactionMessage } from "../components/chat/compaction.logic";
 import * as DateTime from "effect/DateTime";
-import {
-  ContextTransferId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { ContextTransferId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import { formatContextWindowTokens } from "./contextWindow";
 import {
@@ -24,11 +18,11 @@ const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage
 const compactionEntry = (providerThreadId: string | null) =>
   ({
     item: {
-      id: TurnItemId.make("compaction-1"),
-      threadId: ThreadId.make("thread-1"),
+      id: "compaction-1" as never,
+      threadId: "thread-1" as never,
       runId: null,
       nodeId: null,
-      providerThreadId: providerThreadId === null ? null : ProviderThreadId.make(providerThreadId),
+      providerThreadId: providerThreadId as never,
       providerTurnId: null,
       nativeItemRef: null,
       parentItemId: null,
@@ -52,12 +46,10 @@ describe("V2 context window presentation", () => {
       maxTokens: 1_000_000,
       updatedAt: "2026-06-19T23:55:00.000Z",
     });
-
     const snapshot = deriveLatestContextWindowSnapshot(
       [compactionEntry(null)],
       usageBeforeCompaction,
     );
-
     expect(snapshot?.usedTokens).toBe(2_000);
     expect(snapshot?.maxTokens).toBe(1_000_000);
 
@@ -68,7 +60,6 @@ describe("V2 context window presentation", () => {
       autoCompactThreshold: 900_000,
       updatedAt: "2026-06-20T00:00:00.000Z",
     });
-
     expect(
       deriveLatestContextWindowSnapshot([compactionEntry(null)], reportedWithCompaction)
         ?.autoCompactThreshold,
@@ -78,7 +69,6 @@ describe("V2 context window presentation", () => {
     expect(
       deriveLatestContextWindowSnapshot([{ item: withoutCount }], usageBeforeCompaction),
     ).toBeNull();
-
     // A metadata-only provider thread update reports no usage, so an older count stays hidden.
     const olderCompaction = {
       item: {
@@ -86,7 +76,6 @@ describe("V2 context window presentation", () => {
         updatedAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
       },
     };
-
     expect(
       deriveLatestContextWindowSnapshot([olderCompaction, { item: withoutCount }], null, {
         id: ProviderThreadId.make("thread"),
@@ -107,7 +96,6 @@ describe("live provider-turn usage (#8144)", () => {
       autoCompactThreshold: 150_000,
       updatedAt: "2026-08-27T00:00:00.000Z",
     });
-
     const snapshot = deriveLatestContextWindowSnapshot([], usage);
     expect(snapshot).not.toBeNull();
     expect(snapshot?.usedTokens).toBe(42_000);
@@ -124,18 +112,15 @@ describe("live provider-turn usage (#8144)", () => {
 describe("latestProviderTurnTokenUsage", () => {
   it("picks the newest report, not the last turn in snapshot order", () => {
     const providerThreadId = ProviderThreadId.make("provider-thread");
-
     const usage = (usedTokens: number, updatedAt: string) => ({
       providerThreadId,
       tokenUsage: { usedTokens, updatedAt },
     });
-
     const latest = latestProviderTurnTokenUsage([
       usage(300_000, "2026-06-20T12:00:00.000Z"),
       { providerThreadId },
       usage(90_000, "2026-06-20T09:00:00.000Z"),
     ]);
-
     expect(latest?.usedTokens).toBe(300_000);
   });
 
@@ -145,12 +130,10 @@ describe("latestProviderTurnTokenUsage", () => {
     promptCacheTtlMs: 5 * 60_000,
     updatedAt: "2026-10-19T12:00:00.000Z",
   };
-
   function forkProjection() {
     const projection = makeThreadProjectionFixture();
     const sourceThreadId = ThreadId.make("parent");
     const runId = RunId.make("fork-point");
-
     return {
       thread: {
         ...projection.thread,
@@ -200,7 +183,21 @@ describe("latestProviderTurnTokenUsage", () => {
 describe("formatContextWindowTokens", () => {
   it("rounds exact half-step token counts up in both units", () => {
     expect(
-      [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map(formatContextWindowTokens),
+      [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map((value) =>
+        formatContextWindowTokens(value, "en"),
+      ),
     ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
+  });
+
+  it("uses the formatting locale's decimal separator and digits", () => {
+    expect(
+      [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
+    ).toEqual(["1,5k", "12k", "1,5m"]);
+    const fa = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1, useGrouping: false });
+    expect([null, 500, 200_000].map((value) => formatContextWindowTokens(value, "fa-IR"))).toEqual([
+      fa.format(0),
+      fa.format(500),
+      `${fa.format(200)}k`,
+    ]);
   });
 });

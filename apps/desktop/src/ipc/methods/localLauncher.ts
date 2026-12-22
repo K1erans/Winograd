@@ -18,7 +18,7 @@ const ERR_CODES = {
 
 type Svc = DesktopLocalLauncher.DesktopLocalLauncher["Service"];
 
-type IpcP = Schema.Codec<unknown, DesktopIpc.DesktopIpcPayload, never, never>;
+type IpcP = Schema.Codec<unknown, unknown, never, never>;
 
 const m = <const Channel extends string, P extends IpcP>(
   channel: Channel,

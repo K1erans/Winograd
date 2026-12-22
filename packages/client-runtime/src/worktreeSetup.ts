@@ -1,6 +1,5 @@
 import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Predicate from "effect/Predicate";
 
 type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
 
@@ -15,28 +14,20 @@ export function resolveVisibleWorktreeSetup(input: {
     input.live && (!input.recorded || input.live.sequence >= input.recorded.sequence)
       ? input.live
       : input.recorded;
-
   if (!snapshot) return null;
-
   if (snapshot.phase === "running") return snapshot;
   const sentAt = new Map(input.userMessages.map((message) => [message.id, message.createdAt]));
-
   for (const run of input.runs) {
     // Queued follow-ups live in the queue, not the transcript.
     if (run.status === "queued" && !sentAt.has(run.userMessageId)) {
       sentAt.set(run.userMessageId, DateTime.formatIso(run.requestedAt));
     }
   }
-
   const latestFollowUp =
     sentAt.size > 1 ? Math.max(...[...sentAt.values()].map((at) => Date.parse(at))) : null;
-
   if (latestFollowUp !== null && !worktreeSetupSettledAfter(snapshot, latestFollowUp)) return null;
-
   if (snapshot.phase !== "done") return snapshot;
-
   if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
-
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 
@@ -57,8 +48,7 @@ function worktreeSetupSettledAfter(
   snapshot: WorktreeSetupSnapshot,
   sentAt: string | number,
 ): boolean {
-  const sent = Predicate.isNumber(sentAt) ? sentAt : Date.parse(sentAt);
-
+  const sent = typeof sentAt === "number" ? sentAt : Date.parse(sentAt);
   return snapshot.endedAt !== null && Date.parse(snapshot.endedAt) > sent;
 }
 
@@ -80,12 +70,9 @@ export function holdWorktreeSetupSnapshot(
   if (latest === null) {
     // The server only drops a snapshot after setup ends, so a held running one is stale.
     if (!held || held.snapshot.phase === "running") return null;
-
     return held.released ? held : { ...held, released: true };
   }
-
   if (held?.snapshot === latest && !held.released) return held;
-
   return held &&
     !held.released &&
     held.snapshot.threadId === latest.threadId &&

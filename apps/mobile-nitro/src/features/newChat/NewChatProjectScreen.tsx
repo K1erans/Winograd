@@ -10,6 +10,7 @@ import {
   isRepositoryRootProject,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -17,7 +18,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -29,6 +31,7 @@ import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -71,10 +74,12 @@ function selectionTarget(
 const SUBTITLE_MAX_CHARS = 40;
 
 function middleEllipsis(text: string): string {
-  if (text.length <= SUBTITLE_MAX_CHARS) return text;
-  const head = Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2);
-
-  return `${text.slice(0, head)}…${text.slice(text.length - (SUBTITLE_MAX_CHARS - 1 - head))}`;
+  const characters = Array.from(text);
+  if (characters.length <= SUBTITLE_MAX_CHARS) return text;
+  const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
+  let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
+  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
 
 function PickerRow(props: {
@@ -103,10 +108,22 @@ function PickerRow(props: {
         {props.leading}
       </View>
       <View layout={{ flex: 1, gap: 1 }}>
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.title}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          ellipsizeMode="tail"
+        >
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>
@@ -124,17 +141,22 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const context = useNewChatContext(props.draft);
   const { allProjects, environmentId, targets } = context;
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
-  const openingScratch = useRef(false);
   // A scratch folder still being created must not land after another choice or after leaving.
-  const scratchRequest = useRef(0);
-  useEffect(
-    () => () => {
-      scratchRequest.current += 1;
-    },
-    [],
-  );
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      cancel();
+    };
+  }, [navigation]);
 
   const scopes = useMemo(
     () =>
@@ -154,21 +176,23 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
 
   // The scratch folder has its own row above the list.
   const listed = scopes.filter(
-    (scope) => !scope.projects.every((project) => project.id === context.scratchProject?.id),
+    (scope) =>
+      !scope.projects.every((project) =>
+        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+      ),
   );
-
-  const needle = query.trim().toLowerCase();
-
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const needle = fold(query.trim());
   const visible =
     needle === ""
       ? listed
       : listed.filter(
           (scope) =>
-            scope.title.toLowerCase().includes(needle) ||
+            fold(scope.title).includes(needle) ||
             scope.projects.some(
               (project) =>
-                project.title.toLowerCase().includes(needle) ||
-                project.workspaceRoot.toLowerCase().includes(needle),
+                fold(project.title).includes(needle) ||
+                fold(project.workspaceRoot).includes(needle),
             ),
         );
 
@@ -182,7 +206,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   };
 
   const choose = (project: EnvironmentProject) => {
-    scratchRequest.current += 1;
+    pendingScratchRef.current?.abort();
+    pendingScratchRef.current = null;
     dismissKeyboard();
     updateNewChat({
       environmentId: project.environmentId,
@@ -194,22 +219,27 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   };
 
   const startScratch = async () => {
-    if (environmentId === null || !context.scratchReady || openingScratch.current) return;
-    openingScratch.current = true;
-    const request = (scratchRequest.current += 1);
-
+    if (
+      environmentId === null ||
+      !context.scratchReady ||
+      !navigation.isFocused() ||
+      pendingScratchRef.current !== null ||
+      appAtomRegistry.get(newChatDraftAtom) !== props.draft
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
       { environmentId, input: {} },
-      { reportFailure: false },
+      { reportFailure: false, signal: request.signal },
     );
-
-    openingScratch.current = false;
-
-    if (scratchRequest.current !== request) return;
-
-    if (Predicate.isTagged(result, "Failure")) {
+    if (request.signal.aborted || pendingScratchRef.current !== request) return;
+    pendingScratchRef.current = null;
+    if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         alert(
           mNow(msg("Could not start without a project")),

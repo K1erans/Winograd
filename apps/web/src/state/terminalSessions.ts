@@ -29,9 +29,7 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "./session";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
-import { Predicate } from "effect";
+import { mSource, msg } from "gt-react";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
 
@@ -43,7 +41,6 @@ interface TerminalMetadataIndex {
 
 const metadataIndexes = new WeakMap<ReadonlyArray<TerminalSummary>, TerminalMetadataIndex>();
 const sessionsBySummary = new WeakMap<TerminalSummary, Map<EnvironmentId, KnownTerminalSession>>();
-
 // Reuse held groups without retaining old members when their anchor survives in newer snapshots.
 const groupsByAnchor = new WeakMap<
   TerminalSummary,
@@ -62,9 +59,7 @@ function knownSession(
 ): KnownTerminalSession {
   let byEnvironment = sessionsBySummary.get(summary);
   const previous = byEnvironment?.get(environmentId);
-
   if (previous) return previous;
-
   const session = {
     target: {
       environmentId,
@@ -73,36 +68,28 @@ function knownSession(
     },
     state: combineTerminalSessionState(summary, EMPTY_TERMINAL_BUFFER_STATE),
   };
-
   if (!byEnvironment) {
     byEnvironment = new Map();
     sessionsBySummary.set(summary, byEnvironment);
   }
-
   byEnvironment.set(environmentId, session);
-
   return session;
 }
 
 function terminalMetadataIndex(metadata: ReadonlyArray<TerminalSummary>): TerminalMetadataIndex {
   let index = metadataIndexes.get(metadata);
-
   if (!index) {
     const compare = new Intl.Collator(undefined, { numeric: true }).compare;
     const all = metadata.toSorted((left, right) => compare(left.terminalId, right.terminalId));
     const byThreadId = new Map<string, TerminalSummary[]>();
-
     for (const summary of all) {
       const group = byThreadId.get(summary.threadId);
-
       if (group) group.push(summary);
       else byThreadId.set(summary.threadId, [summary]);
     }
-
     index = { all, byThreadId, views: new Map() };
     metadataIndexes.set(metadata, index);
   }
-
   return index;
 }
 
@@ -114,14 +101,11 @@ export function selectKnownTerminalSessions(
   if (environmentId === null || metadata === null || metadata.length === 0) {
     return EMPTY_KNOWN_TERMINAL_SESSIONS;
   }
-
   const index = terminalMetadataIndex(metadata);
   let views = index.views.get(environmentId);
   const cached = views?.get(threadId);
-
   if (cached) return cached;
   const summaries = threadId === null ? index.all : index.byThreadId.get(threadId);
-
   if (!summaries || summaries.length === 0) return EMPTY_KNOWN_TERMINAL_SESSIONS;
 
   const anchor = summaries[0]!;
@@ -129,29 +113,23 @@ export function selectKnownTerminalSessions(
   let groups = groupsByAnchor.get(anchor);
   const previousGroups = groups?.get(environmentId);
   const previous = previousGroups?.[kind]?.deref();
-
   const sessions =
     previous?.length === summaries.length &&
     previous.every((session, index) => session.state.summary === summaries[index])
       ? previous
       : summaries.map((summary) => knownSession(summary, environmentId));
-
   if (!groups) {
     groups = new Map();
     groupsByAnchor.set(anchor, groups);
   }
-
   if (sessions !== previous) {
     groups.set(environmentId, { ...previousGroups, [kind]: new WeakRef(sessions) });
   }
-
   if (!views) {
     views = new Map();
     index.views.set(environmentId, views);
   }
-
   views.set(threadId, sessions);
-
   return sessions;
 }
 
@@ -163,25 +141,31 @@ const decodeAttachKey = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Tuple([EnvironmentId, TerminalAttachInput])),
 );
 
+const SESSION_KEYS = Object.keys(EMPTY_TERMINAL_SESSION_STATE) as Array<keyof TerminalSessionState>;
+const sameTerminalSession = (a: TerminalSessionState, b: TerminalSessionState) =>
+  SESSION_KEYS.every((key) => a[key] === b[key]);
+
 // The family key carries the whole launch so an idle atom leaves nothing behind.
 const attachedTerminalSessionFamily = Atom.family((key: string) => {
   const decoded = decodeAttachKey(key);
-
   if (Option.isNone(decoded)) {
     return Atom.make<TerminalSessionState>({
       ...EMPTY_TERMINAL_SESSION_STATE,
-      error: m(msg("Invalid terminal launch input")),
+      error: msg("Invalid terminal launch input"),
       status: "error",
     }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
   }
-
   const [environmentId, terminal] = decoded.value;
-
+  const metadataAtom = terminalEnvironment.metadata({ environmentId, input: null });
+  const summaryAtom = Atom.map(metadataAtom, (result) => {
+    const metadata = AsyncResult.getOrElse(result, () => null);
+    const group = metadata && terminalMetadataIndex(metadata).byThreadId.get(terminal.threadId);
+    return group?.find((candidate) => candidate.terminalId === terminal.terminalId) ?? null;
+  });
   return Atom.make((get): TerminalSessionState => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const canRead = sessionHasScope(session, AuthTerminalReadScope);
     const canOperate = sessionHasScope(session, AuthTerminalOperateScope);
-
     const attach = canOperate
       ? get(terminalEnvironment.attach({ environmentId, input: terminal }))
       : canRead
@@ -192,32 +176,16 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
             }),
           )
         : null;
-
-    const metadata = canRead
-      ? AsyncResult.getOrElse(
-          get(terminalEnvironment.metadata({ environmentId, input: null })),
-          () => null,
-        )
-      : null;
-
-    const summary =
-      (metadata === null
-        ? null
-        : terminalMetadataIndex(metadata)
-            .byThreadId.get(terminal.threadId)
-            ?.find((candidate) => candidate.terminalId === terminal.terminalId)) ?? null;
-
+    const summary = canRead ? get(summaryAtom) : null;
     const buffer =
       attach === null
         ? EMPTY_TERMINAL_BUFFER_STATE
         : AsyncResult.getOrElse(attach, () => EMPTY_TERMINAL_BUFFER_STATE);
-
     const state = combineTerminalSessionState(summary, buffer);
-
     return attach?._tag === "Failure"
-      ? { ...state, error: formatEnvironmentQueryError(attach.cause), status: "error" }
+      ? { ...state, error: formatEnvironmentQueryError(attach.cause, mSource), status: "error" }
       : state;
-  }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
+  }).pipe(Atom.withEquality(sameTerminalSession), Atom.withLabel(`web-terminal-session:${key}`));
 });
 
 /**
@@ -230,7 +198,6 @@ export function attachedTerminalSessionAtom(
   terminal: TerminalAttachInput | null,
 ): Atom.Atom<TerminalSessionState> {
   if (environmentId === null || terminal === null) return EMPTY_TERMINAL_SESSION_ATOM;
-
   return attachedTerminalSessionFamily(JSON.stringify([environmentId, terminal]));
 }
 
@@ -243,11 +210,9 @@ const decodeKnownSessionsKey = Schema.decodeUnknownOption(
 // Derived per thread, so a terminal update elsewhere in the environment notifies no one here.
 const knownTerminalSessionsFamily = Atom.family((key: string) => {
   const [environmentId, threadId] = Option.getOrThrow(decodeKnownSessionsKey(key));
-
   return Atom.make((get) => {
     const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
-
-    return Predicate.isTagged(metadata, "Success")
+    return metadata._tag === "Success"
       ? selectKnownTerminalSessions(metadata.value, environmentId, threadId)
       : null;
   }).pipe(Atom.withLabel(`web-known-terminal-sessions:${key}`));
@@ -265,7 +230,6 @@ export function useKnownTerminalSessions(input: {
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<KnownTerminalSession> | null {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
-
   return useAtomValue(
     input.environmentId === null || !canRead
       ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
@@ -282,13 +246,10 @@ const noTerminalDrawerSessions = Atom.make<TerminalDrawerSessions | null>(null);
 
 const terminalDrawerSessionsFamily = Atom.family((key: string) => {
   const [environmentId, threadId] = Option.getOrThrow(decodeKnownSessionsKey(key));
-
   return Atom.make((get): TerminalDrawerSessions | null => {
     const metadata = get(terminalEnvironment.metadataFeed({ environmentId, input: null }));
-
     if (!AsyncResult.isSuccess(metadata)) return null;
     const { terminals, snapshotId } = metadata.value;
-
     return {
       sessions: selectKnownTerminalSessions(terminals, environmentId, threadId),
       snapshotId,
@@ -303,7 +264,6 @@ const terminalDrawerSessionsFamily = Atom.family((key: string) => {
 
 export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId: ThreadId) {
   const canRead = useEnvironmentScope(environmentId, AuthTerminalReadScope);
-
   return useAtomValue(
     canRead
       ? terminalDrawerSessionsFamily(JSON.stringify([environmentId, threadId]))
@@ -318,19 +278,15 @@ export function useThreadRunningTerminalIds(input: {
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<string> {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
-
   const encoded = useAtomValue(
     input.environmentId === null || !canRead
       ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
       : knownTerminalSessionsAtom(input.environmentId, input.threadId),
     (sessions) => {
       const ids = selectRunningSubprocessTerminalIds(sessions ?? []);
-
       return ids.length === 0 ? "" : JSON.stringify(ids);
     },
   );
-
-  // SAFETY: A non-empty encoded value is always JSON.stringify of the id array from selectRunningSubprocessTerminalIds in the selector above.
   return encoded === ""
     ? EMPTY_RUNNING_TERMINAL_IDS
     : (JSON.parse(encoded) as ReadonlyArray<string>);
@@ -340,9 +296,7 @@ export function useThreadRunningTerminalIds(input: {
 const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
-
-    if (!Predicate.isTagged(metadata, "Success")) return "[]";
-
+    if (metadata._tag !== "Success") return "[]";
     return JSON.stringify(
       Array.from(terminalMetadataIndex(metadata.value).byThreadId, ([threadId, summaries]) => [
         threadId,
@@ -351,7 +305,6 @@ const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
     );
   }).pipe(Atom.withLabel(`web-terminal-labels:${environmentId}`)),
 );
-
 const terminalLabelsListAtom = environmentAtomList("web-terminal-labels", terminalLabelsFamily);
 const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
@@ -364,32 +317,24 @@ export function useTerminalLabelsByThreadKey(
     environmentIds.map((environmentId) => ({ environmentId })),
     AuthTerminalReadScope,
   );
-
   const readableIds = environmentIds.filter((environmentId) => readable.has(environmentId));
-
   const encoded = useAtomValue(
     terminalLabelsListAtom(environmentIdsKey(readableIds)),
     (results) => {
       const entries: Array<[string, string]> = [];
       results.forEach((raw, index) => {
         const environmentId = readableIds[index];
-
-        // SAFETY: each result is JSON.stringify of [threadId, label] pairs.
         for (const [threadId, label] of JSON.parse(raw) as Array<[string, string]>) {
           const key = `${environmentId}:${threadId}`;
-
           if (wantedThreadKeys === undefined || wantedThreadKeys.has(key)) {
             entries.push([key, label]);
           }
         }
       });
-
       return entries.length === 0 ? "" : JSON.stringify(entries);
     },
   );
-
   return encoded === ""
     ? EMPTY_TERMINAL_LABELS
-    : // SAFETY: encoded is JSON.stringify of the [key, label] entries built above.
-      new Map(JSON.parse(encoded) as Array<[string, string]>);
+    : new Map(JSON.parse(encoded) as Array<[string, string]>);
 }

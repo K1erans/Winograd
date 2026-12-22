@@ -4,7 +4,6 @@
  * into the detail.
  */
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -17,6 +16,7 @@ import {
   IssueTrackerError,
   type IssueInvolvementFilter,
   type IssueTrackerApi,
+  type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -31,6 +31,7 @@ import {
   decodeLinkedMergeRequestsJson,
   decodeProjectLabelsJson,
   decodeProjectMembersJson,
+  decodeStateEventsJson,
   decodeTemplateEntriesJson,
   decodeTemplateJson,
   ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
@@ -48,8 +49,7 @@ import {
 } from "./gitLabMergeRequestJson.ts";
 
 const KIND = IssueTrackerKind.make("gitlab");
-
-/** How many pages of system notes the timeline reads before giving up on the rest. */
+/** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
 
 const CAPABILITIES: IssueCapabilities = {
@@ -82,6 +82,9 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 /** How many of a scope's templates are read in full; each one is a request of its own. */
 const TEMPLATE_LIMIT = 20;
 
+// A project issues response includes descriptions even when only the summaries are kept.
+const ISSUE_SUMMARIES_MAX_BYTES = 8_000_000;
+
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** The REST API addresses a project by its URL-encoded full path. */
@@ -97,7 +100,6 @@ function parseNumber(key: string): number | null {
 /** A page cursor this tracker handed out, or null for anything it could not have issued. */
 function parsePage(cursor: string | undefined): number | null {
   if (cursor === undefined) return 1;
-
   return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
 }
 
@@ -109,26 +111,12 @@ function parseCommentsCursor(
   cursor: string,
 ): { readonly page: number; readonly awards: string | null } | null {
   const match = /^([1-9]\d{0,6})(?::(.{1,512}))?$/.exec(cursor);
-
   return match === null ? null : { page: Number(match[1]), awards: match[2] ?? null };
 }
 
 function commentsCursor(notesNext: string | null, awardsNext: string | null): string | null {
   if (notesNext === null) return null;
-
   return awardsNext === null ? notesNext : `${notesNext}:${awardsNext}`;
-}
-
-interface PagedResponse {
-  readonly body: string;
-  readonly nextPage: number | null | undefined;
-}
-
-interface GitLabIssueUpdateBody {
-  title?: string;
-  description?: string;
-  labels?: string;
-  assignee_ids?: ReadonlyArray<number>;
 }
 
 /**
@@ -136,13 +124,15 @@ interface GitLabIssueUpdateBody {
  * short page when it hides notes the viewer may not see, so only `X-Next-Page` says whether more
  * exists; without headers a full page is taken as the sign.
  */
-function splitPagedResponse(raw: string): PagedResponse {
+function splitPagedResponse(raw: string): {
+  readonly body: string;
+  readonly nextPage: number | null | undefined;
+} {
   if (!raw.startsWith("HTTP/")) return { body: raw, nextPage: undefined };
   const end = /\r?\n\r?\n/.exec(raw);
   const headers = end === null ? raw : raw.slice(0, end.index);
   const body = end === null ? "" : raw.slice(end.index + end[0].length);
   const next = /^x-next-page:[ \t]*([1-9]\d{0,6})?[ \t]*\r?$/im.exec(headers);
-
   return {
     body,
     nextPage: next === null ? undefined : next[1] === undefined ? null : Number(next[1]),
@@ -172,12 +162,16 @@ function involvementParams(
 }
 
 function reasonFor(error: GitLabCli.GitLabCliError): IssueTrackerError["reason"] {
-  return Match.value(error).pipe(
-    Match.tag("GitLabCliUnavailableError", () => "missing-tool" as const),
-    Match.tag("GitLabCliAuthenticationError", () => "unauthenticated" as const),
-    Match.tag("GitLabCliRateLimitError", () => "rate-limited" as const),
-    Match.orElse(() => "failed" as const),
-  );
+  switch (error._tag) {
+    case "GitLabCliUnavailableError":
+      return "missing-tool";
+    case "GitLabCliAuthenticationError":
+      return "unauthenticated";
+    case "GitLabCliRateLimitError":
+      return "rate-limited";
+    default:
+      return "failed";
+  }
 }
 
 export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = Effect.gen(
@@ -214,6 +208,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       new IssueTrackerError({ tracker: KIND, operation, reason: "failed", detail });
 
     const api = (input: {
+      readonly maxOutputBytes?: number;
       readonly cwd: string;
       readonly host: string;
       readonly operation: string;
@@ -221,30 +216,26 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly method?: string;
       readonly body?: unknown;
       readonly includeHeaders?: boolean;
-    }) => {
-      const args = [
-        "api",
-        input.path,
-        ...(input.includeHeaders === true ? ["--include"] : []),
-        ...(input.method === undefined ? [] : ["--method", input.method]),
-        // A JSON body from stdin: argv is visible in process listings, and `glab api --input`
-        // sends no Content-Type of its own, which GitLab answers with HTTP 415.
-        ...(input.body === undefined
-          ? []
-          : ["--input", "-", "--header", "Content-Type: application/json"]),
-      ];
-
-      return gitlab
-        .execute(
-          input.body === undefined
-            ? { cwd: input.cwd, host: input.host, args }
-            : { cwd: input.cwd, host: input.host, args, stdin: encodeBody(input.body) },
-        )
-        .pipe(
-          Effect.map((result) => result.stdout.trim()),
-          Effect.mapError(fail(input.operation)),
-        );
-    };
+    }) =>
+      gitlab
+        .execute({
+          cwd: input.cwd,
+          host: input.host,
+          args: [
+            "api",
+            input.path,
+            ...(input.includeHeaders === true ? ["--include"] : []),
+            ...(input.method === undefined ? [] : ["--method", input.method]),
+            // A JSON body from stdin: argv is visible in process listings, and `glab api --input`
+            // sends no Content-Type of its own, which GitLab answers with HTTP 415.
+            ...(input.body === undefined
+              ? []
+              : ["--input", "-", "--header", "Content-Type: application/json"]),
+          ],
+          ...(input.body === undefined ? {} : { stdin: encodeBody(input.body) }),
+          ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+        })
+        .pipe(Effect.mapError(fail(input.operation)));
 
     const read = <A>(input: {
       readonly cwd: string;
@@ -257,9 +248,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly decode: (raw: string) => Result.Result<A, unknown>;
     }): Effect.Effect<A, IssueTrackerError> =>
       api(input).pipe(
-        Effect.flatMap((raw) => {
-          const decoded = input.decode(raw);
-
+        Effect.flatMap(({ stdout }) => {
+          const decoded = input.decode(stdout.trim());
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(unreadable(input.operation, decoded.failure));
@@ -300,7 +290,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       operation: string,
     ): Effect.Effect<{ readonly number: number; readonly path: string }, IssueTrackerError> => {
       const number = parseNumber(input.key);
-
       return number === null
         ? Effect.fail(notFound(operation))
         : Effect.succeed({ number, path: `projects/${projectPath(input.scope)}/issues/${number}` });
@@ -355,13 +344,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ["per_page", String(PAGE_SIZE)],
           ["page", String(input.page)],
           ["order_by", "created_at"],
-          ["sort", "asc"],
-          ...(input.onlyActivity === true ? [["activity_filter", "only_activity"] as const] : []),
+          // Comments page newest first, so page 1 is the latest and later pages are older.
+          ...(input.onlyActivity === true
+            ? ([
+                ["sort", "asc"],
+                ["activity_filter", "only_activity"],
+              ] as const)
+            : ([
+                ["sort", "desc"],
+                ["activity_filter", "only_comments"],
+              ] as const)),
         ])}`,
         includeHeaders: true,
         decode: (raw) => {
           const { body, nextPage } = splitPagedResponse(raw);
-
           return Result.map(decodeIssueNotesJson(body), (notes) => {
             const next =
               nextPage === undefined
@@ -369,8 +365,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ? null
                   : input.page + 1
                 : nextPage;
-
-            return { ...notes, nextCursor: next === null ? null : String(next) };
+            return {
+              ...notes,
+              comments: notes.comments.toReversed(),
+              nextCursor: next === null ? null : String(next),
+            };
           });
         },
       });
@@ -383,7 +382,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
     }) {
       const events: Array<IssueEvent> = [];
       let page = 1;
-
       for (let count = 0; count < MAX_ACTIVITY_PAGES; count++) {
         const notes = yield* notesPage({
           ...input,
@@ -391,13 +389,40 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           operation: "getIssue",
           onlyActivity: true,
         });
-
         events.push(...notes.events);
-
         if (notes.nextCursor === null) break;
         page = Number(notes.nextCursor);
       }
+      return events;
+    });
 
+    const pagedEvents = Effect.fn("GitLabIssueTracker.pagedEvents")(function* (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly path: string;
+      readonly decode: typeof decodeStateEventsJson;
+    }) {
+      const events: IssueEvent[] = [];
+      let page = 1;
+      for (let count = 0; count < MAX_ACTIVITY_PAGES; count++) {
+        const result = yield* read({
+          ...input,
+          operation: "getIssue",
+          path: paged(input.path, page),
+          includeHeaders: true,
+          decode: (raw) => {
+            const { body, nextPage } = splitPagedResponse(raw);
+            return Result.map(input.decode(body), (decoded) => ({
+              events: decoded.events,
+              nextPage:
+                nextPage === undefined && decoded.rawCount >= PAGE_SIZE ? page + 1 : nextPage,
+            }));
+          },
+        });
+        events.push(...result.events);
+        if (result.nextPage == null || result.nextPage <= page) break;
+        page = result.nextPage;
+      }
       return events;
     });
 
@@ -465,19 +490,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
       listIssues: Effect.fn("GitLabIssueTracker.listIssues")(function* (input) {
         const page = parsePage(input.cursor);
-
         if (page === null) {
           return yield* refused("listIssues", "The cursor was not one GitLab handed out.");
         }
-
         const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
         const text = input.query?.trim() ?? "";
-
         const alsoAssignedTo =
           input.involvement === "assigned" && input.assignee !== undefined
             ? input.viewer.toLowerCase()
             : null;
-
         return yield* read({
           cwd: input.cwd,
           host: input.host,
@@ -514,6 +535,41 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         );
       }),
 
+      getIssueSummaries: Effect.fn("GitLabIssueTracker.getIssueSummaries")(function* (input) {
+        const iids = new Set(input.keys.filter((key) => Number.isSafeInteger(parseNumber(key))));
+        // Without iids[] this endpoint would list unrelated issues.
+        if (iids.size === 0) return [];
+        const pending = [[...iids]];
+        const items: TrackerIssueSummary[] = [];
+        while (pending.length > 0) {
+          const batch = pending.pop()!;
+          const result = yield* api({
+            cwd: input.cwd,
+            host: input.host,
+            operation: "getIssueSummaries",
+            path: `projects/${projectPath(input.scope)}/issues?${query([
+              ["scope", "all"],
+              ["per_page", String(batch.length)],
+              ...batch.map((iid) => ["iids[]", iid] as const),
+            ])}`,
+            maxOutputBytes: ISSUE_SUMMARIES_MAX_BYTES,
+          });
+          if (result.stdoutTruncated) {
+            // Retry only the oversized batch, one half at a time. An oversized
+            // individual issue stays unknown without losing its neighbours.
+            if (batch.length > 1) {
+              const mid = Math.floor(batch.length / 2);
+              pending.push(batch.slice(mid), batch.slice(0, mid));
+            }
+            continue;
+          }
+          const page = decodeIssueListJson(result.stdout);
+          if (Result.isFailure(page)) return yield* unreadable("getIssueSummaries", page.failure);
+          items.push(...page.success.items.filter((issue) => batch.includes(issue.key)));
+        }
+        return items;
+      }),
+
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(
           Effect.flatMap(({ number, path }) =>
@@ -544,12 +600,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   operation: "getIssue",
                 }),
                 activity({ cwd: input.cwd, host: input.host, path }),
-                read({
+                pagedEvents({
                   cwd: input.cwd,
                   host: input.host,
-                  operation: "getIssue",
-                  path: paged(`${path}/resource_label_events`, 1),
+                  path: `${path}/resource_label_events`,
                   decode: decodeLabelEventsJson,
+                }),
+                pagedEvents({
+                  cwd: input.cwd,
+                  host: input.host,
+                  path: `${path}/resource_state_events`,
+                  decode: decodeStateEventsJson,
                 }),
                 linked({ cwd: input.cwd, host: input.host, path, endpoint: "closed_by" }),
                 linked({
@@ -583,6 +644,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               notes,
               systemEvents,
               labelEvents,
+              stateEvents,
               closing,
               related,
               awardPage,
@@ -591,7 +653,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               const closingKeys = new Set(
                 closing.map((link) => `${link.repository}!${link.number}`),
               );
-
               return {
                 ...issue,
                 viewer: viewerLogin,
@@ -608,6 +669,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                     withMentionReference(event, issue.url, input.scope),
                   ),
                   ...labelEvents,
+                  ...stateEvents,
                 ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
                 // A merge request that closes the issue outranks its sighting as a mere mention.
                 linkedPullRequests: [
@@ -623,7 +685,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
       getComments: (input) => {
         const cursor = parseCommentsCursor(input.cursor);
-
         return cursor === null
           ? Effect.fail(refused("getComments", "The cursor was not one GitLab handed out."))
           : issuePath(input, "getComments").pipe(
@@ -708,35 +769,28 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             ? Effect.void
             : assigneeIds(input, "update", input.assignees),
         ]).pipe(
-          Effect.flatMap(([{ path }, assignee_ids]) => {
-            const body: GitLabIssueUpdateBody = {};
-
-            if (input.title !== undefined) body.title = input.title;
-
-            if (input.body !== undefined) body.description = input.body;
-
-            if (input.labels !== undefined) body.labels = input.labels.join(",");
-
-            if (assignee_ids !== undefined) body.assignee_ids = assignee_ids;
-
-            return write({
+          Effect.flatMap(([{ path }, assignee_ids]) =>
+            write({
               cwd: input.cwd,
               host: input.host,
               operation: "update",
               path,
               method: "PUT",
-              body,
-            });
-          }),
+              body: {
+                ...(input.title === undefined ? {} : { title: input.title }),
+                ...(input.body === undefined ? {} : { description: input.body }),
+                ...(input.labels === undefined ? {} : { labels: input.labels.join(",") }),
+                ...(assignee_ids === undefined ? {} : { assignee_ids }),
+              },
+            }),
+          ),
         ),
 
       setState: (input) => {
         const wanted = ISSUE_STATES.find((state) => state.name === input.state);
-
         if (wanted === undefined) {
           return Effect.fail(refused("setState", `A GitLab issue has no "${input.state}" state.`));
         }
-
         return issuePath(input, "setState").pipe(
           Effect.flatMap(({ path }) =>
             write({
@@ -753,16 +807,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
       setReaction: Effect.fn("GitLabIssueTracker.setReaction")(function* (input) {
         const { path } = yield* issuePath(input, "setReaction");
-
         if (input.subjectId !== undefined && !/^[1-9]\d*$/.test(input.subjectId)) {
           return yield* refused("setReaction", "The comment id names no GitLab note.");
         }
-
         const subject =
           input.subjectId === undefined
             ? `${path}/award_emoji`
             : `${path}/notes/${input.subjectId}/award_emoji`;
-
         if (input.reacted) {
           return yield* write({
             cwd: input.cwd,
@@ -772,7 +823,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             method: "POST",
           });
         }
-
         // GitLab deletes an award by its id and takes no emoji name there, so the reader's own
         // award of that name is looked up first. Nothing to delete is success.
         const login = yield* viewer({
@@ -780,7 +830,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           host: input.host,
           operation: "setReaction",
         });
-
         for (let page = 1; ; page++) {
           const own = yield* read({
             cwd: input.cwd,
@@ -789,7 +838,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             path: paged(subject, page),
             decode: (raw) => decodeOwnAwardIdJson(raw, { content: input.content, viewer: login }),
           });
-
           if (own.id !== null) {
             return yield* write({
               cwd: input.cwd,
@@ -799,7 +847,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               method: "DELETE",
             });
           }
-
           // An empty raw page establishes exhaustion even when the host caps page size.
           if (own.empty) return;
         }

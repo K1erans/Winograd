@@ -1,15 +1,10 @@
 import type { ServerConfigStreamEvent } from "@t3tools/contracts";
-import * as Data from "effect/Data";
-import * as Match from "effect/Match";
 
 const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
 
-export type KeybindingsUpdateToastDecision = Data.TaggedEnum<{
-  Success: {};
-  InvalidConfiguration: { readonly message: string };
-}>;
-
-export const KeybindingsUpdateToastDecision = Data.taggedEnum<KeybindingsUpdateToastDecision>();
+export type KeybindingsUpdateToastDecision =
+  | { readonly _tag: "Success" }
+  | { readonly _tag: "InvalidConfiguration"; readonly message: string };
 
 export interface KeybindingsUpdateToastController {
   readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
@@ -25,12 +20,12 @@ export function createKeybindingsUpdateToastController(input: {
   return {
     handle: (event) => {
       // A file already invalid when the app connects arrives in the snapshot, not as a reload.
-      const issues = Match.value(event).pipe(
-        Match.when({ type: "keybindingsUpdated" }, (updated) => updated.payload.issues),
-        Match.when({ type: "snapshot" }, (snapshot) => snapshot.config.issues),
-        Match.orElse(() => null),
-      );
-
+      const issues =
+        event?.type === "keybindingsUpdated"
+          ? event.payload.issues
+          : event?.type === "snapshot"
+            ? event.config.issues
+            : null;
       if (issues === null) {
         return null;
       }
@@ -39,20 +34,18 @@ export function createKeybindingsUpdateToastController(input: {
       const key = issue ? `invalid:${issue.message}` : "success";
       const alreadyWarned = key === lastInvalidKey;
       lastInvalidKey = issue ? key : null;
-
       // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
       if (event?.type === "snapshot" && (!issue || alreadyWarned)) {
         return null;
       }
 
       const decision: KeybindingsUpdateToastDecision = issue
-        ? KeybindingsUpdateToastDecision.InvalidConfiguration({ message: issue.message })
-        : KeybindingsUpdateToastDecision.Success();
+        ? { _tag: "InvalidConfiguration", message: issue.message }
+        : { _tag: "Success" };
 
       // A save and the server's file watcher each publish the same snapshot,
       // so an identical toast inside the cooldown is the same change twice.
       const currentTime = now();
-
       if (
         lastToast !== null &&
         lastToast.key === key &&
@@ -62,7 +55,6 @@ export function createKeybindingsUpdateToastController(input: {
       }
 
       lastToast = { key, at: currentTime };
-
       return decision;
     },
   };

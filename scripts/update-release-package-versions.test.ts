@@ -58,7 +58,6 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
   it.effect("updates all release package versions under the provided root", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-
       const baseDir = yield* fs.makeTempDirectoryScoped({
         prefix: "update-release-package-versions-",
       });

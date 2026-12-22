@@ -3,6 +3,7 @@ import type { SendUserTurnOptions } from "@muse-code/sdk";
 import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -12,8 +13,25 @@ import {
   type MuseSdkHost,
 } from "./sdk.ts";
 
-export const resolveMuseStartupTimeoutMs = (environment?: NodeJS.ProcessEnv) =>
-  resolveProviderProbeTimeoutMs("muse", 8_000, environment);
+// The Windows launcher (muse.cmd -> PowerShell -> muse-bin) takes 5-8 s to start inside the
+// server's job object.
+const WINDOWS_LAUNCHER_ALLOWANCE_MS = 12_000;
+
+export const resolveMuseProbeTimeoutMs = (
+  defaultTimeoutMs: number,
+  platform: NodeJS.Platform,
+  environment?: NodeJS.ProcessEnv,
+) =>
+  resolveProviderProbeTimeoutMs(
+    "muse",
+    platform === "win32" ? defaultTimeoutMs + WINDOWS_LAUNCHER_ALLOWANCE_MS : defaultTimeoutMs,
+    environment,
+  );
+
+export const resolveMuseStartupTimeoutMs = (
+  platform: NodeJS.Platform,
+  environment?: NodeJS.ProcessEnv,
+) => resolveMuseProbeTimeoutMs(8_000, platform, environment);
 
 type MuseReasoningEffort = NonNullable<SendUserTurnOptions<never>["reasoningEffort"]>;
 
@@ -47,25 +65,9 @@ const ModelCatalogEntry = Schema.Struct({
     ),
   ),
 });
-
 const decodeModelList = Schema.decodeUnknownEffect(
   Schema.Struct({ providerId: Schema.String, models: Schema.Array(ModelCatalogEntry) }),
 );
-
-interface MutableModelOptionItem {
-  id: MuseReasoningEffort;
-  label: string;
-  isDefault?: true;
-  description?: string;
-}
-
-interface MutableDiscoverHostOptions {
-  binaryPath: string;
-  environment?: NodeJS.ProcessEnv;
-  cwd?: string;
-  readOnly: boolean;
-  startupTimeoutMs: number;
-}
 
 export function museModelCapabilities(
   model?: Pick<
@@ -77,9 +79,7 @@ export function museModelCapabilities(
   const efforts = (reported ? model.variants : FALLBACK_EFFORTS).filter(isMuseReasoningEffort);
   const preferredDefault = reported ? model?.defaultReasoningEffort : FALLBACK_DEFAULT_EFFORT;
   const defaultValue = efforts.find((tier) => tier === preferredDefault) ?? efforts[0];
-
   if (!defaultValue) return createModelCapabilities({ optionDescriptors: [] });
-
   return createModelCapabilities({
     optionDescriptors: [
       {
@@ -91,17 +91,12 @@ export function museModelCapabilities(
           const description = model?.reasoningEffortVariants?.find(
             (variant) => variant.tier === id,
           )?.description;
-
-          const option: MutableModelOptionItem = {
+          return {
             id,
             label: REASONING_EFFORT_LABELS[id],
+            ...(id === defaultValue ? { isDefault: true } : {}),
+            ...(description ? { description } : {}),
           };
-
-          if (id === defaultValue) option.isDefault = true;
-
-          if (description) option.description = description;
-
-          return option;
         }),
       },
     ],
@@ -113,14 +108,11 @@ export function resolveMuseReasoningEffort(
   effort: string | undefined,
 ): string | undefined {
   if (!capabilities) return effort;
-
   const descriptor = getProviderOptionDescriptors({
     caps: capabilities,
     selections: effort ? [{ id: "reasoningEffort", value: effort }] : undefined,
   }).find((descriptor) => descriptor.id === "reasoningEffort");
-
   if (descriptor?.type !== "select") return undefined;
-
   return descriptor.options.find((option) => option.id === descriptor.currentValue)?.id;
 }
 
@@ -134,45 +126,38 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
   cwd?: string,
   createHost: typeof createMuseSdkHost = createMuseSdkHost,
 ) {
-  const hostOptions: MutableDiscoverHostOptions = {
-    binaryPath: settings.binaryPath,
-    readOnly: true,
-    startupTimeoutMs: resolveMuseStartupTimeoutMs(environment),
-  };
-
-  if (environment) hostOptions.environment = environment;
-
-  if (cwd) hostOptions.cwd = cwd;
-
+  const platform = yield* HostProcess.Platform;
   const host = yield* Effect.acquireRelease(
-    createMuseSdkHostEffect(hostOptions, createHost),
+    createMuseSdkHostEffect(
+      {
+        binaryPath: settings.binaryPath,
+        ...(environment ? { environment } : {}),
+        ...(cwd ? { cwd } : {}),
+        readOnly: true,
+        startupTimeoutMs: resolveMuseStartupTimeoutMs(platform, environment),
+      },
+      createHost,
+    ),
     (host: MuseSdkHost) => Effect.promise(() => host.close()),
     { interruptible: true },
   );
-
   const result = yield* Effect.tryPromise({
     try: () => host.connection.request("model/list", {}),
     catch: (cause) => new MuseSdkError({ operation: "model/list", cause }),
   });
-
   const catalog = yield* decodeModelList(result);
-
   if (catalog.providerId !== "meta") {
     return yield* new MuseCatalogError({ detail: "Muse returned a catalog for another provider." });
   }
-
   const seen = new Set<string>();
-
   return catalog.models.flatMap((model): ServerProviderModel[] => {
     if (model.providerId !== "meta" || seen.has(model.modelId)) return [];
     seen.add(model.modelId);
     const label = model.displayLabel.trim() || model.modelId;
-
     const name =
       label === model.modelId && label.startsWith("muse-")
         ? label.replaceAll("-", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
         : label;
-
     return [
       {
         slug: model.modelId,

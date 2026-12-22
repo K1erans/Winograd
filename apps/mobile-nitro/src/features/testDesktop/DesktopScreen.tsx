@@ -25,6 +25,7 @@ import { useEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { desktops, useCanUseDesktop } from "../../state/testDesktop.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { shareFile } from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
@@ -36,7 +37,8 @@ export function DesktopScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // SAFETY: detailScreens registers this component only for ThreadDesktop.
   const { environmentId, threadId } = useRoute().params as DetailRoutes["ThreadDesktop"];
-  const insets = useSafeArea("top", "left", "bottom", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const run = useRef<RunScript | null>(null);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
   const project = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
@@ -124,7 +126,7 @@ export function DesktopScreen() {
     paddingLeft: insets.left,
     paddingRight: insets.right,
     paddingTop: insets.top,
-    paddingBottom: insets.bottom,
+    paddingBottom: bottomInset,
   };
 
   return (
@@ -169,6 +171,12 @@ async function pickDesktopFile() {
     maxImageBytes: 4194304,
     maxImageEdge: 4096,
     imageMimeTypes: ["image/png", "image/jpeg"],
+    // The document picker never opens the camera, so its video and label fields go unused.
+    maxVideoBytes: 4194304,
+    shutterLabel: "",
+    recordingLabel: "",
+    startVideoLabel: "",
+    stopVideoLabel: "",
   });
 
   const platform = t3Platform();

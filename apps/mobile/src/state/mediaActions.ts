@@ -3,8 +3,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { useMessages, msg, useGT } from "gt-react-native";
+
 import {
   formatFilePathForClipboard,
   type MediaActionId,
@@ -33,7 +33,6 @@ import {
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
-import { Match, Predicate } from "effect";
 
 type MediaMenuActionId = MediaActionId | "add-to-chat";
 
@@ -46,45 +45,37 @@ function allowsHostMedia(session: SessionGrantInput | null) {
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   if (environmentId === null) return true;
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-
-  return (
-    !Predicate.isTagged(result, "Failure") &&
-    allowsHostMedia(AsyncResult.getOrElse(result, () => null))
-  );
+  return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
 }
 
 export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
   options?: {
-    readonly getSaveImageSignal?: () => AbortSignal;
+    /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
+    readonly keepSavingAfterClose?: boolean;
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
+  const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
-
   const hostEnvironmentId =
     source &&
     "resource" in source &&
-    (Predicate.isTagged(source.resource, "workspace-file") ||
-      Predicate.isTagged(source.resource, "media-file"))
+    (source.resource._tag === "workspace-file" || source.resource._tag === "media-file")
       ? source.environmentId
       : null;
-
   const fileSession = useEnvironmentQuery(
     hostEnvironmentId === null ? null : environmentSession.sessionStateAtom(hostEnvironmentId),
   );
-
   const canReadMedia =
     hostEnvironmentId === null ||
     (fileSession.error === null && fileSession.data !== null && allowsHostMedia(fileSession.data));
-
   const refresh = useRefreshAssetUrl(
     source && "environmentId" in source ? source.environmentId : null,
     source && "resource" in source ? source.resource : null,
   );
-
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -94,7 +85,6 @@ export function useMediaActions(
   useEffect(
     () => () => {
       controller.current?.abort();
-
       if (savedTimer.current !== null) clearTimeout(savedTimer.current);
     },
     [],
@@ -102,43 +92,36 @@ export function useMediaActions(
 
   const run = (
     kind: NonNullable<typeof busy>,
-    task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
+    task: (source: MediaActionsSource, signal: AbortSignal, mounted: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
-
     const signal =
-      kind === "save-to-library" && options?.getSaveImageSignal
-        ? options.getSaveImageSignal()
+      kind === "save-to-library" && options?.keepSavingAfterClose
+        ? new AbortController().signal
         : request.signal;
-
-    return task(source, signal)
-      .catch((cause: unknown) => {
+    return task(source, signal, request.signal)
+      .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
-            Match.value(kind).pipe(
-              Match.when("share", () => m(msg("Could not share file"))),
-              Match.when("attach-file", () =>
-                /^(image|video)\//.test(source?.mimeType ?? "")
+            kind === "share"
+              ? m(msg("Could not share file"))
+              : kind === "attach-file"
+                ? /^(image|video)\//.test(source?.mimeType ?? "")
                   ? m(msg("Could not attach photo or video"))
-                  : m(msg("Could not attach file")),
-              ),
-              Match.orElse(() =>
-                libraryKind === "video"
+                  : m(msg("Could not attach file"))
+                : libraryKind === "video"
                   ? m(msg("Could not save video"))
                   : m(msg("Could not save image")),
-              ),
-            ),
-            errorDisplayMessage(cause, m) ?? m(msg("Try again.")),
+            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );
         }
       })
       .finally(() => {
         if (controller.current === request) {
           controller.current = null;
-
           if (!request.signal.aborted) setBusy(null);
         }
       });
@@ -146,13 +129,10 @@ export function useMediaActions(
 
   const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
     const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : await refresh();
-
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
-
     if (uri === null) {
       throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
     }
-
     return uri;
   };
 
@@ -160,26 +140,19 @@ export function useMediaActions(
     run("share", async (source, signal) => {
       if ("attachment" in source) {
         const preview = await loadLocalAttachmentPreview(source.attachment, signal);
-
         if (!preview) return;
         const shared = await settlePromise(() => preview.share(signal, source.sourceIdentifier));
         preview.dispose();
-
         if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
-
         return;
       }
-
       const uri = await hostUri(source, signal);
-
       if (uri === null) return;
-
       const input = {
         attachment: { name: source.name, mimeType: source.mimeType },
         signal,
         sourceIdentifier: source.sourceIdentifier,
       };
-
       if (/^(file|content):/i.test(uri)) await shareLocalAttachment({ ...input, uri });
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
@@ -191,11 +164,8 @@ export function useMediaActions(
   ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
-
     if (uri === null) return null;
-
     if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
-
     return downloadAttachmentForPreview({
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
@@ -205,36 +175,28 @@ export function useMediaActions(
   };
 
   const saveToLibrary = () =>
-    run("save-to-library", async (source, signal) => {
+    run("save-to-library", async (source, signal, mounted) => {
       if (savedTimer.current !== null) {
         clearTimeout(savedTimer.current);
         savedTimer.current = null;
       }
-
       setSaved(false);
       const file = await localMediaFile(source, signal);
-
       if (!file) return;
-
       const result = signal.aborted
         ? null
         : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
-
       file.dispose();
-
       if (result === null) return;
-
       if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-
-      if (!signal.aborted) {
+      if (!mounted.aborted) {
         setSaved(true);
         savedTimer.current = setTimeout(() => {
           savedTimer.current = null;
           setSaved(false);
         }, SAVED_CONFIRMATION_MS);
       }
-
       // The menu or viewer stays as it was, so Android says where the file went.
       if (Platform.OS === "android") {
         const folder = libraryKind === "video" ? "Movies/Winograd" : "Pictures/Winograd";
@@ -248,7 +210,6 @@ export function useMediaActions(
   const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
-
   const actions: { id: MediaMenuActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
@@ -262,7 +223,6 @@ export function useMediaActions(
                     run("attach-file", (source) =>
                       onAttachFile(async (signal) => {
                         const file = await localMediaFile(source, signal, true);
-
                         return file && { ...file, name: source.name, mimeType: source.mimeType };
                       }),
                     ),
@@ -345,7 +305,6 @@ export function useMediaActions(
           },
         ]
       : [];
-
   return {
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,

@@ -9,17 +9,14 @@ import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 
-// SAFETY: the card reads only data and error from the query.
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
-
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
 };
-
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 
@@ -27,7 +24,6 @@ function setup() {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
-
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
@@ -108,10 +104,8 @@ function Card({
 it("reopens after a normal close", async () => {
   using fixture = setup();
   await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-
   const setOpen = (open: boolean) =>
     act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", open));
-
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   await setOpen(false);

@@ -1,10 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { type M, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useId, useRef, useState } from "react";
 import * as Cause from "effect/Cause";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import {
   isSecretReference,
@@ -32,7 +30,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { parseEasDeviceHostDraft } from "./easDeviceHostsSettings.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
-import { Predicate } from "effect";
 
 const FROM_THREAD_PROJECT = "thread-project";
 
@@ -48,12 +45,9 @@ const SIGNED_IN_MESSAGES: Record<
     msg`Signed in as ${{ account }} with the server's eas login.`,
 };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
-
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-    : String(error);
+  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
 type AccountCheck =
@@ -66,6 +60,8 @@ export function EasDeviceHostEditor(props: {
   environmentId: EnvironmentId;
   host: EasDeviceHostConfig;
   isNew: boolean;
+  /** Another client or an agent removed the host being edited, and saving would add it back. */
+  removed: boolean;
   busy: boolean;
   onSave: (host: EasDeviceHostConfig) => void;
   onClose: () => void;
@@ -78,12 +74,10 @@ export function EasDeviceHostEditor(props: {
   const secretSources = useSecretSources(props.environmentId);
   const [tokenValid, setTokenValid] = useState(true);
   const [tokenInputKey, setTokenInputKey] = useState(0);
-
   // A saved token arrives redacted; only a replacement or a clear changes it.
   const [token, setToken] = useState<
     { kind: "saved" } | { kind: "new"; value: SettingsSecretValue } | { kind: "cleared" }
   >(props.host.accessToken ? { kind: "saved" } : { kind: "cleared" });
-
   // Checking on open names the saved project and shows a rejected credential
   // before anything is changed. A manual check or a token edit replaces it.
   const openCheck = useAtomValue(
@@ -96,29 +90,21 @@ export function EasDeviceHostEditor(props: {
         : { accessToken: "" },
     }),
   );
-
   const [checked, setAccount] = useState<AccountCheck | null>(null);
-
   const account: AccountCheck =
     checked ??
-    (Predicate.isTagged(openCheck, "Initial") || openCheck.waiting
+    (openCheck._tag === "Initial" || openCheck.waiting
       ? { status: "checking" }
-      : Predicate.isTagged(openCheck, "Success")
+      : openCheck._tag === "Success"
         ? { status: "signed-in", account: openCheck.value }
-        : { status: "failed", error: failureMessage(openCheck.cause) });
-
+        : { status: "failed", error: failureMessage(openCheck.cause, m) });
   const next: EasDeviceHostConfig = {
     ...draft,
     label: draft.label.trim(),
-    accessToken: Match.value(token).pipe(
-      Match.when({ kind: "saved" }, () => props.host.accessToken),
-      Match.when({ kind: "new" }, (fresh) => fresh.value),
-      Match.orElse(() => ""),
-    ),
+    accessToken:
+      token.kind === "saved" ? props.host.accessToken : token.kind === "new" ? token.value : "",
   };
-
   const valid = tokenValid && Option.isSome(parseEasDeviceHostDraft(next));
-
   // Why Save is off, for the limits the fields' ranges do not show.
   const problem = valid
     ? null
@@ -127,41 +113,37 @@ export function EasDeviceHostEditor(props: {
       : draft.maxSessionMinutes > 0 && draft.idleMinutes >= draft.maxSessionMinutes
         ? gt`Idle minutes must be smaller than session minutes.`
         : gt`Give the host a label and limits within the ranges shown.`;
-
   const apps = account.status === "signed-in" ? account.account.apps : [];
 
   // A check answers for the credential it was asked about: a later check or a
   // token edit makes an earlier answer stale.
   const latestCheck = useRef(0);
-
   const resetAccount = () => {
     latestCheck.current++;
     setAccount({ status: "idle" });
   };
-
   const requestCheck = async () => {
     const run = ++latestCheck.current;
-
     const result = await check({
       environmentId: props.environmentId,
-      input: Match.value(token).pipe(
-        Match.when({ kind: "saved" }, () => (props.isNew ? {} : { hostId: props.host.id })),
-        Match.when({ kind: "new" }, (fresh) => ({ accessToken: fresh.value })),
+      input: {
+        ...(token.kind === "saved" && !props.isNew ? { hostId: props.host.id } : {}),
         // A cleared token is sent as empty, so the check does not fall back to
         // the saved one that Save is about to drop.
-        Match.when({ kind: "cleared" }, () => ({ accessToken: "" })),
-        Match.exhaustive,
-      ),
+        ...(token.kind === "new"
+          ? { accessToken: token.value }
+          : token.kind === "cleared"
+            ? { accessToken: "" }
+            : {}),
+      },
     });
-
     if (run !== latestCheck.current) return;
     setAccount(
-      Predicate.isTagged(result, "Success")
+      result._tag === "Success"
         ? { status: "signed-in", account: result.value }
-        : { status: "failed", error: failureMessage(result.cause) },
+        : { status: "failed", error: failureMessage(result.cause, m) },
     );
   };
-
   const checkAccount = () => {
     setAccount({ status: "checking" });
     void requestCheck();
@@ -200,8 +182,7 @@ export function EasDeviceHostEditor(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-
-            if (valid && !props.busy) props.onSave(next);
+            if (valid && !props.busy && !props.removed) props.onSave(next);
           }}
         >
           <DialogHeader>
@@ -239,7 +220,7 @@ export function EasDeviceHostEditor(props: {
                   id={tokenId}
                   aria-label={gt`Expo access token`}
                   className="min-w-0 flex-1"
-                  configured={token.kind === "saved" && Predicate.isString(props.host.accessToken)}
+                  configured={token.kind === "saved" && typeof props.host.accessToken === "string"}
                   value={
                     token.kind === "new"
                       ? token.value
@@ -293,18 +274,17 @@ export function EasDeviceHostEditor(props: {
             </div>
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5">
               <p role="status" className="min-w-0 text-xs text-muted-foreground">
-                {Match.value(account).pipe(
-                  Match.when({ status: "signed-in" }, (signedIn) =>
-                    m(
-                      SIGNED_IN_MESSAGES[signedIn.account.credentialSource]({
-                        account: signedIn.account.signedInAs,
+                {account.status === "signed-in"
+                  ? m(
+                      SIGNED_IN_MESSAGES[account.account.credentialSource]({
+                        account: account.account.signedInAs,
                       }),
-                    ),
-                  ),
-                  Match.when({ status: "failed" }, (failed) => failed.error),
-                  Match.when({ status: "checking" }, () => gt`Checking the Expo account…`),
-                  Match.orElse(() => gt`Check the Expo account before choosing a project.`),
-                )}
+                    )
+                  : account.status === "failed"
+                    ? account.error
+                    : account.status === "checking"
+                      ? gt`Checking the Expo account…`
+                      : gt`Check the Expo account before choosing a project.`}
               </p>
               <Button
                 type="button"
@@ -324,10 +304,9 @@ export function EasDeviceHostEditor(props: {
                 value={draft.appId ?? FROM_THREAD_PROJECT}
                 disabled={props.busy}
                 onValueChange={(value) => {
-                  if (!Predicate.isString(value)) return;
+                  if (typeof value !== "string") return;
                   setDraft((current) => {
                     const { appId: _, ...rest } = current;
-
                     return value === FROM_THREAD_PROJECT ? rest : { ...rest, appId: value };
                   });
                 }}
@@ -385,12 +364,17 @@ export function EasDeviceHostEditor(props: {
                 {problem}
               </p>
             )}
+            {props.removed ? (
+              <p className="text-xs text-destructive" role="alert">
+                <T>This device host no longer exists.</T>
+              </p>
+            ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={props.busy} onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={props.busy || !valid}>
+            <Button type="submit" disabled={props.busy || !valid || props.removed}>
               {props.busy ? <Spinner size="xs" /> : null} <T>Save host</T>
             </Button>
           </DialogFooter>

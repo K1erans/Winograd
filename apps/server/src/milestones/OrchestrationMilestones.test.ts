@@ -23,29 +23,25 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
-
-// SAFETY: the milestone tests never open a provider session, so other adapter methods go unused.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for milestones"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
-
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-
 const layerTest = OrchestrationMilestones.layer.pipe(
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(
@@ -112,10 +108,8 @@ it.effect("tells each thread transition once, with its lineage", () =>
       createdBy: "agent",
       creationSource: "mcp",
     });
-
     const childThreadId = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!
       .childThreadId!;
-
     const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
     // A workflow run's agent step, which a filter on its run picks out.
     const stepThreadId = ThreadId.make("thread:milestone-workflow-step");
@@ -153,13 +147,11 @@ it.effect("tells each thread transition once, with its lineage", () =>
     const stepRun = (yield* projections.getThreadRecords(stepThreadId, ["runs"])).runs[0]!;
     const parent = yield* projections.getThread(parentThreadId);
     const now = yield* DateTime.now;
-
     const base = (id: string, threadId: ThreadId) => ({
       id: EventId.make(id),
       threadId,
       occurredAt: now,
     });
-
     const ended = (id: string, run: OrchestrationV2Run, status: OrchestrationV2Run["status"]) =>
       ({
         ...base(id, run.threadId),
@@ -167,7 +159,6 @@ it.effect("tells each thread transition once, with its lineage", () =>
         runId: run.id,
         payload: { ...run, status, startedAt: now, completedAt: now },
       }) satisfies OrchestrationV2DomainEvent;
-
     const request = (id: string, status: "pending" | "resolved") =>
       ({
         ...base(id, parentThreadId),
@@ -184,19 +175,20 @@ it.effect("tells each thread transition once, with its lineage", () =>
           resolvedAt: status === "pending" ? null : now,
         },
       }) satisfies OrchestrationV2DomainEvent;
-
     const shareId = GuestShareId.make("share:milestone");
-
     const guestMessage = (id: string, status: ThreadGuestMessage["status"]) => ({
       id: GuestMessageId.make(id),
       text: "Can you also check the docs?",
       status,
       submittedAt: DateTime.formatIso(now),
     });
-
     const shared = (
       id: string,
       messages: ReadonlyArray<ThreadGuestMessage> | null,
+      type:
+        | "thread.guest-share-updated"
+        | "thread.archived"
+        | "thread.deleted" = "thread.guest-share-updated",
     ): OrchestrationV2DomainEvent => {
       const payload: OrchestrationV2AppThread = {
         ...parent,
@@ -212,10 +204,8 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 messages,
               },
       };
-
-      return { ...base(id, parentThreadId), type: "thread.guest-share-updated", payload };
+      return { ...base(id, parentThreadId), type, payload };
     };
-
     const wake = {
       ...base("event:wake", parentThreadId),
       type: "message.updated",
@@ -264,6 +254,11 @@ it.effect("tells each thread transition once, with its lineage", () =>
         guestMessage("guest:two", "pending"),
       ]),
       shared("event:guest-closed", null),
+      // Archiving clears the share; deleting keeps it on the final snapshot. Both end the link.
+      shared("event:guest-asked-before-archive", [guestMessage("guest:three", "pending")]),
+      shared("event:guest-archived", null, "thread.archived"),
+      shared("event:guest-asked-before-delete", [guestMessage("guest:four", "pending")]),
+      shared("event:guest-deleted", [guestMessage("guest:four", "pending")], "thread.deleted"),
       wake,
       wake,
       ended("event:step-done", stepRun, "completed"),
@@ -288,6 +283,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
         ["thread.guest_request_resolved:guest:one", parentThreadId, null, false],
         ["thread.guest_request:guest:two", parentThreadId, null, false],
         ["thread.guest_request_resolved:guest:two", parentThreadId, null, false],
+        ["thread.guest_request:guest:three", parentThreadId, null, false],
+        ["thread.guest_request_resolved:guest:three", parentThreadId, null, false],
+        ["thread.guest_request:guest:four", parentThreadId, null, false],
+        ["thread.guest_request_resolved:guest:four", parentThreadId, null, false],
         ["pr.watch_wake:message:pr-wake", parentThreadId, null, false],
         [`thread.run_settled:${stepRun.id}`, stepThreadId, null, false],
       ],
@@ -298,12 +297,14 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ),
       [stepThreadId],
     );
-    const [, child, asked, answered, , sent, , closed, woke] = events;
+    const [, child, asked, answered, , sent, , closed, , archived, , deleted, woke] = events;
     assert.deepInclude(child, { outcome: "failed", projectId: parent.projectId });
     assert.deepInclude(asked, { kind: "approval" });
     assert.deepInclude(answered, { resolution: "resolved", actor: { type: "user" } });
     assert.deepInclude(sent, { resolution: "sent" });
     assert.deepInclude(closed, { resolution: "closed" });
+    assert.deepInclude(archived, { resolution: "closed" });
+    assert.deepInclude(deleted, { resolution: "closed" });
     assert.deepInclude(woke, {
       pullRequests: [{ host: "github.com", repository: "me/app", number: 7 }],
       watchEnded: true,

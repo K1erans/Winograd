@@ -10,12 +10,10 @@ import {
   type EnvironmentId,
   type PreviewEvent,
   type PreviewListResult,
-  type PreviewNavStatus,
   type PreviewSessionSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -43,113 +41,106 @@ const EMPTY_TABS: ThreadPreviewTabs = {
   sessions: [],
   listed: false,
 };
-
 const emptyTabsAtom = Atom.make(EMPTY_TABS).pipe(Atom.withLabel("nitro-preview-tabs:empty"));
 
 const MAX_REPLAY_EVENTS = 200;
-
-const NavStatus = Data.taggedEnum<PreviewNavStatus>();
 
 function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPreviewTabs {
   if (event.revision <= current.revision) return current;
   const index = current.sessions.findIndex((session) => session.tabId === event.tabId);
   const sessions = [...current.sessions];
-
   if (event.type === "closed") {
     if (index !== -1) sessions.splice(index, 1);
   } else if (event.type === "failed") {
     const existing = sessions[index];
-
     if (existing) {
       sessions[index] = {
         ...existing,
-        navStatus: NavStatus.LoadFailed({
+        navStatus: {
+          _tag: "LoadFailed",
           url: event.url,
           title: event.title,
           code: event.code,
           description: event.description,
-        }),
+        },
+        canGoBack: event.canGoBack ?? existing.canGoBack,
+        canGoForward: event.canGoForward ?? existing.canGoForward,
         updatedAt: event.createdAt,
       };
     }
   } else {
     sessions[index === -1 ? sessions.length : index] = event.snapshot;
   }
-
   return { ...current, serverEpoch: event.serverEpoch, revision: event.revision, sessions };
 }
 
+const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
+
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
-
   if (ref === null) return emptyTabsAtom;
-
   const listAtom = previewEnvironment.list({
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId },
   });
-
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
-
   return Atom.make((get) => {
     let disposed = false;
+    let sawLiveList = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
     let events: ReadonlyArray<PreviewEvent> = [];
-
     const publish = (next: ThreadPreviewTabs) => {
       if (next === state) return;
       state = next;
       get.setSelf(next);
     };
-
     const applyList = (result: PreviewListResult) => {
       if (list?.serverEpoch === result.serverEpoch && result.revision < list.revision) return;
       list = result;
       events = events.filter(
         (event) => event.serverEpoch === result.serverEpoch && event.revision > result.revision,
       );
-
       return events.reduce<ThreadPreviewTabs>(applyEvent, { ...result, listed: true });
     };
-
     get.addFinalizer(() => {
       disposed = true;
     });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
+      sawLiveList = true;
       const next = applyList(result.value);
-
       if (next) publish(next);
     });
     get.subscribe(eventsAtom, (result) => {
       if (!AsyncResult.isSuccess(result) || result.value.threadId !== ref.threadId) return;
       const event = result.value;
-
       if (list?.serverEpoch === event.serverEpoch && event.revision <= list.revision) return;
       events = [...events.slice(1 - MAX_REPLAY_EVENTS), event];
-
       // A restarted server resets revisions; only a fresh list is authoritative.
       if (state.serverEpoch !== null && event.serverEpoch !== state.serverEpoch) {
         get.refresh(listAtom);
-
         return;
       }
-
       publish(applyEvent(state, event));
     });
     get.mount(listAtom);
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
-
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
-
+    if (!sawLiveList && !AsyncResult.isInitial(cached) && !cached.waiting) {
+      queueMicrotask(() => {
+        if (disposed || sawLiveList) return;
+        const current = get.once(listAtom);
+        if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(listAtom);
+      });
+    }
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`nitro-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`nitro-preview-tabs:${threadKey}`),
+  );
 });
 
 interface ServerBrowserTabs {
@@ -167,20 +158,16 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
   Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
-
     return {
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
   }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
 );
-
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
-
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
   Atom.make((get) => get(serverBrowserTabsAtom(threadKey)).tabs.length),
 );
-
 const noServerBrowserTabsAtom = Atom.make(0);
 
 export function useThreadServerBrowserTabs(input: {
@@ -230,7 +217,6 @@ export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): bo
 
 export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-
   return config !== null && !allowsPreviewTunnel(config);
 }
 
@@ -245,14 +231,11 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       const prepared = Option.getOrNull(
         get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
-
       const notBefore = get(previewStreamNotBeforeAtom(environmentId));
-
       if (prepared === null) return Effect.never;
       const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
       // A recompute interrupts the wait, so only the newest retry resolves.
       const wait = notBefore - Date.now();
-
       return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`nitro-preview-stream-access:${environmentId}`)),
@@ -265,17 +248,14 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const refresh = useAtomRefresh(atom);
   const m = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const failure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null;
-
+  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
   const error =
     failure === null
       ? null
       : failure instanceof Error
         ? (errorDisplayMessage(failure, m) ?? failure.message)
         : String(failure);
-
   const data = AsyncResult.getOrElse(result, () => null);
-
   return {
     access: data !== null && error === null && Option.isSome(prepared) ? data : null,
     error,

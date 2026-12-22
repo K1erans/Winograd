@@ -1,14 +1,20 @@
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
-import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectEntry,
+  ProjectListEntriesResult,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -28,6 +34,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -35,6 +42,7 @@ import {
   ancestorDirectories,
   buildFileTree,
   flattenFileTree,
+  removedDirectoryBranches,
   type FileTreeNode,
 } from "./fileTree.logic.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
@@ -68,7 +76,6 @@ function EntryRow(props: Rows["entry"]) {
   const handlers = useContext(FileTreeHandlersContext);
   const { node, depth, expanded, loading, selected } = props;
   const directory = node.kind === "directory";
-
   return (
     <View layout={{ paddingHorizontal: 8 }}>
       <Pressable
@@ -112,6 +119,7 @@ function EntryRow(props: Rows["entry"]) {
           fontWeight={selected ? "bold" : "medium"}
           color={selected ? theme.foreground : node.ignored ? theme.tertiary : theme.secondary}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {node.name}
@@ -126,7 +134,6 @@ function EntryRow(props: Rows["entry"]) {
 
 function Note(props: Rows["note"]) {
   const theme = useTheme();
-
   return (
     <Text
       fontSize={13}
@@ -151,9 +158,7 @@ const renderers: ListRenderers<Rows> = {
  */
 export function ThreadFilesScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: detailScreens registers this component as the ThreadFiles screen, so its route params are that route's.
   const params = useRoute().params as DetailRoutes["ThreadFiles"];
-
   return (
     <ThreadFilesBrowser
       environmentId={params.environmentId}
@@ -182,13 +187,12 @@ export function ThreadFilesInspectorPane(props: {
   readonly onSelectFile: (path: string) => void;
 }) {
   const inspectorPane = useInspectorPane();
-
   return (
     <ThreadFilesBrowser
       environmentId={props.environmentId}
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
-      selectedPath={props.selectedPath ?? null}
+      selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
       onOpenFile={(path) => {
         if (inspectorPane?.presentedInSheet) {
           inspectorPane.closeAndRun(() => props.onSelectFile(path));
@@ -205,23 +209,12 @@ function initialExpandedSet(
   selectedPath: string | null | undefined,
 ): ReadonlySet<string> {
   const expanded = new Set<string>();
-
   for (const dir of ancestorDirectories(selectedPath)) expanded.add(dir);
-
   if (initialDirectory !== "") {
     for (const dir of ancestorDirectories(`${initialDirectory}/_`)) expanded.add(dir);
   }
-
   return expanded;
 }
-
-type TreeState = {
-  readonly workspaceKey: string;
-  readonly revealedSelectedPath: string | null;
-  readonly expandedPaths: ReadonlySet<string>;
-  readonly directoryEntries: ReadonlyMap<string, ReadonlyArray<ProjectEntry>>;
-  readonly loadingDirectories: ReadonlySet<string>;
-};
 
 function ThreadFilesBrowser(props: {
   readonly environmentId: EnvironmentId;
@@ -233,12 +226,11 @@ function ThreadFilesBrowser(props: {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
   const insets = useSafeArea("left", "right");
-
+  const listBottomPadding = useListBottomPadding(16);
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: props.environmentId,
     threadId: props.threadId,
   }));
-
   const { cwd, projectName } = useThreadWorkspace(threadRef);
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
@@ -247,26 +239,69 @@ function ThreadFilesBrowser(props: {
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
-  const [treeState, setTreeState] = useState<TreeState>(() => ({
+  const rootAtom =
+    readable === null
+      ? null
+      : projectEnvironment.listEntries({
+          environmentId: props.environmentId,
+          input: { cwd: readable, directoryPath: "" },
+        });
+  const rootResult = useOptionalAtomValue(rootAtom);
+  const rootListing = rootResult?._tag === "Success" ? rootResult : null;
+
+  const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
+    rootTimestamp: rootListing?.timestamp,
     revealedSelectedPath: props.selectedPath ?? null,
     expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
-    directoryEntries: new Map(),
-    loadingDirectories: new Set(),
+    directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
+      string,
+      ReadonlyArray<ProjectEntry>
+    >,
+    loadingDirectories: new Set<string>() as ReadonlySet<string>,
   }));
+
+  // A cached listing may predate a selected search result. Only a fresh listing can rule it out.
+  function pruneMissingDirectories(
+    current: typeof treeState,
+    directory: string,
+    listing: ProjectListEntriesResult,
+  ) {
+    const removed = removedDirectoryBranches(
+      [...current.directoryEntries.keys(), ...current.expandedPaths, ...current.loadingDirectories],
+      directory,
+      listing,
+    );
+    if (removed.size === 0) return current;
+    return {
+      ...current,
+      directoryEntries: new Map(
+        [...current.directoryEntries].filter(([path]) => !removed.has(path)),
+      ),
+      expandedPaths: new Set([...current.expandedPaths].filter((path) => !removed.has(path))),
+      loadingDirectories: new Set(
+        [...current.loadingDirectories].filter((path) => !removed.has(path)),
+      ),
+    };
+  }
 
   if (treeState.workspaceKey !== workspaceKey) {
     setTreeState({
       workspaceKey,
+      rootTimestamp: rootListing?.timestamp,
       revealedSelectedPath: props.selectedPath ?? null,
       expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
     });
+  } else if (rootListing && treeState.rootTimestamp !== rootListing.timestamp) {
+    setTreeState({
+      ...pruneMissingDirectories(treeState, "", rootListing.value),
+      rootTimestamp: rootListing.timestamp,
+    });
   } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
     const ancestors = ancestorDirectories(props.selectedPath);
     const nextExpanded = new Set(treeState.expandedPaths);
-
     for (const dir of ancestors) nextExpanded.add(dir);
     setTreeState({
       ...treeState,
@@ -274,7 +309,6 @@ function ThreadFilesBrowser(props: {
       expandedPaths: nextExpanded,
     });
   }
-
   const { expandedPaths, directoryEntries, loadingDirectories } = treeState;
   const loadedDirsRef = useRef<Set<string>>(new Set());
   const pendingDirsRef = useRef<Map<string, AbortController>>(new Map());
@@ -285,7 +319,6 @@ function ThreadFilesBrowser(props: {
     activeWorkspaceRef.current = workspaceKey;
     const loaded = loadedDirsRef.current;
     const pending = pendingDirsRef.current;
-
     return () => {
       for (const controller of pending.values()) controller.abort();
       pending.clear();
@@ -295,9 +328,7 @@ function ThreadFilesBrowser(props: {
 
   const loadDirectory = (directoryPath: string, force = false) => {
     if (readable === null || directoryPath === "") return;
-
-    if (!force && loadedDirsRef.current.has(directoryPath)) return;
-
+    if (!force && directoryEntries.has(directoryPath)) return;
     if (pendingDirsRef.current.has(directoryPath)) return;
 
     const controller = new AbortController();
@@ -305,7 +336,6 @@ function ThreadFilesBrowser(props: {
     setTreeState((current) => {
       const loading = new Set(current.loadingDirectories);
       loading.add(directoryPath);
-
       return { ...current, loadingDirectories: loading };
     });
 
@@ -313,8 +343,14 @@ function ThreadFilesBrowser(props: {
       environmentId: props.environmentId,
       input: { cwd: readable, directoryPath },
     });
-
-    if (force) appAtomRegistry.refresh(atom);
+    // A recreated folder can still have a query in flight for its old contents.
+    if (force || loadedDirsRef.current.delete(directoryPath)) {
+      appAtomRegistry.refresh(atom);
+    } else if (appAtomRegistry.getNodes().has(atom.initialValueTarget ?? atom)) {
+      // Reading a cold atom starts the request, so only inspect an existing listing.
+      const cached = appAtomRegistry.get(atom);
+      if (cached._tag === "Failure" && !cached.waiting) appAtomRegistry.refresh(atom);
+    }
 
     void executeAtomQuery(appAtomRegistry, atom, {
       signal: controller.signal,
@@ -323,41 +359,40 @@ function ThreadFilesBrowser(props: {
     }).then((res) => {
       if (controller.signal.aborted || activeWorkspaceRef.current !== workspaceKey) return;
       pendingDirsRef.current.delete(directoryPath);
-
-      if (Predicate.isTagged(res, "Success")) {
+      if (res._tag === "Success") {
         loadedDirsRef.current.add(directoryPath);
       }
-
       setTreeState((current) => {
         const loading = new Set(current.loadingDirectories);
-        loading.delete(directoryPath);
-
-        if (!Predicate.isTagged(res, "Success")) {
-          return { ...current, loadingDirectories: loading };
+        if (!loading.delete(directoryPath)) return current;
+        if (res._tag !== "Success") {
+          const next = { ...current, loadingDirectories: loading };
+          if (current.directoryEntries.has(directoryPath)) return next;
+          const expandedPaths = new Set(current.expandedPaths);
+          expandedPaths.delete(directoryPath);
+          return { ...next, expandedPaths };
         }
-
         const entries = new Map(current.directoryEntries);
         entries.set(directoryPath, res.value.entries);
-
-        return { ...current, directoryEntries: entries, loadingDirectories: loading };
+        const next = { ...current, directoryEntries: entries, loadingDirectories: loading };
+        return force ? pruneMissingDirectories(next, directoryPath, res.value) : next;
       });
     });
   };
 
-  // Load any expanded directories that haven't been fetched yet.
+  // A removed directory can still have a listing in flight.
   useEffect(() => {
+    for (const [path, controller] of pendingDirsRef.current) {
+      if (!loadingDirectories.has(path)) {
+        loadedDirsRef.current.add(path);
+        controller.abort();
+        pendingDirsRef.current.delete(path);
+      }
+    }
     for (const dir of expandedPaths) {
       loadDirectory(dir);
     }
   });
-
-  const rootAtom =
-    readable === null
-      ? null
-      : projectEnvironment.listEntries({
-          environmentId: props.environmentId,
-          input: { cwd: readable, directoryPath: "" },
-        });
 
   const searchAtom =
     readable === null || search === ""
@@ -366,24 +401,20 @@ function ThreadFilesBrowser(props: {
           environmentId: props.environmentId,
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
-
-  const rootResult = useOptionalAtomValue(rootAtom);
   const searchResult = useOptionalAtomValue(searchAtom);
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
       if (expand) loadDirectory(path);
       setTreeState((current) => {
         const next = new Set(current.expandedPaths);
-
         if (expand) next.add(path);
         else next.delete(path);
-
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: props.onOpenFile,
+    onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
   };
 
   // The native List owns its rows outside React.
@@ -393,7 +424,6 @@ function ThreadFilesBrowser(props: {
       key: "message",
       data: { icon, title, detail },
     });
-
     if (!access.canReadFiles) {
       rows.replaceData([
         access.isPending
@@ -404,10 +434,8 @@ function ThreadFilesBrowser(props: {
               access.error ?? m(msg("This connection cannot read host files.")),
             ),
       ]);
-
       return;
     }
-
     if (cwd === null) {
       rows.replaceData([
         message(
@@ -416,51 +444,42 @@ function ThreadFilesBrowser(props: {
           m(msg("This thread does not have an active workspace path.")),
         ),
       ]);
-
       return;
     }
 
     const activeResult = search !== "" ? searchResult : rootResult;
-
-    if (activeResult === null || AsyncResult.isInitial(activeResult)) {
+    if (activeResult === null || activeResult._tag === "Initial") {
       rows.replaceData([
         message("ellipsis", search === "" ? m(msg("Loading files…")) : m(msg("Searching files…"))),
       ]);
-
       return;
     }
 
     const activeValue = AsyncResult.getOrElse(activeResult, () => null);
-
     if (activeValue === null) {
       rows.replaceData([
         message(
           "exclamationmark.triangle",
           m(msg("Couldn't load files")),
-          AsyncResult.isFailure(activeResult) ? formatQueryError(activeResult.cause) : "",
+          activeResult._tag === "Failure" ? formatQueryError(activeResult.cause) : "",
         ),
       ]);
-
       return;
     }
 
     const merged = new Map<string, ProjectEntry>();
-
     if (search !== "") {
       for (const entry of activeValue.entries) merged.set(entry.path, entry);
     } else {
       for (const entry of activeValue.entries) merged.set(entry.path, entry);
-
       for (const entries of directoryEntries.values()) {
         for (const entry of entries) merged.set(entry.path, entry);
       }
     }
 
     const tree = buildFileTree([...merged.values()]);
-
     const searchResultPaths =
       search !== "" ? new Set(activeValue.entries.map((entry) => entry.path)) : null;
-
     const visibleNodes = flattenFileTree({
       nodes: tree,
       expanded: expandedPaths,
@@ -486,7 +505,6 @@ function ThreadFilesBrowser(props: {
           : message("magnifyingglass", m(msg("No matching files"))),
       );
     }
-
     if (activeValue.truncated) {
       items.push({
         type: "note",
@@ -499,7 +517,6 @@ function ThreadFilesBrowser(props: {
         },
       });
     }
-
     rows.replaceData(items);
   }, [
     access.canReadFiles,
@@ -519,9 +536,7 @@ function ThreadFilesBrowser(props: {
 
   const refresh = () => {
     if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
-
     if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
-
     for (const dir of expandedPaths) loadDirectory(dir, true);
   };
 
@@ -529,7 +544,6 @@ function ThreadFilesBrowser(props: {
     props.initialDirectory !== "" && inspectorPane === null
       ? fileBasename(props.initialDirectory)
       : m(msg({ context: "screen title, workspace files" })`Files`);
-
   const subtitle =
     props.initialDirectory !== "" && inspectorPane === null
       ? `${projectName} · ${props.initialDirectory}`
@@ -549,7 +563,13 @@ function ThreadFilesBrowser(props: {
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={Platform.OS === "android" ? 48 : 46}
-          contentPadding={{ left: insets.left, right: insets.right, top: 8, bottom: 16 }}
+          contentPadding={{
+            left: insets.left,
+            right: insets.right,
+            top: 8,
+            // Android screens draw under the navigation bar; iOS lists inset themselves.
+            bottom: listBottomPadding,
+          }}
           refreshControl={{ refreshing: false, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />

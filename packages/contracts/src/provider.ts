@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ThreadId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -25,20 +25,17 @@ export const ProviderSendTurnInput = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   interactionMode: Schema.optional(ProviderInteractionMode),
 });
-
 export type ProviderSendTurnInput = typeof ProviderSendTurnInput.Type;
 
 export const ProviderUploadFeedbackInput = Schema.Struct({
   threadId: ThreadId,
   reason: Schema.optional(TrimmedNonEmptyString),
 });
-
 export type ProviderUploadFeedbackInput = typeof ProviderUploadFeedbackInput.Type;
 
 export const ProviderUploadFeedbackResult = Schema.Struct({
   feedbackId: TrimmedNonEmptyString,
 });
-
 export type ProviderUploadFeedbackResult = typeof ProviderUploadFeedbackResult.Type;
 
 const McpServerName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
@@ -49,7 +46,6 @@ export const ProviderMcpSignInStartInput = Schema.Struct({
   providerThreadId: ProviderThreadId,
   server: McpServerName,
 });
-
 export type ProviderMcpSignInStartInput = typeof ProviderMcpSignInStartInput.Type;
 
 export const ProviderMcpSignInStartResult = Schema.Struct({
@@ -58,7 +54,6 @@ export const ProviderMcpSignInStartResult = Schema.Struct({
   /** The environment's time when it found the server already signed in. */
   signedInAt: Schema.NullOr(IsoDateTime),
 });
-
 export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.Type;
 
 export const ProviderMcpSignInCompleteInput = Schema.Struct({
@@ -66,14 +61,12 @@ export const ProviderMcpSignInCompleteInput = Schema.Struct({
   /** The address the browser was sent to after approving, usually a localhost page. */
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });
-
 export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
 
 export const ProviderMcpSignInCompleteResult = Schema.Struct({
   /** The environment's time, so a later notice that needs a sign-in again offers one. */
   signedInAt: IsoDateTime,
 });
-
 export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
 
 /** Safe to show: never carries the callback URL, codes or tokens. */
@@ -103,7 +96,6 @@ export const McpGatewayUnavailableReason = Schema.Literals([
   "runs-locally",
   "insecure-address",
 ]);
-
 export type McpGatewayUnavailableReason = typeof McpGatewayUnavailableReason.Type;
 
 /** One configured server as the gateway sees it. Never carries a secret, token or header. */
@@ -120,39 +112,55 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /** Older clients still show the generic sign-in check failure. */
+  unreachableReason: Schema.optionalKey(Schema.Literal("untrusted-certificate")),
 });
-
 export type McpGatewayServer = typeof McpGatewayServer.Type;
+
+/** With `projectId`, that project's own servers rather than the environment's. */
+export const McpGatewayServersInput = Schema.Struct({ projectId: Schema.optionalKey(ProjectId) });
+export type McpGatewayServersInput = typeof McpGatewayServersInput.Type;
 
 export const McpGatewayServers = Schema.Struct({
   /** The MCP gateway Labs setting. */
   enabled: Schema.Boolean,
   servers: Schema.Array(McpGatewayServer),
+  /**
+   * The project whose own servers these are. An older server ignores the request's `projectId`
+   * and lists the environment's, so a client shows a project's rows only when this names it.
+   */
+  projectId: Schema.optionalKey(ProjectId),
 });
-
 export type McpGatewayServers = typeof McpGatewayServers.Type;
 
 /** Each configured server's icon by name, for its tools in a transcript. */
 export const McpServerIcons = Schema.Struct({
   icons: Schema.Record(McpServerName, Schema.String),
 });
-
 export type McpServerIcons = typeof McpServerIcons.Type;
 
-export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
-
+/** One of the environment's servers, or with `projectId` one of that project's own. */
+export const McpGatewayServerInput = Schema.Struct({
+  server: McpServerName,
+  projectId: Schema.optionalKey(ProjectId),
+});
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
-export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
+export const McpGatewaySignOutInput = Schema.Struct({
+  ...McpGatewayServerInput.fields,
+  /** When removing a config, keep grants shared with other configs. Null means the environment. */
+  removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
+});
+export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
 
+export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
 
 export const McpGatewaySignInCompleteInput = Schema.Struct({
-  server: McpServerName,
+  ...McpGatewayServerInput.fields,
   /** The address the browser was sent to after approving, usually a localhost page. */
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });
-
 export type McpGatewaySignInCompleteInput = typeof McpGatewaySignInCompleteInput.Type;
 
 export class ProviderUploadFeedbackError extends Schema.TaggedError<ProviderUploadFeedbackError>()(

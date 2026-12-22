@@ -14,9 +14,7 @@ const readLines = (file: string) =>
   runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-
       if (!(yield* fs.exists(file))) return [];
-
       return (yield* fs.readFileString(file)).trim().split("\n");
     }),
   );
@@ -51,10 +49,8 @@ test(
         .querySelector('[aria-label="Terminal input"]')
         ?.parentElement?.querySelector("canvas")
         ?.getBoundingClientRect();
-
       return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
     });
-
     if (!canvas) throw new Error("The terminal canvas is not on the page.");
     await browser.mouse.move(canvas.x + 16, canvas.y + canvas.height / 2);
     await browser.keyboard.down("Control");

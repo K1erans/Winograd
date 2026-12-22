@@ -30,7 +30,6 @@ class FakeAudioContext {
 async function loadUnlocked() {
   const notifications = await import("./threadNotifications");
   notifications.unlockNotificationAudio();
-
   return notifications;
 }
 

@@ -18,10 +18,8 @@ export function segmentedControlColors(
 ) {
   const dark = appearance === "dark";
   const card = variant === "card";
-
   const accent =
     colors[themeId === "material-you" ? "--color-primary" : "--color-prominent-action"];
-
   const trackColor = card
     ? dark
       ? colors["--color-screen"]
@@ -30,21 +28,15 @@ export function segmentedControlColors(
           colors["--color-grouped-card"],
         )
     : flattenThemeColor(themeColorWithAlpha(accent, dark ? 0.1 : 0.07), colors["--color-screen"]);
-
   let selectedColor = colors["--color-secondary"];
-
   if (card && !dark) selectedColor = colors["--color-screen"];
-
   if (dark && (!card || themeId === "t3-code")) {
     selectedColor = flattenThemeColor(themeColorWithAlpha(accent, 0.32), colors["--color-screen"]);
   }
-
   let selectedTextColor =
     colors[!card && dark ? "--color-foreground" : "--color-secondary-foreground"];
-
   if (!card && !dark && platform === "android") {
     const selection = colors["--color-thread-selected"];
-
     if (
       themeColorContrastRatio(selection, trackColor) >
       themeColorContrastRatio(selectedColor, trackColor)
@@ -53,7 +45,6 @@ export function segmentedControlColors(
       selectedTextColor = colors["--color-thread-selected-foreground"];
     }
   }
-
   return {
     trackColor,
     selectedColor,

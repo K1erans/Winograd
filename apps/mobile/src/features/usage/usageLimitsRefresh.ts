@@ -4,7 +4,6 @@ import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";
-import { Predicate } from "effect";
 
 /**
  * Whether the last finished limits refresh for an environment failed. Not kept
@@ -27,14 +26,13 @@ export async function refreshEnvironmentLimits(
       runAtomCommand(
         registry,
         serverEnvironment.refreshProviders,
-        { environmentId, input: { limitsOnly: true } },
+        { environmentId, input: { limitsOnly: true, fresh: options.automatic !== true } },
         { reportFailure: false },
       ),
     options.automatic,
   );
-
   if (result === undefined) return;
-  registry.set(limitsRefreshFailedAtom(environmentId), Predicate.isTagged(result, "Failure"));
+  registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
 }
 
 // Mounting starts an automatic refresh, which refreshUsageLimits throttles to
@@ -46,7 +44,6 @@ const limitsAutoRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 function splitEnvironmentIds(key: string): EnvironmentId[] {
-  // SAFETY: every non-empty key comes from `environmentIdsKey`, which is the JSON encoding of a string array of environment ids.
   return key === "" ? [] : (JSON.parse(key) as string[]).map((id) => EnvironmentId.make(id));
 }
 

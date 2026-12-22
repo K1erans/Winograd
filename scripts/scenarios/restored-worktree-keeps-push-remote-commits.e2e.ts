@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -30,7 +30,7 @@ test(
 
     await git(project, "push", "-u", "origin", "main");
     await git(project, "config", "remote.pushDefault", "publish");
-    const { cli } = createState(T3_HOME);
+    const { cli } = makeState(T3_HOME);
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);

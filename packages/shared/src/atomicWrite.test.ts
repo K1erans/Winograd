@@ -12,11 +12,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
-const makeSystemError = (
-  tag: PlatformError.SystemErrorTag,
-  options: Omit<Parameters<typeof PlatformError.systemError>[0], "_tag">,
-) => PlatformError.systemError({ _tag: tag, ...options });
-
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
   it.effect("streams iterable contents across write batches", () =>
     Effect.gen(function* () {
@@ -62,13 +57,11 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       yield* fs.writeFileString(filePath, "before");
       const firstAttempt = yield* Deferred.make<void>();
       let attempts = 0;
-
       const lockedOnce = FileSystem.make({
         ...fs,
         rename: (from, to) =>
           Effect.suspend(() => {
             attempts += 1;
-
             return attempts === 1
               ? Deferred.succeed(firstAttempt, undefined).pipe(
                   Effect.andThen(Effect.fail(renameError("EBUSY", to))),
@@ -83,7 +76,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         Effect.exit,
         Effect.forkChild,
       );
-
       yield* Deferred.await(firstAttempt);
       yield* writeFileStringAtomically({ filePath, contents: "newer" });
 
@@ -137,7 +129,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
       const filePath = path.join(root, "settings.json");
       const events: Array<string> = [];
-
       const recording = FileSystem.make({
         ...fs,
         open: (openedPath, options) =>
@@ -186,7 +177,8 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
 });
 
 const renameError = (code: string, path: string) =>
-  makeSystemError("Unknown", {
+  PlatformError.systemError({
+    _tag: "Unknown",
     module: "FileSystem",
     method: "rename",
     pathOrDescriptor: path,

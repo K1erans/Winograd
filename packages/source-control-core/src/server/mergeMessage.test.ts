@@ -60,7 +60,6 @@ describe("removeAgentCredits", () => {
       "Generated with [Claude Code](https://example.com)",
       "",
     ].join("\n");
-
     expect(removeAgentCredits(message)).toBe(message);
   });
 

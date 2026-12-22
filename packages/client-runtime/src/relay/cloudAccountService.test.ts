@@ -1,29 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  CloudAccountState,
-  type CloudAccountSource,
-  createCloudAccountService,
-} from "./cloudAccountService.ts";
+import { type CloudAccountSource, createCloudAccountService } from "./cloudAccountService.ts";
 
 type Emit = (user: { readonly id: string } | null | undefined, clientId?: string) => void;
 
 function makeSource() {
   let listener: Parameters<CloudAccountSource["addListener"]>[0] | null = null;
-
   const source: CloudAccountSource = {
     addListener: (next) => {
       listener = next;
-
       return () => {
         listener = null;
       };
     },
   };
-
   const emit: Emit = (user, clientId = "client_1") =>
     listener?.({ user, client: { id: clientId } });
-
   return { source, emit, isSubscribed: () => listener !== null };
 }
 
@@ -31,12 +23,10 @@ function makeService() {
   const log: string[] = [];
   const activated: Array<PromiseWithResolvers<void>> = [];
   const cleanedUp: Array<PromiseWithResolvers<void>> = [];
-
   const gates = new Map<
     string,
     { readonly started: PromiseWithResolvers<void>; readonly release: PromiseWithResolvers<void> }
   >();
-
   const service = createCloudAccountService<CloudAccountSource>({
     deactivate: () => log.push("deactivate"),
     detach: () => log.push("detach"),
@@ -56,32 +46,24 @@ function makeService() {
       activated.shift()?.resolve();
     },
   });
-
   const nextActivation = () => {
     const deferred = Promise.withResolvers<void>();
     activated.push(deferred);
-
     return deferred.promise;
   };
-
   const nextCleanUp = () => {
     const deferred = Promise.withResolvers<void>();
     cleanedUp.push(deferred);
-
     return deferred.promise;
   };
-
   const gate = (accountId: string) => {
     const deferred = {
       started: Promise.withResolvers<void>(),
       release: Promise.withResolvers<void>(),
     };
-
     gates.set(accountId, deferred);
-
     return deferred;
   };
-
   return { service, log, nextActivation, nextCleanUp, gate };
 }
 
@@ -92,14 +74,14 @@ describe("createCloudAccountService", () => {
     service.attach(source);
 
     emit(undefined);
-    expect(service.getState()).toEqual(CloudAccountState.Unobserved());
+    expect(service.getState()).toEqual({ _tag: "Unobserved" });
     const activation = nextActivation();
     emit({ id: "a" });
     emit({ id: "a" });
-    expect(service.getState()).toEqual(CloudAccountState.Activating({ accountId: "a" }));
+    expect(service.getState()).toEqual({ _tag: "Activating", accountId: "a" });
     await activation;
 
-    expect(service.getState()).toEqual(CloudAccountState.Active({ accountId: "a" }));
+    expect(service.getState()).toEqual({ _tag: "Active", accountId: "a" });
     expect(log).toEqual(["prepare:a", "activate:a:false"]);
   });
 
@@ -138,7 +120,7 @@ describe("createCloudAccountService", () => {
     const cleanUp = nextCleanUp();
     emit(null);
     await cleanUp;
-    expect(service.getState()).toEqual(CloudAccountState.SignedOut());
+    expect(service.getState()).toEqual({ _tag: "SignedOut" });
     expect(log).toEqual(["signOutTransition", "deactivate", "cleanUp:a:true"]);
   });
 
@@ -147,10 +129,12 @@ describe("createCloudAccountService", () => {
     const { source, emit } = makeSource();
     service.attach(source);
 
-    // Offline: an id-less client, or the placeholder built from the session cookie.
+    // Offline: an id-less client, the placeholder built from the session cookie,
+    // or the placeholder Expo's empty resource cache loads.
     emit(null, "");
     emit(null, "client_init");
-    expect(service.getState()).toEqual(CloudAccountState.Unobserved());
+    emit(null, "client_DUMMY_ID");
+    expect(service.getState()).toEqual({ _tag: "Unobserved" });
     expect(log).toEqual([]);
 
     const cleanUp = nextCleanUp();
@@ -180,7 +164,7 @@ describe("createCloudAccountService", () => {
     prepared.release.resolve();
     await cleanUp;
 
-    expect(service.getState()).toEqual(CloudAccountState.SignedOut());
+    expect(service.getState()).toEqual({ _tag: "SignedOut" });
     expect(log).toEqual(["prepare:a", "signOutTransition", "deactivate", "cleanUp:a:false"]);
   });
 
@@ -189,7 +173,6 @@ describe("createCloudAccountService", () => {
     const failed = Promise.withResolvers<void>();
     const activated = Promise.withResolvers<void>();
     let attempts = 0;
-
     const service = createCloudAccountService<CloudAccountSource>({
       deactivate: () => log.push("deactivate"),
       detach: () => log.push("detach"),
@@ -199,7 +182,6 @@ describe("createCloudAccountService", () => {
       prepare: async ({ accountId }) => {
         attempts += 1;
         log.push(`prepare:${accountId}`);
-
         if (attempts === 1) {
           // Queued before the rejection, so the service's catch runs before
           // the test's `await failed.promise` continuation.
@@ -212,19 +194,17 @@ describe("createCloudAccountService", () => {
         activated.resolve();
       },
     });
-
     const { source, emit } = makeSource();
     service.attach(source);
     emit(null);
     emit({ id: "a" });
     await failed.promise;
-    expect(service.getState()).toMatchObject({ accountId: "a" });
-    expect(CloudAccountState.$is("Failed")(service.getState())).toBe(true);
+    expect(service.getState()).toMatchObject({ _tag: "Failed", accountId: "a" });
 
     emit({ id: "a" });
     await activated.promise;
 
-    expect(service.getState()).toEqual(CloudAccountState.Active({ accountId: "a" }));
+    expect(service.getState()).toEqual({ _tag: "Active", accountId: "a" });
     expect(log).toEqual([
       "deactivate",
       "cleanUp:null:false",
@@ -244,7 +224,7 @@ describe("createCloudAccountService", () => {
 
     detach();
     expect(isSubscribed()).toBe(false);
-    expect(service.getState()).toEqual(CloudAccountState.Unobserved());
+    expect(service.getState()).toEqual({ _tag: "Unobserved" });
     expect(log).toEqual(["prepare:a", "activate:a:false", "detach"]);
   });
 });

@@ -15,9 +15,6 @@ it.effect("detects Safari access becoming available without reading or importing
     const jar = `${directory}/Cookies.binarycookies`;
     yield* fs.writeFileString(jar, "not a valid cookie database");
     let allowed = false;
-
-    const unknownTag: PlatformError.SystemErrorTag = "Unknown";
-
     const guardedFs = FileSystem.FileSystem.of({
       ...fs,
       open: (path, options) =>
@@ -25,20 +22,18 @@ it.effect("detects Safari access becoming available without reading or importing
           ? fs.open(path, options)
           : Effect.fail(
               PlatformError.systemError({
-                _tag: unknownTag,
+                _tag: "Unknown",
                 module: "FileSystem",
                 method: "open",
                 cause: Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
               }),
             ),
     });
-
     const check = yield* safariPermissionCheck.pipe(
       Effect.provideService(HostProcess.Environment, { HOME: home }),
       Effect.provideService(HostProcess.Platform, "darwin"),
       Effect.provideService(FileSystem.FileSystem, guardedFs),
     );
-
     assert.isFalse(yield* Effect.promise(check));
     allowed = true;
     assert.isTrue(yield* Effect.promise(check));

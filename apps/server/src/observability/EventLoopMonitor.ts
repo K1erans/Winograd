@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes the event loop delay histogram, and node:os the load average.
 import * as NodeOS from "node:os";
 import * as NodePerfHooks from "node:perf_hooks";
 
@@ -11,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -18,15 +18,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as Metrics from "./Metrics.ts";
 
-// Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
-const RESOLUTION_MS = 1000;
+// Lag is measured against this timer, so a stall can be undercounted by up to LAG_TIMER_MS.
+const LAG_TIMER_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
 const SAMPLE_INTERVAL = "30 seconds";
 const STALL_LOG_MAX_BYTES = 256 * 1024;
-
 // Long enough that users felt it. Shorter stalls stay in the log only.
 const NOTICEABLE_STALL_MS = 5000;
-
 // Clients show what they get, so an old stall must not explain a new drop.
 const NOTICEABLE_STALL_MAX_AGE_MS = 5 * 60_000;
 
@@ -40,9 +38,9 @@ export class EventLoopMonitor extends Context.Reference<{
   defaultValue: () => ({ latestNoticeableStall: Effect.undefined }),
 }) {}
 
-/** Delay in ns, active time in ms, CPU in µs. */
+/** Delay and active time in ms, CPU in µs. */
 export interface EventLoopReadings {
-  readonly delayMaxNs: number;
+  readonly delayMaxMs: number;
   readonly activeMs: number;
   readonly utilization: number;
   readonly usage: Pick<
@@ -62,18 +60,35 @@ export interface EventLoopReadings {
   readonly cpuCount: number;
 }
 
-// Node skips the first gap after a reset, so a stall right at a sample boundary can be missed.
+/**
+ * Largest lateness of a fixed timer, with the pending gap included at each take. Node's
+ * `monitorEventLoopDelay` drops the first gap after every reset, so a stall spanning a sample,
+ * including one a connecting client triggers, never showed in it.
+ */
+export const makeLagTracker = (timerMs: number, startedAt: number) => {
+  let previousAt = startedAt;
+  let maxLagMs = 0;
+  const tick = (now: number) => {
+    maxLagMs = Math.max(maxLagMs, now - previousAt - timerMs);
+    previousAt = now;
+  };
+  return {
+    tick,
+    take: (now: number) => {
+      tick(now);
+      const lagMs = maxLagMs;
+      maxLagMs = 0;
+      return lagMs;
+    },
+  };
+};
+
 const makeNodeSampler = Effect.gen(function* () {
-  const histogram = yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const histogram = NodePerfHooks.monitorEventLoopDelay({ resolution: RESOLUTION_MS });
-      histogram.enable();
-
-      return histogram;
-    }),
-    (histogram) => Effect.sync(() => histogram.disable()),
+  const lag = makeLagTracker(LAG_TIMER_MS, NodePerfHooks.performance.now());
+  yield* Effect.sync(() => lag.tick(NodePerfHooks.performance.now())).pipe(
+    Effect.repeat(Schedule.spaced(`${LAG_TIMER_MS} millis`)),
+    Effect.forkScoped,
   );
-
   let elu = NodePerfHooks.performance.eventLoopUtilization();
   let usage = process.resourceUsage();
   let sampledAt = NodePerfHooks.performance.now();
@@ -84,9 +99,8 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
-
     const readings: EventLoopReadings = {
-      delayMaxNs: histogram.max,
+      delayMaxMs: Math.round(lag.take(nextSampledAt)),
       activeMs: loop.active,
       utilization: loop.utilization,
       usage: {
@@ -104,23 +118,17 @@ const makeNodeSampler = Effect.gen(function* () {
       loadAverage: NodeOS.loadavg()[0] || undefined,
       cpuCount: NodeOS.availableParallelism(),
     };
-
-    histogram.reset();
     elu = nextElu;
     usage = nextUsage;
     sampledAt = nextSampledAt;
-
     return readings;
   });
 });
 
-const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
-  const delayMs = Math.round(delayMaxNs / 1e6) - RESOLUTION_MS;
-
+const stallMs = ({ delayMaxMs, activeMs }: EventLoopReadings) => {
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
-  if (delayMs <= STALL_THRESHOLD_MS || activeMs < delayMs) return undefined;
-
-  return delayMs;
+  if (delayMaxMs <= STALL_THRESHOLD_MS || activeMs < delayMaxMs) return undefined;
+  return delayMaxMs;
 };
 
 // Untraced: it runs inside every 30-second tick, which already has the monitor's own span.
@@ -129,11 +137,7 @@ const recordGauges = Effect.fnUntraced(function* (readings: EventLoopReadings) {
   yield* Metric.update(Metrics.serverResidentBytes, readings.rssBytes);
   yield* Metric.update(Metrics.serverHeapUsedBytes, readings.heapUsedBytes);
   yield* Metric.update(Metrics.serverEventLoopUtilization, readings.utilization);
-  yield* Metric.update(
-    Metrics.serverEventLoopDelayMax,
-    Math.max(0, Math.round(readings.delayMaxNs / 1e6) - RESOLUTION_MS),
-  );
-
+  yield* Metric.update(Metrics.serverEventLoopDelayMax, readings.delayMaxMs);
   if (readings.elapsedMs > 0) {
     yield* Metric.update(Metrics.serverCpuUtilization, cpuMs / readings.elapsedMs);
   }
@@ -157,11 +161,9 @@ const layerWith = (
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
       const warmedUp = yield* Ref.make(false);
-
       const latestNoticeableStall = yield* Ref.make<
         { readonly stall: ServerEventLoopStall; readonly detectedAtMs: number } | undefined
       >(undefined);
-
       const stallSink = yield* Effect.try({
         try: () =>
           new RotatingFileSink({
@@ -183,32 +185,27 @@ const layerWith = (
           }).pipe(Effect.as(undefined)),
         ),
       );
-
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
-
         if (delayMaxMs === undefined) return;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
-
         if (delayMaxMs >= NOTICEABLE_STALL_MS) {
           yield* Ref.set(latestNoticeableStall, {
             detectedAtMs: DateTime.toEpochMillis(now),
-            stall:
-              loadAverage === undefined
-                ? { detectedAt, durationMs: delayMaxMs, cpuCount }
-                : {
-                    detectedAt,
-                    durationMs: delayMaxMs,
-                    loadAverage: Math.round(loadAverage * 10) / 10,
-                    cpuCount,
-                  },
+            stall: {
+              detectedAt,
+              durationMs: delayMaxMs,
+              ...(loadAverage === undefined
+                ? {}
+                : { loadAverage: Math.round(loadAverage * 10) / 10 }),
+              cpuCount,
+            },
           });
         }
-
         const attributes = {
           delayMaxMs,
           utilization: Math.round(utilization * 100) / 100,
@@ -219,11 +216,9 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
-
         yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
-
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
             Effect.flatMap((line) =>
@@ -245,7 +240,6 @@ const layerWith = (
           );
         }
       }).pipe(sampling.withPermits(1));
-
       const wait = Effect.sleep(SAMPLE_INTERVAL);
       // The first sample includes migrations and bootstrap; skip expected startup stalls.
       yield* wait.pipe(
@@ -259,10 +253,8 @@ const layerWith = (
         latestNoticeableStall: Effect.gen(function* () {
           if (yield* Ref.get(warmedUp)) yield* tick;
           const latest = yield* Ref.get(latestNoticeableStall);
-
           if (latest === undefined) return undefined;
           const ageMs = DateTime.toEpochMillis(yield* DateTime.now) - latest.detectedAtMs;
-
           return ageMs <= NOTICEABLE_STALL_MAX_AGE_MS ? latest.stall : undefined;
         }),
       });
@@ -273,7 +265,6 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { serverTracePath } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
-
     return layerWith(makeNodeSampler, {
       filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
       maxBytes: STALL_LOG_MAX_BYTES,

@@ -7,7 +7,6 @@ import {
   SecretProviderId,
   SecretProviderKind,
   type SecretReference,
-  SecretSourceCheckResult,
   SettingsSecretValue,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -29,10 +28,9 @@ import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SecretCheck from "./SecretCheck.ts";
-import { Predicate } from "effect";
 
-const [Resolved] = SecretSourceCheckResult.members;
 const FAKE_KIND = SecretProviderKind.make("fake");
 const secretProvider = SecretProviderId.make("personal");
 const wanted: SecretReference = { provider: secretProvider, reference: "fake://wanted" };
@@ -64,7 +62,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
   vault: Map<string, Array<string | undefined>>,
   dependentReads: ReadonlyArray<SecretReference> = [wanted],
   options: {
-    readonly dependentConfig?: Schema.Json;
+    readonly dependentConfig?: unknown;
     readonly beforeRead?: (reference: string) => Effect.Effect<void>;
   } = {},
 ) {
@@ -90,7 +88,6 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
             Effect.sync(() => {
               reads.push(reference);
               const answers = vault.get(reference) ?? [];
-
               return answers.length > 1 ? answers.shift() : answers[0];
             }),
           ),
@@ -115,7 +112,6 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
         });
         createdConfigs.push(input.config);
         const snapshot = providerSnapshot(input.instanceId);
-
         return {
           instanceId: input.instanceId,
           driverKind,
@@ -133,21 +129,17 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
             getSnapshot: Effect.succeed(snapshot),
             refresh: Effect.sync(() => {
               refreshed.push(input.instanceId);
-
               return snapshot;
             }),
             streamChanges: Stream.empty,
             applyUsageLimits: () => Effect.void,
           },
-          // SAFETY: a secret check only refreshes the snapshot; it never runs turns or text generation.
           orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-          // SAFETY: a secret check only refreshes the snapshot; it never runs turns or text generation.
           textGeneration: {} as ProviderInstance["textGeneration"],
         } satisfies ProviderInstance;
       }),
   };
-
-  const instanceConfig = (secrets: ReadonlyArray<SecretReference>, config: Schema.Json = {}) => ({
+  const instanceConfig = (secrets: ReadonlyArray<SecretReference>, config: unknown = {}) => ({
     driver: driverKind,
     config,
     environment: secrets.map((secret, index) => ({
@@ -165,7 +157,6 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       }),
     }),
   );
-
   const { registry, mutator } = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
     drivers: [driver],
     configMap: {
@@ -173,7 +164,6 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       [unrelated]: instanceConfig([other]),
     },
   }).pipe(Effect.provide(resolverContext));
-
   // Secrets are read after startup, so wait for the change that applies them.
   const changes = yield* registry.subscribeChanges;
   yield* PubSub.take(changes);
@@ -190,10 +180,8 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       ),
     ),
   );
-
   const secretCheck = yield* SecretCheck.SecretCheck.pipe(Effect.provide(services));
   const resolver = yield* SecretResolver.SecretResolver.pipe(Effect.provide(resolverContext));
-
   return { secretCheck, registry, mutator, resolver, reads, created, createdConfigs, refreshed };
 });
 
@@ -201,6 +189,7 @@ const layerTest = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-check-" }),
   ModelManifest.layerTest,
   ProviderLatestVersions.layer,
+  ServerSettings.layerTest(),
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
@@ -218,7 +207,6 @@ it.layer(layerTest)("SecretCheck", (it) => {
           [wanted.reference, [undefined]],
           [other.reference, ["other-key"]],
         ]);
-
         const server = yield* setup(vault);
         assert.deepStrictEqual(
           (yield* server.registry.listUnavailable).map((entry) => entry.instanceId),
@@ -231,7 +219,7 @@ it.layer(layerTest)("SecretCheck", (it) => {
         vault.set(wanted.reference, ["wanted-key", undefined]);
         const result = yield* server.secretCheck.check(wanted);
 
-        assert.deepStrictEqual(result, Resolved.make({}));
+        assert.deepStrictEqual(result, { _tag: "Resolved" });
         assert.notInclude(JSON.stringify(result), "wanted-key");
         assert.deepStrictEqual(server.reads.slice(readsBefore), [wanted.reference]);
         assert.deepStrictEqual(server.created.slice(createdBefore), [
@@ -248,15 +236,13 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [wanted.reference, [undefined]],
         [other.reference, ["other-key"]],
       ]);
-
       const server = yield* setup(vault);
       const createdBefore = server.created.length;
 
       const result = yield* server.secretCheck.check(wanted);
 
       assert.strictEqual(result._tag, "Failed");
-
-      if (Predicate.isTagged(result, "Failed")) assert.include(result.detail, "Personal");
+      if (result._tag === "Failed") assert.include(result.detail, "Personal");
       assert.deepStrictEqual(server.created.slice(createdBefore), []);
       assert.deepStrictEqual(server.refreshed, []);
       assert.deepStrictEqual(

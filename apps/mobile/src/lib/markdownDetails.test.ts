@@ -7,7 +7,6 @@ describe("splitMarkdownDetails", () => {
   it("splits a top-level fold into its summary and hidden body", () => {
     const markdown =
       "Short answer.\n\n<details>\n<summary>Long details</summary>\n\nA long paragraph.\n\n</details>\n\nAfter.";
-
     expect(splitMarkdownDetails(markdown)).toEqual([
       { kind: "markdown", markdown: "Short answer.\n\n", sourceOffset: 0 },
       {
@@ -41,5 +40,13 @@ describe("splitMarkdownDetails", () => {
     expect(
       splitMarkdownDetails("<details>\n<summary>Plan</summary>\n\n```html\n</details>"),
     ).toMatchObject([{ kind: "details", body: "\n\n```html\n</details>" }]);
+  });
+
+  it("reads a summary whose tags hold a quoted `>`", () => {
+    expect(
+      splitMarkdownDetails(
+        `<details>\n<summary title="a > b"><b title='c > d'>Step &amp; check</b></summary>\n\nBody\n\n</details>`,
+      ),
+    ).toMatchObject([{ kind: "details", summary: "Step & check", body: "\n\nBody\n\n" }]);
   });
 });

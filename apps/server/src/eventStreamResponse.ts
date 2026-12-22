@@ -24,9 +24,7 @@ export const eventStreamResponse = <A>(
     ),
     Stream.flattenIterable,
   );
-
   const heartbeat = Stream.tick(HEARTBEAT_INTERVAL).pipe(Stream.map(() => ": ping\n\n"));
-
   return HttpServerResponse.stream(
     data.pipe(Stream.merge(heartbeat, { haltStrategy: "left" }), Stream.encodeText),
     {

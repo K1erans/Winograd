@@ -6,7 +6,6 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -24,11 +23,11 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
-import type * as Types from "effect/Types";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -36,12 +35,12 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   EffectOutbox.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-
 const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
   Layer.provideMerge(
     EventSink.layer.pipe(
@@ -56,8 +55,8 @@ const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
     ),
   ),
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(NodeCrypto.layerSecureRandom),
 );
-
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
 const driver = ProviderDriverKind.make("codex");
@@ -69,7 +68,6 @@ const createThread = Effect.fn(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
   const threadId = ThreadId.make(`thread:recovery:${name}`);
-
   const thread: OrchestrationV2AppThread = {
     createdBy: "user",
     creationSource: "web",
@@ -94,7 +92,6 @@ const createThread = Effect.fn(function* (
     deletedAt: null,
     ...overrides,
   };
-
   yield* projections.apply({
     id: EventId.make(`event:${threadId}:created`),
     type: "thread.created",
@@ -102,7 +99,6 @@ const createThread = Effect.fn(function* (
     occurredAt: now,
     payload: thread,
   });
-
   return threadId;
 });
 
@@ -140,7 +136,6 @@ const createRun = Effect.fn(function* (
       ...overrides,
     },
   });
-
   return runId;
 });
 
@@ -151,67 +146,59 @@ it.effect.each(["startup", "shutdown"] as const)(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
       const now = yield* DateTime.now;
-      const bufferedThreads: ThreadId[] = [];
-      const durableThreads: ThreadId[] = [];
-
+      const bufferedThreads = [] as ThreadId[];
+      const durableThreads = [] as ThreadId[];
       for (const kind of ["buffered", "user", "notification", "delegated"] as const) {
         const threadId = yield* createThread(`wake:${trigger}:${kind}`);
         const buffered = kind === "buffered";
         (buffered ? bufferedThreads : durableThreads).push(threadId);
         const messageId = MessageId.make(`message:${threadId}`);
-
         const runId = yield* createRun(threadId, "queued", {
           userMessageId: messageId,
           startedAt: null,
           queuePosition: 1,
         });
-
         yield* createRun(threadId, "completed", { ordinal: 2 });
-
-        const message: Types.Mutable<OrchestrationV2ConversationMessage> = {
-          id: messageId,
-          threadId,
-          runId,
-          nodeId: null,
-          role: "user",
-          text: "Queued work",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: kind === "user" ? "user" : "agent",
-          creationSource: buffered ? "provider" : "server",
-        };
-
-        if (!(kind === "user" || kind === "delegated")) {
-          message.notification = {
-            source: { kind: "background_task" },
-            outcome: "updated",
-            summary: "Background activity updated",
-          };
-        }
-
-        if (kind === "delegated") {
-          message.delegatedCompletion = { parentRunId: runId, generation: 1, taskIds: [] };
-        }
-
         yield* projections.apply({
           id: EventId.make(`message:${threadId}`),
           type: "message.updated",
           threadId,
           runId,
           occurredAt: now,
-          payload: message,
+          payload: {
+            id: messageId,
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "Queued work",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: kind === "user" ? "user" : "agent",
+            creationSource: buffered ? "provider" : "server",
+            ...(kind === "user" || kind === "delegated"
+              ? {}
+              : {
+                  notification: {
+                    source: { kind: "background_task" as const },
+                    outcome: "updated" as const,
+                    summary: "Background activity updated",
+                  },
+                }),
+            ...(kind === "delegated"
+              ? { delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] } }
+              : {}),
+          },
         });
       }
-
       assert.deepEqual(
         new Set(yield* projections.getRecoveryThreadIds("runtime")),
         new Set([...bufferedThreads, ...durableThreads]),
       );
       const summary = yield* recovery.reconcile(trigger);
       assert.equal(summary.terminalizedRuns, 1);
-
       for (const threadId of bufferedThreads) {
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "cancelled");
@@ -219,25 +206,24 @@ it.effect.each(["startup", "shutdown"] as const)(
         assert.isNull(projection.runs[0]?.queuePosition);
         assert.equal(projection.runs[1]?.status, "completed");
       }
-
       for (const threadId of durableThreads) {
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "queued");
         assert.isTrue(projection.runs[0]?.queueHeld);
       }
-
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
-it.effect.each(["startup"] as const)(
+it.effect.each(["startup", "shutdown"] as const)(
   "stops a detached session and its orphaned active provider thread on %s",
   (trigger) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
       const now = yield* DateTime.now;
-      const threadId = yield* createThread("detached-session");
+      const threadId = yield* createThread("detached-session", { settledAt: now });
+      yield* createRun(threadId, "completed");
       const providerSessionId = ProviderSessionId.make("session:recovery:detached");
       yield* projections.apply({
         id: EventId.make("event:recovery:detached-session:attached"),
@@ -253,7 +239,7 @@ it.effect.each(["startup"] as const)(
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -294,21 +280,34 @@ it.effect.each(["startup"] as const)(
       });
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [threadId]);
 
+      yield* TestClock.adjust("60 days");
       const summary = yield* recovery.reconcile(trigger);
 
       assert.equal(summary.stoppedSessions, 1);
       const sql = yield* SqlClient.SqlClient;
-
       const rows = yield* sql<{ readonly status: string }>`
       SELECT status FROM orchestration_v2_projection_provider_sessions
       WHERE provider_session_id = ${providerSessionId}
     `;
-
       assert.deepEqual(rows, [{ status: "stopped" }]);
       const projection = yield* projections.getThreadProjection(threadId);
       assert.equal(projection.providerThreads[0]?.status, "idle");
+      assert.deepEqual(projection.providerThreads[0]?.updatedAt, DateTime.add(now, { days: 60 }));
+      // Nothing ran, so the settled thread keeps its place in recency order.
+      assert.deepEqual(projection.thread.updatedAt, now);
+      assert.deepEqual(projection.updatedAt, now);
+      assert.deepEqual((yield* projections.getThreadShell(threadId))?.updatedAt, now);
       const eventStore = yield* EventStore.EventStoreV2;
       const sequence = yield* eventStore.latestSequence();
+      // A projection rebuilt from the log has to skip the same bumps.
+      const stored = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      assert.deepEqual(
+        stored.map(({ event }) => [event.type, event.cleanup]),
+        [
+          ["provider-thread.updated", true],
+          ["provider-session.updated", true],
+        ],
+      );
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
       yield* recovery.reconcile(trigger);
       assert.equal(yield* eventStore.latestSequence(), sequence);
@@ -321,21 +320,17 @@ it.effect("selects unfinished recovery work without reading settled thread histo
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
-
     for (let index = 0; index < 600; index += 1) {
       yield* createRun(yield* createThread(`settled-${index}`), "completed");
     }
-
     const queued = yield* createThread("queued");
     const archived = yield* createThread("archived", { archivedAt: now });
     const deleted = yield* createThread("deleted", { deletedAt: now });
     const blocked = yield* createThread("blocked");
     yield* createRun(queued, "completed");
-
     for (const threadId of [queued, archived, deleted, blocked]) {
       yield* createRun(threadId, "queued", threadId === queued ? { ordinal: 2 } : {});
     }
-
     yield* createRun(blocked, "waiting", { ordinal: 2 });
     const background = yield* createThread("background");
     yield* createRun(background, "completed");
@@ -366,6 +361,35 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       },
     });
     const outboxOnly = yield* createThread("outbox-only");
+    const unread = yield* createThread("unread-launch");
+    const finishedRun = yield* createRun(unread, "completed");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-launch"),
+      type: "turn-item.updated",
+      threadId: unread,
+      runId: finishedRun,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:unread-launch"),
+        threadId: unread,
+        runId: finishedRun,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "notification",
+        source: { kind: "system", launchedThreadId: queued },
+        outcome: "completed",
+        summary: "Launched thread completed",
+        status: "pending",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    });
     yield* outbox.enqueue([
       {
         id: "effect:recovery:outbox-only",
@@ -409,41 +433,47 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
       WHERE thread_id = ${queued} AND ordinal = 1
     `;
-    assert.deepEqual(yield* projections.getRecoveryThreadIds("queued-runs"), [queued]);
-
-    for (const [kind, expected, index] of [
+    for (const [kind, expected, ...indexes] of [
       [
         "runtime",
-        [queued, archived, blocked, background, outboxOnly, requestOnly],
+        [archived, background, blocked, outboxOnly, queued, requestOnly],
         "nodes_live_idx",
+        "runs_recovery_idx",
+        "provider_threads_pending_tasks_idx",
+        "subagents_settled_idx",
       ],
+      ["queued-runs", [queued], "runs_recovery_idx"],
+      ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
+      ["unread-steers", [unread], "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
-      ["subagent-results", [], "threads_subagent_result_idx"],
+      [
+        "subagent-results",
+        [],
+        "threads_subagent_result_idx",
+        "runs_delegated_task_idx",
+        "context_transfers_subagent_result_idx",
+      ],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
-
       const observe: Statement.Transformer = (statement) => {
         statements.push(statement.compile());
-
         return Effect.succeed(statement);
       };
-
       assert.deepEqual(
-        new Set(
-          yield* projections
-            .getRecoveryThreadIds(kind)
-            .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
-        ),
-        new Set<ThreadId>(expected),
+        yield* projections
+          .getRecoveryThreadIds(kind)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
+        expected,
       );
       const [query, params] = statements[0]!;
       const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
-      assert.isTrue(
-        plan.some((row) => row.detail.includes(index)),
-        JSON.stringify(plan),
-      );
+      for (const index of indexes) {
+        assert.isTrue(
+          plan.some((row) => row.detail.includes(index)),
+          `Expected ${kind} to use ${index}. Plan was ${JSON.stringify(plan)}`,
+        );
+      }
     }
-
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);
     assert.deepEqual(
       recoveryState.runs.map((run) => run.id),
@@ -463,7 +493,6 @@ it.effect("recovers terminal subagent results until their cross-thread transfer 
     const now = yield* DateTime.now;
     const parent = yield* createThread("subagent-parent");
     const children: Array<ThreadId> = [];
-
     for (const name of ["terminal", "archived", "deleted", "running", "held", "queued"]) {
       const child = yield* createThread(`subagent-${name}`, {
         lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
@@ -471,22 +500,16 @@ it.effect("recovers terminal subagent results until their cross-thread transfer 
         archivedAt: name === "archived" ? now : null,
         deletedAt: name === "deleted" ? now : null,
       });
-
       yield* createRun(child, name === "running" ? "running" : "completed");
-
       if (name === "held" || name === "queued") {
-        yield* createRun(
-          child,
-          "queued",
-          name === "held"
-            ? { ordinal: 2, startedAt: null, queueHeld: true }
-            : { ordinal: 2, startedAt: null },
-        );
+        yield* createRun(child, "queued", {
+          ordinal: 2,
+          startedAt: null,
+          ...(name === "held" ? { queueHeld: true } : {}),
+        });
       }
-
       children.push(child);
     }
-
     const terminalChildren = new Set([children[0]!, children[1]!, children[4]!]);
     assert.deepEqual(
       new Set(yield* projections.getRecoveryThreadIds("subagent-results")),
@@ -542,12 +565,10 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const parent = yield* createThread("followup-parent");
-
     const child = yield* createThread("followup-child", {
       lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
       forkedFrom: { type: "node", nodeId: NodeId.make("node:original") },
     });
-
     const originalRunId = yield* createRun(child, "completed");
     yield* projections.apply({
       id: EventId.make("event:original-result"),
@@ -578,7 +599,6 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
     const taskId = NodeId.make("node:followup");
     yield* createRun(child, "completed", { ordinal: 3, delegatedTaskId: taskId });
     yield* createRun(child, "running", { ordinal: 4 });
-
     const task = {
       id: taskId,
       threadId: parent,
@@ -600,7 +620,6 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
       completedAt: null,
       updatedAt: now,
     };
-
     yield* projections.apply({
       id: EventId.make("event:followup-task"),
       type: "subagent.updated",
@@ -629,7 +648,6 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
     const idleShared = [first, second];
     const sharedWork = yield* createThread("shared-work");
     const providerSessionId = ProviderSessionId.make("session:recovery:shared");
-
     for (const threadId of [...idleShared, sharedWork]) {
       yield* projections.apply({
         id: EventId.make(`event:${threadId}:session`),
@@ -645,14 +663,13 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
         },
       });
     }
-
     yield* projections.apply({
       id: EventId.make("event:recovery:shared-work"),
       type: "provider-thread.updated",
@@ -727,7 +744,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
         status: "stopped",
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -759,12 +776,10 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
         pendingBackgroundTasks: [],
       },
     });
-
     const preparedRunId = yield* createRun(prepared, "starting", {
       providerThreadId: preparedProviderThreadId,
       restartContinuationOfRunId: RunId.make("run:recovery:source"),
     });
-
     assert.deepEqual(
       new Set(yield* projections.getRecoveryThreadIds("restart-continuations")),
       new Set([sharedWork, prepared]),
@@ -822,17 +837,12 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
     const other = yield* createThread("streaming-other");
     const empty = yield* createThread("streaming-empty");
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
-
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
-
       if (compiled[0].includes("SELECT message.payload_json")) statements.push(compiled);
-
       return Effect.succeed(statement);
     };
-
     const expected: MessageId[] = [];
-
     const statuses = [
       "queued",
       "preparing",
@@ -845,10 +855,8 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
       "failed",
       "cancelled",
     ] as const;
-
     for (const [index, status] of statuses.entries()) {
       const runId = yield* createRun(threadId, status, { ordinal: index + 1 });
-
       for (const suffix of ["b", "a", "settled", "wrong-thread"]) {
         const id = MessageId.make(`message:streaming:${index}:${suffix}`);
         const streaming = suffix !== "settled";
@@ -876,14 +884,12 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
           },
         });
       }
-
       if (index < 5)
         expected.unshift(
           MessageId.make(`message:streaming:${index}:a`),
           MessageId.make(`message:streaming:${index}:b`),
         );
     }
-
     const foreignRun = yield* createRun(other, "running");
     yield* sql`
       INSERT INTO orchestration_v2_projection_messages
@@ -895,23 +901,18 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
         (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('old-history', ${empty}, NULL, 'assistant', 1, '', '', '{}')
     `;
-
     const projection = yield* projections
       .getRuntimeRecoveryProjection(threadId)
       .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
-
     assert.deepEqual(
       projection.messages.map((message) => message.id),
       expected,
     );
-
     const emptyProjection = yield* projections
       .getRuntimeRecoveryProjection(empty)
       .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
-
     assert.deepEqual(emptyProjection.messages, []);
     assert.equal(statements.length, 2);
-
     for (const [query, params] of statements) {
       const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
       assert.isTrue(
@@ -967,7 +968,6 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
         completedAt: now,
       },
     });
-
     const cases = [
       { name: "direct", ownership: "direct", status: "active", ordinal: 2, included: true },
       { name: "owner", ownership: "owner", status: "active", ordinal: null, included: true },
@@ -982,7 +982,6 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
       { name: "unrelated", ownership: "none", status: "active", ordinal: 8, included: false },
       { name: "unrelated-run", ownership: "none", status: "idle", ordinal: 9, included: false },
     ] as const;
-
     for (const entry of cases) {
       const id = ProviderThreadId.make(`provider-thread:ownership:${entry.name}`);
       yield* projections.apply({
@@ -1020,7 +1019,6 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
               : [],
         },
       });
-
       if (entry.ownership === "subagent" || entry.ownership === "all") {
         for (const suffix of ["a", "b"]) {
           yield* sql`
@@ -1032,19 +1030,15 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
           `;
         }
       }
-
       if (entry.name === "run" || entry.name === "unrelated-run") {
         yield* createRun(threadId, "waiting", { ordinal: entry.ordinal, providerThreadId: id });
       }
     }
-
     const waitingProviderThreadId = ProviderThreadId.make("provider-thread:ownership:waiting-run");
-
     const waitingRunId = yield* createRun(threadId, "completed", {
       ordinal: 6,
       providerThreadId: waitingProviderThreadId,
     });
-
     yield* sql`
       INSERT INTO orchestration_v2_projection_turn_items
         (turn_item_id, thread_id, run_id, node_id, provider_thread_id, ordinal, type,
@@ -1054,28 +1048,20 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
     `;
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
     const nodeStatements: typeof statements = [];
-
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
-
       if (compiled[0].includes("SELECT provider_thread.payload_json")) statements.push(compiled);
-
       if (compiled[0].includes("SELECT node.payload_json")) nodeStatements.push(compiled);
-
       return Effect.succeed(statement);
     };
-
     const projection = yield* projections
       .getRuntimeRecoveryProjection(threadId)
       .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
-
     assert.equal(nodeStatements.length, 1);
-
     const nodePlan = yield* sql.unsafe<{ detail: string }>(
       `EXPLAIN QUERY PLAN ${nodeStatements[0]![0]}`,
       nodeStatements[0]![1],
     );
-
     assert.isTrue(
       nodePlan.some((row) => /^SEARCH node USING INDEX .*nodes_live_idx/.test(row.detail)),
       JSON.stringify(nodePlan),
@@ -1130,7 +1116,7 @@ it.effect.each([
         status: "ready",
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -1177,7 +1163,6 @@ it.effect.each([
     const effects = yield* sql<{ readonly effect_id: string }>`
       SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
     `;
-
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
     const projection = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
@@ -1200,7 +1185,6 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
     // An older thread on the same Codex session is recovered first and stops it.
     const sibling = yield* createThread("a-shared-session");
     yield* createRun(sibling, "completed");
-
     for (const boundThreadId of [sibling, threadId]) {
       yield* projections.apply({
         id: EventId.make(`event:${boundThreadId}:session`),
@@ -1216,18 +1200,16 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
         },
       });
     }
-
     const settledRun = yield* createRun(threadId, "completed", {
       providerThreadId: parentProviderThreadId,
     });
-
     for (const [id, nativeId] of [
       [parentProviderThreadId, "native-thread"],
       [childProviderThreadId, "agent-thread"],
@@ -1259,7 +1241,6 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
         },
       });
     }
-
     const subagent = {
       threadId,
       runId: settledRun,
@@ -1274,7 +1255,6 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
       completedAt: null,
       updatedAt: now,
     } as const;
-
     yield* projections.apply({
       id: EventId.make(`event:${threadId}:subagent`),
       type: "subagent.updated",
@@ -1316,14 +1296,13 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
     const effects = yield* sql<{ readonly effect_id: string }>`
       SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
     `;
-
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
     const projection = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
       {
         kind: "subagent",
         label: "audit (id agent-thread)",
-        id: TurnItemId.make(`item:${threadId}:subagent`),
+        id: "resume:codex:agent-thread",
       },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),

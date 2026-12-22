@@ -34,13 +34,11 @@ export function SettingsClientStorageRouteScreen() {
   const serverConfigs = useServerConfigs();
   const isClearing = clearResult.waiting;
   const summary = AsyncResult.isSuccess(summaryResult) ? summaryResult.value : null;
-
   const environmentSummaries = useMemo(
     () =>
       [...(summary?.environments ?? [])].sort((left, right) => {
         const leftLabel = savedConnectionsById[left.environmentId]?.environmentLabel ?? "";
         const rightLabel = savedConnectionsById[right.environmentId]?.environmentLabel ?? "";
-
         return leftLabel.localeCompare(rightLabel);
       }),
     [savedConnectionsById, summary?.environments],
@@ -50,7 +48,6 @@ export function SettingsClientStorageRouteScreen() {
     const label =
       savedConnectionsById[environment.environmentId]?.environmentLabel ??
       environment.environmentId;
-
     Dialog.confirm({
       title: gt`Clear cache for ${{ environment: label }}?`,
       message: gt`This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.`,
@@ -181,7 +178,6 @@ function CacheEnvironmentRow(props: {
   readonly onClear: () => void;
 }) {
   const gt = useGT();
-
   return (
     <View className={props.first ? undefined : "border-t border-border"}>
       <SettingsActionRow

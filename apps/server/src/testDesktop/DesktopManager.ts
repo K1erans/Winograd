@@ -1,6 +1,6 @@
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/global-timers -- Desktop stream and device timers run outside the Effect runtime.
 // Guest log callbacks arrive outside Effect and share a single throttled publication timer.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // The guest adapter uses private Node file descriptors and staged copies on the same filesystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

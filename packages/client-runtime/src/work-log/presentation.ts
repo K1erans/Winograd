@@ -17,6 +17,7 @@ import {
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -24,6 +25,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
@@ -34,10 +36,9 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
-import { Predicate, Match } from "effect";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
@@ -46,19 +47,15 @@ export function toolItemForDisplay(item: OrchestrationV2TurnItem): Orchestration
     case "command_execution":
     case "dynamic_tool": {
       const { output: _output, ...displayItem } = item;
-
       return displayItem;
     }
-
     case "file_change": {
       const { diffStr, oldStr: _oldStr, newStr: _newStr, ...displayItem } = item;
-
       // A failed edit's diffStr holds the provider's error, not a diff.
       return item.status === "failed" && diffStr?.trim()
         ? { ...displayItem, diffStr }
         : displayItem;
     }
-
     default:
       return item;
   }
@@ -71,6 +68,7 @@ type CompactionLabelItem = Pick<
 
 export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
+  locale?: string,
 ): { readonly before: string; readonly after: string } | null {
   if (
     item.status === "running" ||
@@ -79,24 +77,94 @@ export function contextCompactionTokenCounts(
   ) {
     return null;
   }
-
-  return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
+  return {
+    before: formatTokens(item.beforeTokenCount, locale),
+    after: formatTokens(item.afterTokenCount, locale),
+  };
 }
 
-export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
+export function contextCompactionLabel(
+  item: CompactionLabelItem,
+  resolve: M = mSource,
+  locale?: string,
+): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
-
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
-
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
-  const tokens = contextCompactionTokenCounts(item);
-
+  const tokens = contextCompactionTokenCounts(item, locale);
   return tokens
     ? resolve(
         msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
       )
     : resolve(msg("Context compacted"));
+}
+
+export function providerErrorPresentation(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+  resolve: M = mSource,
+  locale?: string,
+): { readonly label: string; readonly detail: string } {
+  if (item.retry === undefined) {
+    return {
+      label:
+        item.failure.class === "usage_limit"
+          ? resolve(msg("Usage limit reached"))
+          : item.title?.trim() || resolve(msg("Provider error")),
+      detail: item.failure.message,
+    };
+  }
+  const progress =
+    item.retry.maxAttempts === null
+      ? `${item.retry.attempt}`
+      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
+  const counts = { progress, attempt: item.retry.attempt };
+  const label =
+    item.status === "running"
+      ? resolve(msg`Retrying provider (${{ progress }})`)
+      : item.status === "completed"
+        ? resolve(
+            msg`${plural(
+              { attempt: counts.attempt },
+              {
+                one: part`Provider recovered (${{ progress: counts.progress }} retry)`,
+                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+              },
+            )}`,
+          )
+        : item.status === "failed"
+          ? item.failure.class === "usage_limit"
+            ? resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retry`,
+                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Provider error after ${{ progress: counts.progress }} retry`,
+                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+          : resolve(msg`Provider retry stopped (${{ progress }})`);
+  const retryDelay =
+    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
+      ? item.retry.retryDelayMs < 1_000
+        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
+        : ` ${resolve(
+            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
+          )}`
+      : "";
+  return {
+    label,
+    detail: `${item.failure.message}${retryDelay}`,
+  };
 }
 
 export interface WorkLogPresentationEntry {
@@ -156,16 +224,12 @@ function workEntryToolName(
   entry: Pick<WorkLogPresentationEntry, "label" | "toolTitle" | "toolData" | "structuredPayload">,
 ): string | undefined {
   const item = entry.structuredPayload;
-
   if (item?.type === "dynamic_tool" && item.toolName) return item.toolName;
   const data = asRecord(entry.toolData);
-
-  if (Predicate.isString(data?.server) && Predicate.isString(data.tool)) {
+  if (typeof data?.server === "string" && typeof data.tool === "string") {
     return `${data.server}.${data.tool}`;
   }
-
-  if (Predicate.isString(data?.toolName)) return data.toolName;
-
+  if (typeof data?.toolName === "string") return data.toolName;
   return resolveT3McpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
 }
 
@@ -174,7 +238,6 @@ function workEntryToolInput(
 ): unknown {
   const item = entry.structuredPayload;
   const data = asRecord(entry.toolData);
-
   return item?.type === "dynamic_tool"
     ? item.input
     : (data?.arguments ?? data?.input ?? data?.rawInput);
@@ -185,7 +248,6 @@ function workEntryToolOutput(
 ): unknown {
   const item = entry.structuredPayload;
   const data = asRecord(entry.toolData);
-
   return item?.type === "dynamic_tool"
     ? item.output
     : (data?.output ?? data?.result ?? data?.rawOutput ?? data?.content);
@@ -218,44 +280,38 @@ function resolveT3McpToolPresentation(
     definition.summaryAction === "unwatch-pr"
       ? definition.summaryAction
       : undefined;
-
   const payload = asRecord(data);
-
   const input =
     asRecord(payload?.arguments) ?? asRecord(payload?.input) ?? asRecord(payload?.rawInput);
-
-  const urlTarget = Predicate.isString(input?.url)
-    ? sourceControlClients.parseChangeRequestUrl(input.url)
-    : null;
-
+  const urlTarget =
+    typeof input?.url === "string" ? sourceControlClients.parseChangeRequestUrl(input.url) : null;
   const number = urlTarget?.link.number ?? input?.number;
-
   const { shortLabel } = (urlTarget?.definition ?? sourceControlClients.get(undefined))
     .changeRequest;
-
   const pullRequestNumber =
     actionKind !== undefined &&
     actionKind !== "list-prs" &&
-    Predicate.isNumber(number) &&
+    typeof number === "number" &&
     Number.isSafeInteger(number) &&
     number > 0
       ? number
       : null;
-
   const sentence = t3ToolSentence(definition.labels);
   const statusKey = t3ToolStatusKey(status);
   // A tool added to the shared table after `t3ToolSentences.ts` was generated.
   const [action, running, completed] = definition.labels;
-
-  const fallbackVerb = Match.value(status).pipe(
-    Match.when("inProgress", () => running),
-    Match.when("completed", () => completed),
-    Match.when("failed", () => `Failed to ${action.toLowerCase()}`),
-    Match.when("declined", () => `Declined to ${action.toLowerCase()}`),
-    Match.when("stopped", () => `Stopped ${running.toLowerCase()}`),
-    Match.orElse(() => running),
-  );
-
+  const fallbackVerb =
+    status === "inProgress"
+      ? running
+      : status === "completed"
+        ? completed
+        : status === "failed"
+          ? `Failed to ${action.toLowerCase()}`
+          : status === "declined"
+            ? `Declined to ${action.toLowerCase()}`
+            : status === "stopped"
+              ? `Stopped ${running.toLowerCase()}`
+              : running;
   const displayName =
     sentence === undefined
       ? `${fallbackVerb} ${pullRequestNumber === null ? detail : `${shortLabel} #${pullRequestNumber}`}`
@@ -268,34 +324,54 @@ function resolveT3McpToolPresentation(
             }),
           )
         : resolve(sentence.detail({ status: statusKey }));
-
-  return actionKind === undefined
-    ? { displayName, icon: definition.icon }
-    : { displayName, icon: definition.icon, action: actionKind };
+  return {
+    displayName,
+    icon: definition.icon,
+    ...(actionKind === undefined ? {} : { action: actionKind }),
+  };
 }
 
 export function liveActivityToolStatus(status: string | undefined, presentTense: boolean) {
-  if (status === "failed" || status === "declined" || status === "stopped" || status === "idle") {
+  if (
+    status === "completed" ||
+    status === "failed" ||
+    status === "declined" ||
+    status === "stopped" ||
+    status === "idle"
+  ) {
     return status;
   }
-
   if (presentTense || status === "inProgress") return "inProgress";
-
   return "completed";
+}
+
+export function workEntryCommandDescription(entry: WorkLogPresentationEntry, resolve: M) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "command_execution") return undefined;
+  const label = item.description?.trim();
+  if (!label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ label }}`);
+  if (status === "inProgress") return resolve(msg`Running · ${{ label }}`);
+  if (workEntryDisplayIndicatesToolFailure(entry)) return resolve(msg`Failed · ${{ label }}`);
+  return label;
 }
 
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return resolve(
-    Match.value(status).pipe(
-      Match.when("inProgress", () => msg("Running command")),
-      Match.when("failed", () => msg("Failed command")),
-      Match.when("declined", () => msg("Declined command")),
-      Match.when("stopped", () => msg("Stopped command")),
-      Match.orElse(() => msg("Ran command")),
-    ),
+    status === "inProgress"
+      ? msg("Running command")
+      : status === "failed"
+        ? msg("Failed command")
+        : status === "declined"
+          ? msg("Declined command")
+          : status === "stopped"
+            ? msg("Stopped command")
+            : msg("Ran command"),
   );
 }
 
@@ -307,15 +383,13 @@ export function commandlessCommandLabel(
     "itemType" | "command" | "toolTitle" | "label" | "structuredPayload"
   >,
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
-
   // The provider's own title, before a client substitutes its translated fallback.
   const title = (
     entry.structuredPayload ? entry.structuredPayload.title : entry.toolTitle || entry.label
   )?.trim();
-
   return !title || GENERIC_COMMAND_TITLES.has(normalizeCompactToolLabel(title))
     ? genericCommandStatusLabel(status, resolve)
     : null;
@@ -327,48 +401,42 @@ export function resolveWorkEntryToolPresentation(
     "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
   >,
   fallbackStatus?: "inProgress" | "completed",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
-
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && t3ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-
   const presentation = resolveT3McpToolPresentation(
     definition,
     failed ? "failed" : status,
     entry.toolData,
     resolve,
   );
-
   if (definition === null || presentation === null || failed || status !== "completed") {
     return presentation;
   }
-
   const outcomeLabel = t3ToolOutcomeLabel(
     definition.summaryAction,
     { input: workEntryToolInput(entry), output, outcome: "completed" },
     resolve,
   );
-
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
 }
 
-function asRecord(value: unknown) {
-  return Predicate.isObject(value) ? value : null;
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   if (entry.tone === "tool" || entry.tone === "thinking" || entry.tone === "error") return true;
-
   if (entry.command !== undefined && entry.command.trim().length > 0) return true;
-
   if (entry.requestKind !== undefined) return true;
-
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
@@ -383,36 +451,28 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-
   // Reasoning detail is the model's own prose (often tens of KB), not tool
   // output: scanning it is slow on long threads and misreads phrases like
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
-
   if (
     resolveT3McpToolDefinition(workEntryToolName(entry)) &&
     t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
   ) {
     return true;
   }
-
   const item = entry.structuredPayload;
-
   if (item?.type === "command_execution") {
     // The exit code outranks text in the output or the command itself.
     if (item.exitCode !== undefined) return item.exitCode !== 0;
-
     if (item.outputIndicatesFailure) return true;
-
     if (item.output && toolOutputIndicatesFailure(item.output.slice(0, 32_768))) {
       return true;
     }
   }
-
   const output = includeCommand
     ? [entry.detail, entry.command].filter(Boolean).join("\n")
     : (entry.detail ?? "");
-
   return output.length > 0 && toolOutputIndicatesFailure(output);
 }
 
@@ -425,12 +485,10 @@ const entryChecks = new WeakMap<
 
 function checksFor(entry: WorkLogPresentationEntry) {
   let checks = entryChecks.get(entry);
-
   if (!checks) {
     checks = {};
     entryChecks.set(entry, checks);
   }
-
   return checks;
 }
 
@@ -443,6 +501,16 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
     entry,
     false,
   ));
+}
+
+export function isCommandCompletion(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "notification" && item.source.kind === "command" && item.outcome === "completed"
+  );
+}
+
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
@@ -458,9 +526,7 @@ export function workEntryHiddenByToolCallVisibility(
   visibility: ToolCallVisibility,
 ): boolean {
   if (visibility === "showAll" || !HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType)) return false;
-
   if (visibility !== "hideSuccessful") return true;
-
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
@@ -472,6 +538,38 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
   );
 }
 
+export function workEntryFileAction(entry: WorkLogPresentationEntry) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "file_change") return undefined;
+  const action = fileChangeOperation(item);
+  return action === "create" || action === "edit" ? action : undefined;
+}
+
+export function workEntryFileLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M,
+  label = entry.changedFiles?.[0],
+): string | undefined {
+  const action = workEntryFileAction(entry);
+  if (!action || !label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ path: label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ path: label }}`);
+  if (status === "failed")
+    return action === "create"
+      ? resolve(msg`Failed to create ${{ label }}`)
+      : resolve(msg`Failed to edit ${{ label }}`);
+  if (status === "inProgress")
+    return action === "create"
+      ? resolve(msg`Creating ${{ label }}`)
+      : resolve(msg`Editing ${{ label }}`);
+  if (status === "completed")
+    return action === "create"
+      ? resolve(msg`Created ${{ label }}`)
+      : resolve(msg`Edited ${{ label }}`);
+  return undefined;
+}
+
 export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
@@ -479,39 +577,28 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
-
   if (presentation?.action !== undefined) return presentation.action;
-
   if (presentation?.icon === "browser") return "browser";
-
   if (presentation?.icon === "device") return "device";
-
   if (entry.requestKind === "file-read" || entry.viewedImagePath !== undefined) return "read";
-
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
   }
-
   const item = entry.structuredPayload;
-
   if (item?.type === "file_search" && item.title && item.pattern) {
     // File globs and content searches historically share the same wire item type.
     const globLabel = formatSearchToolLabel({ globPattern: item.pattern });
-
     if (globLabel && (item.title === globLabel || item.title.startsWith(`${globLabel} in `))) {
       return "file-search";
     }
   }
-
   const data = asRecord(entry.toolData) ?? {};
-
   const toolName =
     item?.type === "dynamic_tool"
       ? item.toolName
-      : Predicate.isString(data.toolName)
+      : typeof data.toolName === "string"
         ? data.toolName
         : entry.toolTitle;
-
   const classified = classifyToolActivity({
     itemType:
       entry.itemType === "command_execution" ||
@@ -522,29 +609,24 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
           ? "dynamic_tool_call"
           : undefined,
     title: entry.toolTitle ?? entry.label,
-    data: toolName ? { ...data, toolName } : { ...data },
+    data: {
+      ...data,
+      ...(toolName ? { toolName } : {}),
+    },
   });
-
   if (classified === "read") return "read";
-
   if (classified === "file_change" || entry.itemType === "file_change") return "edit";
-
   if (classified === "command" || entry.itemType === "command_execution" || entry.command) {
     return "command";
   }
-
   if (classified === "search") {
     return entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearch(entry)
       ? "search"
       : "code-search";
   }
-
   if (workLogEntryIsLocalCodeSearch(entry)) return "code-search";
-
   if (entry.itemType === "web_search") return "search";
-
   if ((entry.changedFiles?.length ?? 0) > 0) return "edit";
-
   return workLogEntryIsToolLike(entry) ? "other" : "update";
 }
 
@@ -581,16 +663,13 @@ export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
   const pendingByPath = new Map<string, boolean>();
-
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
-
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
-
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
 }
 
@@ -617,9 +696,7 @@ export function resolveViewedImageAsset(
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
   const imageSource = classifyMarkdownImageSource(source, input.workspaceRoot ?? ".");
-
-  if (!Predicate.isTagged(imageSource, "WorkspaceFile")) return null;
-
+  if (imageSource._tag !== "WorkspaceFile") return null;
   const resolvedFilePath =
     input.workspaceRoot == null && imageSource.path.startsWith("./")
       ? imageSource.path.slice(2)
@@ -630,9 +707,7 @@ export function resolveViewedImageAsset(
     workspaceRoot: input.workspaceRoot,
     resolvedFilePath,
   });
-
   if (media === null || media.access !== "environment") return null;
-
   return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
 }
 
@@ -642,7 +717,6 @@ function toolGroupEntryFiles(
 ): ReadonlyArray<string> {
   if (action === "edit") return entry.changedFiles ?? [];
   const item = entry.structuredPayload;
-
   return collectToolFilePaths(
     item?.type === "dynamic_tool" ? { input: item.input } : entry.toolData,
   );
@@ -655,17 +729,14 @@ function toolGroupActionCount(
   if (action !== "edit" && action !== "read") return entries.length;
   const files = new Set<string>();
   let entriesWithoutFiles = 0;
-
   for (const entry of entries) {
     const entryFiles = toolGroupEntryFiles(action, entry);
-
     if (entryFiles.length === 0) {
       entriesWithoutFiles += 1;
     } else {
       for (const file of entryFiles) files.add(file);
     }
   }
-
   return files.size + entriesWithoutFiles;
 }
 
@@ -826,14 +897,11 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
-  if (items.length < 2) return items[0] ?? "";
-
+function joinClauses(items: ReadonlyArray<string>, resolve: M, locale = "en"): string {
   if (items.length === 2) {
     return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
   }
-
-  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
+  return formatConjunctionList(items, locale, resolve);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -883,6 +951,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "widget-set":
+    case "widget-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
     case "attachment-prepare":
@@ -891,32 +961,32 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
   }
 }
 
-// An approval answers another step in the group; counting it would add a phantom "used 1 tool".
+// Approvals and completion notices report on other steps, so counting them inflates the total.
 function summarizedSteps(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ReadonlyArray<WorkLogPresentationEntry> {
-  const steps = entries.filter((entry) => entry.itemType !== "approval_request");
-
+  const steps = entries.filter(
+    (entry) => entry.itemType !== "approval_request" && entry.itemType !== "notification",
+  );
   return steps.length > 0 ? steps : entries;
-}
-
-interface ToolGroupSummary {
-  summary: string;
-  hasFailure: boolean;
 }
 
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-  resolve: M = mFallback,
-): ToolGroupSummary {
+  resolve: M = mSource,
+  locale?: string,
+): {
+  summary: string;
+  hasFailure: boolean;
+} {
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
-
   if (entries.length > 0 && toolEntries.length === 0) {
     return {
       summary:
@@ -926,9 +996,7 @@ export function summarizeToolGroup(
       hasFailure: false,
     };
   }
-
   entries = summarizedSteps(toolEntries);
-
   const groups = new Map<
     ToolGroupAction | T3McpToolSummaryAction,
     {
@@ -937,28 +1005,22 @@ export function summarizeToolGroup(
       entries: WorkLogPresentationEntry[];
     }
   >();
-
   const sources = new Map<string, ToolActivitySource>();
-
   for (const entry of entries) {
     const t3Action = resolveT3McpSummaryAction(
       workEntryToolName(entry),
       t3ToolSummaryCall(entry).input,
     );
-
     if (entry.toolSource && t3Action === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
-
     const action = toolGroupAction(entry);
     const key = t3Action ?? action;
     const group = groups.get(key);
-
     if (group) group.entries.push(entry);
     else groups.set(key, { action, t3Action, entries: [entry] });
   }
-
   const summaries = [...groups].map(([action, group], index) => ({
     index,
     count: group.entries.length,
@@ -974,18 +1036,15 @@ export function summarizeToolGroup(
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
-
   const selected = [...summaries]
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .slice(0, 2)
     .sort((a, b) => a.index - b.index);
-
   const labels = selected.map(({ label }) => label);
-
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, resolve);
+    const names = joinClauses(sourceNames, resolve, locale);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -1001,16 +1060,13 @@ export function summarizeToolGroup(
         : resolve(msg`Used ${{ names }}`),
     );
   }
-
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
       resolveT3McpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
-
   const remainingCount =
     entries.length - sourcedCount - selected.reduce((count, group) => count + group.count, 0);
-
   if (remainingCount > 0) {
     labels.push(
       resolve(
@@ -1024,13 +1080,17 @@ export function summarizeToolGroup(
       ),
     );
   }
-
+  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+  // catalog's summary labels are lowercased; keep this list in step with that catalog.
+  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
+  const lowercaseGermanLead =
+    /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
+    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
+      ? label
+      : label.charAt(0).toLowerCase() + label.slice(1),
   );
-
-  const summary = joinClauses(sentenceLabels, resolve);
-
+  const summary = joinClauses(sentenceLabels, resolve, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
@@ -1038,42 +1098,33 @@ export function toolGroupSummaryKind(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ToolGroupSummaryKind {
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
-
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = summarizedSteps(toolEntries);
-
   if (
     entries.length > 0 &&
     entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
   )
     return "pull-request";
   const actions = new Set(entries.map(toolGroupAction));
-
   if (actions.size !== 1) return "mixed";
   const action = actions.values().next().value!;
-
   if (action !== "other") return action;
-
   const fallbackKinds = new Set(
     entries.map((entry): ToolGroupSummaryKind => {
       if (entry.itemType === "dynamic_tool") return "dynamic-tool";
-
       if (entry.itemType === "subagent") return "agent-tool";
-
       if (entry.tone === "thinking") return "agent-tool";
-
       if (entry.tone === "tool") return "tone-tool";
-
       return "other";
     }),
   );
-
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
+const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
@@ -1081,15 +1132,13 @@ const isPathSeparator = (char: string) => char === "/" || char === "\\";
 // `**/*.ts, **/foo/** and dist/**` is three globs.
 function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-
-  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+  const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
-
+  let codeSpan = 0;
   const removed = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
-
   let openers: Array<{
     index: number;
     end: number;
@@ -1097,51 +1146,38 @@ function stripBoldMarkers(text: string): string {
     path: boolean;
     unclosed: boolean;
   }> = [];
-
   let scanned = 0;
-
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
     for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
-
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
       for (const index of pathPairs) removed.add(index);
     }
-
     openers = [];
     pathPairs = [];
     pathRuns = [];
   };
-
   for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
     const index = match.index;
     const end = index + match[0].length;
-
-    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
-
+    while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
+    if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
     const next = text[end] ?? "";
-
     if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
-
     // A backslash escapes the asterisk after it.
     if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
-
     const leftFlanking =
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
-
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
-
     const opener = openers.at(-1);
-
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
       const certain = opener.certain || (!leftFlanking && prev !== "/");
       const aroundPath = opener.path && prev === "/" && !inner.includes("*");
-
       if (certain || !/\s/.test(inner) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
@@ -1149,7 +1185,6 @@ function stripBoldMarkers(text: string): string {
         continue;
       }
     }
-
     if (!leftFlanking) continue;
     openers.push({
       index,
@@ -1160,35 +1195,59 @@ function stripBoldMarkers(text: string): string {
       unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
     });
   }
-
   endParagraph();
   let stripped = "";
   let from = 0;
-
   for (const index of [...removed].sort((a, b) => a - b)) {
     stripped += text.slice(from, index);
     from = index + 2;
   }
-
   return stripped + text.slice(from);
+}
+
+const unlinkedText = (markdown: string) =>
+  markdown
+    .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+
+const plainText = (unlinked: string) =>
+  stripBoldMarkers(unlinked)
+    .replace(/`+|~~/g, "")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
+    .replace(/\s+/g, " ");
+
+const maxThoughtPrefix = 1024;
+
+function firstSentence(text: string): string | undefined {
+  // CJK sentences end in full-width marks with no space after them.
+  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-
-  const text = stripBoldMarkers(
-    (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
-  )
-    .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (heading !== undefined) return text;
-  // CJK sentences end in full-width marks with no space after them.
-  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
-
-  return end ? text.slice(0, end.index + end[0].length) : text;
+  if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
+  // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
+  // length, until one shows the first sentence. Only links and code spans reach across a blank
+  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
+  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
+  const blankLine = /\n[ \t]*\n/g;
+  while (
+    blankLine.exec(markdown) &&
+    blankLine.lastIndex <= maxThoughtPrefix &&
+    blankLine.lastIndex * 2 < markdown.length
+  ) {
+    const prefix = markdown.slice(0, blankLine.lastIndex);
+    blankLine.lastIndex *= 2;
+    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+    const unlinked = unlinkedText(prefix);
+    if (unlinked.includes("[")) continue;
+    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+    const sentence = firstSentence(plainText(unlinked).trimStart());
+    if (sentence !== undefined) return sentence;
+  }
+  const text = plainText(unlinkedText(markdown)).trim();
+  return firstSentence(text) ?? text;
 }

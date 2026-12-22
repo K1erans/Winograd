@@ -4,6 +4,7 @@ import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
@@ -39,6 +40,7 @@ import { usePullRequestListActions } from "./usePullRequestListActions";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListInput,
   pullRequestListRowsAreEqual,
@@ -57,7 +59,6 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 
 function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
-
   return (
     <Pressable
       accessibilityRole="button"
@@ -114,10 +115,8 @@ export function PullRequestsScreen(
   const contentTopInset = useContentTopInset();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
-
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
-
   const listRef = useRef<LegendListRef>(null);
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("pullRequests"));
   useSearchScrollRestoration(tab.searchMode, () => {
@@ -126,27 +125,21 @@ export function PullRequestsScreen(
       animated: false,
     });
   });
-
   const maintainVisiblePosition = {
     data: tab.searchMode === "resting",
     shouldRestorePosition: () => workspace.getScrollOffset("pullRequests") > 0,
   };
-
   const debouncedQuery = useDebouncedValue(tab.query.trim(), 180);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const typedQuery = tab.searchMode === "resting" ? "" : tab.query;
   const listControls = usePullRequestListControls();
   const selectedEnvironmentId = listControls.environmentId;
-
   const environmentId = environments.some((item) => item.environmentId === selectedEnvironmentId)
     ? selectedEnvironmentId
     : null;
-
   const selectDetail = useSelectWorkspaceDetail();
-
   const selectPullRequest = (item: EnvironmentPullRequestListEntry) => {
     Keyboard.dismiss();
-
     const params = {
       environmentId: String(item.environmentId),
       projectId: String(item.projectId),
@@ -155,18 +148,14 @@ export function PullRequestsScreen(
       host: item.host,
       initialSummary: item,
     };
-
     selectDetail({ name: "PullRequest", params });
   };
-
   const allProjects = useProjects();
   const savedControls = listControls.controlsFor(environmentId);
-
   const controls = useMemo(
     () => withoutScratchProjectScope(savedControls, allProjects),
     [allProjects, savedControls],
   );
-
   const targets = useMemo(
     () =>
       environments
@@ -184,9 +173,7 @@ export function PullRequestsScreen(
         })),
     [environments, environmentId, configs, controls, query],
   );
-
   const result = usePullRequestList(targets);
-
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>
@@ -194,17 +181,27 @@ export function PullRequestsScreen(
         environment.connectionState === "connected",
     ),
   );
-
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
     result.updateEntry,
   );
-
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedPullRequestKey ?? primaryColumn?.selectedPullRequestKey;
   const connectedKey = connectedTargets.map((target) => target.environmentId).join("\n");
-
+  const connectedEnvironmentIds = useMemo(
+    () => new Set(connectedKey ? connectedKey.split("\n") : []),
+    [connectedKey],
+  );
+  const coveredRepositories = useMemo(
+    () =>
+      pullRequestListCoveredRepositories(
+        result.answeredHeads,
+        allProjects,
+        connectedEnvironmentIds,
+      ),
+    [result.answeredHeads, allProjects, connectedEnvironmentIds],
+  );
   const entries = useMemo(
     () =>
       filterPullRequestList(
@@ -213,14 +210,13 @@ export function PullRequestsScreen(
         result.data?.viewers ?? {},
         query,
         result.data.localSearchHosts,
-        new Set(connectedKey.split("\n")),
+        connectedEnvironmentIds,
+        coveredRepositories,
       ),
-    [result.entries, controls, query, result.data, connectedKey],
+    [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
   );
-
   const facets = pullRequestListFacets(result.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
-
   if (knownFacets.environmentId !== environmentId || knownFacets.source !== facets) {
     setKnownFacets((previous) => ({
       source: facets,
@@ -233,16 +229,14 @@ export function PullRequestsScreen(
         ...(previous.environmentId === environmentId ? previous.labels : []),
         ...facets.labels,
       ]).sort(),
-      labelColors:
-        previous.environmentId === environmentId
-          ? { ...facets.labelColors, ...previous.labelColors }
-          : { ...facets.labelColors },
+      labelColors: {
+        ...facets.labelColors,
+        ...(previous.environmentId === environmentId ? previous.labelColors : {}),
+      },
     }));
   }
-
   const labelColors =
     knownFacets.environmentId === environmentId ? knownFacets.labelColors : facets.labelColors;
-
   const projects = pullRequestProjectChoices(allProjects, {
     environmentId,
     controls,
@@ -251,7 +245,6 @@ export function PullRequestsScreen(
     ),
     servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
   });
-
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
       id: String(item.environmentId),
@@ -263,10 +256,15 @@ export function PullRequestsScreen(
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, controls.filters),
     },
-    onChange: (next) => {
-      const update = applyPullRequestFilterChange(typedQuery, controls.filters, next.filters);
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(typedQuery).filters),
+    onChange: (next, reset) => {
+      const update = applyPullRequestFilterChange(
+        typedQuery,
+        controls.filters,
+        next.filters,
+        reset,
+      );
       listControls.setControls(environmentId, { ...next, filters: update.filters });
-
       if (update.query !== typedQuery)
         workspace.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       void listRef.current?.scrollToOffset({
@@ -287,7 +285,6 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
-
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
@@ -299,7 +296,6 @@ export function PullRequestsScreen(
       sidebar={sidebar}
     />
   );
-
   const list = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
@@ -463,6 +459,5 @@ export function PullRequestsScreen(
       />
     </View>
   );
-
   return props.renderFrame ? props.renderFrame(filters.headerMenu, list) : list;
 }

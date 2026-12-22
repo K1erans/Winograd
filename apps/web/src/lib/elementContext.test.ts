@@ -34,11 +34,9 @@ function makePayload(overrides?: Partial<PickedElementPayload>): PickedElementPa
 describe("normalizeElementContextSelection", () => {
   it("clamps oversized htmlPreview / styles so we don't blow localStorage", () => {
     const huge = "x".repeat(10_000);
-
     const result = normalizeElementContextSelection(
       makePayload({ htmlPreview: huge, styles: huge }),
     );
-
     expect(result).not.toBeNull();
     expect(result!.htmlPreview.length).toBeLessThanOrEqual(4000);
     expect(result!.styles.length).toBeLessThanOrEqual(4000);

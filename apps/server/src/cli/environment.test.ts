@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,22 +11,25 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 
-import { cli } from "../binCli.ts";
-import * as ServerConfig from "../config.ts";
+import { runCliWith } from "../binCli.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
-import { Predicate } from "effect";
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 
-const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
+const runCli = (args: ReadonlyArray<string>) => runCliWith(args, { version: "0.0.0" });
 
 /** The batch reports printed so far; the logger writes to the same console. */
 const reports = TestConsole.logLines.pipe(
   Effect.map((lines) =>
-    lines.filter((line): line is string => Predicate.isString(line) && line.includes(" linked.")),
+    lines.filter((line): line is string => typeof line === "string" && line.includes(" linked.")),
   ),
 );
 
@@ -43,19 +46,14 @@ it.effect("links a file of environments, reports each line, and fails when one d
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-cli-" });
-      const { settingsPath } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
-      yield* fs.makeDirectory(NodePath.dirname(settingsPath), { recursive: true });
-      yield* fs.writeFileString(settingsPath, JSON.stringify({ linkedEnvironmentsEnabled: true }));
 
       const one = yield* serveMachine(descriptorOf("environment-vm-1", "VM 1"));
       const two = yield* serveMachine(descriptorOf("environment-vm-2", "VM 2"));
       const three = yield* serveMachine(descriptorOf("environment-vm-3", "VM 3"));
-
       const codeFor = (machine: typeof one) =>
         machine.auth
           .issuePairingCredential({ access: "auto", purpose: "peer-link" })
           .pipe(Effect.map((pairing) => pairing.credential));
-
       const firstCode = yield* codeFor(one);
       const thirdCode = yield* codeFor(three);
 
@@ -64,7 +62,6 @@ it.effect("links a file of environments, reports each line, and fails when one d
         file,
         `# fleet\n${one.url} ${firstCode}\n\n${two.url} not-a-code\n${three.url} ${thirdCode}\n`,
       );
-
       const link = (from: string) =>
         runCli(["environment", "link", "--from", from, "--access", "auto", "--base-dir", baseDir]);
 
@@ -80,15 +77,13 @@ it.effect("links a file of environments, reports each line, and fails when one d
         "--base-dir",
         baseDir,
       ]).pipe(Effect.flip);
-
-      expect(conflict).toHaveProperty("_tag", "EnvironmentLinkUsageError");
       expect(conflict).toMatchObject({
+        _tag: "EnvironmentLinkUsageError",
         detail: "--from takes its addresses and pairing codes from the file.",
       });
 
       const failed = yield* link(file).pipe(Effect.flip);
-      expect(failed).toHaveProperty("_tag", "EnvironmentLinkBatchError");
-      expect(failed).toMatchObject({ failed: 1, total: 3 });
+      expect(failed).toMatchObject({ _tag: "EnvironmentLinkBatchError", failed: 1, total: 3 });
       const report = (yield* reports).at(-1) ?? "";
       expect(report).toContain(`${one.url}: linked VM 1 (environment-vm-1) with auto access`);
       expect(report).toContain(`${two.url}: code refused: `);
@@ -129,7 +124,6 @@ it.effect("links a file of environments, reports each line, and fails when one d
           password: "hunter2",
           search: "?token=s3cret",
         }).href;
-
       const secrets = NodePath.join(baseDir, "secrets.txt");
       yield* fs.writeFileString(
         secrets,

@@ -1,6 +1,5 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import * as Predicate from "effect/Predicate";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
@@ -32,43 +31,37 @@ export function McpSignInCard({
   readonly noticeAt: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-
   const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
-
   // The icon and address Settings → Tools shows; absent for a server only the agent configures.
   const gateway = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
-    useMessages(),
+    m,
   ).data;
-
   const listed = gateway?.servers.find((candidate) => candidate.name === server);
   // Another client may have signed T3 in. That grant serves this thread only through the gateway.
   const signedIn = signedInHere || (gateway?.enabled === true && listed?.signIn === "signed-in");
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
-
   const { begin, dialog } = useMcpSignInDialog({
     server,
     start: async () => {
       const result = await start({ environmentId, input });
-
-      return Predicate.isTagged(result, "Failure")
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+      return result._tag === "Failure"
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value.authorizationUrl };
     },
     complete: async (callbackUrl) => {
       const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-
-      return Predicate.isTagged(result, "Failure")
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+      return result._tag === "Failure"
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value };
     },
   });
-
   const icon = <McpServerIcon icon={listed?.icon} />;
 
   if (signedIn || !allowed) {

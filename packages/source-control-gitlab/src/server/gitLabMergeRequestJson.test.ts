@@ -15,18 +15,7 @@ import {
   decodePipelineStageChecksJson,
 } from "./gitLabMergeRequestJson.ts";
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue };
-
-type JsonObject = Readonly<Record<string, JsonValue>>;
-
-function listJson(entries: ReadonlyArray<JsonObject>): string {
+function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify(
     entries.map((entry) => ({
       iid: 1,
@@ -41,7 +30,7 @@ function listJson(entries: ReadonlyArray<JsonObject>): string {
   );
 }
 
-function detailJson(entry: JsonObject): string {
+function detailJson(entry: Record<string, unknown>): string {
   return JSON.stringify({
     iid: 1,
     title: "Add the merge requests page",
@@ -56,9 +45,7 @@ function detailJson(entry: JsonObject): string {
 
 function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   expect(Result.isSuccess(result)).toBe(true);
-
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
-
   return result.success;
 }
 
@@ -118,7 +105,6 @@ describe("decodeMergeRequestDetailJson", () => {
           }),
         ),
       );
-
       expect(detail.rebaseRequired).toBe(true);
       expect(detail.mergeability).toBe("mergeable");
     }
@@ -154,7 +140,7 @@ describe("decodeMergeRequestDetailJson", () => {
   });
 
   it("reads either auto-merge field, and says nothing where GitLab named neither", () => {
-    const armed = (entry: JsonObject) =>
+    const armed = (entry: Record<string, unknown>) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).autoMergeEnabled;
 
     expect(armed({ merge_when_pipeline_succeeds: true })).toBe(true);
@@ -166,20 +152,22 @@ describe("decodeMergeRequestDetailJson", () => {
 
 describe("decodePipelineStageChecksJson", () => {
   function stagesJson(
-    stages: ReadonlyArray<JsonObject | null> | null,
+    stages: ReadonlyArray<Record<string, unknown> | null> | null,
     hasNextPage = false,
     projectId?: string,
   ): string {
-    const path = "/fork/web/-/pipelines/9";
-    const pipelineStages = { stages: { nodes: stages, pageInfo: { hasNextPage } } };
-    const withProject = { path, project: { id: projectId }, ...pipelineStages };
-    const headPipeline = projectId === undefined ? { path, ...pipelineStages } : withProject;
-
     return JSON.stringify({
       data: {
         project: {
           mergeRequest: {
-            headPipeline: stages === null ? null : headPipeline,
+            headPipeline:
+              stages === null
+                ? null
+                : {
+                    path: "/fork/web/-/pipelines/9",
+                    ...(projectId === undefined ? {} : { project: { id: projectId } }),
+                    stages: { nodes: stages, pageInfo: { hasNextPage } },
+                  },
           },
         },
       },
@@ -223,6 +211,12 @@ describe("decodePipelineStageChecksJson", () => {
                   webPath: "/acme/web/-/jobs/4",
                 },
                 { name: "slow", status: "CANCELED", webPath: "/acme/web/-/jobs/5" },
+                {
+                  name: "flaky",
+                  status: "CANCELED",
+                  allowFailure: true,
+                  webPath: "/acme/web/-/jobs/8",
+                },
                 { name: "e2e", status: "RUNNING", webPath: "/acme/web/-/jobs/6" },
               ],
             },
@@ -231,6 +225,24 @@ describe("decodePipelineStageChecksJson", () => {
             name: "deploy",
             status: "manual",
             jobs: { nodes: [{ name: "release", status: "MANUAL", webPath: "/acme/web/-/jobs/7" }] },
+          },
+          {
+            name: "external",
+            status: "success",
+            jobs: {
+              nodes: [
+                {
+                  id: "gid://gitlab/GenericCommitStatus/9",
+                  name: "Workers Builds: web",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/9",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "https://dash.cloudflare.com/account/workers/builds/abc",
+                  },
+                },
+              ],
+            },
           },
         ]),
         "https://gitlab.example.com",
@@ -242,8 +254,14 @@ describe("decodePipelineStageChecksJson", () => {
       ["test / unit", "failure", "https://gitlab.example.com/acme/web/-/jobs/3"],
       ["test / lint", "neutral", "https://gitlab.example.com/acme/web/-/jobs/4"],
       ["test / slow", "cancelled", "https://gitlab.example.com/acme/web/-/jobs/5"],
+      ["test / flaky", "neutral", "https://gitlab.example.com/acme/web/-/jobs/8"],
       ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
+      [
+        "external / Workers Builds: web",
+        "success",
+        "https://dash.cloudflare.com/account/workers/builds/abc",
+      ],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
   });
@@ -417,11 +435,9 @@ describe("decodeListStatesJson", () => {
         }),
       ),
     );
-
   const approvedBy = (...usernames: ReadonlyArray<string>) => ({
     nodes: usernames.map((username) => ({ username })),
   });
-
   const reviewers = (...reviewStates: ReadonlyArray<string>) => ({
     nodes: reviewStates.map((reviewState) => ({ mergeRequestInteraction: { reviewState } })),
   });
@@ -492,7 +508,6 @@ describe("decodeReferenceCandidatesJson", () => {
       { iid: 7, title: "Locked", state: "locked" },
       { title: "No iid", state: "opened" },
     ]);
-
     const decoded = decodeReferenceCandidatesJson(raw, "change-request");
     expect(Result.isSuccess(decoded) && decoded.success).toEqual({
       items: [
@@ -611,14 +626,12 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
       ],
     },
   });
-
   const edit = (at: string, resolved = false) => ({
     lastEditedAt: at,
     lastEditedBy: { username: "reviewer" },
     resolved,
   });
-
-  const read = (overrides: JsonObject) =>
+  const read = (overrides: Record<string, unknown>) =>
     expectSuccess(
       decodeMergeRequestWatchFingerprintJson(
         JSON.stringify({
@@ -655,7 +668,6 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     const downstreamPassed = read({ headPipeline: pipeline("SUCCESS", "SUCCESS") });
     const jobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", 1) });
     const edited = read({ notes: { nodes: [edit("2026-07-03T00:00:00Z")] } });
-
     // Resolving a thread restamps its notes without an edit, so it must not reread comments.
     const resolved = read({
       notes: { nodes: [edit("2026-07-02T00:00:00Z"), edit("2026-07-03T00:00:00Z", true)] },

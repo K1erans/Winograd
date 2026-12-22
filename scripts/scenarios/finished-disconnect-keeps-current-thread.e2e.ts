@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { createState, test, WEB } from "./t3.ts";
+import { makeState, test, WEB } from "./t3.ts";
 
 test(
   "Disconnecting an offline server keeps a thread opened on another server",
@@ -20,7 +20,7 @@ test(
 
     try {
       const { host, token } = await server.ready;
-      const second = createState(SECOND_HOME);
+      const second = makeState(SECOND_HOME);
       const project = await second.state.project("Remote project");
 
       const remote = await second.state.thread({

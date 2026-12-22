@@ -1,12 +1,14 @@
 import { constVoid } from "effect/Function";
 import type { CDPSession } from "playwright-core";
+import { rawAsset } from "../rawAsset.ts";
+
+const pdfDocumentTemplate = rawAsset("preview/pdfDocument.raw.html");
 
 const escapeHtml = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
 export const isPdfAssetUrl = (url: string) => {
   const { pathname } = new URL(url);
-
   return pathname.startsWith("/api/assets/") && /\.pdf$/i.test(pathname);
 };
 
@@ -22,9 +24,7 @@ export async function installPdfDocumentNavigation(
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
-
   const interceptPdfs = nativeViewer.result?.value !== true;
-
   if (!interceptPdfs && !handleAuthRequests) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
@@ -40,35 +40,26 @@ export async function installPdfDocumentNavigation(
         !isPdfAssetUrl(request.url)
       ) {
         await proceed();
-
         return;
       }
-
       const status = event.responseStatusCode;
-
       if (status === undefined || (status >= 300 && status < 400)) {
         await proceed();
-
         return;
       }
-
       const contentType = event.responseHeaders
         ?.find((header) => header.name.toLowerCase() === "content-type")
         ?.value.split(";", 1)[0]
         ?.trim()
         .toLowerCase();
-
       if (status < 200 || status >= 300 || contentType !== "application/pdf") {
         // Reach the browser's requestfailed path instead of committing a successful PDF tab.
         await cdp.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
-
         return;
       }
-
       const name = escapeHtml(
         decodeURIComponent(new URL(request.url).pathname.split("/").at(-1) ?? "PDF"),
       );
-
       await cdp.send("Fetch.fulfillRequest", {
         requestId,
         responseCode: 200,
@@ -78,9 +69,9 @@ export async function installPdfDocumentNavigation(
           { name: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
           { name: "X-Content-Type-Options", value: "nosniff" },
         ],
-        body: Buffer.from(
-          `<!doctype html><html><head><title>${name}</title></head><body><h1>${name}</h1><p>This PDF is displayed in the connected client.</p></body></html>`,
-        ).toString("base64"),
+        body: Buffer.from(pdfDocumentTemplate.replaceAll("__name__", () => name)).toString(
+          "base64",
+        ),
       });
     })().catch(() => proceed().catch(constVoid));
   });

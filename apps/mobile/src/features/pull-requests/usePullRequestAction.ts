@@ -14,10 +14,10 @@ import { useGT, useMessages, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { canPerformPullRequestAction, pullRequestActionLabel } from "./pullRequestActions";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestActionLabel } from "./pullRequestActions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
-import { m as resolveMessage } from "../../i18n/messages";
 
 export function usePullRequestAction(params: PullRequestParams, pr: PullRequestDetail | null) {
   const target = pullRequestTarget(params);
@@ -28,23 +28,18 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-
   const available = (action: PullRequestAction) =>
     pr !== null && !busy && permissions.canWrite && canPerformPullRequestAction(pr, action);
-
   const perform = async (action: PullRequestAction, updateMethod?: PullRequestUpdateMethod) => {
     if (pending.current || !available(action)) return;
     pending.current = true;
     setBusy(true);
-
     const response = await run({
       ...target,
-      input: updateMethod ? { ...target.input, action, updateMethod } : { ...target.input, action },
+      input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
     });
-
     pending.current = false;
     setBusy(false);
-
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
@@ -56,17 +51,12 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
             other: "pull request",
           },
         )}`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
-
       return;
     }
-
     refreshActivity();
   };
-
   const confirm = (action: PullRequestAction, title: string, message: string) =>
     Dialog.alert(title, message, [
       { text: gt`Cancel`, style: "cancel" },
@@ -76,7 +66,6 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
         onPress: () => void perform(action),
       },
     ]);
-
   const confirmClose = () => {
     const terminology = sourceControlClients.get(pr?.provider).changeRequest;
     confirm(
@@ -92,6 +81,5 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
       )} without merging its changes?`,
     );
   };
-
   return { available, perform, confirm, confirmClose, busy };
 }

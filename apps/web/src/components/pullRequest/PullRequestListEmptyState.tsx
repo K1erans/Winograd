@@ -13,12 +13,10 @@ function shortQuery(query: string): string {
   if (query.length <= 48) return query;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let shown = "";
-
   for (const { segment } of queryGraphemes.segment(query)) {
     if (shown.length + segment.length > 48) break;
     shown += segment;
   }
-
   return `${shown.trimEnd()}…`;
 }
 
@@ -86,7 +84,6 @@ export function PullRequestListEmptyState({
 }) {
   const gt = useGT();
   const shownQuery = shortQuery(query);
-
   if (!hasProjects) {
     return (
       <Empty>

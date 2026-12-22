@@ -16,14 +16,12 @@ async function workbook() {
     "xl/_rels/workbook.xml.rels",
     `<Relationships>${sheets.map((_, i) => `<Relationship Id="sheet${i + 1}" Type="${ns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`,
   );
-
   for (const [i] of sheets.entries()) {
     zip.file(
       `xl/worksheets/sheet${i + 1}.xml`,
       `<worksheet><sheetData><row r="1"><c r="A1"><v>${i + 1}</v></c></row>${i === 0 ? '<row r="200"><c r="D200"><v>200</v></c></row>' : ""}</sheetData></worksheet>`,
     );
   }
-
   return zip.generateAsync({ type: "uint8array" });
 }
 
@@ -45,17 +43,14 @@ test(
     await browser.keyboard.press("Shift+ArrowUp");
     await browser.keyboard.press("Shift+ArrowLeft");
     await expect(grid).toHaveAttribute("aria-activedescendant", "office-cell-198-2");
-
     const scrollTop = () =>
       browser.evaluate(
         () => document.querySelector('[role="grid"][aria-label="Overview"]')?.scrollTop ?? 0,
       );
-
     const scrollLeft = () =>
       browser.evaluate(
         () => document.querySelector('[role="grid"][aria-label="Overview"]')?.scrollLeft ?? 0,
       );
-
     const selectedLeft = await scrollLeft();
     await grid.hover();
     await browser.mouse.wheel(300, 2500);
@@ -78,10 +73,8 @@ test(
           stalledWorker === undefined
         ) {
           stalledWorker = this;
-
           return;
         }
-
         if (
           stalledWorker &&
           this !== stalledWorker &&
@@ -91,11 +84,8 @@ test(
           Worker.prototype.postMessage = postMessage;
           document.documentElement.dataset.recoveredOverview = "true";
         }
-
-        // A transfer list is the same as `{ transfer }` to postMessage.
-        postMessage.call(this, request, Array.isArray(options) ? { transfer: options } : options);
+        Reflect.apply(postMessage, this, [request, options]);
       };
-
       return null;
     });
 

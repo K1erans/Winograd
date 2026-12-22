@@ -9,6 +9,7 @@ import {
 import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import {
   CommonActions,
@@ -72,9 +73,7 @@ export function GitOverviewSheet(props: GitOverviewSheetProps) {
   useEffect(() => {
     if (isBlankLink) navigation.goBack();
   }, [isBlankLink, navigation]);
-
   if (isBlankLink) return null;
-
   return <GitOverviewSheetContent {...props} />;
 }
 
@@ -86,21 +85,16 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const presentation = props.presentation ?? "sheet";
   const isInspector = presentation === "inspector";
   const closeInspectorSheet = use(InspectorSheetContext);
-
   const presentRoute = (present: () => void) =>
     closeInspectorSheet ? closeInspectorSheet(present) : present();
-
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
-
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
-
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
     context: selectedThread ?? undefined,
   });
-
   // A tracked repository instead of the thread's own folder: thread-only rows stay off for it.
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const repositoryParams = gitRepositoryRouteParams(repository);
@@ -109,19 +103,15 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
   const threadRef = { environmentId, threadId };
   const pinnedRepositories = useThreadRepositoryPins(threadRef);
-
   const isPinnedRepository =
     repository !== undefined &&
     pinnedRepositories.some((pin) => pin.repositoryPath === repository.key);
-
   const linkedPrLines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
-
   const linkedPrActions = useLinkedPullRequestActions({
     thread: selectedThread,
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
-
   const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
@@ -139,7 +129,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
-
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
@@ -149,14 +138,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         })
       : null,
   );
-
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // Also for a project that tracks nothing: a thread can change a submodule.
   const listsRepositories = repository === undefined && selectedThreadProject !== null;
-
   const reachesTracked =
     projectRepositoryCount > 0 && (selectedThreadWorktreePath === null || taskFolder !== null);
-
   const currentBranchLabel =
     repository !== undefined
       ? repository.name
@@ -165,8 +151,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ((taskFolder === null ? null : selectedThread?.branch) ??
           selectedThreadProject?.title ??
           gt`Repositories`)
-        : (gitStatus.data?.refName ?? selectedThread?.branch ?? gt`Detached HEAD`);
-
+        : (resolveCheckoutBranch(gitStatus.data, selectedThread?.branch ?? null) ??
+          gt`Detached HEAD`);
   const currentStatusSummary =
     repository !== undefined
       ? gitStatus.data?.isRepo
@@ -189,7 +175,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               },
             )}`
           : statusSummary(gitStatus.data, m);
-
   const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
@@ -223,7 +208,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const openExistingPr = async () => {
     const prUrl = gitStatus.data?.pr?.state === "open" ? gitStatus.data.pr.url : null;
-
     if (!prUrl) {
       Dialog.alert(
         gt`${select(
@@ -243,10 +227,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           },
         )}`,
       );
-
       return;
     }
-
     if (!(await openPullRequest(prUrl))) {
       Dialog.alert(
         gt`${select(
@@ -271,7 +253,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
     if (!canWriteSourceControl) return;
-
     const confirmableAction =
       input.action === "push" ||
       input.action === "create_pr" ||
@@ -279,9 +260,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       input.action === "commit_push_pr"
         ? input.action
         : null;
-
     const branchName = gitStatus.data?.refName;
-
     if (
       branchName &&
       confirmableAction &&
@@ -296,7 +275,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           confirmAction: confirmableAction,
         }),
       );
-
       return;
     }
 
@@ -308,15 +286,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const onPressMenuItem = async (item: (typeof menuItems)[number]) => {
     if (item.disabled) return;
-
     if (item.kind === "open_pr") {
       await openExistingPr();
-
       return;
     }
-
     if (!canWriteSourceControl) return;
-
     if (item.dialogAction === "commit") {
       presentRoute(() =>
         navigation.navigate("GitCommit", {
@@ -325,16 +299,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ...repositoryParams,
         }),
       );
-
       return;
     }
-
     if (item.dialogAction === "push") {
       await runActionWithPrompt({ action: "push" });
-
       return;
     }
-
     if (item.dialogAction === "create_pr") {
       await runActionWithPrompt({ action: "create_pr" });
     }
@@ -342,14 +312,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const rowStatusDetail = (item: (typeof menuItems)[number]): string | undefined => {
     const status = gitStatus.data;
-
     if (status == null) {
       return undefined;
     }
-
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
-      const fileCount = status.workingTree?.files.length ?? 0;
-
+      const fileCount = status.workingTree?.fileCount ?? status.workingTree?.files.length ?? 0;
       return gt`${plural(
         { count: fileCount },
         {
@@ -358,10 +325,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         },
       )}`;
     }
-
     if (item.dialogAction === "push" && (status.aheadCount ?? 0) > 0) {
       const ahead = status.aheadCount ?? 0;
-
       return gt`${plural(
         { count: ahead },
         {
@@ -370,7 +335,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         },
       )}`;
     }
-
     if (item.kind === "open_pr" && status.pr?.number != null) {
       return gt`${select(
         { term },
@@ -405,7 +369,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         },
       )}`;
     }
-
     return undefined;
   };
 
@@ -418,7 +381,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       repositoryCwd: section.cwd,
       repositoryName: section.name,
     };
-
     // A sheet swaps in place, so closing the repository or running an action lands on the thread.
     if (presentation === "sheet") {
       navigation.dispatch(StackActions.replace("GitOverview", params));
@@ -429,7 +391,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   // Background refreshes also report pending; using that query flag would stick the RefreshControl spinner.
   const [isRefreshing, setIsRefreshing] = useState(false);
-
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await gitActions.refreshSelectedThreadGitStatus();
@@ -452,6 +413,30 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      {repository === undefined && linkedPrLines.length > 0 ? (
+        <ListSection
+          title={gt`${select(
+            { term: changeRequestTermKind(linkedPrActions.terminology) },
+            {
+              mr: "Linked merge requests",
+              cr: "Linked change requests",
+              other: "Linked pull requests",
+            },
+          )}`}
+        >
+          {linkedPrLines.map((line, index) => (
+            <LinkedPullRequestRow
+              key={linkedPullRequestKey(line)}
+              line={line}
+              separator={index < linkedPrLines.length - 1}
+              surfaceClassName="text-grouped-card"
+              openPullRequest={openPullRequest}
+              actions={linkedPrActions}
+            />
+          ))}
+        </ListSection>
+      ) : null}
+
       {sheetMenuItems.length > 0 || behindCount > 0 ? (
         <ListSection>
           {sheetMenuItems.map(({ item, disabledReason }) => (
@@ -514,7 +499,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                 disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
                 onPress={() => {
                   const params = { environmentId, threadId };
-
                   if (presentation === "sheet") {
                     navigation.dispatch(StackActions.replace("ThreadReview", params));
                   } else {
@@ -577,30 +561,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               }}
             />
           ) : null}
-        </ListSection>
-      ) : null}
-
-      {repository === undefined && linkedPrLines.length > 0 ? (
-        <ListSection
-          title={gt`${select(
-            { term: changeRequestTermKind(linkedPrActions.terminology) },
-            {
-              mr: "Linked merge requests",
-              cr: "Linked change requests",
-              other: "Linked pull requests",
-            },
-          )}`}
-        >
-          {linkedPrLines.map((line, index) => (
-            <LinkedPullRequestRow
-              key={linkedPullRequestKey(line)}
-              line={line}
-              separator={index < linkedPrLines.length - 1}
-              surfaceClassName="text-grouped-card"
-              openPullRequest={openPullRequest}
-              actions={linkedPrActions}
-            />
-          ))}
         </ListSection>
       ) : null}
 

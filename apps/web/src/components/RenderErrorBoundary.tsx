@@ -27,7 +27,6 @@ export class RenderErrorBoundary extends Component<
     ) {
       return { failed: false, resetKeys };
     }
-
     return null;
   }
 

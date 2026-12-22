@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { createState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Worktree checkout from a nested project leaves the shared checkout alone",
@@ -68,7 +68,7 @@ test(
     });
 
     const added = await runPromise(
-      createState(T3_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
+      makeState(T3_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
     );
 
     const nestedProjectId = /Added project (\S+) /.exec(added.stdout)?.[1];

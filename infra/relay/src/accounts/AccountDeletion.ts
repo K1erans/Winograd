@@ -6,7 +6,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -29,13 +28,14 @@ import {
   relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
+  relayHostRequestAddresses,
+  relayHostRequests,
   relayLiveActivities,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
   relayMobileDevices,
 } from "../persistence/schema.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
-import { Predicate } from "effect";
 
 export class AccountDeletionFailed extends Schema.TaggedError<AccountDeletionFailed>()(
   "AccountDeletionFailed",
@@ -70,9 +70,7 @@ const DELETION_SETTLE = Duration.sum(
   Duration.fromInputUnsafe(RELAY_DPOP_ACCESS_TOKEN_TTL),
   Duration.minutes(5),
 );
-
 const PENDING_BATCH_SIZE = 25;
-
 // A notice that keeps failing (for example, a dead address) stops being retried after this.
 const NOTICE_GIVE_UP = Duration.days(1);
 
@@ -108,7 +106,6 @@ const make = Effect.gen(function* () {
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
-
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
@@ -118,10 +115,14 @@ const make = Effect.gen(function* () {
   }) {
     const { userId } = input;
     yield* Effect.annotateCurrentSpan({ "relay.user_id": userId });
-
     const fail = (stage: AccountDeletionFailed["stage"]) => (cause: unknown) =>
       new AccountDeletionFailed({ userId, stage, cause });
 
+    // First, so no approval this account gave can hand a host a new link challenge.
+    yield* db
+      .delete(relayHostRequests)
+      .where(eq(relayHostRequests.approverUserId, userId))
+      .pipe(Effect.mapError(fail("list-environments")));
     const [links, allocations] = yield* Effect.all([
       db
         .select({
@@ -138,9 +139,7 @@ const make = Effect.gen(function* () {
         .from(relayManagedEndpointAllocations)
         .where(eq(relayManagedEndpointAllocations.userId, userId)),
     ]).pipe(Effect.mapError(fail("list-environments")));
-
     const environmentIds = [...new Set([...links, ...allocations].map((row) => row.environmentId))];
-
     // Credentials and activity rows belong to an environment identity (id and key), not an account.
     const identities = [...new Map(links.map((link) => [identityKey(link), link])).entries()]
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -149,7 +148,6 @@ const make = Effect.gen(function* () {
     // Unlink only logs a failed clear; here it must fail the pass while the allocation that names
     // the inbox still exists, or a retry could no longer find it.
     const { managedEndpointNamespace } = config;
-
     if (managedEndpointNamespace !== undefined) {
       yield* Effect.forEach(
         allocations.flatMap((allocation) => {
@@ -157,7 +155,6 @@ const make = Effect.gen(function* () {
             managedEndpointNamespace,
             allocation.tunnelName,
           );
-
           return endpointKey === null ? [] : [endpointKey];
         }),
         (endpointKey) => inbox.clear({ endpointKey }),
@@ -179,13 +176,11 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.provideContext(unlinkContext)),
       { discard: true },
     ).pipe(Effect.mapError(fail("deprovision")));
-
     const remainingAllocations = yield* db
       .select({ environmentId: relayManagedEndpointAllocations.environmentId })
       .from(relayManagedEndpointAllocations)
       .where(eq(relayManagedEndpointAllocations.userId, userId))
       .pipe(Effect.mapError(fail("deprovision")));
-
     if (remainingAllocations.length > 0) {
       return yield* fail("deprovision")(
         new Error(`${remainingAllocations.length} managed tunnel(s) still allocated`),
@@ -203,7 +198,6 @@ const make = Effect.gen(function* () {
               sql`select pg_advisory_xact_lock(hashtext(${identity.environmentId}), hashtext(${identity.environmentPublicKey}))`,
             );
           }
-
           const deletedLinks = yield* db
             .delete(relayEnvironmentLinks)
             .where(eq(relayEnvironmentLinks.userId, userId))
@@ -211,18 +205,15 @@ const make = Effect.gen(function* () {
               environmentId: relayEnvironmentLinks.environmentId,
               environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
             });
-
           // A link written after the identities were read is not locked or cleaned below. Roll
           // back and let the next sweep start over with it.
           const locked = new Set(identities.map(identityKey));
           const unlocked = deletedLinks.filter((link) => !locked.has(identityKey(link)));
-
           if (unlocked.length > 0) {
             return yield* fail("delete-rows")(
               new Error(`${unlocked.length} link(s) changed during deletion; retrying`),
             );
           }
-
           for (const identity of identities) {
             const sameIdentity = (
               table:
@@ -234,7 +225,6 @@ const make = Effect.gen(function* () {
                 eq(table.environmentId, identity.environmentId),
                 eq(table.environmentPublicKey, identity.environmentPublicKey),
               );
-
             const stillLinked = yield* db
               .select({ environmentId: relayEnvironmentLinks.environmentId })
               .from(relayEnvironmentLinks)
@@ -242,14 +232,15 @@ const make = Effect.gen(function* () {
                 and(sameIdentity(relayEnvironmentLinks), isNull(relayEnvironmentLinks.revokedAt)),
               )
               .limit(1);
-
             if (stillLinked.length > 0) continue;
             yield* db
               .delete(relayEnvironmentCredentials)
               .where(sameIdentity(relayEnvironmentCredentials));
             yield* db.delete(relayAgentActivityRows).where(sameIdentity(relayAgentActivityRows));
           }
-
+          yield* db
+            .delete(relayHostRequestAddresses)
+            .where(eq(relayHostRequestAddresses.userId, userId));
           yield* db.delete(relayLiveActivities).where(eq(relayLiveActivities.userId, userId));
           yield* db.delete(relayMobileDevices).where(eq(relayMobileDevices.userId, userId));
           yield* db.delete(relayDeliveryAttempts).where(eq(relayDeliveryAttempts.userId, userId));
@@ -295,7 +286,6 @@ const make = Effect.gen(function* () {
     const settledBefore = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, DELETION_SETTLE),
     );
-
     const pending = yield* (
       db
         .select()
@@ -306,14 +296,11 @@ const make = Effect.gen(function* () {
         .limit(PENDING_BATCH_SIZE)
         .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })))
     );
-
     let completed = 0;
     let failed = 0;
-
     for (const row of pending) {
       const result = yield* Effect.exit(deleteAccount({ userId: row.userId }));
-
-      if (Predicate.isTagged(result, "Failure")) {
+      if (result._tag === "Failure") {
         failed += 1;
         yield* Effect.logWarning("Account deletion attempt failed; retrying next sweep", {
           "relay.user_id": row.userId,
@@ -338,7 +325,6 @@ const make = Effect.gen(function* () {
     const giveUpBefore = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, NOTICE_GIVE_UP),
     );
-
     // Give up on notices that kept failing for a day, then try the rest, untried ones first and
     // then the least recently failed, so failing notices can't hold back the others.
     const expired = yield* db
@@ -352,13 +338,11 @@ const make = Effect.gen(function* () {
       )
       .returning({ userId: relayAccountDeletions.userId })
       .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-
     for (const notice of expired) {
       yield* Effect.logWarning("Gave up on an account deletion notice", {
         "relay.user_id": notice.userId,
       });
     }
-
     const notices = yield* db
       .select({
         userId: relayAccountDeletions.userId,
@@ -377,14 +361,11 @@ const make = Effect.gen(function* () {
       )
       .limit(PENDING_BATCH_SIZE)
       .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-
     let noticesSent = 0;
-
     for (const notice of notices) {
       if (notice.notifyEmail === null) continue;
       const sent = yield* Effect.exit(emails.sendDeletionNotice({ to: notice.notifyEmail }));
-
-      if (Exit.isFailure(sent)) {
+      if (sent._tag === "Failure") {
         yield* Effect.logWarning("Account deletion notice failed; retrying next sweep", {
           "relay.user_id": notice.userId,
           cause: sent.cause,
@@ -396,7 +377,6 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
         continue;
       }
-
       noticesSent += 1;
       yield* db
         .update(relayAccountDeletions)
@@ -411,7 +391,6 @@ const make = Effect.gen(function* () {
       "relay.account_deletion.failed": failed,
       "relay.account_deletion.notices_sent": noticesSent,
     });
-
     return { completed, failed };
   }).pipe(Effect.withSpan("relay.account_deletion.process_pending"));
 
@@ -433,35 +412,27 @@ const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_sign
     const id = headers["svix-id"];
     const timestamp = headers["svix-timestamp"];
     const signatures = headers["svix-signature"];
-
     if (!id || !timestamp || !signatures) return false;
     const signedAtSeconds = Number(timestamp);
     const nowSeconds = (yield* Clock.currentTimeMillis) / 1_000;
-
     if (
       !Number.isInteger(signedAtSeconds) ||
       Math.abs(nowSeconds - signedAtSeconds) > SVIX_TIMESTAMP_TOLERANCE_SECONDS
     ) {
       return false;
     }
-
     const keyBytes = Base64.decode(Redacted.value(signingSecret).replace(/^whsec_/, ""));
-
     if (Result.isFailure(keyBytes)) return false;
     const mac = yield* Mac.Mac;
     const key = yield* Mac.key(Mac.hmacSha256, keyBytes.success);
     const signed = new TextEncoder().encode(`${id}.${timestamp}.${body}`);
-
     // The header lists space-separated `<version>,<base64 tag>` entries, one per active secret.
     for (const entry of signatures.split(" ")) {
       const [version, encoded] = entry.split(",");
-
       if (version !== "v1" || encoded === undefined) continue;
       const tag = Base64.decode(encoded);
-
       if (Result.isSuccess(tag) && (yield* mac.verify(key, tag.success, signed))) return true;
     }
-
     return false;
   },
   Effect.orElseSucceed(() => false),
@@ -470,9 +441,7 @@ const verifyClerkSignature = Effect.fn("relay.account_deletion.verify_clerk_sign
 const ClerkEvent = Schema.fromJsonString(
   Schema.Struct({ type: Schema.String, data: Schema.Unknown }),
 );
-
 const decodeClerkEvent = Schema.decodeUnknownEffect(ClerkEvent);
-
 // Clerk added the full user under `data.user` in November 2026; older deliveries carry only the id.
 const ClerkDeletedUser = Schema.Struct({
   id: Schema.String.check(Schema.isNonEmpty()),
@@ -485,7 +454,6 @@ const ClerkDeletedUser = Schema.Struct({
     }),
   ),
 });
-
 const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
 
 export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
@@ -493,49 +461,34 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
 ) {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signingSecret = config.clerkWebhookSigningSecret;
-
   if (signingSecret === undefined) {
     return HttpServerResponse.empty({ status: 404 });
   }
-
   const body = yield* request.text.pipe(Effect.orElseSucceed(() => null));
-
   if (body === null) {
     return HttpServerResponse.empty({ status: 400 });
   }
-
   if (!(yield* verifyClerkSignature(signingSecret, request.headers, body))) {
     yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.rejected": true });
-
     return HttpServerResponse.empty({ status: 401 });
   }
-
   const event = yield* decodeClerkEvent(body).pipe(Effect.option);
-
-  if (Predicate.isTagged(event, "None")) {
+  if (event._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-
   yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
-
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });
   }
-
   const user = yield* decodeClerkDeletedUser(event.value.data).pipe(Effect.option);
-
-  if (Predicate.isTagged(user, "None")) {
+  if (user._tag === "None") {
     return HttpServerResponse.empty({ status: 400 });
   }
-
   const { id, user: deletedUser } = user.value;
-
   const notifyEmail = deletedUser?.email_addresses?.find(
     (address) => address.id === deletedUser.primary_email_address_id,
   )?.email_address;
-
   const accounts = yield* AccountDeletion;
-
   // Once recorded, the deletion is ours to retry. Clerk retries only if recording fails.
   return yield* accounts.request({ userId: id, notifyEmail }).pipe(
     Effect.as(HttpServerResponse.empty({ status: 200 })),
@@ -554,7 +507,6 @@ export const layerApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const accounts = yield* AccountDeletion;
     const mac = yield* Mac.Mac;
-
     return handlers.handleRaw("clerk", ({ request }) =>
       handleClerkWebhook(request).pipe(
         Effect.provideService(RelayConfiguration.RelayConfiguration, config),

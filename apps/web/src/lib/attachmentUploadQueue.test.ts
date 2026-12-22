@@ -1,17 +1,6 @@
-import {
-  AssetAttachmentNotFoundError,
-  EnvironmentId,
-  type AssetResource,
-} from "@t3tools/contracts";
-import * as Data from "effect/Data";
+import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { Atom, AsyncResult, type AtomRegistry } from "effect/reactivity";
-
-const attachmentNotFound = () =>
-  new AssetAttachmentNotFoundError({
-    resource: Data.taggedEnum<AssetResource>().attachment({ attachmentId: "pending-test" }),
-  });
-
+import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 import {
@@ -32,37 +21,35 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readEnvironmentScope: vi.fn(),
   readPreparedConnection: vi.fn(),
+  readVoiceRecording: vi.fn(),
   // Verification and minting run as Effects; tests steer them with the settled results above.
-  settledEffect: <A>(
+  settledEffect: (
     Effect: typeof import("effect/Effect"),
-    settle: () => Promise<
-      | import("effect/reactivity").AsyncResult.Success<A, Error>
-      | import("effect/reactivity").AsyncResult.Failure<A, Error>
-    >,
+    settle: () => Promise<{
+      readonly _tag: string;
+      readonly value?: unknown;
+      readonly error?: object;
+    }>,
   ) =>
     Effect.promise(settle).pipe(
       Effect.flatMap((result) =>
-        "cause" in result ? Effect.failCause(result.cause) : Effect.succeed(result.value),
+        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
       ),
     ),
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async () => {
   const Effect = await import("effect/Effect");
-  const Cause = await import("effect/Cause");
-
   return {
     awaitAtomResult: (...args: ReadonlyArray<unknown>) =>
       mocks.settledEffect(Effect, () => mocks.executeAtomQuery(...args)),
     runAtomCommand: mocks.runAtomCommand,
-    squashAtomCommandFailure: (result: { readonly cause: import("effect/Cause").Cause<Error> }) =>
-      Cause.squash(result.cause),
+    squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
   };
 });
 
 vi.mock("../rpc/atomRegistry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
-
   return { appAtomRegistry: AtomRegistry.make() };
 });
 
@@ -79,11 +66,10 @@ vi.mock("../state/assets", () => ({
 
 vi.mock("../state/attachments", async () => {
   const Effect = await import("effect/Effect");
-
   return {
     attachmentEnvironment: {
       createUploadUrl: {
-        run: (registry: AtomRegistry.AtomRegistry, input: { readonly name?: string }) =>
+        run: (registry: unknown, input: unknown) =>
           mocks.settledEffect(Effect, () =>
             mocks.runAtomCommand(registry, mocks.createUploadUrl, input),
           ),
@@ -96,6 +82,11 @@ vi.mock("../state/attachments", async () => {
 vi.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
   readPreparedConnection: mocks.readPreparedConnection,
+}));
+
+vi.mock("./voiceRecordingStore", () => ({
+  forgetVoiceRecording: vi.fn(),
+  readVoiceRecording: mocks.readVoiceRecording,
 }));
 
 import {
@@ -175,7 +166,6 @@ const secondEnvironment = EnvironmentId.make("environment-2");
 
 function makeImage(id: string): ComposerImageAttachment {
   const file = new File([new Uint8Array([1, 2, 3])], `${id}.png`, { type: "image/png" });
-
   return {
     type: "image",
     id,
@@ -191,7 +181,6 @@ function makeFile(id: string): ComposerFileAttachment {
   const file = new File([new Uint8Array([1, 2, 3])], `${id}.pdf`, {
     type: "application/pdf",
   });
-
   return {
     type: "file",
     id,
@@ -220,17 +209,18 @@ describe("attachmentUploadQueue", () => {
     setConnected(secondEnvironment, true);
     TestXmlHttpRequest.requests = [];
     mocks.createAssetUrl.mockReset();
-    mocks.createAssetUrl.mockImplementation(<Target>(target: Target) => target);
+    mocks.createAssetUrl.mockImplementation((target: unknown) => target);
     mocks.executeAtomQuery.mockReset();
-    mocks.executeAtomQuery.mockResolvedValue(AsyncResult.success({}));
+    mocks.executeAtomQuery.mockResolvedValue({ _tag: "Success", value: {} });
     mocks.runAtomCommand.mockReset();
     mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
     mocks.readPreparedConnection.mockReset();
+    mocks.readVoiceRecording.mockReset().mockResolvedValue(null);
     mocks.readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://environment.test/" });
     mocks.runAtomCommand.mockImplementation(
       async (
-        _registry: AtomRegistry.AtomRegistry,
-        command: symbol,
+        _registry: unknown,
+        command: unknown,
         target: {
           readonly environmentId: EnvironmentId;
           readonly input: { readonly name?: string };
@@ -238,15 +228,16 @@ describe("attachmentUploadQueue", () => {
       ) => {
         if (command === mocks.createUploadUrl) {
           const attachmentId = `pending-${target.environmentId}-${target.input.name}`;
-
-          return AsyncResult.success({
-            attachmentId,
-            relativeUrl: `/api/attachments/upload/${attachmentId}`,
-            expiresAt: 1,
-          });
+          return {
+            _tag: "Success",
+            value: {
+              attachmentId,
+              relativeUrl: `/api/attachments/upload/${attachmentId}`,
+              expiresAt: 1,
+            },
+          };
         }
-
-        return AsyncResult.success(undefined);
+        return { _tag: "Success", value: undefined };
       },
     );
     vi.stubGlobal("XMLHttpRequest", TestXmlHttpRequest);
@@ -256,7 +247,6 @@ describe("attachmentUploadQueue", () => {
     for (const imageId of Object.keys(useAttachmentUploadStore.getState().uploadsByImageId)) {
       releaseAttachmentUpload(imageId);
     }
-
     vi.unstubAllGlobals();
   });
 
@@ -265,19 +255,19 @@ describe("attachmentUploadQueue", () => {
       ...image,
       name: "image.png",
     }));
-
     let minted = 0;
     mocks.runAtomCommand.mockImplementation(async (_registry, command) => {
-      if (command !== mocks.createUploadUrl) return AsyncResult.success(undefined);
+      if (command !== mocks.createUploadUrl) return { _tag: "Success", value: undefined };
       const attachmentId = `pending-test-${++minted}`;
-
-      return AsyncResult.success({
-        attachmentId,
-        relativeUrl: `/api/attachments/upload/${attachmentId}`,
-        expiresAt: 1,
-      });
+      return {
+        _tag: "Success",
+        value: {
+          attachmentId,
+          relativeUrl: `/api/attachments/upload/${attachmentId}`,
+          expiresAt: 1,
+        },
+      };
     });
-
     for (const image of images) startAttachmentUpload({ environmentId: firstEnvironment, image });
     await Promise.resolve();
     const initial = awaitAttachmentUploads(images.map((image) => image.id));
@@ -286,8 +276,8 @@ describe("attachmentUploadQueue", () => {
     mocks.executeAtomQuery.mockImplementation(
       async (_registry, target: { input: { resource: { attachmentId: string } } }) =>
         target.input.resource.attachmentId === "pending-test-1"
-          ? AsyncResult.fail(attachmentNotFound())
-          : AsyncResult.success({}),
+          ? { _tag: "Failure", error: { _tag: "AssetAttachmentNotFoundError" } }
+          : { _tag: "Success", value: {} },
     );
     const refreshing = refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images });
     await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
@@ -309,7 +299,6 @@ describe("attachmentUploadQueue", () => {
         windowTitle: "Tests",
       },
     };
-
     startAttachmentUpload({ environmentId: firstEnvironment, image });
     await Promise.resolve();
 
@@ -359,7 +348,6 @@ describe("attachmentUploadQueue", () => {
     const file = makeFile("background");
     const draftStore = useComposerDraftStore.getState();
     draftStore.addFiles(draftId, [file]);
-
     try {
       startAttachmentUpload({
         environmentId: firstEnvironment,
@@ -386,15 +374,16 @@ describe("attachmentUploadQueue", () => {
 
   it("turns an expired persisted file into a marker that a re-pick can replace", async () => {
     const draftId = DraftId.make("draft-expired-upload");
-
     const file: ComposerFileAttachment = {
       ...makeFile("expired"),
       file: null,
       uploadedAttachmentId: "pending-expired-pdf",
       uploadEnvironmentId: firstEnvironment,
     };
-
-    mocks.executeAtomQuery.mockResolvedValueOnce(AsyncResult.fail(attachmentNotFound()));
+    mocks.executeAtomQuery.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: { _tag: "AssetAttachmentNotFoundError" },
+    });
     useComposerDraftStore.getState().addFiles(draftId, [file]);
 
     try {
@@ -414,7 +403,6 @@ describe("attachmentUploadQueue", () => {
       const replacementBytes = new File([new Uint8Array([1, 2, 3])], file.name, {
         type: file.mimeType,
       });
-
       const replacement: ComposerFileAttachment = {
         type: "file",
         id: "expired-repicked",
@@ -423,7 +411,6 @@ describe("attachmentUploadQueue", () => {
         sizeBytes: file.sizeBytes,
         file: replacementBytes,
       };
-
       useComposerDraftStore.getState().addFiles(draftId, [replacement]);
       expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files).toMatchObject([
         { id: replacement.id, file: replacementBytes },
@@ -446,12 +433,53 @@ describe("attachmentUploadQueue", () => {
           uploadEnvironmentId: firstEnvironment,
         },
       ]);
-
       const removeCalls = mocks.runAtomCommand.mock.calls.filter(
         ([, command]) => command === mocks.removeUpload,
       );
-
       expect(removeCalls).toEqual([]);
+    } finally {
+      useComposerDraftStore.getState().clearComposerContent(draftId);
+    }
+  });
+
+  it("re-uploads an expired voice recording from its saved bytes after a reload", async () => {
+    const draftId = DraftId.make("draft-expired-recording");
+    const bytes = new File([new Uint8Array([1, 2, 3])], "recording-1.wav", { type: "audio/wav" });
+    const file: ComposerFileAttachment = {
+      type: "file",
+      id: "recording",
+      name: bytes.name,
+      mimeType: bytes.type,
+      sizeBytes: bytes.size,
+      file: null,
+      uploadedAttachmentId: "pending-expired-wav",
+      uploadEnvironmentId: firstEnvironment,
+    };
+    mocks.readVoiceRecording.mockResolvedValue(bytes);
+    mocks.executeAtomQuery.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: { _tag: "AssetAttachmentNotFoundError" },
+    });
+    useComposerDraftStore.getState().addFiles(draftId, [file]);
+
+    try {
+      startAttachmentUpload({ environmentId: firstEnvironment, image: file, draftTarget: draftId });
+      await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
+      const settled = awaitAttachmentUploads([file.id]);
+      TestXmlHttpRequest.requests[0]!.complete();
+      await settled;
+
+      expect(readAttachmentUpload(file.id)).toMatchObject({
+        status: "ready",
+        attachmentId: "pending-environment-1-recording-1.wav",
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files).toMatchObject([
+        {
+          id: file.id,
+          uploadedAttachmentId: "pending-environment-1-recording-1.wav",
+          uploadEnvironmentId: firstEnvironment,
+        },
+      ]);
     } finally {
       useComposerDraftStore.getState().clearComposerContent(draftId);
     }
@@ -459,15 +487,16 @@ describe("attachmentUploadQueue", () => {
 
   it("keeps the persisted upload when retrying after a transient verification failure", async () => {
     const draftId = DraftId.make("draft-transient-verification");
-
     const file: ComposerFileAttachment = {
       ...makeFile("flaky"),
       file: null,
       uploadedAttachmentId: "pending-flaky-pdf",
       uploadEnvironmentId: firstEnvironment,
     };
-
-    mocks.executeAtomQuery.mockResolvedValueOnce(AsyncResult.fail(new Error("socket closed")));
+    mocks.executeAtomQuery.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: new Error("socket closed"),
+    });
     useComposerDraftStore.getState().addFiles(draftId, [file]);
 
     try {
@@ -506,11 +535,9 @@ describe("attachmentUploadQueue", () => {
           uploadEnvironmentId: firstEnvironment,
         },
       ]);
-
       const removeCalls = mocks.runAtomCommand.mock.calls.filter(
         ([, command]) => command === mocks.removeUpload,
       );
-
       expect(removeCalls).toEqual([]);
     } finally {
       useComposerDraftStore.getState().clearComposerContent(draftId);
@@ -519,27 +546,22 @@ describe("attachmentUploadQueue", () => {
 
   it("does not let stalled uploads block another environment", async () => {
     const images = ["image-a", "image-b", "image-c", "image-d"].map(makeImage);
-
     for (const image of images) {
       startAttachmentUpload({ environmentId: firstEnvironment, image });
     }
-
     const otherEnvironmentImage = makeImage("image-other");
     startAttachmentUpload({ environmentId: secondEnvironment, image: otherEnvironmentImage });
     await Promise.resolve();
 
     expect(TestXmlHttpRequest.requests).toHaveLength(4);
-
     const otherRequest = TestXmlHttpRequest.requests.find((request) =>
       request.url?.includes("environment-2"),
     );
-
     expect(otherRequest).toBeDefined();
 
     for (const request of TestXmlHttpRequest.requests) {
       request.complete();
     }
-
     await Promise.all([
       ...images.slice(0, 3).map((image) => awaitAttachmentUploads([image.id])),
       awaitAttachmentUploads([otherEnvironmentImage.id]),

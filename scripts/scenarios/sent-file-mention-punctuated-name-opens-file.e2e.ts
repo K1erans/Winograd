@@ -15,10 +15,8 @@ test(
       browser.evaluate(() => {
         for (const host of document.querySelectorAll("*")) {
           const content = host.shadowRoot?.querySelector("[data-content]");
-
           if (content) return content.textContent ?? "";
         }
-
         return null;
       });
 

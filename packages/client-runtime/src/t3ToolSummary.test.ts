@@ -2,10 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
 
-function completed(
-  input: T3ToolSummaryCall["input"],
-  output?: T3ToolSummaryCall["output"],
-): T3ToolSummaryCall {
+function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
   return { input, output, outcome: "completed" };
 }
 
@@ -22,7 +19,6 @@ describe("summarizeT3ToolCalls", () => {
       ]),
       { input: { threadId: "cancelled" }, output: undefined, outcome: "unfinished" },
     ];
-
     expect(summarizeT3ToolCalls("thread-send", calls)).toEqual({
       label: "Sent 1 message to 1 thread",
       failedCount: 2,

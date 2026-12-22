@@ -21,7 +21,6 @@ const run = (runId: string, title: string, url: string) => ({
   updatedAt: "2026-12-01T10:00:00.000Z",
   endedAt: null,
 });
-
 const question = (runId: string, askedAt: string, kind: string) => ({
   runId,
   name: "ask",
@@ -30,7 +29,6 @@ const question = (runId: string, askedAt: string, kind: string) => ({
   askedAt,
   thread: null,
 });
-
 const snapshot: WorkflowRunsSnapshot = {
   workflows: [],
   runs: [
@@ -44,33 +42,38 @@ const snapshot: WorkflowRunsSnapshot = {
     question("c", "2026-12-01T12:00:00.000Z", "bug"),
   ],
 };
-
 const rows = workflowInboxRows(snapshot);
 const keys = (list: ReadonlyArray<{ readonly key: string }>) => list.map((row) => row.key);
 
 describe("workflow inbox queue", () => {
-  it("reads a subject's kind before its address, and only the address's path", () => {
+  it("reads a subject's kind before its address, and only the address's path, even where URL.parse is missing", () => {
     const issueUrl = "https://github.com/acme/app/issues/7?next=/pull/8";
     const pageUrl = "https://example.com/report?next=/pull/8#/issues/9";
-
-    const typed = workflowInboxRows({
-      workflows: [],
-      runs: [
-        {
-          ...run("a", "Issue", issueUrl),
-          subject: { ...run("a", "", issueUrl).subject, kind: "issue" },
-        },
-        run("b", "Page", pageUrl),
-        run("c", "PR", "https://github.com/acme/app/pull/8"),
-      ],
-      questions: ["a", "b", "c"].map((id) => question(id, "2026-12-01T10:00:00.000Z", "bug")),
-    });
-
-    expect(typed.map((row) => row.item)).toEqual(["issue", "other", "pr"]);
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      const typed = workflowInboxRows({
+        workflows: [],
+        runs: [
+          {
+            ...run("a", "Issue", issueUrl),
+            subject: { ...run("a", "", issueUrl).subject, kind: "issue" },
+          },
+          run("b", "Page", pageUrl),
+          run("c", "PR", "https://github.com/acme/app/pull/8"),
+          run("d", "Broken", "not a url /pull/8"),
+        ],
+        questions: ["a", "b", "c", "d"].map((id) =>
+          question(id, "2026-12-01T10:00:00.000Z", "bug"),
+        ),
+      });
+      expect(typed.map((row) => row.item)).toEqual(["issue", "other", "pr", "other"]);
+    } finally {
+      URL.parse = parse;
+    }
   });
 
   it("advances to the next open row, then back, then to nothing at the end", () => {
-    // SAFETY: `rows` is built from the snapshot's three runs, each with an open question, so it has three rows.
     const [a, b, c] = keys(rows) as [string, string, string];
     expect(workflowInboxNext(rows, a, (key) => key !== a)).toBe(b);
     // The last row resolved: the nearest open one before it.

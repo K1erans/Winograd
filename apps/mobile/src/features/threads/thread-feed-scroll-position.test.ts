@@ -37,7 +37,6 @@ describe("resolveThreadFeedReflowAnchor", () => {
   const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
   const positions = [0, 100, 2100];
   const sizes = [100, 2000, 50];
-
   const state = {
     start: 0,
     end: 2,

@@ -1,4 +1,3 @@
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -19,18 +18,6 @@ export interface IssueCandidate {
   readonly selected: boolean;
 }
 
-/** A picker row that carries a subtitle only when the host sent a non-empty one. */
-export function issueCandidate(
-  fields: Omit<IssueCandidate, "subtitle">,
-  subtitle: string | null | undefined,
-): IssueCandidate {
-  const candidate: Types.Mutable<IssueCandidate> = { ...fields };
-
-  if (subtitle) candidate.subtitle = subtitle;
-
-  return candidate;
-}
-
 function CandidateRow(props: {
   readonly candidate: IssueCandidate;
   readonly last: boolean;
@@ -39,7 +26,6 @@ function CandidateRow(props: {
 }) {
   const theme = useTheme();
   const { candidate } = props;
-
   const row = (
     <View>
       <View
@@ -60,11 +46,12 @@ function CandidateRow(props: {
             fontSize={16}
             color={props.disabled ? theme.tertiary : theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {candidate.title}
           </Text>
           {candidate.subtitle === undefined ? null : (
-            <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
+            <Text fontSize={13} color={theme.muted} numberOfLines={2}>
               {candidate.subtitle}
             </Text>
           )}
@@ -72,7 +59,7 @@ function CandidateRow(props: {
         <Icon
           name={candidate.selected ? "checkmark.circle.fill" : "circle"}
           size={22}
-          color={candidate.selected ? theme.primary : theme.iconMuted}
+          color={candidate.selected ? theme.icon : theme.iconMuted}
         />
       </View>
       {props.last ? null : (
@@ -80,7 +67,6 @@ function CandidateRow(props: {
       )}
     </View>
   );
-
   return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
@@ -105,15 +91,13 @@ export function IssueCandidatesScreen(props: {
   const labels = props.noun === "labels";
   const searching = props.query.trim().length > 0;
   const count = props.candidates.length;
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={
-          props.subtitle === undefined
-            ? { text: props.title }
-            : { text: props.title, subtitle: props.subtitle }
-        }
+        title={{
+          text: props.title,
+          ...(props.subtitle === undefined ? {} : { subtitle: props.subtitle }),
+        }}
         search={{
           placeholder: labels ? m(msg("Search labels")) : m(msg("Search people")),
           onChange: props.onQueryChange,

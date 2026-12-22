@@ -53,7 +53,6 @@ export function ProjectRepositoriesSection(props: {
   const tracked = member.trackedFolders ?? [];
   const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
   const canReadFiles = useEnvironmentScope(member.environmentId, AuthFilesystemReadScope);
-
   // Read from disk: the project's own copy of the list can be a moment behind a clone.
   const listAtom = canReadFiles
     ? filesystemEnvironment.listFolders({
@@ -61,13 +60,10 @@ export function ProjectRepositoriesSection(props: {
         input: { projectId: member.id },
       })
     : NO_RESULT;
-
   const listResult = useAtomValue(listAtom);
   const refreshList = useAtomRefresh(listAtom);
-
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
     AsyncResult.getOrElse(listResult, () => null)?.folders ?? tracked;
-
   // Only a workspace file's folders are offered: the rest is found without asking.
   const scanResult = useAtomValue(
     canReadFiles
@@ -77,12 +73,10 @@ export function ProjectRepositoriesSection(props: {
         })
       : NO_RESULT,
   );
-
   const suggested = suggestedTrackedFolders(
     folders,
     AsyncResult.getOrElse(scanResult, () => null)?.folders ?? [],
   );
-
   const [isSaving, setIsSaving] = useState(false);
   // A save builds on the listed folders, so it waits for the list that follows the last one.
   const isBusy = isSaving || (canReadFiles && listResult.waiting);
@@ -94,7 +88,6 @@ export function ProjectRepositoriesSection(props: {
     change: { readonly track: ProjectTrackedFolder } | { readonly untrack: string },
   ) => {
     setIsSaving(true);
-
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.update,
@@ -109,10 +102,8 @@ export function ProjectRepositoriesSection(props: {
       },
       { reportFailure: false },
     );
-
     setIsSaving(false);
-
-    if (AsyncResult.isFailure(result)) {
+    if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         alert(
@@ -120,10 +111,8 @@ export function ProjectRepositoriesSection(props: {
           error instanceof Error ? error.message : mNow(msg("An error occurred.")),
         );
       }
-
       return;
     }
-
     refreshList();
   };
 
@@ -145,10 +134,8 @@ export function ProjectRepositoriesSection(props: {
         m(msg("Too many folders")),
         m(msg`A project can cover up to ${{ max: PROJECT_TRACKED_FOLDERS_MAX }} folders.`),
       );
-
       return;
     }
-
     void save({ track: folder });
   };
 
@@ -169,7 +156,6 @@ export function ProjectRepositoriesSection(props: {
   }
 
   const inert = !canEdit || isBusy;
-
   return (
     <GroupedSection title={props.title}>
       {[
@@ -212,9 +198,7 @@ export function ProjectRepositoriesSection(props: {
             icon="plus"
             title={m(msg`Add ${{ name: folder.name }}`)}
             subtitle={m(msg`Listed in the workspace file · ${{ path: folder.path }}`)}
-            {...(inert
-              ? { tint: theme.tertiary }
-              : { tint: theme.primary, onPress: () => add(folder) })}
+            {...(inert ? { tint: theme.tertiary } : { onPress: () => add(folder) })}
           />
         )),
       ]}

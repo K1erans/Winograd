@@ -170,55 +170,46 @@ const goBack = tabMethod(
   "desktop.ipc.preview.goBack",
   (manager, tabId) => manager.goBack(tabId),
 );
-
 const goForward = tabMethod(
   IpcChannels.PREVIEW_GO_FORWARD_CHANNEL,
   "desktop.ipc.preview.goForward",
   (manager, tabId) => manager.goForward(tabId),
 );
-
 const refresh = tabMethod(
   IpcChannels.PREVIEW_REFRESH_CHANNEL,
   "desktop.ipc.preview.refresh",
   (manager, tabId) => manager.refresh(tabId),
 );
-
 const stopLoading = tabMethod(
   IpcChannels.PREVIEW_STOP_LOADING_CHANNEL,
   "desktop.ipc.preview.stopLoading",
   (manager, tabId) => manager.stopLoading(tabId),
 );
-
 const zoomIn = tabMethod(
   IpcChannels.PREVIEW_ZOOM_IN_CHANNEL,
   "desktop.ipc.preview.zoomIn",
   (manager, tabId) => manager.zoomIn(tabId),
 );
-
 const zoomOut = tabMethod(
   IpcChannels.PREVIEW_ZOOM_OUT_CHANNEL,
   "desktop.ipc.preview.zoomOut",
   (manager, tabId) => manager.zoomOut(tabId),
 );
-
 const resetZoom = tabMethod(
   IpcChannels.PREVIEW_RESET_ZOOM_CHANNEL,
   "desktop.ipc.preview.resetZoom",
   (manager, tabId) => manager.resetZoom(tabId),
 );
-
 const hardReload = tabMethod(
   IpcChannels.PREVIEW_HARD_RELOAD_CHANNEL,
   "desktop.ipc.preview.hardReload",
   (manager, tabId) => manager.hardReload(tabId),
 );
-
 const stopFindInPage = tabMethod(
   IpcChannels.PREVIEW_STOP_FIND_IN_PAGE_CHANNEL,
   "desktop.ipc.preview.stopFindInPage",
   (manager, tabId) => manager.stopFindInPage(tabId),
 );
-
 const setZoomFactor = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_ZOOM_FACTOR_CHANNEL,
   payload: DesktopPreviewSetZoomFactorInputSchema,
@@ -228,7 +219,6 @@ const setZoomFactor = DesktopIpc.makeIpcMethod({
     yield* manager.setZoomFactor(tabId, zoomFactor);
   }),
 });
-
 const setColorScheme = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_COLOR_SCHEME_CHANNEL,
   payload: DesktopPreviewSetColorSchemeInputSchema,
@@ -238,7 +228,6 @@ const setColorScheme = DesktopIpc.makeIpcMethod({
     yield* manager.setColorScheme(tabId, colorScheme);
   }),
 });
-
 const setAudioMuted = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_AUDIO_MUTED_CHANNEL,
   payload: DesktopPreviewSetAudioMutedInputSchema,
@@ -248,7 +237,6 @@ const setAudioMuted = DesktopIpc.makeIpcMethod({
     yield* manager.setAudioMuted(tabId, audioMuted);
   }),
 });
-
 const setShown = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_SHOWN_CHANNEL,
   payload: DesktopPreviewSetShownInputSchema,
@@ -258,7 +246,6 @@ const setShown = DesktopIpc.makeIpcMethod({
     yield* manager.setShown(tabId, shown);
   }),
 });
-
 const setCaptureDrawn = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_CAPTURE_DRAWN_CHANNEL,
   payload: DesktopPreviewSetCaptureDrawnInputSchema,
@@ -268,19 +255,16 @@ const setCaptureDrawn = DesktopIpc.makeIpcMethod({
     yield* manager.setCaptureDrawn(tabId, drawn);
   }),
 });
-
 const openDevTools = tabMethod(
   IpcChannels.PREVIEW_OPEN_DEVTOOLS_CHANNEL,
   "desktop.ipc.preview.openDevTools",
   (manager, tabId) => manager.openDevTools(tabId),
 );
-
 const cancelPickElement = tabMethod(
   IpcChannels.PREVIEW_CANCEL_PICK_ELEMENT_CHANNEL,
   "desktop.ipc.preview.cancelPickElement",
   (manager, tabId) => manager.cancelPickElement(tabId),
 );
-
 export const startRecording = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_RECORDING_START_CHANNEL,
   payload: DesktopPreviewTabInputSchema,
@@ -290,12 +274,10 @@ export const startRecording = DesktopIpc.makeIpcMethod({
     const manager = yield* PreviewManager.PreviewManager;
     const store = yield* DesktopClientSettings.DesktopClientSettings;
     const settings = yield* store.get;
-
     const options = Option.map(settings, (value) => ({
       showKeyPresses: value.browserRecordingShowKeyPresses,
       showMousePresses: value.browserRecordingShowMousePresses,
     }));
-
     return yield* manager
       .startRecording(tabId, Option.getOrUndefined(options))
       .pipe(
@@ -303,19 +285,16 @@ export const startRecording = DesktopIpc.makeIpcMethod({
       );
   }),
 });
-
 const stopRecording = tabMethod(
   IpcChannels.PREVIEW_RECORDING_STOP_CHANNEL,
   "desktop.ipc.preview.stopRecording",
   (manager, tabId) => manager.stopRecording(tabId),
 );
-
 const openPictureInPicture = tabMethod(
   IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL,
   "desktop.ipc.preview.openPictureInPicture",
   (manager, tabId) => manager.openPictureInPicture(tabId),
 );
-
 const closePictureInPicture = tabMethod(
   IpcChannels.PREVIEW_PICTURE_IN_PICTURE_CLOSE_CHANNEL,
   "desktop.ipc.preview.closePictureInPicture",
@@ -342,21 +321,18 @@ const clearCache = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export interface PartitionScope {
-  readonly scope: string;
-  readonly persistent: boolean;
-  readonly namespace?: "profile";
-}
-
 /** Keep the default profile's bare environment id so existing logins retain their partition. */
 export function resolvePartitionScope(
   environmentId: string,
   profileId: string | undefined,
-): PartitionScope {
+): {
+  readonly scope: string;
+  readonly persistent: boolean;
+  readonly namespace?: "profile";
+} {
   if (profileId === undefined || profileId === DEFAULT_BROWSER_PROFILE_ID) {
     return { scope: environmentId, persistent: true };
   }
-
   // JSON framing preserves lone UTF-16 surrogates; URI encoding throws and replacement would collide.
   return {
     scope: JSON.stringify([environmentId, profileId]),
@@ -375,7 +351,6 @@ const resolveClearPartitions = Effect.fn("desktop.ipc.preview.resolveClearPartit
   const { scope, persistent, namespace } = resolvePartitionScope(environmentId, profileId);
   // getBrowserSession registers the partition; deriving its name alone leaves unopened profiles uncleared.
   yield* manager.getBrowserSession(scope, persistent, namespace);
-
   return [yield* manager.getBrowserPartition(scope, persistent, namespace)];
 });
 
@@ -396,7 +371,6 @@ const getPreviewConfig = DesktopIpc.makeIpcMethod({
     const session = yield* manager.getBrowserSession(scope, persistent, namespace);
     // Routed before the renderer learns the partition, so no guest loads loopback directly.
     yield* tunnel.route({ environmentId, session, tunnelled: tunnelLoopback === true });
-
     return {
       partition: yield* manager.getBrowserPartition(scope, persistent, namespace),
       webPreferences: PREVIEW_WEBVIEW_PREFERENCES,
@@ -421,7 +395,6 @@ const forwardPort = DesktopIpc.makeIpcMethod({
   result: DesktopPortForwardSchema,
   handler: Effect.fn("desktop.ipc.preview.forwardPort")(function* (input) {
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
-
     return yield* tunnel.forward(input);
   }),
 });
@@ -442,7 +415,6 @@ const listPortForwards = DesktopIpc.makeIpcMethod({
   result: Schema.Array(DesktopPortForwardSchema),
   handler: Effect.fn("desktop.ipc.preview.listPortForwards")(function* () {
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
-
     return yield* tunnel.forwards;
   }),
 });
@@ -453,7 +425,6 @@ const sharesLoopback = DesktopIpc.makeIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.preview.sharesLoopback")(function* ({ environmentId }) {
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
-
     return yield* tunnel.sharesLoopback(environmentId);
   }),
 });
@@ -464,7 +435,6 @@ export const listBrowserImportSources = DesktopIpc.makeIpcMethod({
   result: Schema.Array(BrowserImportSource),
   handler: Effect.fn("desktop.ipc.preview.listBrowserImportSources")(function* () {
     const browserImport = yield* BrowserImport.BrowserImport;
-
     return yield* browserImport.listSources;
   }),
 });
@@ -478,17 +448,16 @@ export const importBrowserCookies = DesktopIpc.makeIpcMethod({
     ...importInput
   }) {
     const browserImport = yield* BrowserImport.BrowserImport;
-
     const { scope, persistent, namespace } = resolvePartitionScope(
       environmentId,
       importInput.targetProfileId,
     );
-
-    return yield* browserImport.importCookies(
-      namespace === undefined
-        ? { input: importInput, scope, persistent }
-        : { input: importInput, scope, persistent, namespace },
-    );
+    return yield* browserImport.importCookies({
+      input: importInput,
+      scope,
+      persistent,
+      ...(namespace === undefined ? {} : { namespace }),
+    });
   }),
 });
 
@@ -508,7 +477,6 @@ const pickElement = DesktopIpc.makeIpcMethod({
   result: Schema.NullOr(PreviewAnnotationSubmissionResultSchema),
   handler: Effect.fn("desktop.ipc.preview.pickElement")(function* ({ tabId, voice }) {
     const manager = yield* PreviewManager.PreviewManager;
-
     return yield* manager.pickElement(tabId, voice);
   }),
 });
@@ -542,7 +510,6 @@ export const captureScreenshot = DesktopIpc.makeIpcMethod({
   result: Schema.Union([DesktopPreviewScreenshotArtifactSchema, PreviewCaptureFailure]),
   handler: Effect.fn("desktop.ipc.preview.captureScreenshot")(function* ({ tabId }) {
     const manager = yield* PreviewManager.PreviewManager;
-
     return yield* manager
       .captureScreenshot(tabId)
       .pipe(Effect.catch((error) => Effect.succeed(normalizeCaptureFailure(error, "screenshot"))));
@@ -575,7 +542,6 @@ const readArtifact = DesktopIpc.makeIpcMethod({
   result: Schema.Uint8Array,
   handler: Effect.fn("desktop.ipc.preview.readArtifact")(function* ({ artifactId, maxBytes }) {
     const manager = yield* PreviewManager.PreviewManager;
-
     return yield* manager.readArtifact(artifactId, maxBytes);
   }),
 });
@@ -586,7 +552,6 @@ const saveRecording = DesktopIpc.makeIpcMethod({
   result: DesktopPreviewRecordingArtifactSchema,
   handler: Effect.fn("desktop.ipc.preview.saveRecording")(function* ({ tabId, mimeType, data }) {
     const manager = yield* PreviewManager.PreviewManager;
-
     return yield* manager.saveRecording(tabId, mimeType, data);
   }),
 });

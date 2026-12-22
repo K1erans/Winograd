@@ -7,7 +7,6 @@ export async function waitForAtomValue<A>(input: {
   readonly timeoutMs: number;
 }): Promise<boolean> {
   const read = () => input.registry.get(input.atom);
-
   if (input.predicate(read())) {
     return true;
   }
@@ -22,19 +21,15 @@ export async function waitForAtomValue<A>(input: {
       if (settled) {
         return;
       }
-
       settled = true;
-
       if (timeoutId !== null) {
         globalThis.clearTimeout(timeoutId);
       }
-
       if (unsubscribe === null) {
         unsubscribeWhenReady = true;
       } else {
         unsubscribe();
       }
-
       resolve(result);
     };
 
@@ -43,17 +38,14 @@ export async function waitForAtomValue<A>(input: {
         finish(true);
       }
     });
-
     if (unsubscribeWhenReady) {
       unsubscribe();
-
       return;
     }
 
     // Close the gap between the initial read and subscription registration.
     if (input.predicate(read())) {
       finish(true);
-
       return;
     }
 

@@ -1,5 +1,5 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
+import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -19,7 +19,6 @@ type MarkdownNode = {
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const HTML_BLOCK_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
-
 const UNLINKED_TYPES = new Set([
   "link",
   "linkReference",
@@ -37,42 +36,30 @@ const UNLINKED_TYPES = new Set([
  * as written, escapes included. The result drops a leading BOM, which the native parser would read
  * as text. `sourceOffset` maps an offset in the result back to `markdown`.
  */
-export interface NativePullRequestMarkdown {
-  readonly markdown: string;
-  readonly sourceOffset: (offset: number) => number;
-}
-
 export function nativePullRequestMarkdown(
   markdown: string,
-  autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null,
+  autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
-): NativePullRequestMarkdown {
+): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
-
-  if (autolinks === null && !githubEmoji) return unchanged;
+  const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
+  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
-
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
-
     if (node.type === "link" && labelled && !inLink) {
       node.children?.forEach((child) => visit(child, true));
-
       return;
     }
-
     if (UNLINKED_TYPES.has(node.type)) return;
-
     if (node.type === "text") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-
       if (start === undefined || end === undefined) return;
       const text = source.slice(start, end);
       const found: { start: number; end: number; value: string }[] = [];
-
       for (const link of inLink ? [] : (autolinks?.(text) ?? [])) {
         found.push({
           start: start + link.index,
@@ -80,7 +67,6 @@ export function nativePullRequestMarkdown(
           value: `[${link.label}](${link.url})`,
         });
       }
-
       for (const alias of githubEmoji ? githubEmojiAliases(text) : []) {
         // Keycap emoji start with `*`, which the native parser would read as emphasis.
         const value = alias.emoji.replaceAll("*", "\\*");
@@ -90,22 +76,18 @@ export function nativePullRequestMarkdown(
           value,
         });
       }
-
       found.sort((left, right) => left.start - right.start);
-
       for (const edit of found) {
         if (edit.start >= (edits.at(-1)?.end ?? 0)) edits.push(edit);
       }
     } else if (node.children !== undefined) {
       let protectedHtmlDepth = 0;
-
       for (const child of node.children) {
         if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
           const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
           const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
-
           if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }
@@ -113,33 +95,26 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-
   visit(parser.parse(markdown), false);
-
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;
   // Where each edit ends in the result, and how far `markdown` is ahead from there on.
   const shifts: { end: number; delta: number }[] = [];
-
   for (const edit of edits) {
     rewritten += source.slice(cursor, edit.start) + edit.value;
     cursor = edit.end;
     shifts.push({ end: rewritten.length, delta: bom.length + edit.end - rewritten.length });
   }
-
   rewritten += source.slice(cursor);
-
   return {
     markdown: rewritten,
     sourceOffset(offset) {
       let delta = bom.length;
-
       for (const shift of shifts) {
         if (shift.end > offset) break;
         delta = shift.delta;
       }
-
       return offset + delta;
     },
   };

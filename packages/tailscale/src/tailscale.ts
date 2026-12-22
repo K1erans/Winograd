@@ -6,13 +6,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { Predicate } from "effect";
 
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
-
 /**
  * Bounds `tailscale status` and `tailscale debug prefs`. Allows the 1.8-2.6 s
  * `tailscale status` has been measured at when Winograd spawns it on Windows.
@@ -20,7 +19,6 @@ export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
  * that follows the timeout also takes time (`taskkill` on Windows).
  */
 const TAILSCALE_STATUS_TIMEOUT = Duration.millis(3_500);
-
 /**
  * How long a probe killed on timeout gets to exit after SIGTERM before its
  * process group is SIGKILLed. Without it the spawner never escalates, so a group
@@ -53,7 +51,6 @@ export const TailscaleStderrDiagnostic = Schema.Literals([
   "unsupported-target",
   "unknown",
 ]);
-
 export type TailscaleStderrDiagnostic = typeof TailscaleStderrDiagnostic.Type;
 
 const STDERR_DIAGNOSTIC_PATTERNS: ReadonlyArray<
@@ -76,7 +73,6 @@ const stderrDiagnosticOf = (stderr: string): TailscaleStderrDiagnostic | undefin
   if (stderr.trim().length === 0) {
     return undefined;
   }
-
   return STDERR_DIAGNOSTIC_PATTERNS.find(([pattern]) => pattern.test(stderr))?.[1] ?? "unknown";
 };
 
@@ -191,25 +187,20 @@ const decodeTailscaleStatusJson = Schema.decodeEffect(Schema.fromJsonString(Tail
 
 function normalizeMagicDnsName(status: TailscaleStatusJson): string | null {
   const dnsName = status.Self?.DNSName;
-
-  if (!Predicate.isString(dnsName)) {
+  if (typeof dnsName !== "string") {
     return null;
   }
 
   const normalized = dnsName.trim().replace(/\.$/u, "");
-
   return normalized.length > 0 ? normalized : null;
 }
 
 export function isTailscaleIpv4Address(address: string): boolean {
   const parts = address.split(".");
-
   if (parts.length !== 4) {
     return false;
   }
-
   const [first, second, third, fourth] = parts.map((part) => Number.parseInt(part, 10));
-
   if (
     first === undefined ||
     second === undefined ||
@@ -219,7 +210,6 @@ export function isTailscaleIpv4Address(address: string): boolean {
   ) {
     return false;
   }
-
   return first === 100 && second >= 64 && second <= 127;
 }
 
@@ -231,22 +221,23 @@ export const parseTailscaleStatus = (
     Effect.map((parsed) => {
       const rawIps = parsed.Self?.TailscaleIPs;
       const tailnetIpv4Addresses: Array<string> = [];
-
       if (Array.isArray(rawIps)) {
         for (const address of rawIps) {
-          if (Predicate.isString(address) && isTailscaleIpv4Address(address)) {
+          if (typeof address === "string" && isTailscaleIpv4Address(address)) {
             tailnetIpv4Addresses.push(address);
           }
         }
       }
 
       const capMap = parsed.Self?.CapMap;
-
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
-        httpsServeEnabled: Predicate.isObject(capMap) ? Object.hasOwn(capMap, "https") : null,
+        httpsServeEnabled:
+          typeof capMap === "object" && capMap !== null && !Array.isArray(capMap)
+            ? Object.hasOwn(capMap, "https")
+            : null,
       };
     }),
   );
@@ -254,21 +245,19 @@ export const parseTailscaleStatus = (
 const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function* (
   subcommand: "status" | "serve" | "debug",
   args: readonly string[],
+  timeout: Duration.Duration = TAILSCALE_STATUS_TIMEOUT,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const executable = tailscaleCommandForPlatform(hostPlatform);
-
   const commandContext = {
     executable,
     subcommand,
     argumentCount: args.length,
   };
-
   const command = ChildProcess.make(executable, [...args], {
     forceKillAfter: TAILSCALE_KILL_GRACE,
   });
-
   return yield* Effect.gen(function* () {
     const child = yield* spawner.spawn(command).pipe(
       Effect.mapError((cause) => new TailscaleCommandSpawnError({ ...commandContext, cause })),
@@ -279,7 +268,6 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
         Effect.fail(new TailscaleCommandSpawnError({ ...commandContext, cause })),
       ),
     );
-
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collectStdout(child.stdout),
@@ -290,36 +278,27 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
     ).pipe(
       Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
     );
-
     if (exitCode !== 0) {
-      return yield* new TailscaleCommandExitError(
-        stderrDiagnosticOf(stderr) !== undefined
-          ? {
-              ...commandContext,
-              exitCode,
-              stdoutLength: stdout.length,
-              stderrLength: stderr.length,
-              stderrDiagnostic: stderrDiagnosticOf(stderr),
-            }
-          : {
-              ...commandContext,
-              exitCode,
-              stdoutLength: stdout.length,
-              stderrLength: stderr.length,
-            },
-      );
+      return yield* new TailscaleCommandExitError({
+        ...commandContext,
+        exitCode,
+        stdoutLength: stdout.length,
+        stderrLength: stderr.length,
+        ...(stderrDiagnosticOf(stderr) !== undefined
+          ? { stderrDiagnostic: stderrDiagnosticOf(stderr) }
+          : {}),
+      });
     }
-
     return stdout;
   }).pipe(
     Effect.scoped,
-    Effect.timeout(TAILSCALE_STATUS_TIMEOUT),
+    Effect.timeout(timeout),
     Effect.catchTags({
       TimeoutError: (cause) =>
         Effect.fail(
           new TailscaleCommandTimeoutError({
             ...commandContext,
-            timeoutMs: Duration.toMillis(TAILSCALE_STATUS_TIMEOUT),
+            timeoutMs: Duration.toMillis(timeout),
             cause,
           }),
         ),
@@ -365,15 +344,12 @@ const parseTailscaleExitNode = (
     Effect.mapError((cause) => new TailscaleStatusParseError({ cause })),
     Effect.map((parsed) => {
       if (parsed.ExitNodeStatus === undefined) return null;
-
       const peer = Object.values(parsed.Peer ?? {}).find(
         (candidate) => candidate.ExitNode === true,
       );
-
       // The DNS label is the tailnet machine name; HostName is the OS name and ignores renames.
-      const dnsLabel = Predicate.isString(peer?.DNSName) ? (peer.DNSName.split(".")[0] ?? "") : "";
-      const hostName = Predicate.isString(peer?.HostName) ? peer.HostName.trim() : "";
-
+      const dnsLabel = typeof peer?.DNSName === "string" ? (peer.DNSName.split(".")[0] ?? "") : "";
+      const hostName = typeof peer?.HostName === "string" ? peer.HostName.trim() : "";
       return {
         name: dnsLabel || hostName || null,
         online: parsed.ExitNodeStatus.Online === true,
@@ -414,13 +390,10 @@ export function buildTailscaleHttpsBaseUrl(input: {
 }): string {
   const url = new URL(`https://${input.magicDnsName}`);
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
-
   if (servePort !== DEFAULT_TAILSCALE_SERVE_PORT) {
     url.port = String(servePort);
   }
-
   url.pathname = "/";
-
   return url.toString();
 }
 
@@ -431,15 +404,12 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const executable = tailscaleCommandForPlatform(hostPlatform);
-
   const commandContext = {
     executable,
     subcommand: "serve" as const,
     argumentCount: args.length,
   };
-
   const timeout = Duration.fromInputUnsafe(timeoutInput);
-
   return yield* Effect.gen(function* () {
     const child = yield* spawner
       .spawn(ChildProcess.make(executable, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
@@ -449,7 +419,6 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
           Effect.fail(new TailscaleCommandSpawnError({ ...commandContext, cause })),
         ),
       );
-
     // An unread stdout pipe fills on a long success summary and blocks the child before it exits.
     const [, stderr, exitCode] = yield* Effect.all(
       [
@@ -461,18 +430,15 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
     ).pipe(
       Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
     );
-
     if (exitCode !== 0) {
-      return yield* new TailscaleCommandExitError(
-        stderrDiagnosticOf(stderr) !== undefined
-          ? {
-              ...commandContext,
-              exitCode,
-              stderrLength: stderr.length,
-              stderrDiagnostic: stderrDiagnosticOf(stderr),
-            }
-          : { ...commandContext, exitCode, stderrLength: stderr.length },
-      );
+      return yield* new TailscaleCommandExitError({
+        ...commandContext,
+        exitCode,
+        stderrLength: stderr.length,
+        ...(stderrDiagnosticOf(stderr) !== undefined
+          ? { stderrDiagnostic: stderrDiagnosticOf(stderr) }
+          : {}),
+      });
     }
   }).pipe(
     Effect.scoped,
@@ -511,15 +477,12 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   // Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
   // it, having configured nothing either way.
   const status = yield* Effect.option(readTailscaleStatus);
-
   if (Option.isSome(status) && status.value.httpsServeEnabled === false) {
     return yield* new TailscaleServeHttpsDisabledError();
   }
-
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const localHost = input.localHost ?? "127.0.0.1";
   const args = ["serve", "--bg", `--https=${servePort}`, `http://${localHost}:${input.localPort}`];
-
   return yield* runTailscaleCommand(args, TAILSCALE_SERVE_TIMEOUT);
 });
 
@@ -589,14 +552,12 @@ const TailscaleServeConfigJson = Schema.Struct({
     ),
   ),
 });
-
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
   // A Tailscale Service's routes, and those of each `tailscale serve` still running in the foreground.
   Services: Schema.optional(Schema.Record(Schema.String, TailscaleServeConfigJson)),
   Foreground: Schema.optional(Schema.Record(Schema.String, TailscaleServeConfigJson)),
 });
-
 // A node without any Serve configuration prints `null`.
 const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(TailscaleServeStatusJson)),
@@ -609,15 +570,12 @@ const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
  */
 const reaches = (hostname: string, bindHost: string): "exact" | "either" | undefined => {
   let address = normalizeHostname(hostname);
-
   // Compare IPv6 by value: 0:0:0:0:0:ffff:7f00:1 is ::ffff:7f00:1.
   if (address.includes(":") && URL.canParse(`http://[${address}]`)) {
     address = normalizeHostname(new URL(`http://[${address}]`).hostname);
   }
-
   // An IPv4-mapped address can be written as hex, such as ::ffff:7f00:1 for 127.0.0.1.
   const mapped = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/u.exec(address);
-
   if (mapped !== null) {
     const high = Number.parseInt(mapped[1]!, 16);
     const low = Number.parseInt(mapped[2]!, 16);
@@ -625,17 +583,13 @@ const reaches = (hostname: string, bindHost: string): "exact" | "either" | undef
   } else if (address.startsWith("::ffff:")) {
     address = address.slice("::ffff:".length);
   }
-
   // Strict, as Go's ParseIP is; anything else, such as `127.1` or `box.1`, goes to the resolver.
   const literal =
     address.includes(":") ||
     /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/u.test(address);
-
   if (!literal) return "either";
-
   if (address === "::")
     return bindHost === "127.0.0.1" || bindHost === "::1" ? "either" : undefined;
-
   return (address === "0.0.0.0" ? "127.0.0.1" : address) === bindHost ? "exact" : undefined;
 };
 
@@ -655,20 +609,16 @@ const expandProxy = (proxy: string) =>
  */
 const dialedHostPort = (url: string) => {
   const match = /^(https?|tcp):\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^/?#:]*)(?::(\d*))?/iu.exec(url);
-
   if (match === null) return undefined;
   const [, scheme = "", host = "", port] = match;
-
   return { host, port: port || (scheme.toLowerCase() === "https" ? "443" : "80") };
 };
 
 const reachesTarget = (url: string, target: { readonly host: string; readonly port: number }) => {
   const dialed = dialedHostPort(url);
-
   // Go reads the port as a decimal number, so 03773 is 3773.
   if (dialed === undefined || Number(dialed.port) !== target.port) return undefined;
   const reach = reaches(dialed.host, target.host);
-
   return reach === undefined ? undefined : { reach, hostname: dialed.host };
 };
 
@@ -681,51 +631,38 @@ export const parseTailscaleServeRoutesTo = (
   target: { readonly host: string; readonly port: number },
 ): ReadonlyArray<TailscaleServeRoute> | undefined => {
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
-
   if (Option.isNone(status)) return undefined;
-
   const routesIn = (
     config: typeof TailscaleServeConfigJson.Type | undefined,
     owner?: string,
   ): ReadonlyArray<TailscaleServeRoute> => {
     const scope = owner === undefined ? {} : { owner };
-
     const reached = (url: string) => {
       const found = reachesTarget(url, target);
-
       if (found === undefined) return undefined;
-
       return found.reach === "either" ? { ambiguous: found.hostname } : {};
     };
-
     const tcp = Object.entries(config?.TCP ?? {}).flatMap(([port, handler]) => {
       const reach =
         handler.TCPForward === undefined || handler.TCPForward.startsWith("unix:")
           ? undefined
           : reached(`tcp://${handler.TCPForward}`);
-
       return reach !== undefined && Number.isInteger(Number(port))
         ? [{ servePort: Number(port), ...reach, ...scope }]
         : [];
     });
-
     const web = Object.entries(config?.Web ?? {}).flatMap(([hostPort, site]) => {
       const separator = hostPort.lastIndexOf(":");
       const servePort = Number(hostPort.slice(separator + 1));
-
       if (!Number.isInteger(servePort)) return [];
       const host = hostPort.slice(0, separator);
-
       return Object.entries(site.Handlers ?? {}).flatMap(([mount, handler]) => {
         const reach = handler.Proxy === undefined ? undefined : reached(expandProxy(handler.Proxy));
-
         return reach === undefined ? [] : [{ servePort, mount, host, ...reach, ...scope }];
       });
     });
-
     return [...tcp, ...web];
   };
-
   return [
     ...routesIn(status.value ?? undefined),
     ...Object.entries(status.value?.Services ?? {}).flatMap(([name, service]) =>
@@ -742,10 +679,9 @@ export const readTailscaleServeRoutesTo = (target: {
   readonly host: string;
   readonly port: number;
 }) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
+  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
     Effect.flatMap((status) => {
       const routes = parseTailscaleServeRoutesTo(status, target);
-
       return routes === undefined
         ? Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }))
         : Effect.succeed(routes);
@@ -767,26 +703,19 @@ export const parseTailscaleServeRootHolders = (
   target: { readonly host: string; readonly port: number },
 ): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
-
   if (Option.isNone(status)) return undefined;
   const config = status.value ?? undefined;
-
   const tcp: ReadonlyArray<TailscaleServeRootHolder> =
     config?.TCP?.[String(servePort)]?.TCPForward === undefined ? [] : [{ ours: false }];
-
   const web = Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
       const root = site.Handlers?.["/"];
-
       if (Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) !== servePort || root === undefined)
         return [];
-
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
-
       if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
       const dialed = dialedHostPort(url);
-
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
           ? {
@@ -797,7 +726,6 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-
   return [...tcp, ...web];
 };
 
@@ -805,10 +733,9 @@ const readTailscaleServeRootHolders = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
 ) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
+  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
     Effect.flatMap((status) => {
       const holders = parseTailscaleServeRootHolders(status, servePort, target);
-
       return holders === undefined
         ? Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }))
         : Effect.succeed(holders);
@@ -823,20 +750,173 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   function* (servePort: number, target: { readonly host: string; readonly port: number }) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
-
     if (holders.length === 0) return "none" as const;
-
     if (holders.some((holder) => holder.ours)) return "ours" as const;
-
     const live = yield* Effect.forEach(holders, (holder) =>
       holder.ours || holder.loopback === undefined
         ? Effect.succeed(true)
         : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
     );
-
     return live.includes(true) ? ("other" as const) : ("dead" as const);
   },
 );
+
+const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
+
+/**
+ * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
+ * scope, leaving another live server's route alone, claiming the port once it is empty or left on
+ * a dead port, and turning off only the root route we still own on release. Returns whether
+ * startup published the route.
+ */
+export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
+  readonly localPort: number;
+  readonly servePort: number;
+  readonly localHost?: string;
+}): Effect.fn.Return<
+  boolean,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner | NetService.NetService | Scope.Scope
+> {
+  const urlHost = input.localHost ?? "127.0.0.1";
+  const localHost = urlHost.replace(/^\[|\]$/gu, "");
+  const route = {
+    localPort: input.localPort,
+    urlHost,
+    localHost,
+    servePort: input.servePort,
+  };
+  const target = { host: route.localHost, port: route.localPort };
+
+  const platform = yield* HostProcess.Platform;
+  // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
+  let mayOwnRoute = false;
+  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
+    Effect.tap((holder) =>
+      Effect.sync(() => {
+        if (holder !== "other") mayOwnRoute = true;
+      }),
+    ),
+  );
+  const configured = yield* Effect.acquireRelease(
+    Effect.gen(function* () {
+      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
+      if (holder === "other" || holder === "unreadable") {
+        yield* Effect.logWarning(
+          holder === "other"
+            ? "Tailscale Serve left off; its port already serves another server or app"
+            : "Tailscale Serve left off; its current routes could not be read",
+          { localPort: route.localPort, servePort: route.servePort },
+        );
+        return { route, published: false };
+      }
+      return yield* ensureTailscaleServe({
+        localPort: route.localPort,
+        servePort: route.servePort,
+        localHost: route.urlHost,
+      }).pipe(
+        Effect.as({ route, published: true }),
+        Effect.tap(() =>
+          Effect.logInfo("Tailscale Serve configured", {
+            localPort: route.localPort,
+            servePort: route.servePort,
+          }),
+        ),
+        Effect.catch((cause) => {
+          // A route an earlier run left on this port already reaches this server. Setting it
+          // again can fail, e.g. without a Tailscale operator, while the route still serves.
+          if (holder === "ours") {
+            return Effect.succeed({ route, published: true });
+          }
+          // Only an install that cannot proxy to this host fails the same way every time.
+          const permanent =
+            cause._tag === "TailscaleCommandExitError" &&
+            cause.stderrDiagnostic === "unsupported-target";
+          return Effect.logWarning(
+            permanent
+              ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${route.urlHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
+              : "Failed to configure Tailscale Serve",
+            { cause, localPort: route.localPort, servePort: route.servePort },
+          ).pipe(Effect.as(permanent ? null : { route, published: false }));
+        }),
+      );
+    }),
+    (active) =>
+      active && mayOwnRoute
+        ? Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
+            concurrency: 2,
+          }).pipe(
+            // Another service may hold the root route by now, or it may sit under a
+            // former name, where `off` would act on the current one; only ours goes.
+            Effect.map(([routes, status]) =>
+              routes.some(
+                (entry) =>
+                  entry.servePort === active.route.servePort &&
+                  entry.mount === "/" &&
+                  entry.owner === undefined &&
+                  entry.ambiguous === undefined &&
+                  entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+              ),
+            ),
+            Effect.orElseSucceed(() => false),
+            Effect.flatMap((ours) =>
+              ours
+                ? disableTailscaleServe({ servePort: active.route.servePort }).pipe(
+                    Effect.tap(() =>
+                      Effect.logInfo("Tailscale Serve disabled", {
+                        servePort: active.route.servePort,
+                      }),
+                    ),
+                  )
+                : Effect.logInfo(
+                    "Tailscale Serve left on; its root route is not known to be ours",
+                    {
+                      servePort: active.route.servePort,
+                    },
+                  ),
+            ),
+            // Bound the entire macOS cleanup, including "off". Windows needs longer to start the CLI.
+            platform === "darwin"
+              ? (cleanup) => cleanup.pipe(Effect.interruptible, Effect.timeout("750 millis"))
+              : (cleanup) => cleanup,
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to disable Tailscale Serve", {
+                cause,
+                servePort: active.route.servePort,
+              }),
+            ),
+          )
+        : Effect.void,
+  );
+
+  if (configured === null) return false;
+
+  // Startup can fail to publish and the route can go stale later, so whoever finds the port
+  // empty or held by a dead port takes it.
+  yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
+    Effect.andThen(readHolder),
+    Effect.flatMap((holder) =>
+      holder === "none" || holder === "dead"
+        ? ensureTailscaleServe({
+            localPort: configured.route.localPort,
+            servePort: configured.route.servePort,
+            localHost: configured.route.urlHost,
+          }).pipe(
+            Effect.andThen(
+              Effect.logInfo("Tailscale Serve repaired", {
+                localPort: configured.route.localPort,
+                servePort: configured.route.servePort,
+              }),
+            ),
+          )
+        : Effect.void,
+    ),
+    Effect.ignore,
+    Effect.forever,
+    Effect.forkScoped,
+  );
+  return configured.published;
+});
 
 export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
   function* (input: {
@@ -845,14 +925,11 @@ export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHt
     readonly timeout?: Duration.Input;
   }) {
     const client = yield* HttpClient.HttpClient;
-
     const descriptor = yield* Effect.gen(function* () {
       const url = new URL("/.well-known/t3/environment", input.baseUrl);
-
       const response = yield* client
         .execute(HttpClientRequest.get(url.toString()))
         .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-
       // Another app or another T3 server can hold the Serve port; only our own descriptor counts.
       return yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(response);
     }).pipe(Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT));

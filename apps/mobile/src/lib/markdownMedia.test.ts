@@ -30,11 +30,9 @@ describe("resolveMarkdownMediaPreview", () => {
 
   it("keeps captured host media unavailable while allowing direct media", () => {
     const captured = { ...input, captured: true };
-
     for (const href of ["./image.png", "./clip.mp4", "./report.pdf", "./sound.mp3"]) {
       expect(resolveMarkdownMediaPreview(href, captured)).toBeNull();
     }
-
     expect(resolveMarkdownMediaPreview("https://cdn.example.com/report.pdf", captured)?.kind).toBe(
       "pdf",
     );
@@ -66,7 +64,6 @@ describe("resolveMarkdownMediaPreview", () => {
             source: { name: name.split("/").at(-1) },
           });
         }
-
         expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
       }
     },
@@ -78,7 +75,6 @@ describe("resolveMarkdownMediaPreview", () => {
       expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
       const presentation = resolveMarkdownLinkPresentation(href);
       expect(presentation).toMatchObject({ kind: "file", line });
-
       if (presentation.kind === "file") {
         expect(
           presentation.path.startsWith("/") ? presentation.path : "/repo/" + presentation.path,

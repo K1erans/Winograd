@@ -53,7 +53,7 @@ vi.mock("electron", () => ({
   }),
   screen: {
     // A 200% display, so the focus target must carry converted bounds.
-    dipToScreenRect: (_window: Electron.BrowserWindow, rect: Electron.Rectangle) => ({
+    dipToScreenRect: (_window: unknown, rect: Electron.Rectangle) => ({
       x: rect.x * 2,
       y: rect.y * 2,
       width: rect.width * 2,
@@ -63,17 +63,11 @@ vi.mock("electron", () => ({
 }));
 
 import * as ElectronWindow from "./ElectronWindow.ts";
-import { Predicate } from "effect";
 
 const layerTestFor = (platform: NodeJS.Platform) =>
   ElectronWindow.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform)));
 
 const layerTest = layerTestFor("linux");
-
-function fakeBrowserWindow(overrides: Partial<Electron.BrowserWindow>): Electron.BrowserWindow {
-  // SAFETY: Test stub supplies only the BrowserWindow members exercised by this test.
-  return overrides as Electron.BrowserWindow;
-}
 
 describe("ElectronWindow", () => {
   beforeEach(() => {
@@ -101,15 +95,15 @@ describe("ElectronWindow", () => {
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const auxiliary = yield* electronWindow.create({}, { auxiliary: true });
-      const ordinary = fakeBrowserWindow({ isDestroyed: () => false });
+      const ordinary = { isDestroyed: () => false } as unknown as Electron.BrowserWindow;
       Object.assign(auxiliary, { isDestroyed: () => false });
 
       getAllWindowsMock.mockReturnValue([auxiliary]);
-      assert.isTrue(Predicate.isTagged(yield* electronWindow.currentMainOrFirst, "None"));
+      assert.isTrue((yield* electronWindow.currentMainOrFirst)._tag === "None");
 
       getAllWindowsMock.mockReturnValue([auxiliary, ordinary]);
       const current = yield* electronWindow.currentMainOrFirst;
-      assert.isTrue(Predicate.isTagged(current, "Some") && current.value === ordinary);
+      assert.isTrue(current._tag === "Some" && current.value === ordinary);
     }).pipe(Effect.provide(layerTest)),
   );
 });

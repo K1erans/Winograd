@@ -7,19 +7,15 @@ import type { Tone } from "../pull-requests/pullRequestPresentation.ts";
 
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
-interface IssueStatusPresentation {
+export function issueStatus(state: IssueState): {
   readonly label: string;
   readonly icon: string;
   readonly tone: Tone;
-}
-
-export function issueStatus(state: IssueState): IssueStatusPresentation {
+} {
   if (state.category === "open")
     return { label: state.name, icon: "git.issue", tone: "success" } as const;
-
   if (state.closeReason !== undefined && state.closeReason !== "completed")
     return { label: state.name, icon: "slash.circle", tone: "muted" } as const;
-
   return { label: state.name, icon: "checkmark.circle", tone: "merged" } as const;
 }
 
@@ -34,14 +30,11 @@ export function issueTimeline(
   olderComments: ReadonlyArray<IssueComment> = [],
 ): ReadonlyArray<IssueTimelineEntry> {
   const seen = new Set<string>();
-
   const comments = [...olderComments, ...detail.comments].filter((comment) => {
     if (seen.has(comment.id)) return false;
     seen.add(comment.id);
-
     return true;
   });
-
   return [
     ...comments.map((comment) => ({
       at: Date.parse(comment.createdAt),

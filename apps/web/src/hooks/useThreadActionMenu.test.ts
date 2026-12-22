@@ -11,38 +11,16 @@ import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-
   const promise = new Promise<T>((complete) => {
     resolve = complete;
   });
-
   return { promise, resolve };
 }
 
-interface LatestRunFixture {
-  readonly status: string;
-  readonly completedAt: string | null;
-}
-
-interface ActionMenuFixture {
-  granted: Set<string>;
-  effects: string[];
-  latestRun: LatestRunFixture | null;
-  completed: ReturnType<typeof deferred<void>>;
-  show: ReturnType<
-    typeof vi.fn<
-      (
-        items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
-        position: { x: number; y: number },
-      ) => Promise<ThreadActionMenuId | null>
-    >
-  >;
-}
-
-const state = vi.hoisted((): ActionMenuFixture => ({
+const state = vi.hoisted(() => ({
   granted: new Set<string>(),
-  effects: [],
-  latestRun: null,
+  effects: [] as string[],
+  latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -57,23 +35,32 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
-
-vi.mock("react", () => ({
-  useCallback: <T>(callback: T) => callback,
-  useMemo: <T>(factory: () => T) => factory(),
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
+vi.mock("../components/customSnoozeDialogStore", () => ({
+  requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
-
+vi.mock("../components/ThreadGroupDialog", () => ({
+  joinableGroups: () => [],
+  openThreadGroupDialog: vi.fn(),
+  ungrouped: vi.fn(),
+  useSetThreadGroups: () => vi.fn(),
+}));
+vi.mock("react", () => ({
+  useCallback: (callback: unknown) => callback,
+  useMemo: (factory: () => unknown) => factory(),
+}));
+vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));
-
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
-
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
@@ -88,91 +75,76 @@ vi.mock("../state/entities", () => ({
     runtime: null,
     latestRun: state.latestRun,
   }),
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  readProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
-
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
-  readCanMoveThreadWorkspace: (environmentId: string) => state.granted.has(environmentId),
+  canMoveThreadWorkspace: ({ environmentId }: { environmentId: string }) =>
+    state.granted.has(environmentId),
 }));
-
 vi.mock("../state/threadHandoff", () => ({
   openThreadHandoffDialog: () => {},
   readCanMoveThreads: () => false,
 }));
-
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
-
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
-
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
-
     return AsyncResult.success(undefined);
   },
 }));
-
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({
     contextMenu: { show: state.show, close: () => {} },
     dialogs: {
       confirm: async () => {
         recordEffect("confirm");
-
         return false;
       },
     },
   }),
 }));
-
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "project",
   derivePhysicalProjectKey: () => "project",
   selectProjectGroupingSettings: () => ({}),
 }));
-
 vi.mock("../sidebarProjectGrouping", () => ({
   buildPhysicalToLogicalProjectKeyMap: () => new Map(),
 }));
-
 vi.mock("../uiStateStore", () => ({
-  useUiStateStore: <T>(select: (store: { markThreadUnread: () => void }) => T) =>
+  useUiStateStore: (select: (store: unknown) => unknown) =>
     select({
       markThreadUnread: () => recordEffect("mark-unread"),
     }),
 }));
-
 vi.mock("../components/ui/toast", () => ({
-  stackedThreadToast: <T>(toast: T) => toast,
+  stackedThreadToast: (toast: unknown) => toast,
   toastManager: { add: () => state.completed.resolve() },
 }));
-
 vi.mock("../components/Sidebar.snooze", () => ({
   resolveSnoozePresets: () => [
     { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
   ],
+  pickSnoozePreset: (presets: ReadonlyArray<{ readonly id: string }>, id: string) =>
+    presets.find((preset) => preset.id === id),
   snoozeWakeDescription: () => "later",
 }));
-
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));
-
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
-
-vi.mock("./useSettings", () => {
-  const settings = {
-    confirmThreadDelete: true,
-    confirmThreadArchive: true,
-    timestampFormat: "12-hour",
-  };
-
-  return { useClientSettings: <T>(select: (value: typeof settings) => T) => select(settings) };
-});
-
+vi.mock("./useSettings", () => ({
+  useClientSettings: (select: (settings: unknown) => unknown) =>
+    select({
+      confirmThreadDelete: true,
+      confirmThreadArchive: true,
+      timestampFormat: "12-hour",
+    }),
+}));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>
@@ -191,22 +163,20 @@ vi.mock("./useThreadActions", () => ({
         action,
         async () => {
           recordEffect(action === "markThreadUnread" ? "mark-unread" : action);
-
           return AsyncResult.success(undefined);
         },
       ]),
     ),
 }));
 
+import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { useThreadActionMenu } from "./useThreadActionMenu";
 
 const target = {
   environmentId: EnvironmentId.make("secondary"),
   threadId: ThreadId.make("thread"),
 };
-
 const position = { x: 10, y: 20 };
-
 const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => void } = {}) =>
   useThreadActionMenu({
     threadRef: target,
@@ -234,5 +204,61 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
+  });
+});
+
+describe("thread menu settle", () => {
+  it("settles through the sidebar so it can move to the next thread", async () => {
+    state.granted.add("secondary");
+    const settled: unknown[] = [];
+    const unregister = registerSettleAndAdvance((threadRef) => {
+      settled.push(threadRef);
+      recordEffect("settle-and-advance");
+    });
+    state.show.mockResolvedValue("settle");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    unregister();
+    expect(state.effects).toEqual(["settle-and-advance"]);
+    expect(settled).toEqual([target]);
+  });
+
+  it("settles in place when no sidebar is mounted", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("settle");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["settleThread"]);
+  });
+});
+
+describe("thread menu snooze", () => {
+  it.each([
+    ["snooze:hour", "2099-01-01T00:00:00Z"],
+    ["snooze:custom", "2099-01-02T00:00:00Z"],
+  ] as const)(
+    "%s snoozes through the sidebar so it can move to the next thread",
+    async (action, snoozedUntil) => {
+      state.granted.add("secondary");
+      const snoozed: unknown[] = [];
+      const unregister = registerSnoozeAndAdvance((threadRef, choice) => {
+        snoozed.push([threadRef, choice.snoozedUntil]);
+        recordEffect("snooze-and-advance");
+      });
+      state.show.mockResolvedValue(action);
+      createMenu().openMenu(position);
+      await state.completed.promise;
+      unregister();
+      expect(state.effects).toEqual(["snooze-and-advance"]);
+      expect(snoozed).toEqual([[target, snoozedUntil]]);
+    },
+  );
+
+  it("snoozes in place when no sidebar is mounted", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("snooze:hour");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toEqual(["snoozeThread"]);
   });
 });

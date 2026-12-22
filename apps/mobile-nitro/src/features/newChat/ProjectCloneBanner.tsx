@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -25,15 +24,13 @@ async function runCloneAction(
   action: () => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<boolean> {
   const result = await action();
-
-  if (Predicate.isTagged(result, "Success")) return true;
+  if (result._tag === "Success") return true;
   const error = squashAtomCommandFailure(result);
   alert(
     title,
     (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
       mNow(msg("An error occurred.")),
   );
-
   return false;
 }
 
@@ -52,21 +49,18 @@ export function ProjectCloneBanner(props: {
   const { clone, project } = props;
   const name = projectCloneDisplayName(clone);
   const ref = { environmentId: project.environmentId, input: { projectId: project.id } };
-
   const cancel = () =>
     void runCloneAction(m(msg("Failed to cancel clone")), () =>
       runAtomCommand(appAtomRegistry, sourceControlEnvironment.cancelProjectClone, ref, {
         reportFailure: false,
       }),
     );
-
   const retry = () =>
     void runCloneAction(m(msg("Failed to retry clone")), () =>
       runAtomCommand(appAtomRegistry, sourceControlEnvironment.retryProjectClone, ref, {
         reportFailure: false,
       }),
     );
-
   const remove = () =>
     void runCloneAction(m(msg("Failed to remove project")), () =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, ref, { reportFailure: false }),
@@ -88,10 +82,16 @@ export function ProjectCloneBanner(props: {
       >
         <ActivityIndicator />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {m(msg`Cloning ${{ name }}`)}
           </Text>
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {projectCloneProgressSummary(clone, m)}
           </Text>
         </View>
@@ -99,10 +99,8 @@ export function ProjectCloneBanner(props: {
       </View>
     );
   }
-
   const cancelled = clone.phase === "cancelled";
   const foreground = cancelled ? theme.warningForeground : theme.danger;
-
   return (
     <View
       layout={{ gap: 4, padding: 12, borderWidth: 1 }}
@@ -112,7 +110,13 @@ export function ProjectCloneBanner(props: {
         cornerRadius: 16,
       }}
     >
-      <Text fontSize={14} fontWeight="medium" color={foreground} numberOfLines={1}>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {cancelled ? m(msg`Cancelled cloning ${{ name }}`) : m(msg`Failed to clone ${{ name }}`)}
       </Text>
       {clone.error ? (

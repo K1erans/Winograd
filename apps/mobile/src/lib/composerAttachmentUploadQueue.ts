@@ -1,8 +1,8 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 import { parseLegacyNewTaskDraftKey } from "../state/new-task-draft-key";
 import type { DraftComposerAttachment } from "./composerImages";
@@ -37,19 +37,14 @@ export function composerDraftEnvironmentId(
         ?.environmentId ?? null
     );
   }
-
   if (draftKey.startsWith("new-task:")) {
     if (draft?.project) {
       return draft.project.environmentId;
     }
-
     const legacy = parseLegacyNewTaskDraftKey(draftKey);
-
     return legacy === null ? null : EnvironmentId.make(legacy.environmentId);
   }
-
   let match: EnvironmentId | null = null;
-
   for (const environmentId of environmentIds) {
     if (
       draftKey.startsWith(`${environmentId}:`) &&
@@ -58,7 +53,6 @@ export function composerDraftEnvironmentId(
       match = environmentId;
     }
   }
-
   return match;
 }
 
@@ -73,7 +67,6 @@ export function canUploadComposerAttachment(
   config: UploadServerConfig | null | undefined,
 ): boolean {
   const capabilities = config?.environment.capabilities;
-
   return (
     capabilities !== undefined &&
     (attachment.type === "image" ||
@@ -92,17 +85,14 @@ export function composerAttachmentUploadBlockReason(
     readonly serverConfig: UploadServerConfig | null;
     readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!input.connected) return null;
-
   for (const attachment of input.attachments) {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) continue;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
-
     if (state?.status === "failed") return resolve(msg("Retry or remove the failed attachment"));
   }
-
   return null;
 }
 
@@ -115,7 +105,6 @@ export function composerAttachmentsStillUploading(input: {
   return input.attachments.some((attachment) => {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) return false;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
-
     return state?.status !== "ready" && state?.status !== "failed";
   });
 }

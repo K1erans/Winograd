@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as S from "effect/Schema";
 import * as P from "./customOpenProfile.ts";
 import { DesktopLocalLauncherResultSchema, DesktopOpenLocalProfileInputSchema } from "./ipc.ts";
-import { ClientSettingsPatch, ClientSettingsSchema, ServerSettings } from "./settings.ts";
+import { ClientSettingsSchema, ServerSettings } from "./settings.ts";
 
 const dec = S.decodeSync;
 const decU = S.decodeUnknownSync;
@@ -49,10 +49,6 @@ describe("CustomOpenProfile contracts", () => {
     assert.isUndefined(P.findCustomOpenProfile(deduped, "missing"));
 
     assert.deepStrictEqual(dec(ClientSettingsSchema)({}).customOpenProfiles, []);
-    assert.strictEqual(
-      dec(ClientSettingsPatch)({ customOpenProfiles: [first] }).customOpenProfiles?.length,
-      1,
-    );
     assert.throws(() =>
       dec(ClientSettingsSchema)({
         customOpenProfiles: Array.from({ length: P.CUSTOM_OPEN_PROFILE_MAX_COUNT + 1 }, (_, i) => ({

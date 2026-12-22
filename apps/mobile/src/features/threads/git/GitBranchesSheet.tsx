@@ -1,4 +1,5 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -43,49 +44,43 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
       : null,
   );
 
-  const currentBranch = gitStatus.data?.refName ?? selectedThread?.branch ?? null;
   const currentWorktreePath = selectedThreadCwd;
-
   const branchPages = usePaginatedBranches({
     environmentId: selectedThread?.environmentId ?? null,
     cwd: selectedThreadCwd,
     query: null,
     refKind: "local",
   });
-
   // The saved first page shows until the live pages answer, including offline.
   // Servers older than refKind return remote refs too.
   const availableBranches =
     branchPages.data === null
       ? gitState.selectedThreadBranches
       : branchPages.refs.filter((branch) => !branch.isRemote);
-
   // Live ref pages stay waiting for changes, so only an unanswered first page is loading.
   const branchesLoading =
     branchPages.data === null && branchPages.isPending && availableBranches.length === 0;
-
   const busy = gitState.gitOperationLabel !== null;
+  const currentBranch = resolveCheckoutBranch(
+    gitStatus.data,
+    availableBranches.find((branch) => branch.current)?.name ?? selectedThread?.branch ?? null,
+  );
 
   const [newBranchName, setNewBranchName] = useState("");
   const [worktreeBaseBranchOverride, setWorktreeBaseBranchOverride] = useState<string | null>(null);
-
   const worktreeBaseBranch =
-    worktreeBaseBranchOverride ?? (currentBranch === null ? "main" : currentBranch);
-
+    worktreeBaseBranchOverride ?? currentBranch ?? selectedThread?.branch ?? "main";
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranchName, setWorktreeBranchName] = useState("");
 
   const isThisCheckout = (branch: (typeof availableBranches)[number]) =>
     branch.current || branch.worktreePath === currentWorktreePath;
-
   const disabledExistingBranchNames: Array<string> = [];
-
   for (const branch of availableBranches) {
     if (branch.worktreePath !== null && !isThisCheckout(branch)) {
       disabledExistingBranchNames.push(branch.name);
     }
   }
-
   const disabledExistingBranches = new Set(disabledExistingBranchNames);
 
   return (
@@ -108,7 +103,6 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           disabled={!canChangeThreadBranch || busy || newBranchName.trim().length === 0}
           onPress={() => {
             const branch = sanitizeFeatureBranchName(newBranchName.trim());
-
             if (branch.length === 0) return;
             void gitActions.onCreateSelectedThreadBranch(branch).then((result) => {
               if (result === null || !navigation.isFocused()) return;
@@ -146,7 +140,6 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           }
           onPress={() => {
             const newBranch = worktreeBranchName.trim();
-
             if (baseBranch.length === 0 || newBranch.length === 0) return;
             void gitActions
               .onCreateSelectedThreadWorktree({ baseBranch, newBranch })
@@ -171,7 +164,6 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
       >
         {availableBranches.map((branch, index) => {
           const disabled = disabledExistingBranches.has(branch.name);
-
           const subtitle = branch.worktreePath
             ? isThisCheckout(branch)
               ? gt`Checked out in this thread`

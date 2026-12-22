@@ -1,21 +1,16 @@
+import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  EditorId,
-  findCustomOpenProfile,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EditorId, findCustomOpenProfile, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
-import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
 import * as EP from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import { useRemoteOpenHint } from "../../remoteOpen";
-import { useEnvironment } from "../../state/environments";
+import { environmentCatalog } from "../../connection/catalog";
 import { ChevronDownIcon, CopyIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
@@ -123,7 +118,7 @@ function AltTransportMenu(p: {
 
 export const OpenInPicker = memo(function OpenInPicker({
   environmentId,
-  keybindings,
+  openFavoriteEditorShortcutLabel,
   availableEditors,
   desktopLocalEditors,
   openInCwd,
@@ -139,7 +134,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   transport,
 }: {
   environmentId: EnvironmentId;
-  keybindings: ResolvedKeybindingsConfig;
+  openFavoriteEditorShortcutLabel: string | null;
   availableEditors: ReadonlyArray<EditorId>;
   desktopLocalEditors?: ReadonlyArray<EditorId>;
   openInCwd: string | null;
@@ -172,7 +167,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOpenEditor = mode.kind !== "unavailable";
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
-  const environmentLabel = useEnvironment(environmentId)?.label ?? null;
+  const environmentLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(environmentId)?.target.label ?? null,
+  );
   const wsRoot = openInCwd ? openInWorkspaceRoot || (!openInCwdIsFile ? openInCwd : null) : null;
   const activeMirror = LM.useLocalMirrorWorkspaceStatus(environmentId, wsRoot);
 
@@ -206,7 +204,12 @@ export const OpenInPicker = memo(function OpenInPicker({
 
     if (!openInCwd || !editor || (!explicitTransport && isEditorUnavailable(editor))) return false;
     const profileId = explicitTransport ? null : EP.parseCustomOpenProfileTargetId(editor);
-    const common = { targetPath: openInCwd, isFile: openInCwdIsFile, ...rootField };
+    const common = {
+      targetPath: openInCwd,
+      isFile: openInCwdIsFile,
+      exactPath: true,
+      ...rootField,
+    };
     const nextTransport = explicitTransport ?? transport;
 
     const reveal =
@@ -248,11 +251,6 @@ export const OpenInPicker = memo(function OpenInPicker({
     if (Predicate.isTagged(r, "Success") && action === "copy-local-path")
       announce(gt`Copied local path`);
   };
-
-  const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    "editor.openFavorite",
-  );
 
   const backgroundThread = use(BackgroundThreadContext);
 
@@ -485,6 +483,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             // SAFETY: preferredEditor is not a custom profile id, so it is a built-in EditorId.
             preferredEditor as EditorId,
             navigator.platform,
+            messages,
           );
 
         void openInEditor(preferredEditor).then((opened) => {
@@ -500,9 +499,12 @@ export const OpenInPicker = memo(function OpenInPicker({
             getOpenInIconClass(primaryOption.kind),
           )}
         />
-      ) : isPanel ? (
-        <SquareArrowOutUpRightIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-      ) : null}
+      ) : (
+        <SquareArrowOutUpRightIcon
+          aria-hidden="true"
+          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5"}
+        />
+      )}
       <span
         className={cn(
           compact

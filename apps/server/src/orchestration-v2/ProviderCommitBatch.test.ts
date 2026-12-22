@@ -13,11 +13,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 
 const driver = ProviderDriverKind.make("codex");
-
-function event(index: number, text = `delta:${index}`): ProviderAdapter.ProviderAdapterV2Event {
+function event(index: number, text = `delta:${index}`): ProviderAdapter.ProviderAdapterEvent {
   const threadId = ThreadId.make("single-thread");
   const now = DateTime.makeUnsafe("2026-11-03T00:00:00Z");
-
   return {
     type: "message.updated",
     driver,
@@ -37,10 +35,8 @@ function event(index: number, text = `delta:${index}`): ProviderAdapter.Provider
     },
   };
 }
-
 function snapshot(id: string, text: string, threadId = "single-thread") {
   const base = event(0, text);
-
   return base.type === "message.updated"
     ? {
         ...base,
@@ -48,8 +44,7 @@ function snapshot(id: string, text: string, threadId = "single-thread") {
       }
     : base;
 }
-
-const control: ProviderAdapter.ProviderAdapterV2Event = {
+const control: ProviderAdapter.ProviderAdapterEvent = {
   type: "background_work.updated",
   driver,
   providerTurnId: ProviderTurnId.make("turn"),
@@ -60,42 +55,36 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
 ) {
-  const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>>();
-  let current: ProviderAdapter.ProviderAdapterV2Event[] = [];
-
+  const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
+  let current: ProviderAdapter.ProviderAdapterEvent[] = [];
   const coordinator = yield* ProviderCommitBatch.make(
     (work) =>
       Effect.gen(function* () {
         yield* beforeCommit;
         current = [];
         yield* work;
-
         if (current.length > 0) yield* Queue.offer(output, current);
       }),
     true,
     undefined,
     isViewed,
   );
-
-  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
       ? Queue.offer(output, [raw]).pipe(Effect.asVoid)
       : Effect.sync(() => {
           current.push(raw);
         });
-
   return { ...coordinator, process, output };
 });
 
 it.effect("publishes preceding snapshots before a control", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const consumer = yield* recorder
       .consume(Stream.fromQueue(input), recorder.process, Effect.succeed(true))
       .pipe(Effect.forkScoped);
-
     yield* Queue.offer(input, event(1));
     assert.deepEqual(yield* Queue.take(recorder.output), [event(1)]);
     yield* Queue.offer(input, event(2));
@@ -109,13 +98,11 @@ it.effect("publishes preceding snapshots before a control", () =>
 const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
   const log: Array<string> = [];
   let committing = false;
-
   const coordinator = yield* ProviderCommitBatch.make(
     (work) =>
       Effect.suspend(() => {
         committing = true;
         log.push("commit");
-
         return work;
       }).pipe(
         Effect.ensuring(
@@ -126,16 +113,13 @@ const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
       ),
     true,
   );
-
-  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     Effect.sync(() => {
       const label = raw.type === "message.updated" ? raw.message.text : "control";
       log.push(committing ? `${label} in commit` : label);
     });
-
-  const writes = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const writes = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     Effect.succeed(raw.type === "message.updated" && !raw.message.text.startsWith("held"));
-
   return { ...coordinator, log, process, writes };
 });
 
@@ -157,7 +141,6 @@ it.effect("runs a snapshot that does not batch in stream order, outside the shar
       Effect.succeed(false),
       (raw) => {
         asked.push(raw.type);
-
         return recorder.writes(raw);
       },
     );
@@ -187,12 +170,10 @@ it.effect("bounds transactions by count and bytes, including the final partial g
         events: [event(0, "x".repeat(600_000)), event(1, "y".repeat(600_000)), event(2)],
       },
     ];
-
     for (const { events } of workloads) {
       const recorder = yield* recordBatches();
       const pulled = yield* Deferred.make<void>();
       let arrivals = 0;
-
       const consumer = yield* recorder
         .consume(
           Stream.fromArray(events).pipe(
@@ -204,14 +185,12 @@ it.effect("bounds transactions by count and bytes, including the final partial g
           Effect.succeed(false),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(pulled);
       yield* TestClock.adjust(0);
       yield* recorder.barrier(Effect.void);
       yield* Fiber.join(consumer);
       const batches = yield* Queue.takeAll(recorder.output);
       assert.isTrue(batches.every((batch) => batch.length <= 64));
-
       if (events.length === 129) assert.isTrue(batches.some((batch) => batch.length > 1));
       assert.isTrue(
         batches.every(
@@ -231,21 +210,17 @@ it.effect.each([{ streams: 10, updates: 10 }])(
   ({ streams, updates }) =>
     Effect.gen(function* () {
       const coordinator = yield* recordBatches();
-
       const inputs = yield* Effect.forEach(Array.from({ length: streams }), () =>
-        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+        Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
       );
-
       const pulled = yield* Deferred.make<void>();
       let arrivals = 0;
-
       const consumers = yield* Effect.forEach(inputs, (input) =>
         coordinator
           .consume(
             Stream.fromQueue(input).pipe(
               Stream.tap(() => {
                 arrivals++;
-
                 return arrivals === streams * updates
                   ? Deferred.succeed(pulled, undefined)
                   : Effect.void;
@@ -256,25 +231,21 @@ it.effect.each([{ streams: 10, updates: 10 }])(
           )
           .pipe(Effect.forkScoped({ startImmediately: true })),
       );
-
       for (let n = 0; n < updates; n++) {
         for (let stream = 0; stream < streams; stream++)
           yield* Queue.offer(inputs[stream]!, event(stream * updates + n));
       }
-
       yield* Deferred.await(pulled);
       yield* TestClock.adjust(0);
 
       yield* coordinator.barrier(Effect.void);
-      const batches: Array<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>> = [];
+      const batches: Array<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>> = [];
       let count = 0;
-
       while (count < streams * updates) {
         const batch = yield* Queue.take(coordinator.output);
         batches.push(batch);
         count += batch.length;
       }
-
       assert.deepEqual(
         batches.map((batch) => batch.length),
         streams * updates > 64 ? [64, 36] : [10],
@@ -287,7 +258,6 @@ it.effect.each([{ streams: 10, updates: 10 }])(
         ).size,
         streams * updates,
       );
-
       for (const input of inputs) yield* Queue.offer(input, control);
       yield* Effect.forEach(consumers, Fiber.join);
     }),
@@ -298,7 +268,6 @@ it.effect("does not hold the shared worker while one consumer checks background 
     const checking = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const coordinator = yield* ProviderCommitBatch.make((work) => work, true);
-
     const consumer = yield* coordinator
       .consume(
         Stream.make(control),
@@ -309,7 +278,6 @@ it.effect("does not hold the shared worker while one consumer checks background 
         ),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
-
     yield* Deferred.await(checking);
     assert.equal(
       yield* coordinator.barrier(Effect.succeed("another run can commit")),
@@ -335,11 +303,9 @@ it.effect.each(["job", "commit"] as const)(
             : work,
         true,
       );
-
       const inputs = yield* Effect.forEach([0, 1], () =>
-        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+        Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
       );
-
       const consumers = yield* Effect.forEach(inputs, (input, index) =>
         coordinator
           .consume(
@@ -349,19 +315,16 @@ it.effect.each(["job", "commit"] as const)(
           )
           .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
       );
-
       for (const input of inputs) yield* Queue.offer(input, event(0));
       yield* TestClock.adjust(0);
       yield* coordinator.barrier(Effect.void);
       assert.isTrue(Exit.isFailure(yield* Fiber.join(consumers[1]!)));
-
       if (mode === "commit") assert.isTrue(Exit.isFailure(yield* Fiber.join(consumers[0]!)));
       else {
         assert.isUndefined(consumers[0]!.pollUnsafe());
         yield* Queue.offer(inputs[0]!, control);
         assert.isTrue(Exit.isSuccess(yield* Fiber.join(consumers[0]!)));
       }
-
       assert.equal(yield* coordinator.barrier(Effect.succeed("recovered")), "recovered");
       assert.deepEqual(
         yield* coordinator.barrier(Effect.fail("original error")).pipe(Effect.exit),
@@ -380,7 +343,6 @@ it.effect(
       const held = yield* Deferred.make<void>();
       const waiting = yield* Deferred.make<void>();
       const committed = yield* Deferred.make<void>();
-
       const command = yield* locks
         .withLock(
           threadId,
@@ -390,9 +352,7 @@ it.effect(
           ),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(held);
-
       const consumer = yield* coordinator
         .consume(
           Stream.make(control),
@@ -403,7 +363,6 @@ it.effect(
           Effect.succeed(true),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(waiting);
       yield* TestClock.adjust(0);
       assert.isTrue(yield* Deferred.isDone(committed));
@@ -419,7 +378,6 @@ it.effect.each([false, true])(
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let first = true;
-
       const recorder = yield* recordBatches(
         Effect.gen(function* () {
           if (!first) return;
@@ -428,15 +386,12 @@ it.effect.each([false, true])(
           yield* Deferred.await(release);
         }),
       );
-
       const leading = yield* recorder
         .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(started);
       const pulled = yield* Deferred.make<void>();
       let arrivals = 0;
-
       const consumers = yield* Effect.forEach(Array.from({ length: 10 }), (_, index) =>
         recorder
           .consume(
@@ -450,10 +405,8 @@ it.effect.each([false, true])(
           )
           .pipe(Effect.forkScoped({ startImmediately: true })),
       );
-
       yield* Deferred.await(pulled);
       yield* TestClock.adjust(0);
-
       if (cancel) yield* Fiber.interrupt(consumers[0]!);
       assert.equal(yield* Queue.size(recorder.output), 0);
       yield* Deferred.succeed(release, undefined);
@@ -466,14 +419,13 @@ it.effect.each([false, true])(
     }),
 );
 
-it.effect.each(["none", "writer", "snapshots"] as const)(
+it.effect.each(["none", "writer", "snapshots", "command"] as const)(
   "runs another stream's control during a busy commit; splits slow backlogs only for a write waiting on the writer (%s)",
   (waitingOn) =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let first = true;
-
       const recorder = yield* recordBatches(
         Effect.gen(function* () {
           if (!first) return;
@@ -482,18 +434,15 @@ it.effect.each(["none", "writer", "snapshots"] as const)(
           yield* Deferred.await(release);
         }),
       );
-
       const leading = yield* recorder
         .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(started);
       yield* recorder.consume(Stream.make(control), recorder.process, Effect.succeed(true));
       assert.deepEqual(yield* Queue.takeAll(recorder.output), [[control]]);
 
       const pulled = yield* Deferred.make<void>();
       const backlog = [event(0), event(1), event(2)];
-
       const slow = yield* recorder
         .consume(
           Stream.fromArray(backlog).pipe(
@@ -501,23 +450,30 @@ it.effect.each(["none", "writer", "snapshots"] as const)(
               raw === backlog.at(-1) ? Deferred.succeed(pulled, undefined) : Effect.void,
             ),
           ),
-          (raw) => recorder.process(raw).pipe(Effect.andThen(TestClock.adjust("100 millis"))),
+          (raw) =>
+            recorder
+              .process(raw)
+              .pipe(
+                Effect.andThen(
+                  TestClock.adjust(waitingOn === "command" ? "1 millis" : "100 millis"),
+                ),
+              ),
           Effect.succeed(false),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(pulled);
       yield* TestClock.adjust(0);
       // An unrelated write stands in for one waiting on the writer the batch holds.
       const writerFree = yield* Deferred.make<void>();
-
       const write = yield* recorder
         .barrier(
-          waitingOn === "writer" ? Deferred.await(writerFree) : Effect.void,
+          waitingOn === "writer" || waitingOn === "command"
+            ? Deferred.await(writerFree)
+            : Effect.void,
           waitingOn === "snapshots" ? ["single-thread"] : ["other-thread"],
+          waitingOn === "command" ? "command" : "background",
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(leading);
       yield* Fiber.join(slow);
@@ -526,7 +482,7 @@ it.effect.each(["none", "writer", "snapshots"] as const)(
       assert.deepEqual(
         yield* Queue.takeAll(recorder.output),
         // A write still waiting on its own thread's snapshots gains nothing from a shorter batch.
-        waitingOn !== "writer"
+        waitingOn !== "writer" && waitingOn !== "command"
           ? [[event(-1)], backlog]
           : [[event(-1)], ...backlog.map((raw) => [raw])],
       );
@@ -537,16 +493,55 @@ const blockFirstCommit = Effect.gen(function* () {
   const started = yield* Deferred.make<void>();
   const release = yield* Deferred.make<void>();
   let first = true;
-
   const block = Effect.gen(function* () {
     if (!first) return;
     first = false;
     yield* Deferred.succeed(started, undefined);
     yield* Deferred.await(release);
   });
-
   return { started, release, block };
 });
+
+it.effect("serves a command's snapshots before resuming a cut batch", () =>
+  Effect.gen(function* () {
+    const writer = yield* blockFirstCommit;
+    const selected = yield* blockFirstCommit;
+    const recorder = yield* recordBatches(writer.block);
+    const start = (events: ProviderAdapter.ProviderAdapterEvent[]) =>
+      recorder
+        .consume(
+          Stream.fromArray(events),
+          (raw) =>
+            recorder
+              .process(raw)
+              .pipe(Effect.andThen(raw === first ? selected.block : Effect.void)),
+          Effect.succeed(false),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+    const first = event(0);
+    const leading = yield* start([event(-1)]);
+    yield* Deferred.await(writer.started);
+    const slow = yield* start([first, event(1), event(2)]);
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(writer.release, undefined);
+    yield* Deferred.await(selected.started);
+    const urgent = snapshot("urgent", "urgent", "other-thread");
+    const other = yield* start([urgent]);
+    yield* TestClock.adjust(0);
+    const command = yield* recorder
+      .barrier(Effect.void, ["other-thread"], "command")
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(selected.release, undefined);
+    yield* Effect.forEach([leading, slow, other, command], Fiber.join, { discard: true });
+    assert.deepEqual((yield* Queue.takeAll(recorder.output)).flat(), [
+      event(-1),
+      first,
+      urgent,
+      event(1),
+      event(2),
+    ]);
+  }),
+);
 
 it.effect.each([
   { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },
@@ -556,15 +551,12 @@ it.effect.each([
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
     const recorder = yield* recordBatches(writer.block);
-
     const leading = yield* recorder
       .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
       .pipe(Effect.forkScoped({ startImmediately: true }));
-
     yield* Deferred.await(writer.started);
     const snapshots = keys.map((key, index) => snapshot(key, `${key}:${index}`));
     const pulled = yield* Deferred.make<void>();
-
     const consumer = yield* recorder
       .consume(
         Stream.fromIterable(snapshots).pipe(
@@ -576,7 +568,6 @@ it.effect.each([
         Effect.succeed(false),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
-
     yield* Deferred.await(pulled);
     yield* TestClock.adjust(0);
     yield* Deferred.succeed(writer.release, undefined);
@@ -593,18 +584,14 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
     const recorder = yield* recordBatches(writer.block);
-
     const leading = yield* recorder
       .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
       .pipe(Effect.forkScoped({ startImmediately: true }));
-
     yield* Deferred.await(writer.started);
     let arrivals = 0;
-
     const streams = Array.from({ length: 5 }, (_, stream) =>
       Array.from({ length: 64 }, (_, n) => snapshot(`${stream}:${n}`, `${stream}:${n}`)),
     );
-
     const consumers = yield* Effect.forEach(streams, (snapshots) =>
       recorder
         .consume(
@@ -620,7 +607,6 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
         )
         .pipe(Effect.forkScoped({ startImmediately: true })),
     );
-
     yield* TestClock.adjust(0);
     // 256 queued, plus at most one read per stream waiting for room.
     assert.isAtMost(arrivals, 256 + streams.length);
@@ -637,23 +623,18 @@ it.effect.each([false])(
     Effect.gen(function* () {
       const writer = yield* blockFirstCommit;
       const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
-
       const leading = yield* recorder
         .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
         .pipe(Effect.forkScoped({ startImmediately: true }));
-
       yield* Deferred.await(writer.started);
-
       const streams = [
         { name: "subagent", delegated: true, finishing: false },
         { name: "main", delegated: false, finishing: false },
         { name: "finishing", delegated: false, finishing: true },
         { name: "focused", delegated: false, finishing: false },
       ];
-
       const pulled = yield* Deferred.make<void>();
       let arrivals = 0;
-
       const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
         recorder
           .consume(
@@ -675,19 +656,16 @@ it.effect.each([false])(
           )
           .pipe(Effect.forkScoped({ startImmediately: true })),
       );
-
       yield* Deferred.await(pulled);
       yield* TestClock.adjust(starved ? "30 seconds" : 0);
       yield* Deferred.succeed(writer.release, undefined);
       yield* Fiber.join(leading);
       const outputs = yield* Queue.takeN(recorder.output, 3);
       yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-
       // Waiting 30 seconds ranks a subagent like a main thread.
       const order = starved
         ? ["focused", "finishing", "subagent", "main"]
         : ["focused", "finishing", "main", "subagent"];
-
       assert.deepEqual(Array.from(outputs), [
         [event(-1)],
         order.map((name) => snapshot(name, name, name)),
@@ -700,14 +678,12 @@ it.effect.each(["failure", "stop"] as const)(
   "flushes the prefix and respects a source %s barrier",
   (mode) =>
     Effect.gen(function* () {
-      const seen: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      const seen: ProviderAdapter.ProviderAdapterEvent[] = [];
       const coordinator = yield* ProviderCommitBatch.make((work) => work, true);
-
       const source =
         mode === "failure"
           ? Stream.concat(Stream.make(event(1), event(2)), Stream.fail("provider failed"))
           : Stream.make(event(1), control, event(2));
-
       const exit = yield* coordinator
         .consume(
           source,
@@ -718,7 +694,6 @@ it.effect.each(["failure", "stop"] as const)(
           Effect.succeed(mode === "stop"),
         )
         .pipe(Effect.exit);
-
       assert.deepEqual(seen, mode === "failure" ? [event(1), event(2)] : [event(1), control]);
       assert.equal(Exit.isFailure(exit), mode === "failure");
       assert.equal(

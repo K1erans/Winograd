@@ -26,7 +26,6 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
     ChildProcessSpawner.ChildProcessSpawner,
     yield* ChildProcessSpawner.ChildProcessSpawner,
   ).pipe(Context.add(ProcessLauncher, { currentPid: Effect.undefined }));
-
   if ((yield* HostProcess.Platform) !== "linux") return fallback;
 
   const helper = NodeChildProcessSpawner.layerProxyProcess({
@@ -42,15 +41,12 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
     },
     responseTimeout,
   });
-
   // The trampoline keeps a hung cwd or PATH entry from stalling the helper, and with it every command.
   // Fresh: the server has already built this layer around the forking spawner.
   const launched = Layer.fresh(NonBlockingSpawner.layer).pipe(Layer.provideMerge(helper));
-
   return yield* Layer.build(launched).pipe(
     Effect.map((context) => {
       const proxy = Context.get(context, NodeChildProcessSpawner.ProxyProcess);
-
       return Context.make(
         ChildProcessSpawner.ChildProcessSpawner,
         Context.get(context, ChildProcessSpawner.ChildProcessSpawner),

@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({ answer: vi.fn(), save: vi.fn() }));
 
 vi.mock("../../state/threads", () => ({ threadEnvironment: { answerCodingConfirmation: {} } }));
 
+vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
+
 vi.mock("../../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => state.answer,
 }));

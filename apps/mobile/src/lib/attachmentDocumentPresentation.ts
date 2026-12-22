@@ -13,7 +13,6 @@ export function attachmentDocumentPresentation(input: {
       : input.kind === "html"
         ? "html"
         : null;
-
   return {
     renderedMode,
     activeMode: input.rendered && renderedMode !== null ? renderedMode : "source",

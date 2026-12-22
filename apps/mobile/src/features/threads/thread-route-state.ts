@@ -1,5 +1,3 @@
-import { Predicate } from "effect";
-
 export type NewTaskDraftRouteParams = {
   readonly requestId?: string;
   readonly environmentId?: string | string[];
@@ -21,9 +19,7 @@ export function isDraftThreadRoute(
     | undefined,
 ) {
   return (
-    route?.name === "Thread" &&
-    Predicate.hasProperty(route.params, "draft") &&
-    Boolean(route.params.draft)
+    route?.name === "Thread" && Boolean((route.params as { draft?: unknown } | undefined)?.draft)
   );
 }
 
@@ -33,7 +29,6 @@ export function submittedThreadParams(environmentId: string, threadId: string) {
 
 export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
   const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
   return JSON.stringify([
     draft.requestId,
     first(draft.draftId),

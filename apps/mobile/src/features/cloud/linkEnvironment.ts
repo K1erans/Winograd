@@ -21,12 +21,10 @@ import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import * as MobileStorage from "../../persistence/mobile-storage";
 import { resolveCloudPublicConfig } from "./publicConfig";
-import { Predicate } from "effect";
 
 function readRelayUrl(): string | null {
   return resolveCloudPublicConfig().relay.url;
@@ -64,16 +62,15 @@ function cloudEnvironmentLinkError(
   return (cause: unknown) => {
     const environmentError = findEnvironmentCloudApiError(cause);
     const traceId = findErrorTraceId(cause);
-
     const detail = environmentError
       ? withDetail(environmentError.message)
       : withDevCause(message, cause);
-
-    return new CloudEnvironmentLinkError(
-      traceId === null
-        ? { message: detail, cause, ...options }
-        : { message: detail, cause, ...options, traceId },
-    );
+    return new CloudEnvironmentLinkError({
+      message: detail,
+      cause,
+      ...options,
+      ...(traceId === null ? {} : { traceId }),
+    });
   };
 }
 
@@ -85,18 +82,13 @@ function causeMessage(cause: unknown): string | null {
   if (cause instanceof Error && cause.message) {
     return cause.message;
   }
-
-  if (Predicate.isObjectOrArray(cause)) {
-    // SAFETY: absent fields read as undefined, and each one is checked before it is used.
+  if (typeof cause === "object" && cause !== null) {
     const record = cause as { readonly message?: unknown; readonly cause?: unknown };
-
-    if (Predicate.isString(record.message) && record.message.length > 0) {
+    if (typeof record.message === "string" && record.message.length > 0) {
       const nested = causeMessage(record.cause);
-
       return nested ? `${record.message}: ${nested}` : record.message;
     }
   }
-
   return null;
 }
 
@@ -104,30 +96,20 @@ function withDevCause(message: string, cause: unknown): string {
   if (!isDevRuntime()) {
     return message;
   }
-
   const detail = causeMessage(cause);
-
   return detail ? `${message} (${detail})` : message;
 }
 
-function decodedRelayClientError(url: string) {
+function decodedRelayClientError(url: string, m: M) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
-    const failed = Predicate.isTagged(cause, "ManagedRelayRequestFailedError") ? cause : undefined;
+    const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = failed?.traceId;
     const detail = failed ? relayRequestFailureDetail(failed, m) : null;
-
-    return new CloudEnvironmentLinkError(
-      traceId
-        ? {
-            message: detail ? m(msg`${{ url }} failed: ${{ detail }}`) : m(msg`${{ url }} failed`),
-            cause,
-            traceId,
-          }
-        : {
-            message: detail ? m(msg`${{ url }} failed: ${{ detail }}`) : m(msg`${{ url }} failed`),
-            cause,
-          },
-    );
+    return new CloudEnvironmentLinkError({
+      message: detail ? m(msg`${{ url }} failed: ${{ detail }}`) : m(msg`${{ url }} failed`),
+      cause,
+      ...(traceId ? { traceId } : {}),
+    });
   };
 }
 
@@ -135,17 +117,14 @@ function findEnvironmentCloudApiError(cause: unknown): { readonly message: strin
   if (isEnvironmentCloudApiError(cause)) {
     return cause;
   }
-
-  if (!Predicate.isObjectOrArray(cause)) {
+  if (typeof cause !== "object" || cause === null) {
     return null;
   }
-
   return "cause" in cause ? findEnvironmentCloudApiError(cause.cause) : null;
 }
 
-function requireRelayUrl(): Effect.Effect<string, CloudEnvironmentLinkError> {
+function requireRelayUrl(m: M): Effect.Effect<string, CloudEnvironmentLinkError> {
   const relayUrl = readRelayUrl();
-
   return relayUrl
     ? Effect.succeed(relayUrl)
     : Effect.fail(
@@ -155,30 +134,30 @@ function requireRelayUrl(): Effect.Effect<string, CloudEnvironmentLinkError> {
 
 function endpointOrigin(httpBaseUrl: string) {
   const url = new URL(httpBaseUrl);
-
   return {
     localHttpHost: "127.0.0.1",
     localHttpPort: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
   };
 }
 
-function ensureLinkedEnvironmentMatches(input: {
-  readonly expectedEnvironmentId: string;
-  readonly expectedProviderKind: RelayManagedEndpointProviderKind;
-  readonly link: RelayEnvironmentLinkResponseType;
-}): Effect.Effect<void, CloudEnvironmentLinkError> {
+function ensureLinkedEnvironmentMatches(
+  input: {
+    readonly expectedEnvironmentId: string;
+    readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+    readonly link: RelayEnvironmentLinkResponseType;
+  },
+  m: M,
+): Effect.Effect<void, CloudEnvironmentLinkError> {
   if (input.link.environmentId !== input.expectedEnvironmentId) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-
   if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
   }
-
   return Effect.void;
 }
 
@@ -187,8 +166,8 @@ const decodeRelayOkResponse = Schema.decodeUnknownEffect(RelayOkResponse);
 export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   "linkEnvironment.updateLinkedEnvironmentLiveActivityPreference",
 )(function* (liveActivitiesEnabled: boolean) {
+  const m = yield* Effect.promise(() => getMessages());
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-
   if (Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))) {
     return "disconnected" as const;
   }
@@ -214,15 +193,13 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   }).pipe(
     Effect.flatMap((response) =>
       Effect.gen(function* () {
+        const m = yield* Effect.promise(() => getMessages());
         if (response.status === 404) return "unsupported" as const;
-
         if (response.status === 200) {
           const json = yield* response.json;
           const result = yield* decodeRelayOkResponse(json);
-
           return result.ok ? ("updated" as const) : ("unlinked" as const);
         }
-
         return yield* new CloudEnvironmentLinkError({
           message: m(msg`Environment returned HTTP ${{ status: response.status }}.`),
         });
@@ -245,22 +222,20 @@ const CLOUD_LINK_REQUEST_TIMEOUT_MS = 60_000;
 export const linkEnvironmentToCloudWithPreference = Effect.fn(
   "linkEnvironment.linkEnvironmentToCloudWithPreference",
 )(function* (input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean }) {
+  const m = yield* Effect.promise(() => getMessages());
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-
   if (Option.isNone(prepared)) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("The environment is not connected.")),
     });
   }
-
   const { environmentId, httpBaseUrl, target } = prepared.value;
-
-  const wsBaseUrl = Predicate.isTagged(target, "PrimaryConnectionTarget")
-    ? target.wsBaseUrl
-    : httpBaseUrl.replace(/^http/, "ws");
-
-  const relayUrl = yield* requireRelayUrl();
+  const wsBaseUrl =
+    target._tag === "PrimaryConnectionTarget"
+      ? target.wsBaseUrl
+      : httpBaseUrl.replace(/^http/, "ws");
+  const relayUrl = yield* requireRelayUrl(m);
   // Publishing is a host-local setting, so enable it before committing a link a retry would skip.
   yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
@@ -278,7 +253,6 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
   );
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   const storage = yield* MobileStorage.MobileStorage;
-
   const deviceId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
     Effect.mapError(
       cloudEnvironmentLinkError(m(msg("Could not load the mobile device id.")), (detail) =>
@@ -286,9 +260,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
       ),
     ),
   );
-
   const liveActivitiesEnabled = input.liveActivitiesEnabled;
-
   const challenge = yield* relayClient
     .createEnvironmentLinkChallenge({
       clerkToken: input.clerkToken,
@@ -300,10 +272,9 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
     })
     .pipe(
       Effect.mapError(
-        decodedRelayClientError(`${relayUrl}/v1/client/environment-link-challenges failed`),
+        decodedRelayClientError(`${relayUrl}/v1/client/environment-link-challenges failed`, m),
       ),
     );
-
   const proof = yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
     method: "POST",
@@ -326,7 +297,6 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
       ),
     ),
   );
-
   const link = yield* relayClient
     .linkEnvironment({
       clerkToken: input.clerkToken,
@@ -339,14 +309,16 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
       },
     })
     .pipe(
-      Effect.mapError(decodedRelayClientError(`${relayUrl}/v1/client/environment-links failed`)),
+      Effect.mapError(decodedRelayClientError(`${relayUrl}/v1/client/environment-links failed`, m)),
     );
-
-  yield* ensureLinkedEnvironmentMatches({
-    expectedEnvironmentId: environmentId,
-    expectedProviderKind: PUBLISH_ONLY_PROVIDER_KIND,
-    link,
-  });
+  yield* ensureLinkedEnvironmentMatches(
+    {
+      expectedEnvironmentId: environmentId,
+      expectedProviderKind: PUBLISH_ONLY_PROVIDER_KIND,
+      link,
+    },
+    m,
+  );
 
   yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",

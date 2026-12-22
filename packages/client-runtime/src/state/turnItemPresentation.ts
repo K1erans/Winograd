@@ -36,10 +36,8 @@ export function workspacePreparationRetryRunIds(
   items: ReadonlyArray<ThreadStructureTurnItem>,
 ): ReadonlySet<OrchestrationV2Run["id"]> {
   const stoppedRuns = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
-
   for (const run of runs) {
     if (run.workspacePreparation === undefined) continue;
-
     if (
       run.status === "failed" ||
       (run.status === "interrupted" &&
@@ -49,15 +47,11 @@ export function workspacePreparationRetryRunIds(
       stoppedRuns.set(run.id, run.status);
     }
   }
-
   const retryable = new Set<OrchestrationV2Run["id"]>();
-
   if (stoppedRuns.size === 0) return retryable;
-
   for (const item of items) {
     if (item.runId === null) continue;
     const runStatus = stoppedRuns.get(item.runId);
-
     if (
       (runStatus === "failed" &&
         item.type === "error" &&
@@ -71,6 +65,5 @@ export function workspacePreparationRetryRunIds(
       retryable.add(item.runId);
     }
   }
-
   return retryable;
 }

@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   repositoryRewindCheckpoint,
@@ -18,7 +18,6 @@ import type {
 } from "@t3tools/contracts";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
-import { Predicate } from "effect";
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
 
@@ -78,7 +77,6 @@ export interface TurnDiffSection {
 
 const ROOT_SECTION_KEY = ".";
 const NO_REPOSITORY_CHANGES: ReadonlyArray<TurnRepositoryChanges> = Object.freeze([]);
-
 const NO_TURN_REPOSITORY_CHANGES: ReadonlyMap<
   RunId,
   ReadonlyArray<TurnRepositoryChanges>
@@ -87,7 +85,7 @@ const NO_TURN_REPOSITORY_CHANGES: ReadonlyMap<
 export function isRepositoryCheckpointScope(
   scope: Pick<OrchestrationV2CheckpointScope, "repositoryPath">,
 ): boolean {
-  return Predicate.isString(scope.repositoryPath);
+  return typeof scope.repositoryPath === "string";
 }
 
 /** Scopes whose checkpoints belong to a repository, never to the thread's own timeline. */
@@ -104,18 +102,16 @@ export function repositoryCheckpointScopeIds(
  */
 export function rewindFileRestore(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">;
-  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal"> | undefined;
+  readonly checkpoint:
+    | Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal" | "conversationOnly">
+    | undefined;
   readonly taskFolder: Pick<TaskFolder, "projectIsWorktree"> | null | undefined;
 }): "files" | "repositories" | null {
   const { checkpoint, projection } = input;
-
-  if (checkpoint === undefined) return null;
-
+  if (checkpoint === undefined || checkpoint.conversationOnly) return null;
   if (checkpoint.status === "ready") return "files";
-
   if (checkpoint.status !== "missing" || input.taskFolder?.projectIsWorktree !== false) return null;
   const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
-
   return projection.checkpointScopes.some(
     (scope) =>
       isRepositoryCheckpointScope(scope) &&
@@ -132,28 +128,21 @@ function pathSegments(path: string): { root: string; segments: string[] } | unde
   // A backslash is a separator on Windows but an ordinary filename character on POSIX.
   if (path.startsWith("/")) return { root: "/", segments: path.split("/").filter(Boolean) };
   const segments = path.replaceAll("\\", "/").split("/").filter(Boolean);
-
   if (path.startsWith("\\")) return { root: "\\", segments };
   const drive = segments[0];
-
   if (drive === undefined || !/^[a-zA-Z]:$/.test(drive)) return undefined;
-
   return { root: drive.toLowerCase(), segments: segments.slice(1) };
 }
 
 function relativeFolderPath(from: string, to: string): string | undefined {
   const source = pathSegments(from);
   const target = pathSegments(to);
-
   if (source === undefined || target === undefined || source.root !== target.root) {
     return undefined;
   }
-
   const same = (left: string, right: string) =>
     source.root === "/" ? left === right : left.toLowerCase() === right.toLowerCase();
-
   let shared = 0;
-
   while (
     shared < source.segments.length &&
     shared < target.segments.length &&
@@ -161,7 +150,6 @@ function relativeFolderPath(from: string, to: string): string | undefined {
   ) {
     shared += 1;
   }
-
   return [...source.segments.slice(shared).map(() => ".."), ...target.segments.slice(shared)].join(
     "/",
   );
@@ -183,12 +171,13 @@ function repositoryScope(
 ): ThreadRepositoryScope {
   const relativePath =
     threadCwd === undefined ? undefined : relativeFolderPath(threadCwd, scope.cwd);
-
-  const name = scope.label ?? fileBasename(scope.cwd);
-
-  return relativePath === undefined
-    ? { scopeId: scope.id, name, repositoryPath, cwd: scope.cwd }
-    : { scopeId: scope.id, name, repositoryPath, cwd: scope.cwd, relativePath };
+  return {
+    scopeId: scope.id,
+    name: scope.label ?? fileBasename(scope.cwd),
+    repositoryPath,
+    cwd: scope.cwd,
+    ...(relativePath === undefined ? {} : { relativePath }),
+  };
 }
 
 function byNameThenPath(left: ThreadRepositoryScope, right: ThreadRepositoryScope): number {
@@ -202,7 +191,6 @@ export function threadRepositoryScopes(
   projection: Pick<OrchestrationV2ThreadProjection, "checkpointScopes">,
 ): ReadonlyArray<ThreadRepositoryScope> {
   const scopes = projection.checkpointScopes;
-
   return scopes
     .flatMap((scope) =>
       scope.repositoryPath === undefined
@@ -228,7 +216,6 @@ const changesByCheckpoint = new WeakMap<
     readonly changes: TurnRepositoryChanges;
   }
 >();
-
 const turnChangesByFirst = new WeakMap<
   TurnRepositoryChanges,
   ReadonlyArray<TurnRepositoryChanges>
@@ -242,37 +229,27 @@ export function deriveTurnRepositoryChanges(
   projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">,
 ): ReadonlyMap<RunId, ReadonlyArray<TurnRepositoryChanges>> {
   const scopes = projection.checkpointScopes;
-
   if (!scopes.some(isRepositoryCheckpointScope)) return NO_TURN_REPOSITORY_CHANGES;
   const scopeById = new Map(scopes.map((scope) => [scope.id, scope]));
   const withoutBaseline = new Set<string>();
-
   for (const checkpoint of projection.checkpoints) {
     if (checkpoint.status === "missing") {
       withoutBaseline.add(`${checkpoint.scopeId}\u0000${checkpoint.ordinalWithinScope + 1}`);
     }
   }
-
   const byRun = new Map<RunId, TurnRepositoryChanges[]>();
-
   for (const checkpoint of projection.checkpoints) {
     if (checkpoint.runId === null || checkpoint.status !== "ready") continue;
     const scope = scopeById.get(checkpoint.scopeId);
-
     if (scope?.repositoryPath === undefined) continue;
-
     const baselineMissing =
       checkpoint.files.length === 0 &&
       withoutBaseline.has(`${checkpoint.scopeId}\u0000${checkpoint.ordinalWithinScope}`);
-
     if (checkpoint.files.length === 0 && !baselineMissing) continue;
-
     const threadCwd =
       scope.parentScopeId === null ? undefined : scopeById.get(scope.parentScopeId)?.cwd;
-
     const cached = changesByCheckpoint.get(checkpoint);
     let changes = cached?.changes;
-
     if (
       cached === undefined ||
       changes === undefined ||
@@ -280,35 +257,23 @@ export function deriveTurnRepositoryChanges(
       cached.threadCwd !== threadCwd ||
       changes.baselineMissing !== baselineMissing
     ) {
-      changes =
-        checkpoint.filesTotal === undefined
-          ? {
-              ...repositoryScope(scope, scope.repositoryPath, threadCwd),
-              files: checkpoint.files,
-              baselineMissing,
-            }
-          : {
-              ...repositoryScope(scope, scope.repositoryPath, threadCwd),
-              files: checkpoint.files,
-              filesTotal: checkpoint.filesTotal,
-              baselineMissing,
-            };
+      changes = {
+        ...repositoryScope(scope, scope.repositoryPath, threadCwd),
+        files: checkpoint.files,
+        ...(checkpoint.filesTotal === undefined ? {} : { filesTotal: checkpoint.filesTotal }),
+        baselineMissing,
+      };
       changesByCheckpoint.set(checkpoint, { scope, threadCwd, changes });
     }
-
     const forRun = byRun.get(checkpoint.runId);
-
     if (forRun === undefined) byRun.set(checkpoint.runId, [changes]);
     else forRun.push(changes);
   }
-
   const stable = new Map<RunId, ReadonlyArray<TurnRepositoryChanges>>();
-
   for (const [runId, repositories] of byRun) {
     repositories.sort(byNameThenPath);
     const first = repositories[0]!;
     const previous = turnChangesByFirst.get(first);
-
     if (
       previous !== undefined &&
       previous.length === repositories.length &&
@@ -320,7 +285,6 @@ export function deriveTurnRepositoryChanges(
       stable.set(runId, repositories);
     }
   }
-
   return stable;
 }
 
@@ -329,12 +293,10 @@ function changedFileTotals(list: ChangedFileList): OrchestrationV2CheckpointFile
   if (list.filesTotal !== undefined) return list.filesTotal;
   let additions = 0;
   let deletions = 0;
-
   for (const file of list.files) {
     additions += file.additions;
     deletions += file.deletions;
   }
-
   return { count: list.files.length, additions, deletions };
 }
 
@@ -342,14 +304,12 @@ function changedFileTotals(list: ChangedFileList): OrchestrationV2CheckpointFile
 export function turnChanges(turn: TurnChangesSource): TurnChanges {
   const repositories = turn.repositories ?? NO_REPOSITORY_CHANGES;
   const totals = { ...changedFileTotals(turn) };
-
   for (const repository of repositories) {
     const repositoryTotals = changedFileTotals(repository);
     totals.count += repositoryTotals.count;
     totals.additions += repositoryTotals.additions;
     totals.deletions += repositoryTotals.deletions;
   }
-
   return { rootFiles: turn.files, repositories, totals };
 }
 
@@ -389,7 +349,6 @@ export function turnDiffSections(
             diff: diff.diff,
           },
         ];
-
   return [
     ...root,
     ...(diff.repositories ?? []).flatMap((repository) =>
@@ -417,18 +376,14 @@ export function repositorySectionForPath(
   filePath: string,
 ): { readonly section: TurnDiffSection; readonly path: string } | null {
   let match: { readonly section: TurnDiffSection; readonly path: string } | null = null;
-
   for (const section of sections) {
     if (section.repositoryPath === null || section.relativePath === "") continue;
     const prefix = `${section.relativePath}/`;
-
     if (!filePath.startsWith(prefix)) continue;
-
     if (match === null || section.relativePath.length > match.section.relativePath.length) {
       match = { section, path: filePath.slice(prefix.length) };
     }
   }
-
   return match;
 }
 
@@ -475,20 +430,16 @@ export function threadChangedRepositories(
   projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">,
 ): ReadonlyArray<ThreadRepositoryScope> {
   const scopes = threadRepositoryScopes(projection);
-
   if (scopes.length < 2) return scopes;
   const lastChange = new Map<CheckpointScopeId, number>();
-
   // A repository scope's ordinal is the run's; a loaded snapshot is not in capture order.
   for (const checkpoint of projection.checkpoints) {
     if (checkpoint.runId === null) continue;
     const latest = lastChange.get(checkpoint.scopeId) ?? -1;
-
     if (checkpoint.ordinalWithinScope > latest) {
       lastChange.set(checkpoint.scopeId, checkpoint.ordinalWithinScope);
     }
   }
-
   // `scopes` is by name already, and the sort is stable.
   return [...scopes].sort(
     (left, right) => (lastChange.get(right.scopeId) ?? -1) - (lastChange.get(left.scopeId) ?? -1),
@@ -521,16 +472,12 @@ export function threadGitRepositories(input: {
             ? [{ repositoryPath: folder.path, name: folder.name, cwd: folder.path }]
             : [],
         );
-
   if (reached.length === 0) return input.changed;
-
   // A checkpoint scope keeps the folder it was captured in, which a moved thread has left.
   const reachedByPath = new Map(
     reached.map((repository) => [repository.repositoryPath, repository]),
   );
-
   const listed = new Set(input.changed.map((repository) => repository.repositoryPath));
-
   return [
     ...input.changed.map(
       (repository) => reachedByPath.get(repository.repositoryPath) ?? repository,
@@ -550,18 +497,13 @@ function taskFolderSections(
   const byPath = new Map(
     taskFolder.repositories.map((repository) => [repository.repositoryPath, repository]),
   );
-
   const ordered = new Set<string>();
-
   for (const scope of changed) {
     if (byPath.has(scope.repositoryPath)) ordered.add(scope.repositoryPath);
   }
-
   for (const repository of taskFolder.repositories) ordered.add(repository.repositoryPath);
-
   const worktrees = [...ordered].map((repositoryPath) => {
     const repository = byPath.get(repositoryPath)!;
-
     return {
       key: repositoryPath,
       name: repository.name,
@@ -569,10 +511,8 @@ function taskFolderSections(
       origin: "worktree" as const,
     };
   });
-
   const inside = changed.flatMap((scope) => {
     const relative = relativeFolderPath(taskFolder.root, scope.cwd);
-
     return byPath.has(scope.repositoryPath) ||
       relative === undefined ||
       !isRelativePathInsideFolder(relative, taskFolder.root)
@@ -586,7 +526,6 @@ function taskFolderSections(
           },
         ];
   });
-
   return [...worktrees, ...inside];
 }
 
@@ -610,33 +549,26 @@ export function threadRepositorySections(input: {
   readonly reachesTracked?: boolean | undefined;
 }): ThreadRepositorySections {
   const sections: ThreadRepositorySection[] = [];
-
   if (input.taskFolder != null) {
     sections.push(...taskFolderSections(input.taskFolder, input.changed));
   } else {
     const seen = new Set<string>(input.threadCwd === null ? [] : [input.threadCwd]);
-
     const add = (section: ThreadRepositorySection) => {
       if (seen.has(section.key)) return;
       seen.add(section.key);
       sections.push(section);
     };
-
     for (const pin of input.reachesTracked === false ? [] : input.pinned) {
       add({ key: pin.repositoryPath, name: pin.name, cwd: pin.repositoryPath, origin: "pinned" });
     }
-
     for (const scope of input.changed) {
       add({ key: scope.repositoryPath, name: scope.name, cwd: scope.cwd, origin: "changed" });
     }
   }
-
   if (sections.length === 0) return NO_SECTIONS;
-
   if (input.showAll || sections.length <= THREAD_REPOSITORY_SECTIONS_VISIBLE) {
     return { visible: sections, hidden: NO_SECTIONS.hidden };
   }
-
   return {
     visible: sections.slice(0, THREAD_REPOSITORY_SECTIONS_VISIBLE),
     hidden: sections.slice(THREAD_REPOSITORY_SECTIONS_VISIBLE),
@@ -658,7 +590,6 @@ export function unpinThreadRepository(
   repositoryPath: string,
 ): ReadonlyArray<PinnedThreadRepository> {
   const next = pinned.filter((entry) => entry.repositoryPath !== repositoryPath);
-
   return next.length === pinned.length ? pinned : next;
 }
 
@@ -671,7 +602,6 @@ export function pinnableThreadRepositories(input: {
   const shown = new Set(
     [...input.sections.visible, ...input.sections.hidden].map((section) => section.key),
   );
-
   return input.folders.flatMap((folder) =>
     folder.state !== "git" || folder.path === input.threadCwd || shown.has(folder.path)
       ? []
@@ -687,7 +617,6 @@ export function addableTaskFolderRepositories(input: {
   const present = new Set(
     input.taskFolder.repositories.map((repository) => repository.repositoryPath),
   );
-
   return input.folders.flatMap((folder) =>
     folder.state !== "git" ||
     folder.path === input.taskFolder.projectRoot ||
@@ -717,13 +646,16 @@ export function worktreeRepositoryChoices(input: {
   return input.folders.flatMap((folder) => {
     if (folder.state !== "git" || folder.hasCommits === false) return [];
     const relativePath = relativeFolderPath(input.projectRoot, folder.path);
-
     return [
-      relativePath === undefined ||
-      relativePath === "" ||
-      !isRelativePathInsideFolder(relativePath, input.projectRoot)
-        ? { repositoryPath: folder.path, name: folder.name }
-        : { repositoryPath: folder.path, name: folder.name, relativePath },
+      {
+        repositoryPath: folder.path,
+        name: folder.name,
+        ...(relativePath === undefined ||
+        relativePath === "" ||
+        !isRelativePathInsideFolder(relativePath, input.projectRoot)
+          ? {}
+          : { relativePath }),
+      },
     ];
   });
 }
@@ -753,13 +685,11 @@ export function resolveWorktreeRepositorySelection(
     readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
     readonly chosen: ReadonlyArray<string> | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorktreeRepositorySelection {
   const { choices, chosen } = input;
-
   if (choices === null) {
     const selected = chosen ?? [];
-
     return {
       selected,
       label: resolve(msg("Repositories")),
@@ -767,18 +697,14 @@ export function resolveWorktreeRepositorySelection(
       strategyRepositories: chosen?.map((path) => ({ path })),
     };
   }
-
   const takesAllByDefault = choices.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX;
   const wanted = chosen === undefined ? null : new Set(chosen);
-
   const selected = choices.flatMap((choice) =>
     (wanted === null ? takesAllByDefault : wanted.has(choice.repositoryPath))
       ? [choice.repositoryPath]
       : [],
   );
-
   const needsChoice = chosen === undefined && !takesAllByDefault;
-
   return {
     selected,
     label: needsChoice
@@ -817,11 +743,10 @@ export function repositorySectionSummary(
   status: VcsStatusResult | null | undefined,
 ): RepositorySectionSummary | null {
   if (status == null) return null;
-
   return {
     branch: status.refName,
     isRepository: status.isRepo,
-    changedFiles: status.workingTree.files.length,
+    changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
     pullRequest: status.pr,
@@ -831,11 +756,9 @@ export function repositorySectionSummary(
 const TRUNCATION_MARKER = /(?:\r?\n){1,2}\[truncated\]\s*$/;
 const QUOTED_PATH = String.raw`"(?:[^"\\]|\\.)*"`;
 const GIT_HEADER_PATHS = new RegExp(`^(${QUOTED_PATH}|a/.*?) (${QUOTED_PATH}|b/.*)$`);
-
 const BINARY_FILES = new RegExp(
   `^Binary files (${QUOTED_PATH}|.+?) and (${QUOTED_PATH}|.+) differ$`,
 );
-
 const HEADER_PATH_LINES = [
   ["--- ", "a/"],
   ["+++ ", "b/"],
@@ -848,16 +771,13 @@ const HEADER_PATH_LINES = [
 function pathInFolder(token: string, folder: string, side: "a/" | "b/" | ""): string {
   const quoted = token.length >= 2 && token.startsWith('"') && token.endsWith('"');
   const path = quoted ? unquoteGitPatchPath(token) : token;
-
   if (path === "/dev/null" || !path.startsWith(side)) return token;
-
   return quoteGitPatchPath(`${side}${folder}/${path.slice(side.length)}`);
 }
 
 function gitHeaderPaths(paths: string): readonly [string, string] | null {
   // An unchanged name is repeated, which settles where a name holding " b/" ends.
   const middle = (paths.length - 1) / 2;
-
   if (
     Number.isInteger(middle) &&
     paths.startsWith("a/") &&
@@ -866,45 +786,34 @@ function gitHeaderPaths(paths: string): readonly [string, string] | null {
   ) {
     return [paths.slice(0, middle), paths.slice(middle + 1)];
   }
-
   const match = GIT_HEADER_PATHS.exec(paths);
-
   return match ? [match[1]!, match[2]!] : null;
 }
 
 function patchInFolder(patch: string, folder: string): string {
   let inHeader = false;
-
   return patch
     .split("\n")
     .map((line) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
         const paths = gitHeaderPaths(line.slice("diff --git ".length));
-
         return paths === null
           ? line
           : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
       }
-
       if (!inHeader) return line;
-
       if (line.startsWith("@@") || line === "GIT binary patch") {
         inHeader = false;
-
         return line;
       }
-
       for (const [lead, side] of HEADER_PATH_LINES) {
         if (!line.startsWith(lead)) continue;
         const tab = line.endsWith("\t") ? "\t" : "";
         const token = line.slice(lead.length, line.length - tab.length);
-
         return `${lead}${pathInFolder(token, folder, side)}${tab}`;
       }
-
       const binary = BINARY_FILES.exec(line);
-
       return binary
         ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
           `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
@@ -920,22 +829,17 @@ function patchInFolder(patch: string, folder: string): string {
  */
 export function reviewTurnDiffText(diff: Parameters<typeof turnDiffSections>[0]): string {
   const sections = turnDiffSections(diff, "");
-
   if (sections.every((section) => section.repositoryPath === null)) return diff.diff;
   let truncated = false;
-
   const patches = sections.map((section) => {
     const marker = TRUNCATION_MARKER.exec(section.diff);
     truncated ||= marker !== null;
     const text = marker === null ? section.diff : section.diff.slice(0, marker.index);
-
     const patch =
       section.relativePath === "" || section.relativePath === "."
         ? text
         : patchInFolder(text, section.relativePath);
-
     return patch.endsWith("\n") ? patch : `${patch}\n`;
   });
-
   return `${patches.join("")}${truncated ? "\n[truncated]" : ""}`;
 }

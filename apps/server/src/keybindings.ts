@@ -65,7 +65,6 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
 
       encode: Effect.fn("keybindings.encode")(function* (resolved) {
         const key = encodeShortcut(resolved.shortcut);
-
         if (!key) {
           return yield* Effect.fail(
             new SchemaIssue.InvalidValue({
@@ -75,7 +74,6 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
         }
 
         const when = resolved.whenAst ? encodeWhenAst(resolved.whenAst) : undefined;
-
         return {
           key,
           command: resolved.command,
@@ -91,10 +89,8 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
 function keybindingRuleIdentity(rule: KeybindingRule): string {
   const shortcut = parseKeybindingShortcut(rule.key);
   const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
-
   if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
   const whenAst = parseKeybindingWhenExpression(rule.when);
-
   return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
 }
 
@@ -102,43 +98,68 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
+function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+  const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
+  if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
+  return rule;
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
-  readonly alongside: KeybindingRule;
-  readonly rule: KeybindingRule;
+  readonly match: KeybindingRule;
+  readonly add?: KeybindingRule;
+  readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "thread.next:ctrl+tab",
+    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:ctrl+shift+tab",
+    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  {
     id: "composer.sendBackground:mod+enter",
-    alongside: {
-      key: "mod+alt+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
-    rule: {
-      key: "mod+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
+    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
+  },
+  {
+    id: "thread.steerQueuedMessage:ctrl+enter",
+    match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+  },
+  // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
+  // would also outrank the new Mac rule as the shortcut the Usage page shows.
+  {
+    id: "usage.period.month:mod+alt+3",
+    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
+    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
+  },
+  {
+    id: "usage.period.quarter:mod+alt+4",
+    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
-
   if (!parsed) return null;
   const encoded = encodeShortcut(parsed);
-
   if (!encoded) return null;
-
-  return `${encoded}\u0000${rule.when ?? ""}`;
+  if (rule.when === undefined) return `${encoded}\u0000`;
+  const whenAst = parseKeybindingWhenExpression(rule.when);
+  return `${encoded}\u0000${whenAst ? encodeWhenAst(whenAst) : rule.when}`;
 }
 
 function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {
   const leftContext = keybindingShortcutContext(left);
   const rightContext = keybindingShortcutContext(right);
-
   if (!leftContext || !rightContext) return false;
-
   return leftContext === rightContext;
 }
 
@@ -150,7 +171,6 @@ function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): Keybinding
 
 function replaceTargetFromUpsertInput(input: ServerUpsertKeybindingInput): KeybindingRule | null {
   if (!input.replace) return null;
-
   return input.replace.when === undefined
     ? { key: input.replace.key, command: input.replace.command }
     : { key: input.replace.key, command: input.replace.command, when: input.replace.when };
@@ -158,22 +178,14 @@ function replaceTargetFromUpsertInput(input: ServerUpsertKeybindingInput): Keybi
 
 function encodeShortcut(shortcut: KeybindingShortcut): string | null {
   const modifiers: string[] = [];
-
   if (shortcut.modKey) modifiers.push("mod");
-
   if (shortcut.metaKey) modifiers.push("meta");
-
   if (shortcut.ctrlKey) modifiers.push("ctrl");
-
   if (shortcut.altKey) modifiers.push("alt");
-
   if (shortcut.shiftKey) modifiers.push("shift");
-
   if (!shortcut.key) return null;
-
   if (shortcut.key !== "+" && shortcut.key.includes("+")) return null;
   const key = shortcut.key === " " ? "space" : shortcut.key;
-
   return [...modifiers, key].join("+");
 }
 
@@ -217,7 +229,6 @@ export interface KeybindingsChangeEvent {
 
 function trimIssueMessage(message: string): string {
   const trimmed = message.trim();
-
   return trimmed.length > 0 ? trimmed : "Invalid keybindings configuration.";
 }
 
@@ -286,7 +297,6 @@ const make = Effect.gen(function* () {
   const startedDeferred = yield* Deferred.make<void, KeybindingsConfigError>();
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
-
   const emitChange = Effect.fn("keybindings.emitChange")(function* (
     configState: KeybindingsConfigState,
   ) {
@@ -340,14 +350,12 @@ const make = Effect.gen(function* () {
 
     return rawConfig.map((entry) => {
       const decodedRule = decodeKeybindingRuleExit(entry);
-
       if (
-        Predicate.isTagged(decodedRule, "Success") &&
-        Predicate.isTagged(decodeResolvedKeybindingFromConfigExit(decodedRule.value), "Success")
+        decodedRule._tag === "Success" &&
+        decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
       ) {
-        return { value: decodedRule.value, rule: decodedRule.value };
+        return { value: entry, rule: decodedRule.value };
       }
-
       return { value: entry, rule: null };
     });
   });
@@ -356,32 +364,30 @@ const make = Effect.gen(function* () {
     {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
+      readonly entries: ReadonlyArray<unknown>;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [] };
+      return { keybindings: [], issues: [], entries: [] };
     }
 
     const rawConfig = yield* readRawConfig;
     const decodedEntries = decodeRawKeybindingsEntriesExit(rawConfig);
-
-    if (Predicate.isTagged(decodedEntries, "Failure")) {
+    if (decodedEntries._tag === "Failure") {
       const detail = `expected JSON array (${Cause.pretty(decodedEntries.cause)})`;
-
       return {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
+        entries: [],
       };
     }
 
     const keybindings: KeybindingRule[] = [];
     const issues: ServerConfigIssue[] = [];
-
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
-
-      if (Predicate.isTagged(decodedRule, "Failure")) {
+      if (decodedRule._tag === "Failure") {
         const detail = Cause.pretty(decodedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
@@ -394,8 +400,7 @@ const make = Effect.gen(function* () {
       }
 
       const resolvedRule = decodeResolvedKeybindingFromConfigExit(decodedRule.value);
-
-      if (Predicate.isTagged(resolvedRule, "Failure")) {
+      if (resolvedRule._tag === "Failure") {
         const detail = Cause.pretty(resolvedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
@@ -406,23 +411,20 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-
       keybindings.push(decodedRule.value);
     }
 
-    return { keybindings, issues };
+    return { keybindings, issues, entries: decodedEntries.value };
   });
 
   const appliedMigrationsPath = path.join(
     path.dirname(keybindingsConfigPath),
     "keybindings-migrations",
   );
-
   const readAppliedMigrationIds = fs.readFileString(appliedMigrationsPath).pipe(
     Effect.map((contents) => new Set(contents.split("\n").filter((line) => line.length > 0))),
     Effect.orElseSucceed(() => new Set<string>()),
   );
-
   const recordAppliedMigrations = (ids: Iterable<string>) =>
     writeFileStringAtomically({
       filePath: appliedMigrationsPath,
@@ -483,14 +485,12 @@ const make = Effect.gen(function* () {
 
   const reloadConfigState = Effect.gen(function* () {
     yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-
     return yield* loadConfigStateFromCacheOrDisk;
   });
 
   const reloadAndEmit = Effect.gen(function* () {
     const configState = yield* reloadConfigState;
     yield* emitChange(configState);
-
     return configState;
   });
 
@@ -498,11 +498,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const previousState = yield* Ref.get(lastEmittedStateRef);
       const configState = yield* reloadConfigState;
-
       if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
         yield* emitChange(configState);
       }
-
       return configState;
     }),
   );
@@ -510,30 +508,23 @@ const make = Effect.gen(function* () {
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
       const appliedMigrationIds = yield* readAppliedMigrationIds;
-
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
-
       const configExists = yield* readConfigExists;
-
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-
         if (pendingLateDefaults.length > 0) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
             ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
           ]);
         }
-
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-
         return;
       }
 
       const runtimeConfig = yield* loadRuntimeCustomKeybindingsConfig();
-
       if (runtimeConfig.issues.length > 0) {
         yield* Effect.logWarning(
           "skipping startup keybindings default sync because config has issues",
@@ -543,30 +534,24 @@ const make = Effect.gen(function* () {
           },
         );
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-
         return;
       }
-
       const customConfig = runtimeConfig.keybindings;
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
-
       const shortcutConflictWarnings: Array<{
         defaultCommand: KeybindingRule["command"];
         conflictingCommand: KeybindingRule["command"];
         key: string;
         when: string | null;
       }> = [];
-
       for (const defaultRule of DEFAULT_KEYBINDINGS) {
         if (existingCommands.has(defaultRule.command)) {
           continue;
         }
-
         const conflictingEntry = customConfig.find((entry) =>
           hasSameShortcutContext(entry, defaultRule),
         );
-
         if (conflictingEntry) {
           shortcutConflictWarnings.push({
             defaultCommand: defaultRule.command,
@@ -576,23 +561,23 @@ const make = Effect.gen(function* () {
           });
           continue;
         }
-
         missingDefaults.push(defaultRule);
       }
-
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
+        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      );
+      for (const { add } of matchedDefaults) {
         if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+              hasSameShortcutContext(entry, add) ||
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          missingDefaults.push(add);
         }
       }
-
       for (const conflict of shortcutConflictWarnings) {
         yield* Effect.logWarning("skipping default keybinding due to shortcut conflict", {
           path: keybindingsConfigPath,
@@ -603,14 +588,12 @@ const make = Effect.gen(function* () {
           reason: "shortcut context already used by existing rule",
         });
       }
-
       if (missingDefaults.length > 0) {
         const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
           customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
             ? Result.succeed(defaultRule.command)
             : Result.failVoid,
         );
-
         if (matchingDefaults.length > 0) {
           yield* Effect.logWarning("default keybinding rule already defined in user config", {
             path: keybindingsConfigPath,
@@ -623,7 +606,6 @@ const make = Effect.gen(function* () {
       const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
       const defaultsToAppend = missingDefaults.slice(0, availableSlots);
       const skippedDefaults = missingDefaults.slice(availableSlots);
-
       if (skippedDefaults.length > 0) {
         yield* Effect.logWarning("skipping default keybinding backfill at max entries", {
           path: keybindingsConfigPath,
@@ -631,22 +613,27 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-
-      if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
-      }
-
-      const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
+      const replacements = matchedDefaults.filter(
+        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
       );
-
+      if (defaultsToAppend.length > 0 || replacements.length > 0) {
+        // With no issues every entry decoded, so the written-back raw entries line up by index.
+        const updatedConfig = customConfig.map(
+          (entry, index) =>
+            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
+            runtimeConfig.entries[index],
+        );
+        yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
+      }
+      const settledLateDefaults = pendingLateDefaults.filter(
+        (late) => !late.add || !skippedDefaults.includes(late.add),
+      );
       if (settledLateDefaults.length > 0) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
           ...settledLateDefaults.map((late) => late.id),
         ]);
       }
-
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),
   );
@@ -674,7 +661,6 @@ const make = Effect.gen(function* () {
       const directory = path.dirname(filePath);
       const resolvedFilePath = path.resolve(filePath);
       const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
-
       return fs.watch(directory, { onReady: markReady }).pipe(
         Stream.filter((event) => path.resolve(directory, event.path) === resolvedFilePath),
         Stream.as(undefined),
@@ -690,21 +676,17 @@ const make = Effect.gen(function* () {
       Effect.option,
       Effect.map(Option.getOrUndefined),
     );
-
     const linkTargetReady = yield* Deferred.make<void>();
-
     // `undefined` is an unresolvable chain (a cycle mid-retarget): nothing to watch yet, but keep polling.
     const watchLinkTarget = (linkTargetPath: string | undefined) => {
       if (linkTargetPath === undefined || linkTargetPath === keybindingsConfigPathResolved) {
         return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
       }
-
       return watchDirectoryReplacements(
         (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
         Stream.unwrap(
           Effect.gen(function* () {
             const registered = yield* Deferred.make<void>();
-
             return Stream.merge(
               watchFileChanges(linkTargetPath, registered).pipe(Stream.ignoreCause({ log: true })),
               // Startup reloads once ready. Later watches trigger their own reload.
@@ -721,12 +703,10 @@ const make = Effect.gen(function* () {
         ),
       );
     };
-
     // A link further along the chain is replaced where no watch here sees it, so poll for it.
     const linkTargetWatch = Stream.unwrap(
       Effect.gen(function* () {
         const linkTargetPath = yield* resolveLinkTarget;
-
         const retargeted =
           linkTargetPath === keybindingsConfigPathResolved
             ? Stream.never
@@ -735,7 +715,6 @@ const make = Effect.gen(function* () {
                 Stream.filter((next) => next !== linkTargetPath),
                 Stream.as(true),
               );
-
         return Stream.merge(
           watchLinkTarget(linkTargetPath).pipe(Stream.as(false)),
           retargeted,
@@ -745,7 +724,6 @@ const make = Effect.gen(function* () {
         );
       }),
     ).pipe(Stream.repeat(Schedule.forever));
-
     const linkTargetEvents = watchDirectoryReplacements(
       (ready) => watchFileChanges(keybindingsConfigPath, ready),
       linkTargetWatch,
@@ -761,7 +739,6 @@ const make = Effect.gen(function* () {
         );
       }),
     );
-
     const debouncedKeybindingsEvents = Stream.merge(keybindingsEvents, linkTargetEvents).pipe(
       Stream.debounce(Duration.millis(100)),
     );
@@ -777,13 +754,10 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.gen(function* () {
-    const alreadyStarted = yield* Ref.get(startedRef);
-
+    const alreadyStarted = yield* Ref.getAndSet(startedRef, true);
     if (alreadyStarted) {
       return yield* Deferred.await(startedDeferred);
     }
-
-    yield* Ref.set(startedRef, true);
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
@@ -794,10 +768,8 @@ const make = Effect.gen(function* () {
     });
 
     const startupExit = yield* Effect.exit(startup);
-
-    if (Predicate.isTagged(startupExit, "Failure")) {
+    if (startupExit._tag === "Failure") {
       yield* Deferred.failCause(startedDeferred, startupExit.cause).pipe(Effect.orDie);
-
       return yield* Effect.failCause(startupExit.cause);
     }
 
@@ -825,20 +797,14 @@ const make = Effect.gen(function* () {
           const replaceTarget = replaceTargetFromUpsertInput(input);
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
-
           if (
-            (!replaceTarget ||
-              (replaceTarget.command === rule.command &&
-                DEFAULT_KEYBINDINGS.some((entry) => isSameKeybindingRule(entry, replaceTarget)))) &&
             !customConfig.some(({ rule: entry }) => entry?.command === rule.command) &&
-            Predicate.isTagged(decodeResolvedKeybindingFromConfigExit(rule), "Success")
+            decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
           ) {
             const customRules = customConfig.flatMap(({ rule: entry }) => (entry ? [entry] : []));
-
             const visibleBindings = mergeWithDefaultKeybindings(
               compileResolvedKeybindingsConfig(customRules),
             ).filter((entry) => entry.command === rule.command);
-
             siblingDefaults = DEFAULT_KEYBINDINGS.filter((entry) => {
               if (
                 entry.command !== rule.command ||
@@ -847,27 +813,21 @@ const make = Effect.gen(function* () {
               ) {
                 return false;
               }
-
               const resolved = compileResolvedKeybindingRule(entry);
-
               return (
                 resolved &&
                 visibleBindings.some((binding) => isSameResolvedKeybindingRule(binding, resolved))
               );
             });
           }
-
           const retainedConfig = customConfig.filter(({ rule: entry }) => {
             if (!entry) return true;
-
             return (
               (!replaceTarget || !isSameKeybindingRule(entry, replaceTarget)) &&
               !isSameKeybindingRule(entry, rule)
             );
           });
-
           const availableSlots = MAX_KEYBINDINGS_COUNT - 1;
-
           if (
             siblingDefaults.length > 0 &&
             retainedConfig.length + siblingDefaults.length > availableSlots
@@ -877,22 +837,18 @@ const make = Effect.gen(function* () {
               detail: "Not enough room to save this shortcut and its inherited shortcuts.",
             });
           }
-
           const nextConfig = [
             ...siblingDefaults,
             ...retainedConfig.slice(-availableSlots).map(({ value }) => value),
             rule,
           ];
-
           if (retainedConfig.length > availableSlots) {
             yield* Effect.logWarning("truncating keybindings config to max entries", {
               path: keybindingsConfigPath,
               maxEntries: MAX_KEYBINDINGS_COUNT,
             });
           }
-
           yield* writeConfigAtomically(nextConfig);
-
           return yield* reloadAndEmit;
         }),
       ),
@@ -901,13 +857,10 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
           const target = keybindingRuleFromInput(input);
-
           const nextConfig = customConfig.filter(
             ({ rule }) => !rule || !isSameKeybindingRule(rule, target),
           );
-
           yield* writeConfigAtomically(nextConfig.map(({ value }) => value));
-
           return yield* reloadAndEmit;
         }),
       ),

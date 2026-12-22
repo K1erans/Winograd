@@ -7,9 +7,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
-  resolveClaudeCapabilitiesCacheKey,
-  resolveClaudeContinuationGroupKey,
-  buildClaudeEnvironment,
+  makeClaudeCapabilitiesCacheKey,
+  makeClaudeContinuationGroupKey,
+  makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
@@ -23,11 +23,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const resolved = path.resolve(NodeOS.homedir(), ".claude-work");
 
         expect(yield* resolveClaudeHomePath({ homePath })).toBe(resolved);
-        expect((yield* buildClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
-        expect(yield* resolveClaudeContinuationGroupKey({ homePath })).toBe(
-          `claude:home:${resolved}`,
-        );
-        expect(yield* resolveClaudeCapabilitiesCacheKey({ binaryPath: "claude", homePath })).toBe(
+        expect((yield* makeClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath })).toBe(`claude:home:${resolved}`);
+        expect(yield* makeClaudeCapabilitiesCacheKey({ binaryPath: "claude", homePath })).toBe(
           `claude\0${resolved}\0`,
         );
       }),
@@ -40,7 +38,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const environment = { CLAUDE_CONFIG_DIR: inherited };
 
         expect(yield* resolveClaudeHomePath({ homePath: "" }, environment)).toBe(inherited);
-        expect(yield* resolveClaudeContinuationGroupKey({ homePath: "" }, environment)).toBe(
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: "" }, environment)).toBe(
           `claude:home:${inherited}`,
         );
 
@@ -59,7 +57,6 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
-
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
           CLAUDECODE: "1",
@@ -69,7 +66,6 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           ELECTRON_RUN_AS_NODE: "1",
           KEEP: "1",
         };
-
         const instance = [
           { name: "CLAUDE_CODE_ENTRYPOINT", value: "instance", sensitive: false },
           { name: "CLAUDE_EFFORT", value: "low", sensitive: false },

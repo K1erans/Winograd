@@ -24,18 +24,19 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
+import packageJson from "../../package.json" with { type: "json" };
 
 const CURSOR_PRESENTATION = {
   displayName: "Grok Build",
   supportsConversationRollback: true,
   showInteractionModeToggle: true,
 } as const;
-
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
 
 const CURSOR_SDK_CATALOG_TIMEOUT_MS = 15_000;
+const CURSOR_SDK_VERSION = packageJson.dependencies["@cursor/sdk"];
 
 export const buildInitialCursorProviderSnapshot = Effect.fn(
   "CursorProviderStatus.buildInitialCursorProviderSnapshot",
@@ -83,13 +84,11 @@ function getCursorFallbackModels(
 
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];
-
   for (const part of value.split(/[\s_-]+/g)) {
     if (part.length > 0) {
       parts.push(part.charAt(0).toUpperCase() + part.slice(1).toLowerCase());
     }
   }
-
   return parts.join(" ");
 }
 
@@ -102,7 +101,6 @@ function cursorSdkDefaultParameterValue(model: SDKModel, parameterId: string): s
 export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapabilities {
   const seen = new Set<string>();
   const optionDescriptors: Array<ProviderOptionDescriptor> = [];
-
   const parameters = (model.parameters ?? [])
     .map((parameter, index) => ({ parameter, index }))
     .toSorted(
@@ -110,24 +108,19 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
         cursorSdkParameterPriority(left.parameter.id) -
           cursorSdkParameterPriority(right.parameter.id) || left.index - right.index,
     );
-
   for (const { parameter } of parameters) {
     const nativeId = parameter.id.trim();
     const id = cursorSdkProviderOptionId(nativeId);
-
     if (!nativeId || !id || seen.has(id)) {
       continue;
     }
-
     seen.add(id);
 
     const values = parameter.values.flatMap((entry) => {
       const value = entry.value.trim();
-
       if (!value) {
         return [];
       }
-
       return [
         {
           value,
@@ -135,7 +128,6 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
         },
       ];
     });
-
     if (values.length === 0) {
       continue;
     }
@@ -143,7 +135,6 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
     const label = parameter.displayName?.trim() || toTitleCaseWords(id);
     const defaultValue = cursorSdkDefaultParameterValue(model, nativeId);
     const normalizedValues = new Set(values.map((entry) => entry.value.toLowerCase()));
-
     if (values.length === 2 && normalizedValues.has("true") && normalizedValues.has("false")) {
       if (defaultValue === "true" || defaultValue === "false") {
         optionDescriptors.push(
@@ -156,7 +147,6 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
       } else {
         optionDescriptors.push(buildBooleanOptionDescriptor({ id, label }));
       }
-
       continue;
     }
 
@@ -164,9 +154,10 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
       buildSelectOptionDescriptor({
         id,
         label,
-        options: values.map((entry) =>
-          entry.value === defaultValue ? { ...entry, isDefault: true } : { ...entry },
-        ),
+        options: values.map((entry) => ({
+          ...entry,
+          ...(entry.value === defaultValue ? { isDefault: true } : {}),
+        })),
       }),
     );
   }
@@ -178,33 +169,22 @@ export function buildCursorDiscoveredModelsFromSdk(
   models: ReadonlyArray<SDKModel>,
 ): ReadonlyArray<ServerProviderModel> {
   const seen = new Set<string>();
-
   return models.flatMap((model) => {
     const slug = model.id.trim();
     const name = model.displayName.trim();
-
     if (!slug || !name || seen.has(slug)) {
       return [];
     }
-
     seen.add(slug);
     const aliases = model.aliases?.map((alias) => alias.trim()).filter(Boolean) ?? [];
-
     return [
-      (aliases.length > 0
-        ? {
-            slug,
-            name,
-            aliases,
-            isCustom: false,
-            capabilities: buildCursorCapabilitiesFromSdkModel(model),
-          }
-        : {
-            slug,
-            name,
-            isCustom: false,
-            capabilities: buildCursorCapabilitiesFromSdkModel(model),
-          }) satisfies ServerProviderModel,
+      {
+        slug,
+        name,
+        ...(aliases.length > 0 ? { aliases } : {}),
+        isCustom: false,
+        capabilities: buildCursorCapabilitiesFromSdkModel(model),
+      } satisfies ServerProviderModel,
     ];
   });
 }
@@ -212,17 +192,17 @@ export function buildCursorDiscoveredModelsFromSdk(
 function cursorSdkAuth(user: SDKUser | undefined, type: "api-key" | "browser"): ServerProviderAuth {
   const email = user?.userEmail?.trim();
   const apiKeyName = user?.apiKeyName.trim();
-
-  const label =
-    type === "browser"
-      ? "Grok Build account"
-      : apiKeyName
-        ? `Grok Build API key (${apiKeyName})`
-        : "Grok Build API key";
-
-  return email
-    ? { status: "authenticated", type, label, email }
-    : { status: "authenticated", type, label };
+  return {
+    status: "authenticated",
+    type,
+    label:
+      type === "browser"
+        ? "Grok Build account"
+        : apiKeyName
+          ? `Grok Build API key (${apiKeyName})`
+          : "Grok Build API key",
+    ...(email ? { email } : {}),
+  };
 }
 
 interface CursorProviderProbeResult {
@@ -234,15 +214,12 @@ interface CursorProviderProbeResult {
 
 function joinProviderMessages(...messages: ReadonlyArray<string | undefined>): string | undefined {
   const parts: Array<string> = [];
-
   for (const message of messages) {
     const trimmed = message?.trim();
-
     if (trimmed) {
       parts.push(trimmed);
     }
   }
-
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
@@ -254,7 +231,6 @@ function buildCursorProviderSnapshot(input: {
   readonly discoveryWarning?: string;
 }): ServerProviderDraft {
   const message = joinProviderMessages(input.parsed.message, input.discoveryWarning);
-
   return buildServerProvider({
     presentation: CURSOR_PRESENTATION,
     enabled: input.cursorSettings.enabled,
@@ -265,26 +241,14 @@ function buildCursorProviderSnapshot(input: {
       EMPTY_CAPABILITIES,
     ),
     slashCommands: [COMPACT_SLASH_COMMAND],
-    probe: message
-      ? {
-          installed: true,
-          version: input.parsed.version,
-          status:
-            input.discoveryWarning && input.parsed.status === "ready"
-              ? "warning"
-              : input.parsed.status,
-          auth: input.parsed.auth,
-          message,
-        }
-      : {
-          installed: true,
-          version: input.parsed.version,
-          status:
-            input.discoveryWarning && input.parsed.status === "ready"
-              ? "warning"
-              : input.parsed.status,
-          auth: input.parsed.auth,
-        },
+    probe: {
+      installed: true,
+      version: input.parsed.version,
+      status:
+        input.discoveryWarning && input.parsed.status === "ready" ? "warning" : input.parsed.status,
+      auth: input.parsed.auth,
+      ...(message ? { message } : {}),
+    },
   });
 }
 
@@ -313,7 +277,6 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
   }
 
   const sdkApiKey = environment?.CURSOR_API_KEY?.trim();
-
   if (!sdkApiKey) {
     return buildServerProvider({
       presentation: CURSOR_PRESENTATION,
@@ -331,17 +294,14 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
   }
 
   const sdkCatalog = yield* CursorSdkCatalog.CursorSdkCatalog;
-
   const timeoutMs = resolveProviderProbeTimeoutMs(
     "cursor",
     CURSOR_SDK_CATALOG_TIMEOUT_MS,
     environment,
   );
-
   const readCatalog = Effect.suspend(() => sdkCatalog.read(sdkApiKey)).pipe(
     Effect.timeoutOption(timeoutMs),
   );
-
   // api.cursor.com latency is intermittent; one slow read should not flip the provider to error.
   const catalogResult = yield* readCatalog.pipe(
     Effect.filterOrElse(Option.isSome, () => readCatalog),
@@ -354,7 +314,6 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
     });
     const failure = catalogResult.failure;
     let message = "Cursor SDK catalog request failed. Check server logs for details.";
-
     if (failure.authenticationFailure) {
       message =
         authenticationType === "browser"
@@ -366,7 +325,6 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
           ? "Grok Build needs a paid plan to run in Winograd. Upgrade this account or sign in with a different one."
           : "Grok Build needs a paid plan to run in Winograd. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.";
     }
-
     return buildServerProvider({
       presentation: CURSOR_PRESENTATION,
       enabled: cursorSettings.enabled,
@@ -400,29 +358,17 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
 
   const snapshot = catalogResult.success.value;
   const discoveredModels = buildCursorDiscoveredModelsFromSdk(snapshot.models);
-
-  return buildCursorProviderSnapshot(
-    discoveredModels.length === 0
-      ? {
-          checkedAt,
-          cursorSettings,
-          parsed: {
-            version: null,
-            status: "ready",
-            auth: cursorSdkAuth(snapshot.user, authenticationType),
-          },
-          discoveredModels,
-          discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
-        }
-      : {
-          checkedAt,
-          cursorSettings,
-          parsed: {
-            version: null,
-            status: "ready",
-            auth: cursorSdkAuth(snapshot.user, authenticationType),
-          },
-          discoveredModels,
-        },
-  );
+  return buildCursorProviderSnapshot({
+    checkedAt,
+    cursorSettings,
+    parsed: {
+      version: CURSOR_SDK_VERSION,
+      status: "ready",
+      auth: cursorSdkAuth(snapshot.user, authenticationType),
+    },
+    discoveredModels,
+    ...(discoveredModels.length === 0
+      ? { discoveryWarning: "Cursor SDK model discovery returned no built-in models." }
+      : {}),
+  });
 });

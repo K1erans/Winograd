@@ -13,11 +13,9 @@ export interface WideMarkdownBlockOptions {
 
 function stripBlockquotePrefixes(line: string): string {
   let content = line;
-
   while (BLOCKQUOTE_PREFIX.test(content)) {
     content = content.replace(BLOCKQUOTE_PREFIX, "");
   }
-
   return content;
 }
 
@@ -36,7 +34,6 @@ function hasIndentedCodeBlock(lines: ReadonlyArray<string>): boolean {
       } else {
         break;
       }
-
       index += 1;
     }
 
@@ -49,18 +46,15 @@ function hasOrderedListItem(lines: ReadonlyArray<string>): boolean {
 
   for (const rawLine of lines) {
     const line = stripBlockquotePrefixes(rawLine);
-
     if (ORDERED_LIST_ITEM.test(line)) {
       return true;
     }
 
     const nestedMatch = INDENTED_ORDERED_LIST_ITEM.exec(line);
-
     const parentMatch =
       nestedMatch === null || previousNonEmptyLine === null
         ? null
         : ANY_LIST_ITEM.exec(previousNonEmptyLine);
-
     if (
       nestedMatch?.[1] !== undefined &&
       parentMatch?.[1] !== undefined &&
@@ -79,11 +73,9 @@ function hasOrderedListItem(lines: ReadonlyArray<string>): boolean {
 
 function isTableDelimiterRow(line: string): boolean {
   const trimmed = line.trim();
-
   if (!trimmed.includes("|") || !trimmed.includes("-")) {
     return false;
   }
-
   return /^[|\-: \t]+$/.test(trimmed);
 }
 
@@ -94,24 +86,18 @@ export function hasWideMarkdownBlock(
   if (FENCED_CODE_BLOCK.test(text)) {
     return true;
   }
-
   const lines = text.split("\n");
-
   if (options.includeBlockquotes === true && lines.some((line) => BLOCKQUOTE_PREFIX.test(line))) {
     return true;
   }
-
   if (hasIndentedCodeBlock(lines)) {
     return true;
   }
-
   if (options.includeOrderedLists !== false && hasOrderedListItem(lines)) {
     return true;
   }
-
   if (!text.includes("|")) {
     return false;
   }
-
   return lines.some(isTableDelimiterRow);
 }

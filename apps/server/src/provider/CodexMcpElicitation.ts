@@ -1,11 +1,8 @@
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import type * as Types from "effect/Types";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
-import { Predicate, Match } from "effect";
 
 const NullableMcpElicitationString = Schema.NullOr(Schema.String);
-
 const McpElicitationMetadata = Schema.Struct({
   app: Schema.optionalKey(NullableMcpElicitationString),
   app_name: Schema.optionalKey(NullableMcpElicitationString),
@@ -33,7 +30,12 @@ const McpElicitationMetadata = Schema.Struct({
     ),
   ),
 });
-
+const CodexMcpToolApprovalMetadata = Schema.Struct({
+  codex_approval_kind: Schema.Literal("mcp_tool_call"),
+  tool_name: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/)),
+  persist: Schema.Array(Schema.String),
+});
+const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -52,12 +54,10 @@ const McpElicitationFormField = Schema.Struct({
     ),
   ),
 });
-
 const McpElicitationForm = Schema.Struct({
   properties: Schema.optionalKey(Schema.Record(Schema.String, McpElicitationFormField)),
   required: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 });
-
 const isMcpElicitationMetadata = Schema.is(McpElicitationMetadata);
 const isMcpElicitationForm = Schema.is(McpElicitationForm);
 
@@ -70,9 +70,7 @@ function mcpElicitationPersistenceDecision(
   value: string,
 ): McpElicitationPersistenceDecision | null {
   const normalized = value.toLowerCase();
-
   if (normalized.includes("session")) return "acceptForSession";
-
   if (
     normalized.includes("always") ||
     normalized.includes("permanent") ||
@@ -81,7 +79,6 @@ function mcpElicitationPersistenceDecision(
   ) {
     return "acceptAlways";
   }
-
   return null;
 }
 
@@ -96,7 +93,6 @@ function mcpElicitationFormFields(payload: McpElicitationResponseInput) {
   if (payload.mode === "url" || !isMcpElicitationForm(payload.requestedSchema)) {
     return undefined;
   }
-
   return payload.requestedSchema;
 }
 
@@ -104,7 +100,6 @@ function mcpElicitationFieldOptions(field: typeof McpElicitationFormField.Type) 
   if (field.oneOf) {
     return field.oneOf.map((option) => ({ value: option.const, label: option.title }));
   }
-
   return (field.enum ?? []).map((value, index) => ({
     value,
     label: field.enumNames?.[index],
@@ -123,16 +118,10 @@ function isMcpElicitationPersistenceField(
   );
 }
 
-interface McpElicitationDescription {
-  readonly appName: string;
-  readonly options: ReadonlyArray<ProviderApprovalOption>;
-}
-
 export function describeMcpElicitation(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
-): McpElicitationDescription {
+): { readonly appName: string; readonly options: ReadonlyArray<ProviderApprovalOption> } {
   const metadata = isMcpElicitationMetadata(payload._meta) ? payload._meta : undefined;
-
   const appName =
     metadata?.app_name ??
     metadata?.appName ??
@@ -145,29 +134,22 @@ export function describeMcpElicitation(
     metadata?.connector_name ??
     metadata?.connectorName ??
     payload.serverName;
-
   const persistenceOptions = new Map<McpElicitationPersistenceDecision, string>();
   const persist = metadata?.persist;
-
-  for (const value of Predicate.isString(persist) ? [persist] : (persist ?? [])) {
+  for (const value of typeof persist === "string" ? [persist] : (persist ?? [])) {
     const decision = mcpElicitationPersistenceDecision(value);
-
     if (decision) persistenceOptions.set(decision, "");
   }
-
   if (metadata?.allowPersistentApproval) {
     persistenceOptions.set("acceptAlways", "");
   }
 
   const form = mcpElicitationFormFields(payload);
-
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     for (const option of mcpElicitationFieldOptions(field)) {
       const decision = mcpElicitationPersistenceDecision(option.value);
-
       if (decision) persistenceOptions.set(decision, option.label ?? "");
     }
-
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       persistenceOptions.set("acceptAlways", field.title ?? "");
     }
@@ -201,6 +183,127 @@ export function describeMcpElicitation(
   };
 }
 
+export function persistableCodexMcpTool(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): string | undefined {
+  const metadata = payload._meta;
+  const form = mcpElicitationFormFields(payload);
+  if (
+    !isCodexMcpToolApprovalMetadata(metadata) ||
+    !metadata.persist.includes("always") ||
+    form === undefined ||
+    Object.keys(form.properties ?? {}).length !== 0 ||
+    (form.required?.length ?? 0) !== 0
+  ) {
+    return undefined;
+  }
+  return metadata.tool_name;
+}
+
+// The Claude SDK drops the server's `_meta.persist`, so the schema is the only session signal it passes on.
+// Fail closed: require either a bare session-scope token or an explicit approving word with no negation.
+const SESSION_SCOPE_WORDS = new Set([
+  "current",
+  "during",
+  "entire",
+  "for",
+  "in",
+  "only",
+  "session",
+  "the",
+  "this",
+  "whole",
+]);
+
+const APPROVING_CHOICE_WORDS = new Set([
+  "accept",
+  "accepted",
+  "allow",
+  "allowed",
+  "approve",
+  "approved",
+  "enable",
+  "enabled",
+  "grant",
+  "granted",
+  "ok",
+  "permit",
+  "permitted",
+  "persist",
+  "remember",
+  "trust",
+  "trusted",
+  "unblock",
+  "unblocked",
+  "yes",
+]);
+
+const NEGATED_CHOICE_WORDS = new Set([
+  "ban",
+  "banned",
+  "block",
+  "blocked",
+  "cancel",
+  "canceled",
+  "cancelled",
+  "cannot",
+  "cant",
+  "decline",
+  "declined",
+  "deny",
+  "denied",
+  "disable",
+  "disabled",
+  "disallow",
+  "disallowed",
+  "dismiss",
+  "dismissed",
+  "dont",
+  "forbid",
+  "forbidden",
+  "never",
+  "no",
+  "not",
+  "prevent",
+  "prevented",
+  "prohibit",
+  "prohibited",
+  "refuse",
+  "refused",
+  "reject",
+  "rejected",
+  "revoke",
+  "revoked",
+  "skip",
+  "skipped",
+  "stop",
+  "wont",
+]);
+
+// Whole words only, camelCase split first, so "unblock" is not read as a denial.
+function isApprovingSessionChoice(value: string): boolean {
+  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
+  const words = value
+    .replace(/['’]/g, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
+    return false;
+  }
+  return (
+    words.every((word) => SESSION_SCOPE_WORDS.has(word)) ||
+    words.some((word) => APPROVING_CHOICE_WORDS.has(word))
+  );
+}
+
+export function mcpElicitationOffersSessionApproval(payload: McpElicitationResponseInput): boolean {
+  return Object.values(mcpElicitationFormFields(payload)?.properties ?? {}).some((field) =>
+    mcpElicitationFieldOptions(field).some((option) => isApprovingSessionChoice(option.value)),
+  );
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
@@ -215,18 +318,17 @@ export function toMcpElicitationResponse(
     return { action: "cancel" };
   }
 
-  const persist = Match.value(decision).pipe(
-    Match.when("acceptForSession", () => "session"),
-    Match.when("acceptAlways", () => "always"),
-    Match.orElse(() => undefined),
-  );
-
+  const persist =
+    decision === "acceptForSession"
+      ? "session"
+      : decision === "acceptAlways"
+        ? "always"
+        : undefined;
   const form = mcpElicitationFormFields(payload);
   const content: Record<string, Schema.Json> = {};
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const options = mcpElicitationFieldOptions(field);
-
     const chosenOption = options.find((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
@@ -234,7 +336,6 @@ export function toMcpElicitationResponse(
             option.value.trim(),
           ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
-
     if (chosenOption) {
       content[key] = chosenOption.value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
@@ -248,13 +349,9 @@ export function toMcpElicitationResponse(
     return { action: "cancel" };
   }
 
-  const response: Types.Mutable<EffectCodexSchema.McpServerElicitationRequestResponse> = {
+  return {
     action: "accept",
+    ...(persist ? { _meta: { persist } } : {}),
+    ...(form ? { content } : {}),
   };
-
-  if (persist) response._meta = { persist };
-
-  if (form) response.content = content;
-
-  return response;
 }

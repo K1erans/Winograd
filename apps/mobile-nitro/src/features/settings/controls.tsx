@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
@@ -8,24 +7,35 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
-/** A settings page body: grouped sections on the screen color, inset like the RN app. */
+/**
+ * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
+ * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
+ */
+// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
+export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+
 export function SettingsPage(props: {
   readonly children: ReactNode;
   readonly refreshControl?: RefreshControl;
+  /** See ScrollPage. */
+  readonly lazy?: boolean;
+  /** Space between children; 0 when each child is one row of a section that spaces itself. */
+  readonly gap?: number;
 }) {
   const theme = useTheme();
-
   return (
     <ScrollPage
-      gap={28}
-      paddingTop={16}
+      gap={props.gap ?? SETTINGS_SECTION_GAP}
+      paddingTop={Platform.OS === "ios" ? rem(1) : 16}
       paddingBottom={24}
-      paddingHorizontal={16}
-      background={theme.screen}
+      paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
+      background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
+      lazy={props.lazy === true}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}
@@ -35,7 +45,6 @@ export function SettingsPage(props: {
 
 export function Note(props: { readonly children: string; readonly tone?: "danger" }) {
   const theme = useTheme();
-
   return (
     <Text
       fontSize={14}
@@ -55,7 +64,6 @@ function RowBody(props: {
   readonly trailing?: ReactNode;
 }) {
   const theme = useTheme();
-
   return (
     <View
       layout={{
@@ -78,7 +86,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
             {props.description}
           </Text>
         )}
@@ -97,18 +105,16 @@ export function ChoiceRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   const body = (
     <RowBody
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
       trailing={
-        props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : undefined
+        props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
     />
   );
-
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
@@ -128,7 +134,6 @@ export function SwitchGlyph(props: {
   const height = classic ? 31 : 28;
   const thumbWidth = classic ? 27 : 39;
   const thumbHeight = classic ? 27 : 24;
-
   return (
     <View
       layout={{
@@ -168,7 +173,6 @@ export function Switch(props: {
 }) {
   const disabled = props.disabled === true;
   const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
-
   return disabled ? (
     glyph
   ) : (
@@ -186,7 +190,6 @@ export function ToggleRow(props: {
 }) {
   const on = props.value === true;
   const disabled = props.disabled === true || props.value === null;
-
   const body = (
     <RowBody
       title={props.title}
@@ -195,7 +198,6 @@ export function ToggleRow(props: {
       trailing={<SwitchGlyph on={on} disabled={disabled} />}
     />
   );
-
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
 }
 
@@ -210,15 +212,17 @@ export function ConfirmRow(props: {
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
+  /** Runs on the first tap, for an action that must confirm exactly what was shown then. */
+  readonly onArm?: () => void;
   readonly onConfirm: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
-
-  const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
-
+  const iconTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
+  const textTint =
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.foreground;
   const content = (
     <View
       layout={{
@@ -230,8 +234,8 @@ export function ConfirmRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={iconTint} />
+      <Text fontSize={17} color={textTint} numberOfLines={0} layout={{ flex: 1 }}>
         {armed ? props.confirmTitle : props.title}
       </Text>
       {armed ? (
@@ -247,18 +251,15 @@ export function ConfirmRow(props: {
       )}
     </View>
   );
-
   if (props.disabled === true) return content;
-
   return (
     <Pressable
       onPress={() => {
         if (!armed) {
+          props.onArm?.();
           setArmed(true);
-
           return;
         }
-
         setArmed(false);
         props.onConfirm();
       }}
@@ -268,7 +269,7 @@ export function ConfirmRow(props: {
   );
 }
 
-/** A tinted action row; `busy` swaps its title for progress text and ignores taps. */
+/** An action row; `busy` swaps its title for progress text and ignores taps. */
 export function ActionRow(props: {
   readonly icon: string;
   readonly title: string;
@@ -279,8 +280,6 @@ export function ActionRow(props: {
 }) {
   const theme = useTheme();
   const inert = props.disabled === true || props.busy === true;
-  const tint = inert ? theme.tertiary : theme.primary;
-
   const content = (
     <View
       layout={{
@@ -292,13 +291,17 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
+      <Text
+        fontSize={17}
+        color={inert ? theme.tertiary : theme.foreground}
+        numberOfLines={0}
+        layout={{ flex: 1 }}
+      >
         {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
       </Text>
     </View>
   );
-
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
@@ -329,11 +332,9 @@ export function TextBlock(props: {
   readonly tone?: "danger";
 }) {
   const theme = useTheme();
-
   const lines = props.lines.filter(
-    (line): line is string => Predicate.isString(line) && line !== "",
+    (line): line is string => typeof line === "string" && line !== "",
   );
-
   return (
     <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
       {props.title === undefined ? null : (

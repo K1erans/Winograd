@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { resolveT3McpToolDefinition, type T3McpToolPresentation } from "./t3McpToolPresentation.ts";
@@ -76,6 +76,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["List simulators and emulators", msg("List simulators and emulators")],
   ["Open a device in the Device panel", msg("Open a device in the Device panel")],
   ["Take a screenshot of the device", msg("Take a screenshot of the device")],
+  ["Request Device Desktop access", msg("Request Device Desktop access")],
   ["Close a device", msg("Close a device")],
   ["Run a scheduled task", msg("Run a scheduled task")],
   ["Manage queued messages", msg("Manage queued messages")],
@@ -127,16 +128,14 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** @public */
-export function resolveT3McpToolPresentation<TInput = undefined>(
+export function resolveT3McpToolPresentation(
   toolName: string | null | undefined,
-  input?: TInput,
-  resolve: M = mFallback,
+  input?: unknown,
+  resolve: M = mSource,
 ): T3McpToolPresentation | null {
   const definition = resolveT3McpToolDefinition(toolName, input);
-
   if (definition === null) return null;
   const displayName = DISPLAY_NAMES.get(definition.displayName);
-
   return {
     displayName: displayName === undefined ? definition.displayName : resolve(displayName),
     logo: "t3-code",

@@ -91,7 +91,11 @@ const make = Effect.gen(function* () {
         workspace: shell.worktreePath || project.value.workspaceRoot,
       };
     },
-    Effect.mapError(() => new DesktopError({ reason: "workspace" })),
+    Effect.catch((cause) =>
+      Effect.logWarning("Desktop workspace lookup failed", { cause }).pipe(
+        Effect.andThen(Effect.fail(new DesktopError({ reason: "workspace" }))),
+      ),
+    ),
   );
 
   const initialize = Effect.tryPromise({
@@ -113,9 +117,10 @@ const make = Effect.gen(function* () {
   );
 
   const connectDevices = Effect.fn("TestDesktop.connectDevices")(function* () {
-    const devices = yield* auth
-      .listConnectDevices()
-      .pipe(Effect.mapError(() => new DesktopError({ reason: "storage" })));
+    const devices = yield* auth.listConnectDevices().pipe(
+      Effect.tapError((cause) => Effect.logWarning("Listing Connect devices failed", { cause })),
+      Effect.mapError(() => new DesktopError({ reason: "storage" })),
+    );
 
     return devices.map((d) => {
       const approvedAt = DateTime.toEpochMillis(d.approvedAt);

@@ -5,11 +5,13 @@ import { useState, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
@@ -19,7 +21,6 @@ import {
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "./ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
-import { Predicate } from "effect";
 
 interface ProjectFilePickerProps {
   readonly setOpen: (open: boolean) => void;
@@ -34,7 +35,6 @@ function HighlightedFuzzyText(props: {
 
   const parts: ReactNode[] = [];
   let cursor = 0;
-
   for (const [start, end] of groupMatchRanges(props.indices)) {
     if (cursor < start) parts.push(props.value.slice(cursor, start));
     parts.push(
@@ -44,10 +44,15 @@ function HighlightedFuzzyText(props: {
     );
     cursor = end;
   }
-
   if (cursor < props.value.length) parts.push(props.value.slice(cursor));
 
   return <span className="text-muted-foreground">{parts}</span>;
+}
+
+function getPendingMessage(query: string, resolve: MessageResolver): string {
+  return query.trim().length > 0
+    ? resolve(msg("Searching workspace files…"))
+    : resolve(msg("Indexing workspace files…"));
 }
 
 function getEmptyStateMessage(
@@ -57,19 +62,14 @@ function getEmptyStateMessage(
   resolve: MessageResolver,
 ): string {
   if (error) return error;
-  const isSearching = query.trim().length > 0;
-
-  if (isPending)
-    return isSearching
-      ? resolve(msg("Searching workspace files…"))
-      : resolve(msg("Indexing workspace files…"));
-
-  return isSearching ? resolve(msg("No matching files.")) : resolve(msg("No files found."));
+  if (isPending) return getPendingMessage(query, resolve);
+  return query.trim().length > 0
+    ? resolve(msg("No matching files."))
+    : resolve(msg("No files found."));
 }
 
 function EmptyProjectFilePicker() {
   const gt = useGT();
-
   return (
     <CommandPaletteContent
       aria-label={gt`File picker`}
@@ -93,7 +93,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const messages = useMessages();
   const [query, setQuery] = useState("");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
-
   const result = useProjectFilePickerQuery(
     target.environmentId,
     target.cwd,
@@ -102,12 +101,10 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     undefined,
     messages,
   );
-
   const { resolvedTheme } = useTheme();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
   const hasMatchedQuery = /\S/.test(result.matchedQuery);
-
   const items: CommandPaletteActionItem[] = matches.map((match) => ({
     kind: "action",
     value: `file:${match.path}`,
@@ -132,10 +129,19 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
+  const hasPendingKeptRows = result.isPending && items.length > 0;
+  const shownPendingKeptRows = useDelayedStatus(
+    "project-file-picker",
+    hasPendingKeptRows ? true : null,
+    150,
+  );
+  const isSearchingKeptRows = hasPendingKeptRows && shownPendingKeptRows !== null;
   // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
-    ? highlightedItemValue
-    : (items[0]?.value ?? null);
+  const activeItemValue = isSearchingKeptRows
+    ? null
+    : items.some((item) => item.value === highlightedItemValue)
+      ? highlightedItemValue
+      : (items[0]?.value ?? null);
 
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, messages);
 
@@ -144,12 +150,20 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       aria-label={gt`File picker`}
       autoHighlight="always"
       escapeLabel={gt({ context: "button, leaves the file picker" })`Back`}
-      footerActionLabel={gt`Open file`}
+      footerActionLabel={isSearchingKeptRows ? undefined : gt`Open file`}
+      footerTrailing={
+        isSearchingKeptRows ? (
+          <span className="flex items-center gap-1.5 text-xs">
+            <Spinner size="xs" tone="muted" />
+            {getPendingMessage(query, messages)}
+          </span>
+        ) : null
+      }
       inputProps={{ placeholder: gt`Search files…` }}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
-        setHighlightedItemValue(Predicate.isString(value) ? value : null);
+        setHighlightedItemValue(typeof value === "string" ? value : null);
       }}
       onValueChange={(value) => {
         setHighlightedItemValue(null);

@@ -15,16 +15,11 @@ export function useThreadContextDrop(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the target element to thread-context drop events and marks old drops inactive
   useEffect(() => {
     const target = targetRef.current;
-
     if (!target) return;
     let active = true;
-
-    // SAFETY: only the thread context drag dispatches this event, with drop refs as its detail.
     const listener = (event: Event) =>
       handleDrop((event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail, () => active);
-
     target.addEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
-
     return () => {
       active = false;
       target.removeEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
@@ -53,7 +48,6 @@ const listeners = new Set<() => void>();
 function setGhost(next: ThreadContextDragGhost | null) {
   if (ghost === next) return;
   ghost = next;
-
   for (const listener of listeners) listener();
 }
 
@@ -61,7 +55,6 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
   return useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
-
       return () => listeners.delete(listener);
     },
     () => ghost,
@@ -84,13 +77,11 @@ export function moveThreadContextDrag(
   label: { title: string; count: number },
 ) {
   const target = findDropTarget(point);
-
   if (target !== overTarget) {
     overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
-
   setGhost({ x: point.x, y: point.y, ...label });
 }
 
@@ -105,10 +96,8 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   const target = findDropTarget(point);
-
   if (!target || threads.length === 0) return false;
   target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
-
   return true;
 }
 

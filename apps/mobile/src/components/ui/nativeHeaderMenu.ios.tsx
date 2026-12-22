@@ -2,11 +2,9 @@ import { perfProbe } from "../../features/development/perf-probe-hooks";
 import { Toolbar } from "./Toolbar";
 
 import type { AppBarMenu, AppBarMenuItem } from "./AppBar.types";
-import { Predicate } from "effect";
 
 function renderMenuItems(items: ReadonlyArray<AppBarMenuItem>) {
   const probe = perfProbe;
-
   return items.map((item) =>
     "items" in item ? (
       <Toolbar.Menu key={item.id} title={item.title} icon={item.icon} inline={item.inline}>
@@ -41,7 +39,7 @@ export function createNativeHeaderMenu(menu: AppBarMenu) {
       key={menu.title}
       title={menu.title}
       accessibilityLabel={menu.title}
-      icon={Predicate.isString(menu.icon) ? menu.icon : menu.icon.ios}
+      icon={typeof menu.icon === "string" ? menu.icon : menu.icon.ios}
       separateBackground={menu.separateBackground ?? true}
     >
       {menu.status ? <Toolbar.Label>{menu.status}</Toolbar.Label> : null}

@@ -14,11 +14,9 @@ const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null);
 const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
   Atom.make((get): string | null => {
     const openThreadRef = parseScopedThreadKey(openThreadKey);
-
     if (openThreadRef === null) return openThreadKey;
     const threads = get(environmentThreadShells.quietThreadShellsAtom);
     const rowRef = resolveListedAncestorThreadRef(openThreadRef, threads);
-
     return scopedThreadKey(rowRef.environmentId, rowRef.threadId);
   }),
 );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
 import { pipe } from "effect/Function";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -6,13 +6,17 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
 } from "@t3tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
+import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
+  resolveDesktopAppControlAddress,
+} from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,8 +33,7 @@ import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import * as DesktopObservability from "./DesktopObservability.ts";
-import { Predicate } from "effect";
+import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -65,14 +68,14 @@ function invalidResponse(requestId: string, message: string): DesktopAppActivati
 
 function requestIdFromUnknown(value: unknown): string {
   if (
-    Predicate.isObjectOrArray(value) &&
+    typeof value === "object" &&
+    value !== null &&
     "requestId" in value &&
-    Predicate.isString(value.requestId) &&
+    typeof value.requestId === "string" &&
     value.requestId.trim().length > 0
   ) {
     return value.requestId;
   }
-
   return "invalid-request";
 }
 
@@ -82,17 +85,13 @@ async function prepareUnixDirectory(input: {
 }): Promise<boolean> {
   const created = await NodeFSP.mkdir(input.directory, { recursive: true, mode: 0o700 });
   const stat = await NodeFSP.lstat(input.directory);
-
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
     throw new Error(`${input.directory} is not a directory.`);
   }
-
   if (input.userId !== undefined && stat.uid !== input.userId) {
     throw new Error(`${input.directory} is owned by another user.`);
   }
-
   await NodeFSP.chmod(input.directory, 0o700);
-
   return created !== undefined;
 }
 
@@ -111,6 +110,7 @@ function closeServer(server: NodeNet.Server): Promise<void> {
 }
 
 export async function startDesktopAppControlServer(input: {
+  readonly platform: NodeJS.Platform;
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
@@ -119,7 +119,6 @@ export async function startDesktopAppControlServer(input: {
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
   const sockets = new Set<NodeNet.Socket>();
-
   const handleConnection = (socket: NodeNet.Socket) => {
     sockets.add(socket);
     socket.setEncoding("utf8");
@@ -132,34 +131,28 @@ export async function startDesktopAppControlServer(input: {
 
     const finish = (response: DesktopAppActivationResponse) => {
       responseSent = true;
-
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     };
 
     socket.on("data", (chunk) => {
       if (handled) return;
       buffer += chunk;
-
       if (Buffer.byteLength(buffer, "utf8") > MAX_REQUEST_BYTES) {
         handled = true;
         finish(invalidResponse("invalid-request", "The desktop app request is too large."));
-
         return;
       }
 
       const newline = buffer.indexOf("\n");
-
       if (newline === -1) return;
       handled = true;
       socket.setTimeout(0);
       const line = buffer.slice(0, newline);
       let parsed: unknown;
-
       try {
         parsed = JSON.parse(line);
       } catch {
         finish(invalidResponse("invalid-request", "The desktop app request is not valid JSON."));
-
         return;
       }
 
@@ -169,10 +162,8 @@ export async function startDesktopAppControlServer(input: {
           (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
           finish,
         );
-
         return;
       }
-
       activeRequestId = parsed.requestId;
       void input.handle(parsed).then(finish, () => {
         finish(
@@ -183,7 +174,6 @@ export async function startDesktopAppControlServer(input: {
     socket.on("error", () => socket.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
-
       if (!responseSent && activeRequestId !== null) input.cancel(activeRequestId);
     });
   };
@@ -191,17 +181,14 @@ export async function startDesktopAppControlServer(input: {
   const listen = (address: string) =>
     new Promise<NodeNet.Server>((resolve, reject) => {
       const server = NodeNet.createServer(handleConnection);
-
       const onError = (error: Error) => {
         server.removeListener("listening", onListening);
         reject(error);
       };
-
       const onListening = () => {
         server.removeListener("error", onError);
         resolve(server);
       };
-
       server.once("error", onError);
       server.once("listening", onListening);
       server.listen(address);
@@ -212,18 +199,15 @@ export async function startDesktopAppControlServer(input: {
   const bindUnix = async (directory: string, mode: "take-over" | "claim-free") => {
     const staging = NodePath.join(directory, `${NodeCrypto.randomBytes(6).toString("hex")}.tmp`);
     const server = await listen(staging);
-
     try {
       await NodeFSP.chmod(staging, 0o600);
       const inode = await inodeAt(staging);
-
       if (mode === "take-over") {
         await NodeFSP.rename(staging, input.address);
       } else {
         await NodeFSP.link(staging, input.address);
         await NodeFSP.unlink(staging);
       }
-
       return { server, inode };
     } catch (error) {
       await closeServer(server);
@@ -233,7 +217,6 @@ export async function startDesktopAppControlServer(input: {
 
   let server: NodeNet.Server;
   let inode: number | null = null;
-
   if (input.directory === null) {
     server = await listen(input.address);
   } else {
@@ -241,45 +224,39 @@ export async function startDesktopAppControlServer(input: {
     ({ server, inode } = await bindUnix(input.directory, "take-over"));
   }
 
-  let closed = false;
-
+  const controller = new AbortController();
+  const { signal } = controller;
   const reclaimOnce = async () => {
     // Replacing an existing socket would let two apps trade the path indefinitely.
-    if (closed || input.directory === null || (await inodeAt(input.address)) !== null) return;
-
+    if (signal.aborted || input.directory === null || (await inodeAt(input.address)) !== null)
+      return;
     if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
       // Directory watches follow inodes, so recreate the watch after directory replacement.
       watchDirectory(input.directory);
     }
-
     const next = await bindUnix(input.directory, "claim-free").catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === "EEXIST") return null;
         throw error;
       },
     );
-
     if (next === null) return;
     const previous = server;
     ({ server, inode } = next);
     previous.close();
   };
-
   let pendingReclaim = Promise.resolve();
-
   const reclaim = () => {
     const run = pendingReclaim.then(reclaimOnce);
     pendingReclaim = run.catch(() => undefined);
-
     return run;
   };
-
   let watcher: NodeFS.FSWatcher | null = null;
-
   const watchDirectory = (directory: string) => {
+    // Closing a directory watch can block Electron's main thread on the macOS FSEvents daemon.
+    if (input.platform === "darwin") return;
     watcher?.close();
     watcher = null;
-
     try {
       watcher = NodeFS.watch(directory, { persistent: false }, () => {
         reclaim().catch(input.onReclaimError);
@@ -289,26 +266,35 @@ export async function startDesktopAppControlServer(input: {
       input.onReclaimError(error);
     }
   };
-
+  const checkSocket = async () => {
+    while (!signal.aborted) {
+      await reclaim().catch(input.onReclaimError);
+      if (input.platform !== "darwin") return;
+      await NodeTimersPromises.setTimeout(MACOS_SOCKET_RECLAIM_INTERVAL_MS, undefined, {
+        signal,
+        ref: false,
+      });
+    }
+  };
   if (input.directory !== null) {
     watchDirectory(input.directory);
     // Catch a removal that happened before the watcher started.
-    reclaim().catch(input.onReclaimError);
+    void checkSocket().catch((error) => {
+      if (!signal.aborted) input.onReclaimError(error);
+    });
   }
 
   return {
     reclaim,
     close: async () => {
-      if (closed) return;
-      closed = true;
+      if (signal.aborted) return;
+      controller.abort();
       // Reclaim can replace the watcher; close it afterward.
       await pendingReclaim;
       watcher?.close();
-
       for (const socket of sockets) socket.destroy();
       await closeServer(server);
       server.removeAllListeners();
-
       if (inode !== null && (await inodeAt(input.address)) === inode) {
         await NodeFSP.unlink(input.address).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") throw error;
@@ -327,7 +313,7 @@ export class DesktopAppActivation extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopAppActivation") {}
 
-const { logWarning } = DesktopObservability.makeComponentLogger("desktop-app-activation");
+const { logWarning } = makeComponentLogger("desktop-app-activation");
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -337,7 +323,6 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const userId = yield* HostProcess.UserId;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-
   const address = resolveDesktopAppControlAddress({
     stateDir: path.resolve(desktopEnvironment.stateDir),
     platform: desktopEnvironment.platform,
@@ -345,7 +330,6 @@ export const make = Effect.gen(function* () {
     userId,
     joinPath: path.join,
   });
-
   let registeredWebContents: Electron.WebContents | null = null;
   let detachRendererListeners: (() => void) | null = null;
 
@@ -373,6 +357,7 @@ export const make = Effect.gen(function* () {
         try: () =>
           startDesktopAppControlServer({
             ...address,
+            platform: desktopEnvironment.platform,
             userId,
             handle: (request) => broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
@@ -394,28 +379,22 @@ export const make = Effect.gen(function* () {
     setRendererReady: Effect.fn("DesktopAppActivation.setRendererReady")(function* (ready) {
       if (!ready) {
         clearRegisteredRenderer();
-
         return;
       }
-
       const main = yield* electronWindow.main;
-
       if (Option.isNone(main)) return;
       const webContents = main.value.webContents;
-
       if (webContents.isDestroyed()) return;
 
       if (registeredWebContents !== webContents) {
         clearRegisteredRenderer();
         registeredWebContents = webContents;
         const onUnavailable = () => clearRegisteredRenderer();
-
         const onNavigation = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {
           if (event.isMainFrame && !event.isSameDocument) clearRegisteredRenderer();
         };
-
         webContents.on("did-start-navigation", onNavigation);
         webContents.on("render-process-gone", onUnavailable);
         webContents.once("destroyed", onUnavailable);

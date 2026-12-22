@@ -16,9 +16,7 @@ import {
   GraphQLGroup,
   GraphQLResolver,
 } from "effect/graphql";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -35,7 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -78,7 +76,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
-import { createGhProcess } from "./gitHubCliProcess.ts";
+import { makeGhProcess } from "./gitHubCliProcess.ts";
 import {
   PullRequestByNumber,
   PullRequestNode,
@@ -98,7 +96,6 @@ const LenientPullRequestsByHead = GraphQL.query(PullRequestsByHead.name, {
     ),
   }),
 });
-
 const decodePullRequestNode = Schema.decodeUnknownOption(PullRequestNode);
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
@@ -111,30 +108,17 @@ function toChangeRequest(record: NormalizedGitHubPullRequestRecord): ChangeReque
   return { provider: SourceControlProviderKind.make("github"), ...record };
 }
 
-interface MutableDiscoveryAuthAccount {
-  host: string;
-  account: string;
-  active: boolean;
-  authenticated: boolean;
-  error?: string;
-  environmentVariable?: string;
-}
-
 function authAccounts(accounts: ReadonlyArray<GitHubAuthStatusAccount>) {
-  return accounts.map((entry) => {
-    const item: MutableDiscoveryAuthAccount = {
-      host: entry.host,
-      account: entry.account,
-      active: entry.active,
-      authenticated: entry.authenticated,
-    };
-
-    if (entry.error !== null) item.error = entry.error;
-
-    if (entry.environmentVariable !== null) item.environmentVariable = entry.environmentVariable;
-
-    return item;
-  });
+  return accounts.map((entry) => ({
+    host: entry.host,
+    account: entry.account,
+    active: entry.active,
+    authenticated: entry.authenticated,
+    ...(entry.error === null ? {} : { error: entry.error }),
+    ...(entry.environmentVariable === null
+      ? {}
+      : { environmentVariable: entry.environmentVariable }),
+  }));
 }
 
 export function parseGitHubAuth(
@@ -145,15 +129,12 @@ export function parseGitHubAuth(
   const authStatus = parseGitHubAuthStatus(input.stdout);
   const hosts = [...new Set(authStatus.accounts.map((entry) => entry.host))];
   const fallback = findAuthenticatedGitHubAccount(authStatus.accounts);
-
   const orderedHosts = fallback
     ? [fallback.host, ...hosts.filter((host) => host !== fallback.host)]
     : hosts;
-
   const chosen = orderedHosts
     .map((host) => effectiveGitHubAccount(host, authStatus.accounts, settings))
     .find((entry) => entry !== undefined);
-
   const accounts = authStatus.parsed ? { accounts: authAccounts(authStatus.accounts) } : {};
 
   if (chosen) {
@@ -184,7 +165,6 @@ export function parseGitHubAuth(
   }
 
   const failedAccount = authStatus.accounts.find((entry) => entry.active) ?? authStatus.accounts[0];
-
   if (authStatus.parsed) {
     return {
       ...providerAuth({
@@ -244,10 +224,9 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
 export const makeDiscovery = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
-  const process = yield* createGhProcess;
+  const process = yield* makeGhProcess;
   const environment = yield* HostProcess.Environment;
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>
     appSignIn.enabled ? { ...item, appSignIn: true } : item;
 
@@ -260,12 +239,10 @@ export const makeDiscovery = Effect.gen(function* () {
       const current = yield* sourceControlHost.settings
         .getWithSecrets(GitHubClient.definition.kind)
         .pipe(Effect.orElseSucceed(() => undefined));
-
       const settings = readSourceControlHostSettings(
         GitHubClient.settings,
         current?.sourceControlHosts[GitHubClient.definition.kind],
       );
-
       const cli = yield* probeSourceControlProvider({
         cwd,
         process: {
@@ -273,11 +250,9 @@ export const makeDiscovery = Effect.gen(function* () {
         },
         spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
       });
-
       const saved = yield* Effect.result(
         requireSettingsSecretLiteral(settings.tokens["github.com"], current?.secretProviders ?? {}),
       );
-
       if (Result.isFailure(saved) && settings.hosts["github.com"]?.enabled !== false) {
         return offerAppSignIn({
           ...cli,
@@ -289,35 +264,26 @@ export const makeDiscovery = Effect.gen(function* () {
           }),
         });
       }
-
       const savedToken = Result.isSuccess(saved) && saved.success.trim() !== "";
-
       const signedIn =
         appSignIn.enabled && !savedToken && (settings.signIns["github.com"] ?? "").trim() !== "";
-
       const variable = environmentTokenVariable(environment);
       const appName = GitHubClient.APP_SIGN_IN.appName;
-
       const tokenSource = savedToken
         ? "the token saved in Settings"
         : signedIn
           ? `the ${appName} sign-in`
           : variable;
-
       if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
         return offerAppSignIn(cli);
       }
-
       const viewer = yield* api
         .rest({ host: "github.com", operation: "discovery", path: "user" })
         .pipe(Effect.result);
-
       const login = Result.isSuccess(viewer)
         ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
         : undefined;
-
       const accounts = cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts };
-
       return offerAppSignIn({
         ...cli,
         status: "available" as const,
@@ -333,8 +299,7 @@ export const makeDiscovery = Effect.gen(function* () {
                     ? `Signed in with ${appName}.`
                     : `Using ${variable} from the server environment; it overrides the account chosen in Settings.`,
               })
-            : Result.isFailure(viewer) &&
-                !Predicate.isTagged(viewer.failure, "GitHubApiAuthenticationError")
+            : Result.isFailure(viewer) && viewer.failure._tag !== "GitHubApiAuthenticationError"
               ? providerAuth({
                   status: "unknown",
                   host: "github.com",
@@ -356,10 +321,8 @@ export const makeDiscovery = Effect.gen(function* () {
     // Claim disabled hosts so errors identify the setting.
     refineUnknownRemote: ({ context }) => {
       const url = URL.parse(context.provider.baseUrl);
-
       if (!url?.host) return Effect.succeed(null);
       const host = gitHubApiHostForRemote(context.remoteUrl) ?? url.host;
-
       // A timeout or keyring failure propagates: the registry does not keep that answer.
       return api.credential(host).pipe(
         Effect.as(true),
@@ -396,21 +359,8 @@ class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLoo
   },
 ) {}
 
-interface MutableSourceControlProviderErrorInput {
-  provider: SourceControlProviderKind;
-  operation: string;
-  cwd: string;
-  reference?: string;
-  repository?: string;
-  detail: string;
-  cause: unknown;
-  reason?: SourceControlFailureReason;
-}
-
 const failure = (detail: string, cause?: unknown, reason?: SourceControlFailureReason) =>
-  reason === undefined
-    ? new GitHubFailure({ detail, cause })
-    : new GitHubFailure({ detail, cause, reason });
+  new GitHubFailure({ detail, cause, ...(reason === undefined ? {} : { reason }) });
 
 // A gh login confirms a GitHub Enterprise Server whose hostname does not identify its provider.
 const refineRepositoryIdentity: NonNullable<
@@ -422,9 +372,7 @@ const refineRepositoryIdentity: NonNullable<
   if (!identity.rootPath || (identity.provider !== undefined && identity.provider !== "unknown"))
     return identity;
   const remote = parseGitRemoteHost(identity.locator.remoteUrl);
-
   if (remote === null) return identity;
-
   const context = yield* resolveContext({
     cwd: identity.rootPath,
     context: {
@@ -433,7 +381,6 @@ const refineRepositoryIdentity: NonNullable<
       remoteUrl: identity.locator.remoteUrl,
     },
   });
-
   return context?.provider.kind === "github"
     ? { ...identity, provider: SourceControlProviderKind.make("github") }
     : identity;
@@ -441,6 +388,9 @@ const refineRepositoryIdentity: NonNullable<
 
 const PULL_REQUEST_NOT_FOUND = "Pull request not found. Check the PR number or URL and try again.";
 const REPOSITORY_NOT_FOUND = "Repository not found. Check the owner and name and try again.";
+/** For lookups that name no pull request: only the repository can be what GitHub would not show. */
+const repositoryUnreadable = (locator: GitHubRepositoryLocator) =>
+  `GitHub could not find the repository ${locator.owner}/${locator.name} on ${locator.host}, or the credential cannot see it.`;
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
 function rateLimitReset(retryAt: number | undefined): string {
@@ -454,53 +404,56 @@ function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
   notFound = PULL_REQUEST_NOT_FOUND,
 ): GitHubFailure {
-  return Match.value(error).pipe(
-    Match.tagsExhaustive({
-      GitHubCliMissingError: (e) =>
-        failure(
-          "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.",
-          e,
-          "missing-tool",
-        ),
-      GitHubNotSignedInError: (e) => failure(e.message, e, "unauthenticated"),
-      GitHubHostDisabledError: (e) => failure(e.message, e, "unauthenticated"),
-      SettingsSecretUnresolvedError: (e) => failure(e.message, e, "unauthenticated"),
-      GitHubApiAuthenticationError: (e) =>
-        failure(
-          "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
-          e,
-          "unauthenticated",
-        ),
-      GitHubApiRateLimitError: (e) =>
-        failure(
-          `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(e.retryAt)}.`,
-          e,
-          "rate-limited",
-        ),
-      SourceControlRateLimitPausedError: (e) =>
-        failure(
-          `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(e.retryAt)}.`,
-          e,
-          "rate-limited",
-        ),
-      GitHubApiNotFoundError: (e) => failure(notFound, e, "not-found"),
-      GitHubApiResponseError: (e) => {
+  switch (error._tag) {
+    case "GitHubCliMissingError":
+      return failure(
+        "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.",
+        error,
+        "missing-tool",
+      );
+    case "GitHubNotSignedInError":
+    case "GitHubHostDisabledError":
+    case "SettingsSecretUnresolvedError":
+      return failure(error.message, error, "unauthenticated");
+    case "GitHubApiAuthenticationError":
+      return failure(
+        "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
+        error,
+        "unauthenticated",
+      );
+    case "GitHubApiRateLimitError":
+    case "SourceControlRateLimitPausedError":
+      return failure(
+        `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(error.retryAt)}.`,
+        error,
+        "rate-limited",
+      );
+    case "GitHubApiNotFoundError":
+      return failure(
+        error.accessHint === undefined
+          ? notFound
+          : `${notFound} ${error.accessHint} ${ACCESS_HINT_STAKES}`,
+        error,
+        "not-found",
+      );
+    case "GitHubApiResponseError":
+      return failure(
+        error.message.trim() || "GitHub request failed.",
+        error,
         // 422 is GitHub's validation refusal: no commits between the branches, an unknown base or head.
-        const invalid = e.status === 422 ? "invalid" : undefined;
-
-        return failure(
-          e.message.trim() || "GitHub request failed.",
-          e,
-          GitHubRequestPolicy.isForbiddenResponse(e) ? "forbidden" : invalid,
-        );
-      },
-      GitHubApiRequestError: (e) =>
-        failure(e.message.trim() || "GitHub request failed.", e, "unreachable"),
-      GitHubCliFailedError: (e) => failure(e.message.trim() || "GitHub request failed.", e),
-      GitHubCliTimeoutError: (e) => failure(e.message.trim() || "GitHub request failed.", e),
-      GitHubAppSessionError: (e) => failure(e.message.trim() || "GitHub request failed.", e),
-    }),
-  );
+        GitHubRequestPolicy.isForbiddenResponse(error)
+          ? "forbidden"
+          : error.status === 422
+            ? "invalid"
+            : undefined,
+      );
+    case "GitHubApiRequestError":
+      return failure(error.message.trim() || "GitHub request failed.", error, "unreachable");
+    case "GitHubCliFailedError":
+    case "GitHubCliTimeoutError":
+    case "GitHubAppSessionError":
+      return failure(error.message.trim() || "GitHub request failed.", error);
+  }
 }
 
 const notFound = (cause: string) => failure(PULL_REQUEST_NOT_FOUND, new Error(cause));
@@ -511,47 +464,48 @@ const RawRepositorySchema = Schema.Struct({
   ssh_url: TrimmedNonEmptyString,
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
-
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
-  raw: Schema.Schema.Type<typeof RawRepositorySchema>,
+  raw: typeof RawRepositorySchema.Type,
 ): SourceControlRepositoryCloneUrls {
   return { nameWithOwner: raw.full_name, url: raw.html_url, sshUrl: raw.ssh_url };
 }
 
 const decodeViewerLogin = decodeJsonResult(Schema.Struct({ login: TrimmedNonEmptyString }));
 
+const decodeJsonBody = decodeJsonResult(Schema.Unknown);
 const decodeRestPullRequests = decodeJsonResult(Schema.Array(Schema.Unknown));
-
-const RestPullRequestSchema = Schema.Struct({
-  number: Schema.Number,
-  title: Schema.String,
-  html_url: Schema.String,
-  state: Schema.String,
-  draft: Schema.optional(Schema.Boolean),
-  merged_at: Schema.NullOr(Schema.String),
-  closed_at: Schema.NullOr(Schema.String),
-  updated_at: Schema.String,
-  base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ full_name: Schema.String }) }),
-  head: Schema.Struct({
-    ref: Schema.String,
-    sha: Schema.String,
-    repo: Schema.NullOr(
-      Schema.Struct({
-        name: Schema.String,
-        full_name: Schema.String,
-        owner: Schema.Struct({ login: Schema.String, type: Schema.String }),
-      }),
-    ),
+const decodeRestPullRequest = Schema.decodeUnknownOption(
+  Schema.Struct({
+    number: Schema.Number,
+    title: Schema.String,
+    html_url: Schema.String,
+    state: Schema.String,
+    draft: Schema.optional(Schema.Boolean),
+    merged_at: Schema.NullOr(Schema.String),
+    closed_at: Schema.NullOr(Schema.String),
+    updated_at: Schema.String,
+    base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ full_name: Schema.String }) }),
+    head: Schema.Struct({
+      ref: Schema.String,
+      sha: Schema.String,
+      repo: Schema.NullOr(
+        Schema.Struct({
+          name: Schema.String,
+          full_name: Schema.String,
+          owner: Schema.Struct({ login: Schema.String, type: Schema.String }),
+        }),
+      ),
+    }),
   }),
-});
-
-const decodeRestPullRequest = Schema.decodeUnknownOption(RestPullRequestSchema);
+);
 
 /** Reshapes a REST pull request into the GraphQL node so both decode the same way. */
-function restPullRequestNode(pr: Schema.Schema.Type<typeof RestPullRequestSchema>) {
+function restPullRequestNode(entry: unknown) {
+  const pr = Option.getOrNull(decodeRestPullRequest(entry));
+  if (pr === null) return null;
   return {
     number: pr.number,
     title: pr.title,
@@ -587,17 +541,14 @@ const GRAPHQL_STATES: Record<
   merged: ["MERGED"],
   all: ["OPEN", "CLOSED", "MERGED"],
 };
-
 const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
-
 /** Git reads stagger background lookups by ~300ms; gather batches before spending quota. */
 const HEAD_LOOKUP_BATCH_WINDOW = "50 millis";
 const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW = "500 millis";
-
 /** For heads matching 100 PRs each, 50 lookups approached GitHub's ~10s limit; 25 took ~7s. */
 const BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT = 25;
 const HEAD_LOOKUP_MAX_RESPONSE_BYTES = 16_000_000;
@@ -605,7 +556,6 @@ const OWNER_HEAD_SCAN_LIMIT = 100;
 
 function trimmed(value: string): string | null {
   const text = value.trim();
-
   return text.length > 0 ? text : null;
 }
 
@@ -616,11 +566,8 @@ function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequest
   const baseRefName = trimAsciiWhitespace(node.baseRefName) || null;
   const headRefName = trimmed(node.headRefName);
   const updatedAt = DateTime.make(node.updatedAt);
-
   if (node.number < 1 || !title || !url || !baseRefName || !headRefName) return null;
-
   if (Option.isNone(updatedAt)) return null;
-
   return normalizeGitHubPullRequestRecord({
     ...node,
     title,
@@ -629,6 +576,11 @@ function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequest
     headRefName,
     updatedAt: Option.some(DateTime.toUtc(updatedAt.value)),
   });
+}
+
+function restPullRequestRecord(entry: unknown): NormalizedGitHubPullRequestRecord | null {
+  const node = Option.getOrNull(decodePullRequestNode(restPullRequestNode(entry)));
+  return node === null ? null : toPullRequestRecord(node);
 }
 
 export function pullRequestCheckoutBranchName(input: {
@@ -687,32 +639,24 @@ export const make = Effect.gen(function* () {
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
       const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
-
       if (envRepository) {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
-
         if (locator !== null) return locator;
       }
-
       const { host, locator } = resolveGitHubRepository({
         ...(yield* readRemotes(input.cwd)),
         hostHint,
         defaultHost,
       });
-
       if (locator !== null) return locator;
-
       if (input.context) {
         const remote = normalizeGitRemoteUrl(input.context.remoteUrl);
-
         const fallback = parseGitHubRepositorySelector(
           `${host}/${remote.slice(remote.indexOf("/") + 1)}`,
           host,
         );
-
         if (fallback !== null) return fallback;
       }
-
       return yield* failure(
         `No GitHub repository on ${host} was found among this checkout's git remotes.`,
       );
@@ -725,36 +669,41 @@ export const make = Effect.gen(function* () {
     ),
   ).pipe(Effect.provide(GitHubGraphQlClient.layer));
 
-  const graphqlRead = <
-    A,
-    E extends GitHubRequestPolicy.GitHubApiError | GraphQLClientError.GraphQLClientError,
-    R,
-  >(
+  const graphqlRead = <A, E, R>(
     target: GitHubGraphQlClient.GitHubGraphQlTarget["Service"],
     decodeDetail: string,
     effect: Effect.Effect<A, E, R>,
+    notFoundDetail?: string,
   ) =>
     effect.pipe(
       GitHubGraphQlClient.call(target),
       Effect.mapError((error) =>
         GraphQLClientError.isGraphQLClientError(error)
           ? failure(decodeDetail, error)
-          : fromGitHubApiError(error),
+          : fromGitHubApiError(error as GitHubRequestPolicy.GitHubApiError, notFoundDetail),
       ),
     );
 
   const rest = (input: GitHubRest.GitHubRestInput, notFoundDetail?: string) =>
     api.rest(input).pipe(Effect.mapError((error) => fromGitHubApiError(error, notFoundDetail)));
 
+  /** Runs `effect` as the account Settings choose for the repository. */
+  const asAccountOf = <A, E, R>(
+    locator: Pick<GitHubRepositoryLocator, "host" | "owner" | "name">,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    api.withRepositoryAccount(
+      { host: locator.host, repository: `${locator.owner}/${locator.name}` },
+      effect,
+    );
+
   // Batch by host/credential; isolate missing repositories and interactive/background reserves.
   const headResolver = GraphQLResolver.aliased(client.PullRequestsByHead, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(HEAD_LOOKUPS_PER_DOCUMENT));
-
   const interactiveHeadResolver = headResolver.pipe(
     RequestResolver.setDelay(HEAD_LOOKUP_BATCH_WINDOW),
   );
-
   const backgroundHeadResolver = headResolver.pipe(
     RequestResolver.batchN(BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT),
     RequestResolver.setDelay(BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW),
@@ -771,17 +720,14 @@ export const make = Effect.gen(function* () {
     readonly allowReserve: boolean;
   }) {
     const base = yield* resolveRepository(input);
-
     const locator =
       input.repository === undefined
         ? base
         : parseGitHubRepositorySelector(input.repository, base.host);
-
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
     const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
     const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
     const headRefName = ownerMatch?.[2] ?? input.headSelector.trim();
-
     if (ownerMatch) {
       // GraphQL cannot filter heads by owner, and names like a fork's `main` match thousands.
       const query = new URLSearchParams({
@@ -791,64 +737,63 @@ export const make = Effect.gen(function* () {
         direction: "desc",
         per_page: String(OWNER_HEAD_SCAN_LIMIT),
       });
-
-      const response = yield* rest({
-        host: locator.host,
-        operation: "listPullRequestsByHead",
-        allowReserve: input.allowReserve,
-        path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls?${query}`,
-      });
-
+      const response = yield* asAccountOf(
+        locator,
+        rest(
+          {
+            host: locator.host,
+            operation: "listPullRequestsByHead",
+            allowReserve: input.allowReserve,
+            path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls?${query}`,
+          },
+          repositoryUnreadable(locator),
+        ),
+      );
       const decoded = decodeRestPullRequests(response.body);
-
       if (Result.isFailure(decoded)) {
         return yield* failure("GitHub returned an invalid change request list.", decoded.failure);
       }
-
       return decoded.success
-        .flatMap((entry) => {
-          const restPr = Option.getOrNull(decodeRestPullRequest(entry));
-
-          const node =
-            restPr === null
-              ? null
-              : Option.getOrNull(decodePullRequestNode(restPullRequestNode(restPr)));
-
-          const record = node === null ? null : toPullRequestRecord(node);
-
-          return record === null ? [] : [record];
-        })
+        .flatMap((entry) => restPullRequestRecord(entry) ?? [])
         .filter((row) => input.state === "all" || row.state === input.state)
         .slice(0, limit);
     }
-
-    const result = yield* graphqlRead(
-      {
-        host: locator.host,
-        operation: "listPullRequestsByHead",
-        allowReserve: input.allowReserve,
-        // 50 default-branch lookups can each match 100 fork PRs and exceed the usual cap.
-        maxResponseBytes: HEAD_LOOKUP_MAX_RESPONSE_BYTES,
-      },
-      "GitHub returned an invalid change request list.",
-      GraphQLResolver.request(
+    const result = yield* asAccountOf(
+      locator,
+      graphqlRead(
         {
-          owner: locator.owner,
-          name: locator.name,
-          head: headRefName,
-          states: GRAPHQL_STATES[input.state],
-          first: limit,
+          host: locator.host,
+          operation: "listPullRequestsByHead",
+          allowReserve: input.allowReserve,
+          // 50 default-branch lookups can each match 100 fork PRs and exceed the usual cap.
+          maxResponseBytes: HEAD_LOOKUP_MAX_RESPONSE_BYTES,
         },
-        input.allowReserve ? interactiveHeadResolver : backgroundHeadResolver,
+        "GitHub returned an invalid change request list.",
+        GraphQLResolver.request(
+          {
+            owner: locator.owner,
+            name: locator.name,
+            head: headRefName,
+            states: GRAPHQL_STATES[input.state],
+            first: limit,
+          },
+          input.allowReserve ? interactiveHeadResolver : backgroundHeadResolver,
+        ),
+        repositoryUnreadable(locator),
       ),
     );
-
-    if (result.repository === null) return yield* notFound("The repository could not be read.");
-
+    if (result.repository === null) {
+      return yield* fromGitHubApiError(
+        new GitHubRequestPolicy.GitHubApiNotFoundError({
+          host: locator.host,
+          operation: "listPullRequestsByHead",
+        }),
+        repositoryUnreadable(locator),
+      );
+    }
     return (result.repository.pullRequests.nodes ?? []).flatMap((entry) => {
       const node = Option.getOrNull(decodePullRequestNode(entry));
       const record = node === null ? null : toPullRequestRecord(node);
-
       return record === null ? [] : [record];
     });
   });
@@ -861,7 +806,6 @@ export const make = Effect.gen(function* () {
       readonly host?: string | undefined;
     }) {
       const parsed = parsePullRequestReference(input.reference);
-
       if (parsed.kind === "branch") {
         // `gh pr view <branch>` prefers an open pull request, then the newest of any state.
         const lookup = (state: PullRequestListState) =>
@@ -874,36 +818,30 @@ export const make = Effect.gen(function* () {
             context: input.context,
             allowReserve: true,
           });
-
         const [open] = yield* lookup("open");
         const found = open ?? (yield* lookup("all"))[0];
-
         if (found === undefined) return yield* notFound("No pull request has this head branch.");
-
         return found;
       }
-
       const locator = parsed.kind === "url" ? parsed.locator : yield* resolveRepository(input);
       const decodeDetail = "GitHub returned an invalid pull request.";
-
-      const result = yield* graphqlRead(
-        { host: locator.host, operation: "getPullRequest", allowReserve: true },
-        decodeDetail,
-        client.PullRequestByNumber({
-          owner: locator.owner,
-          name: locator.name,
-          number: parsed.number,
-        }),
+      const result = yield* asAccountOf(
+        locator,
+        graphqlRead(
+          { host: locator.host, operation: "getPullRequest", allowReserve: true },
+          decodeDetail,
+          client.PullRequestByNumber({
+            owner: locator.owner,
+            name: locator.name,
+            number: parsed.number,
+          }),
+        ),
       );
-
       const node = result.repository?.pullRequest;
-
       if (node == null) return yield* notFound("The pull request does not exist.");
       const record = toPullRequestRecord(node);
-
       if (record === null)
         return yield* failure(decodeDetail, new Error("Malformed pull request."));
-
       return record;
     },
   );
@@ -911,22 +849,22 @@ export const make = Effect.gen(function* () {
   const readRepository = Effect.fn("GitHubSourceControlProvider.readRepository")(function* (
     locator: GitHubRepositoryLocator,
   ) {
-    const response = yield* rest(
-      {
-        host: locator.host,
-        operation: "getRepository",
-        path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`,
-        allowReserve: true,
-      },
-      REPOSITORY_NOT_FOUND,
+    const response = yield* asAccountOf(
+      locator,
+      rest(
+        {
+          host: locator.host,
+          operation: "getRepository",
+          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`,
+          allowReserve: true,
+        },
+        REPOSITORY_NOT_FOUND,
+      ),
     );
-
     const decoded = decodeRawRepository(response.body);
-
     if (Result.isFailure(decoded)) {
       return yield* failure("GitHub returned an invalid repository.", decoded.failure);
     }
-
     return decoded.success;
   });
 
@@ -934,7 +872,6 @@ export const make = Effect.gen(function* () {
   const repositoryIds = yield* Cache.makeWith(
     (key: string) => {
       const [host = "", owner = "", name = ""] = key.split("/");
-
       return rest({
         host,
         operation: "getRepository",
@@ -943,7 +880,6 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.flatMap((response) => {
           const decoded = decodeRepositoryId(response.body);
-
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success.id)
             : Effect.fail(failure("GitHub returned an invalid repository.", decoded.failure));
@@ -955,7 +891,6 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? REPOSITORY_ID_TTL : REPOSITORY_ID_FAILURE_TTL),
     },
   );
-
   const sameRepository = (host: string, left: string, right: string) =>
     Effect.all([
       Cache.get(repositoryIds, `${host}/${left}`),
@@ -974,13 +909,10 @@ export const make = Effect.gen(function* () {
       path: "user",
       allowReserve: true,
     });
-
     const decoded = decodeViewerLogin(response.body);
-
     if (Result.isFailure(decoded)) {
       return yield* failure("GitHub request failed.", decoded.failure);
     }
-
     return decoded.success.login;
   });
 
@@ -1007,11 +939,9 @@ export const make = Effect.gen(function* () {
       const base = reference.kind === "url" ? reference.locator : yield* resolveRepository(input);
       const baseNameWithOwner = `${base.owner}/${base.name}`.toLowerCase();
       const headNameWithOwner = pullRequest.headRepositoryNameWithOwner ?? null;
-
       const isCrossRepository =
         pullRequest.isCrossRepository ??
         (headNameWithOwner !== null && headNameWithOwner.toLowerCase() !== baseNameWithOwner);
-
       const headOwner =
         pullRequest.headRepositoryOwnerLogin ?? headNameWithOwner?.split("/")[0] ?? null;
 
@@ -1019,7 +949,6 @@ export const make = Effect.gen(function* () {
         Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
         Effect.mapError(gitFailure),
       );
-
       const remoteFor = (nameWithOwner: string) =>
         parseFetchRemotes(remotes).find(
           (remote) =>
@@ -1028,20 +957,16 @@ export const make = Effect.gen(function* () {
             normalizeGitRemoteUrl(remote.url).split("/").slice(1).join("/") ===
               nameWithOwner.toLowerCase(),
         )?.name ?? null;
-
       const baseRemote = Effect.suspend(() => {
         const known = remoteFor(baseNameWithOwner);
-
         return known === null ? git.resolvePrimaryRemoteName(input.cwd) : Effect.succeed(known);
       });
-
       // Avoid resetting the default branch; prefix colliding forks and fail if it is unknown.
       const defaultBranch = isCrossRepository
         ? yield* readRepository(base).pipe(
             Effect.map((repository) => repository.default_branch ?? null),
           )
         : null;
-
       const localBranch = pullRequestCheckoutBranchName({
         headRefName: pullRequest.headRefName,
         headOwner,
@@ -1051,14 +976,15 @@ export const make = Effect.gen(function* () {
 
       const headRemote = Effect.gen(function* () {
         if (!isCrossRepository) return yield* baseRemote;
-
         if (headNameWithOwner === null) return yield* failure("The fork is gone.");
         const known = remoteFor(headNameWithOwner);
-
         if (known !== null) return known;
         const [owner, name] = headNameWithOwner.split("/");
-        const fork = yield* readRepository({ host: base.host, owner: owner!, name: name! });
-
+        // A private fork is visible to whoever can see the repository it was opened against.
+        const fork = yield* asAccountOf(
+          base,
+          readRepository({ host: base.host, owner: owner!, name: name! }),
+        );
         // Git fetches from a remote's first URL; `config --get` returns the last of several, and
         // `git remote -v` applies `insteadOf` rewrites.
         const originUrl = yield* runGit(input.cwd, "readOriginUrl", [
@@ -1069,7 +995,6 @@ export const make = Effect.gen(function* () {
           Effect.map((result) => result.stdout.split("\n", 1)[0]?.trim() || null),
           Effect.orElseSucceed(() => null),
         );
-
         return yield* git.ensureRemote({
           cwd: input.cwd,
           preferredName: headOwner ?? "fork",
@@ -1088,7 +1013,6 @@ export const make = Effect.gen(function* () {
           remoteName,
           remoteBranch: pullRequest.headRefName,
         });
-
         return {
           ref: `refs/remotes/${remoteName}/${pullRequest.headRefName}`,
           upstream: { remoteName, remoteBranch: pullRequest.headRefName },
@@ -1104,12 +1028,10 @@ export const make = Effect.gen(function* () {
               yield* baseRemote,
               `refs/pull/${pullRequest.number}/head`,
             ]);
-
             const { commitSha } = yield* git.resolveCommit({
               cwd: input.cwd,
               revision: "FETCH_HEAD",
             });
-
             return { ref: commitSha, upstream: null };
           }),
         ),
@@ -1120,9 +1042,7 @@ export const make = Effect.gen(function* () {
         if (!exists) {
           yield* git.createBranch({ cwd: input.cwd, branch: localBranch, startPoint: target.ref });
         }
-
         yield* Effect.scoped(git.switchRef({ cwd: input.cwd, refName: localBranch }));
-
         if (exists) {
           yield* runGit(
             input.cwd,
@@ -1132,7 +1052,6 @@ export const make = Effect.gen(function* () {
               : ["merge", "--ff-only", "--quiet", target.ref],
           );
         }
-
         // Set tracking after sync succeeds so a failed checkout preserves the existing upstream.
         if (target.upstream !== null) {
           yield* git.setBranchUpstream({ cwd: input.cwd, branch: localBranch, ...target.upstream });
@@ -1147,43 +1066,46 @@ export const make = Effect.gen(function* () {
       cwd: string,
       context?: { readonly reference?: string; readonly repository?: string },
     ) =>
-    (error: GitHubFailure) => {
-      const payload: MutableSourceControlProviderErrorInput = {
+    (error: GitHubFailure) =>
+      new SourceControlProviderError({
         provider: SourceControlProviderKind.make("github"),
         operation,
         cwd,
+        ...(context?.reference === undefined
+          ? {}
+          : {
+              reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                context.reference,
+              ),
+            }),
+        ...(context?.repository === undefined
+          ? {}
+          : {
+              repository: SourceControlProvider.transportSafeSourceControlErrorValue(
+                context.repository,
+              ),
+            }),
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
         detail: error.detail,
         cause: error.cause,
-      };
-
-      if (context?.reference !== undefined) {
-        payload.reference = SourceControlProvider.transportSafeSourceControlErrorValue(
-          context.reference,
-        );
-      }
-
-      if (context?.repository !== undefined) {
-        payload.repository = SourceControlProvider.transportSafeSourceControlErrorValue(
-          context.repository,
-        );
-      }
-
-      if (error.reason !== undefined) payload.reason = error.reason;
-
-      return new SourceControlProviderError(payload);
-    };
+      });
 
   const readLinkSubject = Effect.fn("GitHubSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },
+    repository: string,
     endpoint: string,
   ) {
+    // The deadline covers choosing the account too, which can ask `gh` for a token.
     const result = yield* api
-      .rest({
-        host: input.url.host,
-        operation: "resolveLink",
-        path: endpoint,
-        maxResponseBytes: 1_000_000,
-      })
+      .withRepositoryAccount(
+        { host: input.url.host, repository },
+        api.rest({
+          host: input.url.host,
+          operation: "resolveLink",
+          path: endpoint,
+          maxResponseBytes: 1_000_000,
+        }),
+      )
       .pipe(
         Effect.timeout("3 seconds"),
         Effect.mapError(
@@ -1197,7 +1119,6 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-
     const subject = yield* decodeLinkSubject(result.body).pipe(
       Effect.mapError(
         (cause) =>
@@ -1210,7 +1131,6 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-
     return { title: subject.title, body: subject.body ?? null };
   });
 
@@ -1227,6 +1147,7 @@ export const make = Effect.gen(function* () {
         ? [ownerHeadSelector]
         : headSelectors.filter((selector) => !selector.includes(":")),
       limit: 100,
+      batches: !ownerHeadSelector,
     }),
     readChangeRequestTemplate: Effect.fn("GitHubSourceControlProvider.readChangeRequestTemplate")(
       function ({ cwd, treeish }) {
@@ -1242,17 +1163,13 @@ export const make = Effect.gen(function* () {
         const host = URL.canParse(context.provider.baseUrl)
           ? new URL(context.provider.baseUrl).host
           : null;
-
         const target = repository?.toLowerCase();
-
         const fromEnvironment = parseGitHubRepositorySelector(
           environment.GH_REPO ?? "",
           host ?? "",
         );
-
         if (fromEnvironment !== null) {
           const { host: targetHost, owner, name } = fromEnvironment;
-
           if (
             host === null ||
             target === undefined ||
@@ -1261,18 +1178,14 @@ export const make = Effect.gen(function* () {
           ) {
             return false;
           }
-
           const selected = `${owner}/${name}`.toLowerCase();
-
           return selected === target || (yield* sameRepository(host, selected, target));
         }
-
         const { locator } = resolveGitHubRepository({
           ...(yield* readRemotes(cwd)),
           hostHint: host ?? undefined,
           defaultHost: host ?? "github.com",
         });
-
         return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
       },
     ),
@@ -1294,20 +1207,20 @@ export const make = Effect.gen(function* () {
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "github.com") return undefined;
-
       const match = /^\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/([1-9]\d*)(?:\/.*)?$/.exec(
         input.url.pathname,
       );
-
       if (!match) return undefined;
-
-      return readLinkSubject(input, `repos/${match[1]}/${match[2]}/issues/${match[3]}`);
+      return readLinkSubject(
+        input,
+        `${match[1]}/${match[2]}`,
+        `repos/${match[1]}/${match[2]}/issues/${match[3]}`,
+      );
     },
     listChangeRequests: Effect.fn("GitHubSourceControlProvider.listChangeRequests")(
       function (input) {
-        return (
-          input.state === "open" ? Effect.succeed(true) : SourceControlRateLimit.Interactive
-        ).pipe(
+        // Background branch refreshes also look up open PRs. Only user actions may use the reserve.
+        return SourceControlRateLimit.Interactive.pipe(
           Effect.flatMap((allowReserve) =>
             listByHead({
               cwd: input.cwd,
@@ -1339,7 +1252,6 @@ export const make = Effect.gen(function* () {
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
         const locator = yield* resolveRepository(input);
-
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(
@@ -1347,32 +1259,32 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
-
-        yield* rest({
-          host: locator.host,
-          operation: "createPullRequest",
-          method: "POST",
-          allowReserve: true,
-          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls`,
-          // Explicitly allow maintainer edits to match gh; the API default is undocumented.
-          body:
-            input.draft === true
-              ? {
-                  base: input.baseRefName,
-                  head: input.headSelector,
-                  title: input.title,
-                  body,
-                  maintainer_can_modify: true,
-                  draft: true,
-                }
-              : {
-                  base: input.baseRefName,
-                  head: input.headSelector,
-                  title: input.title,
-                  body,
-                  maintainer_can_modify: true,
-                },
-        });
+        const response = yield* asAccountOf(
+          locator,
+          rest(
+            {
+              host: locator.host,
+              operation: "createPullRequest",
+              method: "POST",
+              allowReserve: true,
+              path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls`,
+              // Explicitly allow maintainer edits to match gh; the API default is undocumented.
+              body: {
+                base: input.baseRefName,
+                head: input.headSelector,
+                title: input.title,
+                body,
+                maintainer_can_modify: true,
+                ...(input.draft === true ? { draft: true } : {}),
+              },
+            },
+            repositoryUnreadable(locator),
+          ),
+        );
+        // The pull request is open now, so a reply that cannot be read must not fail this.
+        const decoded = decodeJsonBody(response.body);
+        const record = Result.isSuccess(decoded) ? restPullRequestRecord(decoded.success) : null;
+        return record === null ? undefined : toChangeRequest(record);
       },
       (effect, input) =>
         effect.pipe(
@@ -1390,9 +1302,7 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => environment.GH_HOST ?? "github.com"),
           ))
         ).toLowerCase();
-
         const bareName = input.repository.trim().replace(/\.git$/i, "");
-
         const locator =
           parseGitHubRepositorySelector(input.repository, fallbackHost) ??
           (/^[^/\s]+$/.test(bareName)
@@ -1402,25 +1312,20 @@ export const make = Effect.gen(function* () {
                 name: bareName,
               }
             : null);
-
         if (locator === null) {
           const detail = "Repositories are named owner/name.";
-
           return yield* failure(
             detail,
             new GitHubRepositoryLookupError({ userFacingDetail: detail }),
           );
         }
-
         return repositoryCloneUrls(
           yield* readRepository(locator).pipe(
             Effect.mapError((error) => {
               if (!isGitHubApiNotFoundError(error.cause)) return error;
-
               const detail = SourceControlProvider.repositoryNotFoundDetail(
                 `${locator.owner}/${locator.name}`,
               );
-
               return failure(
                 detail,
                 new GitHubRepositoryLookupError({ userFacingDetail: detail, cause: error.cause }),
@@ -1444,32 +1349,36 @@ export const make = Effect.gen(function* () {
           input.repository,
           (environment.GH_HOST ?? "github.com").toLowerCase(),
         );
-
-        const viewer = locator === null ? null : yield* readViewerLogin(locator.host);
+        // An organization's repository is created by the account Settings choose for its owner.
+        const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          locator === null
+            ? effect
+            : api.withRepositoryAccount({ host: locator.host, repository: locator.owner }, effect);
+        const viewer = locator === null ? null : yield* asOwner(readViewerLogin(locator.host));
         const owner = locator?.owner ?? viewer;
         const name = locator?.name ?? input.repository.trim();
         const host = locator?.host ?? (environment.GH_HOST?.trim().toLowerCase() || "github.com");
         const isViewer = viewer !== null && owner?.toLowerCase() === viewer.toLowerCase();
-
-        const response = yield* rest(
-          {
-            host,
-            operation: "createRepository",
-            method: "POST",
-            allowReserve: true,
-            path:
-              isViewer || owner === null ? "user/repos" : `orgs/${encodeURIComponent(owner)}/repos`,
-            body: { name, private: input.visibility === "private" },
-          },
-          `No organization named ${owner ?? "that"} that this account can create repositories in.`,
+        const response = yield* asOwner(
+          rest(
+            {
+              host,
+              operation: "createRepository",
+              method: "POST",
+              allowReserve: true,
+              path:
+                isViewer || owner === null
+                  ? "user/repos"
+                  : `orgs/${encodeURIComponent(owner)}/repos`,
+              body: { name, private: input.visibility === "private" },
+            },
+            `No organization named ${owner ?? "that"} that this account can create repositories in.`,
+          ),
         );
-
         const decoded = decodeRawRepository(response.body);
-
         if (Result.isFailure(decoded)) {
           return yield* failure("GitHub returned an invalid repository.", decoded.failure);
         }
-
         return repositoryCloneUrls(decoded.success);
       },
       (effect, input) =>
@@ -1486,10 +1395,8 @@ export const make = Effect.gen(function* () {
           host: contextHost(input.context),
           context: input.context,
         });
-
         const repository = yield* readRepository(locator);
         const branch = trimAsciiWhitespace(repository.default_branch ?? "");
-
         return branch.length > 0 ? branch : null;
       },
       (effect, input) => effect.pipe(Effect.mapError(providerError("getDefaultBranch", input.cwd))),

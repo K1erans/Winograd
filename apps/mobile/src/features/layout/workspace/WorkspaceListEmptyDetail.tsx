@@ -18,7 +18,6 @@ export function WorkspaceListEmptyDetail(props: {
 }) {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
-
   return (
     <>
       <NativeStackScreenOptions

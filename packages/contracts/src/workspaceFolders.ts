@@ -1,10 +1,15 @@
 import * as Schema from "effect/Schema";
 
-import { NonBlankString, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  GitRefName,
+  NonBlankString,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /** `git` folders are repositories with their own history; `plain` folders are only files. */
 export const WorkspaceFolderState = Schema.Literals(["git", "plain", "missing"]);
-
 export type WorkspaceFolderState = typeof WorkspaceFolderState.Type;
 
 export const WorkspaceFolder = Schema.Struct({
@@ -16,26 +21,22 @@ export const WorkspaceFolder = Schema.Struct({
   /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
   hasCommits: Schema.optional(Schema.Boolean),
 });
-
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
 
 export const WorkspaceListFoldersInput = Schema.Struct({
   projectId: ProjectId,
 });
-
 export type WorkspaceListFoldersInput = typeof WorkspaceListFoldersInput.Type;
 
 export const WorkspaceListFoldersResult = Schema.Struct({
   /** The repositories found inside the project folder now, then the folders someone added. */
   folders: Schema.Array(WorkspaceFolder),
 });
-
 export type WorkspaceListFoldersResult = typeof WorkspaceListFoldersResult.Type;
 
 export const WorkspaceScanFoldersInput = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
 });
-
 export type WorkspaceScanFoldersInput = typeof WorkspaceScanFoldersInput.Type;
 
 export const WorkspaceScannedFolder = Schema.Struct({
@@ -46,7 +47,6 @@ export const WorkspaceScannedFolder = Schema.Struct({
   /** `child` sits one level under the scanned folder; `code-workspace` came from that file. */
   source: Schema.Literals(["child", "code-workspace"]),
 });
-
 export type WorkspaceScannedFolder = typeof WorkspaceScannedFolder.Type;
 
 export const WorkspaceScanFoldersResult = Schema.Struct({
@@ -57,7 +57,6 @@ export const WorkspaceScanFoldersResult = Schema.Struct({
   codeWorkspaceFile: Schema.NullOr(TrimmedNonEmptyString),
   folders: Schema.Array(WorkspaceScannedFolder),
 });
-
 export type WorkspaceScanFoldersResult = typeof WorkspaceScanFoldersResult.Type;
 
 /** A new worktree thread isolates every tracked repository by default only up to this many. */
@@ -70,7 +69,6 @@ export const TaskFolderRepository = Schema.Struct({
   worktreePath: NonBlankString,
   name: TrimmedNonEmptyString,
 });
-
 export type TaskFolderRepository = typeof TaskFolderRepository.Type;
 
 /**
@@ -89,22 +87,21 @@ export const TaskFolder = Schema.Struct({
   /** False when the project folder is not a repository: `projectPath` then links to its files. */
   projectIsWorktree: Schema.Boolean,
   repositories: Schema.Array(TaskFolderRepository),
+  /** The base branch the thread was started from, when one was chosen. */
+  baseBranch: Schema.optional(GitRefName),
 });
-
 export type TaskFolder = typeof TaskFolder.Type;
 
 export const WorkspaceTaskFolderInput = Schema.Struct({
   /** A thread's `worktreePath`, or any path inside its task folder. */
   worktreePath: TrimmedNonEmptyString,
 });
-
 export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 
 export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
 });
-
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 
 export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
@@ -112,12 +109,10 @@ export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   /** One of the project's tracked Git folders. */
   repositoryPath: NonBlankString,
 });
-
 export type WorkspaceAddTaskFolderRepositoryInput =
   typeof WorkspaceAddTaskFolderRepositoryInput.Type;
 
 export const WorktreeLayoutCommandKind = Schema.Literals(["create", "remove"]);
-
 export type WorktreeLayoutCommandKind = typeof WorktreeLayoutCommandKind.Type;
 
 /** One of a project's `worktreeLayout` commands, as its `t3.json` holds it now. */
@@ -127,20 +122,17 @@ export const WorktreeLayoutCommand = Schema.Struct({
   /** A person approved this exact text for this project. */
   approved: Schema.Boolean,
 });
-
 export type WorktreeLayoutCommand = typeof WorktreeLayoutCommand.Type;
 
 export const WorkspaceLayoutCommandsInput = Schema.Struct({
   projectId: ProjectId,
 });
-
 export type WorkspaceLayoutCommandsInput = typeof WorkspaceLayoutCommandsInput.Type;
 
 export const WorkspaceLayoutCommandsResult = Schema.Struct({
   /** Empty for a project that declares no `worktreeLayout`. */
   commands: Schema.Array(WorktreeLayoutCommand),
 });
-
 export type WorkspaceLayoutCommandsResult = typeof WorkspaceLayoutCommandsResult.Type;
 
 export const WorkspaceApproveLayoutCommandsInput = Schema.Struct({
@@ -153,7 +145,6 @@ export const WorkspaceApproveLayoutCommandsInput = Schema.Struct({
     }),
   ),
 });
-
 export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutCommandsInput.Type;
 
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {

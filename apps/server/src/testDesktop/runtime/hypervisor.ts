@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- QEMU owns its stdio monitor and one private binary guest channel.
+// oxlint-disable effecttsgo/node-builtin-import -- QEMU owns its stdio monitor and one private binary guest channel.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodeProcess from "node:process";

@@ -17,11 +17,9 @@ export function SettingsDragHandle(props: {
   const gt = useGT();
   const onStart = useEffectEvent(() => props.onStart());
   const onMove = useEffectEvent((translation: number) => props.onMove(translation));
-
   const onEnd = useEffectEvent((translation: number, cancelled: boolean) =>
     props.onEnd(translation, cancelled),
   );
-
   // The worklets plugin copies the values these callbacks close over when the gesture is built,
   // so the drop reads its translation from the final event rather than a tracked variable.
   const [gesture] = useState(() =>
@@ -33,7 +31,6 @@ export function SettingsDragHandle(props: {
       .onUpdate((event) => onMove(event.translationY))
       .onFinalize((event, success) => onEnd(event.translationY, !success)),
   );
-
   return (
     <GestureDetector gesture={gesture}>
       <View
@@ -47,7 +44,6 @@ export function SettingsDragHandle(props: {
         ]}
         onAccessibilityAction={({ nativeEvent }) => {
           if (nativeEvent.actionName === "decrement" && props.canMoveUp) props.onStep("up");
-
           if (nativeEvent.actionName === "increment" && props.canMoveDown) props.onStep("down");
         }}
         style={{ width: 48, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}

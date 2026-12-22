@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lstat proves no managed component is a link.
+// oxlint-disable effecttsgo/node-builtin-import -- lstat proves no managed component is a link.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -15,12 +15,10 @@ export async function antigravityManagedPath(
 ): Promise<{ readonly path: string; readonly info: NodeFS.Stats } | undefined> {
   let current = profileRoot;
   let info: NodeFS.Stats | undefined;
-
   for (const [index, segment] of segments.entries()) {
     current = NodePath.join(current, segment);
     info = await NodeFSP.lstat(current).catch(() => undefined);
     const expectFile = kind === "file" && index === segments.length - 1;
-
     if (
       info === undefined ||
       info.isSymbolicLink() ||
@@ -29,9 +27,7 @@ export async function antigravityManagedPath(
       return undefined;
     }
   }
-
   if (info === undefined) return undefined;
-
   return (await NodeFSP.realpath(current).catch(() => undefined)) === current
     ? { path: current, info }
     : undefined;

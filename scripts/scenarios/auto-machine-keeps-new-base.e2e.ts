@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { T3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Automatic routing keeps a base branch just created on the destination machine",
@@ -34,7 +34,7 @@ test(
       );
 
     await configure(T3_HOME, app.baseUrl ?? "");
-    const second = createState(SECOND_HOME);
+    const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
 
     try {

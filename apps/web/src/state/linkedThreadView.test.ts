@@ -16,27 +16,21 @@ vi.mock("@effect/atom-react", () => ({
   useAtomSet: () => vi.fn(),
   useAtomValue: () => true,
 }));
-
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => pairing.navigate,
   useRouter: () => ({ state: { location: { href: "/env-1/thread-A" } } }),
 }));
-
 vi.mock("../connection/onboarding", () => ({
   connectPairing: "connect",
   reachesEnvironment: "reaches",
 }));
-
 vi.mock("./peerLinks", () => ({
   peerLinkEnvironment: { pairClient: { permissionAtom: vi.fn() } },
 }));
-
 vi.mock("./use-atom-command", () => ({
-  useAtomCommand: (command: string) => {
+  useAtomCommand: (command: unknown) => {
     if (command === "connect") return pairing.finish;
-
     if (command === "reaches") return async () => ({ _tag: "Success", value: true });
-
     return async () => ({
       _tag: "Success",
       value: {
@@ -48,11 +42,8 @@ vi.mock("./use-atom-command", () => ({
     });
   },
 }));
-
 vi.mock("./environments", () => ({}));
-
 vi.mock("./query", () => ({}));
-
 vi.mock("../lib/sideChatPane", () => ({}));
 
 const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
@@ -82,7 +73,6 @@ describe("useConnectLinkedEnvironment", () => {
         label: "Remote",
         title: null,
       });
-
       useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
       const store = useRightPanelStore.getState();
       store.open(ref, "diff");
@@ -92,7 +82,6 @@ describe("useConnectLinkedEnvironment", () => {
       pairing.navigate.mockClear();
       pairing.finish.mockImplementationOnce(() => {
         requested.resolve();
-
         return response.promise;
       });
 

@@ -201,6 +201,16 @@ it("routes SSH, custom profiles, H2 workspaceRoot, and L2 safety-valve", async (
   }
 });
 
+it("keeps a numeric colon suffix in an exact plain path", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  await open("/work/report.txt:12", { exactPath: true });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work/report.txt:12", position: {}, editor: "vscode" },
+  });
+});
+
 it("opens a saved Devin preference", async () => {
   state.allowed.add(secondary);
   state.getPreference.mockReturnValue("devin");

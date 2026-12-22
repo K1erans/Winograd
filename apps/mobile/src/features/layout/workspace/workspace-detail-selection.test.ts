@@ -1,24 +1,20 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
-import type { NavigationAction } from "@react-navigation/native";
 import {
   selectWorkspaceDetail,
+  setNativelyPoppingWorkspaceRoute,
   workspaceDetailLinkAction,
   workspaceDetailRouter,
   type WorkspaceDetail,
 } from "./workspace-detail-selection";
 
 const require = NodeModule.createRequire(import.meta.url);
-
 const requireFromNative = NodeModule.createRequire(
   require.resolve("@react-navigation/native/package.json"),
 );
-
 const requireFromCore = NodeModule.createRequire(
   requireFromNative.resolve("@react-navigation/core/package.json"),
 );
-
-// SAFETY: this is the same routers package @react-navigation/native re-exports these from.
 const { StackActions, StackRouter } = requireFromCore("@react-navigation/routers") as {
   readonly StackActions: typeof import("@react-navigation/native").StackActions;
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
@@ -26,7 +22,6 @@ const { StackActions, StackRouter } = requireFromCore("@react-navigation/routers
 
 const base = StackRouter({});
 const router = { ...base, ...workspaceDetailRouter(base) };
-
 const options = {
   routeNames: [
     "Home",
@@ -41,14 +36,11 @@ const options = {
   routeParamList: {},
   routeGetIdList: {},
 };
-
 type State = ReturnType<typeof base.getInitialState>;
-
 type RouterAction = Parameters<typeof base.getStateForAction>[1];
 
 const threadA = { name: "Thread", params: { environmentId: "env", threadId: "a" } } as const;
 const threadB = { name: "Thread", params: { environmentId: "env", threadId: "b" } } as const;
-
 const pullRequest = {
   name: "PullRequest",
   params: { environmentId: "env", projectId: "p", repository: "o/r", number: 1, host: "h" },
@@ -56,11 +48,8 @@ const pullRequest = {
 
 function apply(state: State, action: Parameters<typeof base.getStateForAction>[1]) {
   const next = router.getStateForAction(state, action, options);
-
   if (!next) throw new Error(`Router rejected ${action.type}`);
-
   // React Navigation rehydrates every state a router returns, as a stale RESET needs.
-  // SAFETY: the stack router returns full stack states for the stack states it is given.
   return base.getRehydratedState(next as State, options);
 }
 
@@ -69,18 +58,14 @@ function select(
   detail: WorkspaceDetail,
   sheet?: Parameters<typeof selectWorkspaceDetail>[1],
 ) {
-  const action: NavigationAction = selectWorkspaceDetail(detail, sheet);
-
-  // SAFETY: workspaceDetailRouter intercepts this custom action before the stack router sees it.
-  return apply(state, action as RouterAction);
+  return apply(state, selectWorkspaceDetail(detail, sheet) as unknown as RouterAction);
 }
 
-function push(state: State, name: string, params?: Parameters<typeof StackActions.push>[1]) {
+function push(state: State, name: string, params?: object) {
   return apply(state, StackActions.push(name, params));
 }
 
 const home = () => base.getInitialState(options);
-
 const page = (state: State) => ({
   names: state.routes.map((route) => route.name),
   index: state.index,
@@ -114,15 +99,47 @@ describe("selectWorkspaceDetail", () => {
 
   it("puts Home under a cold-linked page and a sheet over the selection", () => {
     const cold = apply(home(), { type: "RESET", payload: { index: 0, routes: [pullRequest] } });
-
     const selected = select(cold, pullRequest, {
       name: "PullRequestReviewers",
       params: pullRequest.params,
     });
-
     expect(page(selected)).toEqual({
       names: ["Home", "PullRequest", "PullRequestReviewers"],
       index: 2,
+    });
+  });
+});
+
+describe("pushing a pull request", () => {
+  it("updates the one already on top instead of stacking a copy", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    const target = { ...pullRequest.params, navigationUrl: "u", navigationId: 1 };
+    const again = push(shown, pullRequest.name, target);
+    expect(page(again)).toEqual({ names: ["Home", "Thread", "PullRequest"], index: 2 });
+    expect(again.routes[2]?.key).toBe(shown.routes[2]?.key);
+    expect(again.routes[2]?.params).toEqual(target);
+  });
+
+  it("opens a new page over the one native Back is popping", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    setNativelyPoppingWorkspaceRoute(shown.routes[2]?.key ?? null);
+    try {
+      const opened = push(shown, pullRequest.name, pullRequest.params);
+      expect(page(opened)).toEqual({
+        names: ["Home", "Thread", "PullRequest", "PullRequest"],
+        index: 3,
+      });
+    } finally {
+      setNativelyPoppingWorkspaceRoute(null);
+    }
+  });
+
+  it("still opens over a sheet covering the same pull request", () => {
+    const shown = push(select(home(), pullRequest), "GitOverview");
+    const opened = push(shown, pullRequest.name, pullRequest.params);
+    expect(page(opened)).toEqual({
+      names: ["Home", "PullRequest", "GitOverview", "PullRequest"],
+      index: 3,
     });
   });
 });

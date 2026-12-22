@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate";
 import { ContextMenuView, type MenuItem } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -48,7 +47,6 @@ function flattenUnder(entries: ReadonlyArray<MenuEntry>, parent: string, items: 
       disabled: entry.disabled ?? false,
       on: entry.on ?? false,
     });
-
     if (entry.children !== undefined) flattenUnder(entry.children, entry.id, items);
   }
 }
@@ -57,7 +55,6 @@ function flattenUnder(entries: ReadonlyArray<MenuEntry>, parent: string, items: 
 export function flattenMenu(entries: ReadonlyArray<MenuEntry>): MenuItem[] {
   const items: MenuItem[] = [];
   flattenUnder(entries, "", items);
-
   return items;
 }
 
@@ -76,25 +73,21 @@ export function ContextMenu(
   const { items, title, onSelect, ...viewProps } = props;
   const handler = useRef(onSelect);
   const provider = useRef(items);
-  const lazy = Predicate.isFunction(items);
+  const lazy = typeof items === "function";
   useLayoutEffect(() => {
     handler.current = onSelect;
     provider.current = items;
   });
-
   const ref = useCallback(
     (view: ContextMenuView | null) => {
       if (view === null) return;
       view.setOnSelect((id) => handler.current(id));
-
       if (lazy) {
         view.setItemProvider(() => {
           const current = provider.current;
-
-          return flattenMenu(Predicate.isFunction(current) ? current() : current);
+          return flattenMenu(typeof current === "function" ? current() : current);
         });
       }
-
       return () => {
         if (lazy) view.setItemProvider(undefined);
         view.setOnSelect(undefined);
@@ -102,7 +95,6 @@ export function ContextMenu(
     },
     [lazy],
   );
-
   return (
     <NativeContextMenu
       {...viewProps}

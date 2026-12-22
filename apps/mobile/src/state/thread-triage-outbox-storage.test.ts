@@ -2,11 +2,9 @@ import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { File } from "expo-file-system";
 import { vi } from "vite-plus/test";
 
 const disk = vi.hoisted(() => ({
-  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   text: null as string | null,
   reads: 0,
   failWrites: false,
@@ -20,14 +18,12 @@ vi.mock("expo-file-system", () => ({
     }
     async text() {
       disk.reads += 1;
-
       return disk.text ?? "";
     }
   },
 }));
-
 vi.mock("../lib/atomic-file", () => ({
-  writeFileAtomically: async (_file: File, contents: string) => {
+  writeFileAtomically: async (_file: unknown, contents: string) => {
     if (disk.failWrites) throw new Error("disk full");
     disk.text = contents;
   },
@@ -49,7 +45,6 @@ it.effect("reads the file once and then serves reads and writes from memory", ()
     disk.text = JSON.stringify({
       entries: [{ ...entry("a"), queuedAt: "2026-12-01T12:00:00.000Z" }],
     });
-
     const commandIds = mobileThreadTriageOutboxStore
       .update((stored) => stored)
       .pipe(Effect.map((stored) => stored.map((entry) => entry.commandId)));

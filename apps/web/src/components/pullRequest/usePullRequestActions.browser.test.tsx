@@ -1,7 +1,6 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -10,6 +9,8 @@ import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
@@ -17,12 +18,10 @@ const state = vi.hoisted(() => ({
   newThread: vi.fn(),
   prepareThread: vi.fn(),
 }));
-
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
-
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -31,29 +30,21 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-
 vi.mock(import("~/state/use-atom-command"), () => ({
-  // SAFETY: the action runner only calls the command function, which each test programs.
   useAtomCommand: (() => state.runAction) as never,
 }));
-
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
-  // SAFETY: the handoff only calls the new-thread handler, which each test inspects.
   useNewThreadHandler: (() => state.newThread) as never,
 }));
-
 vi.mock(import("~/state/sourceControlActions"), () => ({
-  // SAFETY: the handoff only calls the prepare-thread action's run.
   usePreparePullRequestThreadAction: (() => ({ run: state.prepareThread })) as never,
 }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-
   const promise = new Promise<T>((done) => {
     resolve = done;
   });
-
   return { promise, resolve };
 }
 
@@ -64,7 +55,6 @@ function MergeButton({ reference }: { reference: PullRequestRef }) {
     headSha: `head-${reference.number}`,
     terminology: sourceControlClients.get(undefined).changeRequest,
   });
-
   return (
     <button type="button" disabled={actionPending} onClick={() => void perform("merge")}>
       {pendingAction === "merge" ? "Merging..." : "Merge"}
@@ -78,15 +68,50 @@ function setup() {
   state.prepareThread.mockReset();
 }
 
+it("blocks immediate actions when the window missed Shift being released", async () => {
+  setup();
+  const onCloseSweepStart = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeProvider>
+        <PullRequestSpeedActions
+          entry={{
+            environmentId: EnvironmentId.make("environment"),
+            projectId: ProjectId.make("project"),
+            host: "github.com",
+            repository: "owner/repo",
+            number: 1,
+            state: "open",
+            isDraft: false,
+          }}
+          hostActions={new Set(["close", "merge"])}
+          terminology={sourceControlClients.get(undefined).changeRequest}
+          onCloseSweepStart={onCloseSweepStart}
+        />
+      </PullRequestSpeedModeProvider>
+    </SharedTooltipProvider>,
+  );
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const close = screen.getByRole("button", { name: "Close #1" }).element();
+  const merge = screen.getByRole("button", { name: "Merge #1" }).element();
+  await act(() => {
+    merge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  });
+  expect(state.runAction).not.toHaveBeenCalled();
+  expect(onCloseSweepStart).not.toHaveBeenCalled();
+  await expect.element(close).not.toBeVisible();
+});
+
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   setup();
-
   const first: PullRequestRef = {
     projectId: ProjectId.make("project"),
     repository: "owner/repo",
     number: 1,
   };
-
   const second = { ...first, number: 2 };
   const firstResult = deferred<{ _tag: "Success"; value: void }>();
   const secondResult = deferred<{ _tag: "Success"; value: void }>();
@@ -121,14 +146,14 @@ it("keeps pending merges with their pull request when navigating between threads
   await expect.element(button).toHaveTextContent("Merging...");
   await expect.element(button).toBeDisabled();
   await act(async () => {
-    firstResult.resolve(AsyncResult.success(undefined));
+    firstResult.resolve({ _tag: "Success", value: undefined });
     await firstResult.promise;
   });
   await expect.element(button).toHaveTextContent("Merge");
   await screen.rerender(<MergeButton reference={second} />);
   await expect.element(button).toHaveTextContent("Merging...");
   await act(async () => {
-    secondResult.resolve(AsyncResult.success(undefined));
+    secondResult.resolve({ _tag: "Success", value: undefined });
     await secondResult.promise;
   });
   await expect.element(button).toHaveTextContent("Merge");
@@ -143,7 +168,6 @@ function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" })
       url: "https://github.com/owner/repo/pull/1",
     },
   });
-
   return (
     <button
       type="button"
@@ -164,7 +188,6 @@ it.each([
     setup();
     const draftId = DraftId.make(`draft-dismiss-${dismissVia}-${mode}`);
     const threadId = ThreadId.make(`thread-dismiss-${dismissVia}-${mode}`);
-
     const prepared = deferred<{
       _tag: "Success";
       value: {
@@ -174,18 +197,15 @@ it.each([
         pullRequest: { url: string };
       };
     }>();
-
     state.newThread.mockImplementation(async (projectRef) => {
       useComposerDraftStore
         .getState()
         .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
           threadId,
         });
-
       return { draftId, threadId };
     });
     state.prepareThread.mockReturnValueOnce(prepared.promise);
-
     await using screen = await render(
       <ToastProvider>
         <FixChecksButton mode={mode} />
@@ -201,7 +221,6 @@ it.each([
     });
     const waitingSend = readPendingWorkspaceDefault(draftId);
     expect(waitingSend).not.toBeNull();
-
     if (dismissVia === "button") {
       await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
     } else {
@@ -209,10 +228,8 @@ it.each([
       await expect.element(toast).toHaveFocus();
       await userEvent.keyboard("{Escape}");
     }
-
     await expect.element(toast).not.toBeInTheDocument();
     await expect.element(fixButton).toBeDisabled();
-
     if (mode === "worktree") {
       await expect(waitingSend).resolves.toBe(false);
       expect(readPendingWorkspaceDefault(draftId)).toBeNull();
@@ -222,14 +239,15 @@ it.each([
     }
 
     await act(async () => {
-      prepared.resolve(
-        AsyncResult.success({
+      prepared.resolve({
+        _tag: "Success",
+        value: {
           branch: "pr-1",
           worktreePath: "/repo-worktrees/pr-1",
           isOnPullRequestHead: true,
           pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-        }),
-      );
+        },
+      });
       await prepared.promise;
     });
 
@@ -246,10 +264,12 @@ function CheckOutButton({
   number = 1,
   label = "Check out",
   prompt,
+  onResult,
 }: {
   number?: number;
   label?: string;
   prompt?: string;
+  onResult?: (result: "failed" | undefined) => void;
 }) {
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),
@@ -259,12 +279,13 @@ function CheckOutButton({
       url: `https://github.com/owner/repo/pull/${number}`,
     },
   });
-
   return (
     <button
       type="button"
       disabled={handoff !== null}
-      onClick={() => void startHandoff("checkout", prompt === undefined ? null : { prompt })}
+      onClick={() =>
+        void startHandoff("checkout", prompt === undefined ? null : { prompt }).then(onResult)
+      }
     >
       {label}
     </button>
@@ -273,7 +294,6 @@ function CheckOutButton({
 
 it("moves the draft the user typed into during a checkout onto the checkout", async () => {
   setup();
-
   const prepared = deferred<{
     _tag: "Success";
     value: {
@@ -283,7 +303,6 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
       pullRequest: { url: string };
     };
   }>();
-
   // Like the real handler: a draft with user content is not reused, so a later call opens another.
   state.newThread.mockImplementation(
     async (projectRef, options?: { branch?: string; worktreePath?: string }) => {
@@ -294,12 +313,10 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
       });
-
       return { draftId, threadId: ThreadId.make(`thread-${draftId}`) };
     },
   );
   state.prepareThread.mockReturnValueOnce(prepared.promise);
-
   await using screen = await render(
     <ToastProvider>
       <CheckOutButton />
@@ -313,14 +330,15 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   // A send from this draft waits for the checkout.
   expect(readPendingWorkspaceDefault(opened)).not.toBeNull();
   await act(async () => {
-    prepared.resolve(
-      AsyncResult.success({
+    prepared.resolve({
+      _tag: "Success",
+      value: {
         branch: "pr-1",
         worktreePath: "/repo-worktrees/pr-1",
         isOnPullRequestHead: true,
         pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      }),
-    );
+      },
+    });
     await prepared.promise;
   });
   await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
@@ -333,4 +351,18 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     worktreePath: "/repo-worktrees/pr-1",
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
+});
+
+it("reports a failed checkout so the prompt link can offer it again", async () => {
+  setup();
+  state.newThread.mockRejectedValueOnce(new Error("no thread"));
+  const onResult = vi.fn();
+  await using screen = await render(
+    <ToastProvider>
+      <CheckOutButton onResult={onResult} />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+  await expect.poll(() => onResult.mock.calls).toEqual([["failed"]]);
 });

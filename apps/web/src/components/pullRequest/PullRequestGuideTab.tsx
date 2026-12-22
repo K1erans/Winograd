@@ -17,9 +17,7 @@ import {
   pullRequestReviewKey,
   usePendingReviewComments,
   usePullRequestReviewStore,
-  type PendingReviewComment,
 } from "./pullRequestReviewStore";
-import type { Types } from "effect";
 import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 
 export function PullRequestGuideTab({
@@ -55,18 +53,15 @@ export function PullRequestGuideTab({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-
   const { query, data, running, canWrite, write } = useReviewGuideWriter({
     environmentId,
     reference,
     title,
   });
-
   const reviewKey = pullRequestReviewKey(reference);
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
-
   const commenting: ExcerptCommenting | null =
     !canComment && onAskAboutLines === null
       ? null
@@ -75,23 +70,18 @@ export function PullRequestGuideTab({
           rangeComments,
           completionScope,
           pending,
-          onComment: ({ path, oldPath, position, startPosition, body }) => {
-            const comment: Types.Mutable<PendingReviewComment> = {
+          onComment: ({ path, oldPath, position, startPosition, body }) =>
+            addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
               path,
+              ...(oldPath === null ? {} : { oldPath }),
+              ...(startPosition === undefined ? {} : { startPosition }),
               position,
               body,
-            };
-
-            if (oldPath !== null) comment.oldPath = oldPath;
-
-            if (startPosition !== undefined) comment.startPosition = startPosition;
-            addComment(reviewKey, comment);
-          },
+            }),
           onRemove: (commentId) => removeComment(reviewKey, commentId),
           onAskAgent: onAskAboutLines,
         };
-
   const guide = data?.guide ?? null;
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
@@ -102,10 +92,8 @@ export function PullRequestGuideTab({
   const runState = data?.run ?? null;
   const currentHeadSha = data?.currentHeadSha ?? null;
   const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
-
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
-
   const writeButton = (label: string, size: "sm" | "xs") =>
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
@@ -126,7 +114,6 @@ export function PullRequestGuideTab({
         </div>
       );
     }
-
     return (
       <div
         tabIndex={-1}
@@ -189,7 +176,6 @@ export function PullRequestGuideTab({
             ? null
             : (index, question) => {
                 const stop = guide.stops[index];
-
                 if (stop !== undefined) onAskAboutStop(stop, index, question);
               }
         }

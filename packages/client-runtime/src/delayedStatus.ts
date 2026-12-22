@@ -35,13 +35,11 @@ export function stepDelayedStatus<A>(
   now: () => number,
 ): DelayedStatusState<A> {
   const idle = (): DelayedStatusState<A> => ({ phase: "idle", key });
-
   const pending = (): DelayedStatusState<A> => ({
     phase: "pending",
     key,
     showAt: now() + showDelayMs,
   });
-
   const shown = (shownValue: A): DelayedStatusState<A> => ({
     phase: "shown",
     key,
@@ -50,17 +48,14 @@ export function stepDelayedStatus<A>(
   });
 
   if (state === null || state.key !== key) return value === null ? idle() : pending();
-
   switch (state.phase) {
     case "idle":
       return value === null ? state : pending();
     case "pending":
       if (value === null) return idle();
-
       return deadlinePassed ? shown(value) : state;
     case "shown":
       if (value === null) return deadlinePassed ? idle() : state;
-
       return value === state.value ? state : shown(value);
   }
 }

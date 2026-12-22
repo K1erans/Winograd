@@ -29,14 +29,12 @@ function relativeLuminance(hex: string): number {
     .match(/.{2}/g)!
     .map((channel) => Number.parseInt(channel, 16) / 255)
     .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
-
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
 
 function contrastRatio(first: string, second: string): number {
   const firstLuminance = relativeLuminance(first);
   const secondLuminance = relativeLuminance(second);
-
   return (
     (Math.max(firstLuminance, secondLuminance) + 0.05) /
     (Math.min(firstLuminance, secondLuminance) + 0.05)
@@ -57,18 +55,15 @@ describe("mobile themes", () => {
   it.each(MOBILE_THEME_IDS)("uses the web color roles for %s in both appearances", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
       const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId);
-
       const colors = theme
         ? getThemeColorsForAppearance(theme, appearance)!
         : appearance === "dark"
           ? T3_CODE_DARK_THEME_COLORS
           : T3_CODE_LIGHT_THEME_COLORS;
-
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)
           : getMobileThemeVariables(themeId, appearance);
-
       expect(variables["--color-screen"]).toBe(themeColorToNativeColor(colors.canvas));
       expect(variables["--color-thread-canvas"]).toBe(variables["--color-screen"]);
       expect(variables["--color-drawer"]).toBe(themeColorToNativeColor(colors.sidebar));
@@ -86,17 +81,14 @@ describe("mobile themes", () => {
         themeColorToNativeColor(colors.sidebarForeground),
       );
       expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
-
       if (themeId !== DEFAULT_MOBILE_THEME_ID) {
         expect(variables["--color-user-bubble"]).toBe(
           themeColorToNativeColor(colors.messageSurface),
         );
       }
-
       expect(
         contrastRatio(variables["--color-foreground"], variables["--color-screen"]),
       ).toBeGreaterThanOrEqual(4.5);
-
       for (const [foreground, surface] of [
         ["--color-drawer-foreground", "--color-drawer"],
         ["--color-drawer-foreground-muted", "--color-drawer"],
@@ -128,7 +120,6 @@ describe("mobile themes", () => {
           `${appearance}: ${foreground} on ${surface}`,
         ).toBeGreaterThanOrEqual(4.5);
       }
-
       expect(
         contrastRatio(
           variables["--color-thread-selected-foreground"],
@@ -143,9 +134,7 @@ describe("mobile themes", () => {
       const generated = readGeneratedMobileThemeVariables(
         themeId === DEFAULT_MOBILE_THEME_ID ? appearance : `${themeId}-${appearance}`,
       );
-
       expect(generated).toEqual(getMobileThemeVariables(themeId, appearance));
-
       for (const platform of ["ios", "android"]) {
         const variables = getMobileThemeRuntimeVariables(themeId, appearance, platform);
         const sheet = variables["--color-sheet-solid"];
@@ -154,7 +143,6 @@ describe("mobile themes", () => {
           contrastRatio(group, sheet),
           `${platform} ${appearance}: grouped surface on sheet`,
         ).toBeGreaterThanOrEqual(1.025);
-
         for (const role of [
           "--color-foreground",
           "--color-foreground-secondary",
@@ -167,17 +155,14 @@ describe("mobile themes", () => {
             `${platform} ${appearance}: ${role} on grouped surface`,
           ).toBeGreaterThanOrEqual(4.5);
         }
-
         if (platform === "android") {
           const header = flattenThemeColor(variables["--color-header"], sheet);
-
           for (const role of ["--color-header-foreground", "--color-foreground-muted"] as const) {
             expect(
               contrastRatio(variables[role], header),
               `${appearance}: ${role} on Android header`,
             ).toBeGreaterThanOrEqual(4.5);
           }
-
           if (appearance === "dark") {
             for (const surface of [variables["--color-screen"], header]) {
               expect(
@@ -187,13 +172,11 @@ describe("mobile themes", () => {
             }
           }
         }
-
         const selected = variables["--color-thread-selected"];
         expect(
           contrastRatio(selected, flattenThemeColor(variables["--color-drawer"], sheet)),
           `${platform} ${appearance}: selected row on drawer`,
         ).toBeGreaterThanOrEqual(1.2);
-
         for (const role of [
           "--color-thread-selected-foreground",
           "--color-thread-selected-foreground-muted",
@@ -203,7 +186,6 @@ describe("mobile themes", () => {
             `${platform} ${appearance}: ${role} on selected row`,
           ).toBeGreaterThanOrEqual(4.5);
         }
-
         expect(
           contrastRatio(variables["--color-foreground-muted"], variables["--color-secondary"]),
           `${platform} ${appearance}: muted label on secondary surface`,

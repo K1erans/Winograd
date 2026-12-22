@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- Pure-TS fs.watch / tree scanner fallback and idle safety scheduler behind the WorkspaceWatcher seam.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Pure-TS fs.watch / tree scanner fallback and idle safety scheduler behind the WorkspaceWatcher seam.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

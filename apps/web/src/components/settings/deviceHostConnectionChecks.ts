@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { translatableError, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   type DeviceHostSummary,
   type DevicePlatformAvailability,
@@ -6,16 +6,13 @@ import {
   SshDeviceHostConfig,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 export interface DeviceHostCheckTarget {
   environmentId: EnvironmentId;
   label: string;
   connected: boolean;
 }
-
 export type DeviceHostCheck =
   | { status: "pending" }
   | { status: "local" }
@@ -30,10 +27,10 @@ const decodeDeviceHostDraft = Schema.decodeUnknownOption(SshDeviceHostConfig);
 
 export function parseDeviceHostDraft(host: SshDeviceHostConfig) {
   const { identityFile, ...rest } = host;
-
-  return decodeDeviceHostDraft(
-    identityFile?.trim() ? { ...rest, identityFile: identityFile.trim() } : { ...rest },
-  );
+  return decodeDeviceHostDraft({
+    ...rest,
+    ...(identityFile?.trim() ? { identityFile: identityFile.trim() } : {}),
+  });
 }
 
 export function deviceHostConnectionKey(host: SshDeviceHostConfig) {
@@ -49,19 +46,21 @@ export async function checkDeviceHostConnections(
   await Promise.all(
     targets.map(async (target) => {
       report(target.environmentId, { status: "pending" });
-
       try {
-        if (!target.connected) throw new Error(m(msg("Environment disconnected")));
+        if (!target.connected) throw translatableError(msg("Environment disconnected"));
         const result = await probe(target.environmentId, host);
         report(
           target.environmentId,
           result.kind === "local"
             ? { status: "local" }
-            : result.tools
-              ? { status: "connected", platforms: result.platforms, tools: result.tools }
-              : { status: "connected", platforms: result.platforms },
+            : {
+                status: "connected",
+                platforms: result.platforms,
+                ...(result.tools ? { tools: result.tools } : {}),
+              },
         );
       } catch (error) {
+        const m = await getMessages();
         report(target.environmentId, {
           status: "failed",
           error:

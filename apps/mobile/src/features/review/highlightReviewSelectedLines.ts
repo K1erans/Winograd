@@ -7,7 +7,7 @@ import { applyDiffRangesToTokens, computeWordAltDiffRanges } from "./reviewWordD
 function applyWordAltDiffHighlightsToSelectedLines(input: {
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   readonly tokenMap: Record<string, ReadonlyArray<ReviewHighlightedToken>>;
-}) {
+}): Record<string, ReadonlyArray<ReviewHighlightedToken>> {
   const additionLineByTokenIndex = new Map<number, ReviewRenderableLineRow>();
   const deletionLineByTokenIndex = new Map<number, ReviewRenderableLineRow>();
 
@@ -15,7 +15,6 @@ function applyWordAltDiffHighlightsToSelectedLines(input: {
     if (line.change === "add" && line.additionTokenIndex !== null) {
       additionLineByTokenIndex.set(line.additionTokenIndex, line);
     }
-
     if (line.change === "delete" && line.deletionTokenIndex !== null) {
       deletionLineByTokenIndex.set(line.deletionTokenIndex, line);
     }
@@ -35,7 +34,6 @@ function applyWordAltDiffHighlightsToSelectedLines(input: {
         : line.comparison.change === "delete"
           ? deletionLineByTokenIndex.get(line.comparison.tokenIndex)
           : undefined;
-
     const pairedAdditionLine =
       line.change === "add"
         ? line
@@ -53,11 +51,9 @@ function applyWordAltDiffHighlightsToSelectedLines(input: {
     }
 
     const pairKey = `${pairedDeletionLine.deletionTokenIndex}:${pairedAdditionLine.additionTokenIndex}`;
-
     if (processedPairs.has(pairKey)) {
       return;
     }
-
     processedPairs.add(pairKey);
 
     const ranges = computeWordAltDiffRanges({
@@ -71,7 +67,6 @@ function applyWordAltDiffHighlightsToSelectedLines(input: {
         ranges.deletion,
       );
     }
-
     if (ranges.addition.length > 0) {
       nextTokenMap[pairedAdditionLine.id] = applyDiffRangesToTokens(
         nextTokenMap[pairedAdditionLine.id] ?? [],
@@ -96,10 +91,8 @@ export function highlightReviewSelectedLines(input: {
   const language = resolveHighlightLanguage({ path: input.filePath });
   const deletionLines = input.lines.filter((line) => line.change === "delete");
   const additionLikeLines = input.lines.filter((line) => line.change !== "delete");
-
   const highlightSide = (lines: ReadonlyArray<ReviewRenderableLineRow>) =>
     highlightCode(lines.map((line) => line.content).join("\n"), language, input.theme);
-
   const deletionTokens = highlightSide(deletionLines);
   const additionTokens = highlightSide(additionLikeLines);
 

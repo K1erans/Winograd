@@ -14,6 +14,7 @@ import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { usePortalContainer } from "../ui/portal-container";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -30,16 +31,12 @@ type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
 const idsByKey = new Map<string, string[]>();
-
 function sameIdsAsBefore(ids: string[]) {
   const key = ids.join(",");
   const known = idsByKey.get(key);
-
   if (known) return known;
-
   if (idsByKey.size > 64) idsByKey.clear();
   idsByKey.set(key, ids);
-
   return ids;
 }
 
@@ -51,53 +48,41 @@ export function ThreadDetailsBlocks(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-
+  const portalContainer = usePortalContainer();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-
   const listRef = useRef<HTMLDivElement>(null);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
-
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-
   // Neighbors of one group share a section, as the card laid them out before blocks could move.
   const runs: Block[][] = [];
-
   for (const block of shown) {
     const last = runs.at(-1);
-
     if (last && block.group !== null && last[0]!.group === block.group) last.push(block);
     else runs.push([block]);
   }
-
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
   const syncHiddenBlocks = () => {
     const blocks = listRef.current?.querySelectorAll<HTMLElement>("[data-thread-details-block-id]");
-
-    const hidden = [...(blocks ?? [])].flatMap((block) =>
-      block.getClientRects().length === 0 ? [block.dataset.threadDetailsBlockId!] : [],
-    );
-
+    const hidden = [...(blocks ?? [])]
+      .filter((block) => block.getClientRects().length === 0)
+      .map((block) => block.dataset.threadDetailsBlockId!);
     setHiddenWhileDragging((current) =>
       current.size === hidden.length && hidden.every((id) => current.has(id))
         ? current
         : new Set(hidden),
     );
   };
-
   const handleDragEnd = (event: DragEndEvent) => {
     setHiddenWhileDragging(new Set());
     setDragged(null);
-
     if (event.over === null || event.active.id === event.over.id) return;
-    // SAFETY: the only draggable and droppable ids in this DndContext are the `block.id` values
-    // rendered through SortableContext, which are ThreadDetailsBlockId values.
     updateClientSettings({
       threadDetailsOrder: moveThreadDetailsBlock(
         props.order,
@@ -106,16 +91,12 @@ export function ThreadDetailsBlocks(props: {
       ),
     });
   };
-
   const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
-
   const sortableIds = sameIdsAsBefore(
     shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
   );
-
   const blockName = (id: string | number) => {
     const block = THREAD_DETAILS_BLOCKS.find((candidate) => candidate.id === id);
-
     return block ? m(block.label) : String(id);
   };
 
@@ -165,7 +146,6 @@ export function ThreadDetailsBlocks(props: {
         <div ref={listRef} className="contents">
           {runs.map((run, index) => {
             const group = run[0]!.group;
-
             const rows = run.map((block) => (
               // Plain DOM around the block: a wrapper component would re-render with every card render,
               // since the block's content is a new element each time. Only the grip uses the drag state.
@@ -182,7 +162,6 @@ export function ThreadDetailsBlocks(props: {
                 <div data-thread-details-block>{props.blocks[block.id]}</div>
               </div>
             ));
-
             return (
               <div
                 // Stable while blocks move within a run, so the section keeps its children's state.
@@ -193,10 +172,11 @@ export function ThreadDetailsBlocks(props: {
                 }
                 data-thread-details-unit
                 // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
+                // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
                 className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
+                  "not-has-[[data-thread-details-block]>*]:hidden",
                   (group !== "versionControl" || props.density === "full") &&
-                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
+                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
                 )}
               >
                 {group === null ? (
@@ -231,7 +211,7 @@ export function ThreadDetailsBlocks(props: {
             </div>
           ) : null}
         </DragOverlay>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </DndContext>
   );
@@ -245,7 +225,6 @@ const BlockGrip = memo(function BlockGrip(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-
   const {
     attributes,
     listeners,
@@ -259,7 +238,6 @@ const BlockGrip = memo(function BlockGrip(props: {
     id: props.block.id,
     disabled: { draggable: props.disabled, droppable: props.disabled },
   });
-
   return (
     <>
       {isOver && !isDragging ? (

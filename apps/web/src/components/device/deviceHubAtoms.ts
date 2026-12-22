@@ -26,7 +26,6 @@ const FOLD_RETRY_MS = 3_000;
 export const deviceForegroundAtom = Atom.family((target: DeviceHubTarget) =>
   Atom.make<DeviceForegroundInfo | null | undefined>((get) => {
     get.addFinalizer(subscribeDeviceForeground(target, (app) => get.setSelf(app)));
-
     return undefined;
   }).pipe(Atom.withLabel(`device-foreground:${target.deviceId}`)),
 );
@@ -40,7 +39,6 @@ export const deviceEventLogAtom = Atom.family((target: DeviceHubTarget) =>
         get.setSelf(entries);
       }),
     );
-
     return entries;
   }).pipe(Atom.withLabel(`device-event-log:${target.deviceId}`)),
 );
@@ -108,6 +106,7 @@ export const androidFoldReadAtom = Atom.family(
         try: (signal) => readAndroidFold(input.access, input.deviceId, signal),
         catch: (cause) => ({ expired: isAndroidFoldError(cause) && cause.status === 401 }),
       }).pipe(
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- fold polling while the device view is mounted; an expired ticket (the while predicate) or atom disposal ends it
         Effect.retry({
           while: (failure) => !failure.expired,
           schedule: Schedule.spaced(FOLD_RETRY_MS),

@@ -16,7 +16,6 @@ const makeTaskFile = Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
   const tasks = path.join(root, "-private-tmp-project", SESSION_ID, "tasks");
-
   return { root, tasks, file: path.join(tasks, `${TASK_ID}.output`) };
 });
 
@@ -83,13 +82,11 @@ describe("claudeTaskOutputRoot", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const user = `claude-${process.getuid?.()}`;
-
         const root = (
           environment: Record<string, string>,
           platform: NodeJS.Platform,
           cwd: string | null = null,
         ) => claudeTaskOutputRoot(environment, path, cwd, platform);
-
         assert.equal(root({ TMPDIR: "/var/folders/x/T/" }, "linux"), `/var/folders/x/T/${user}`);
         assert.equal(root({ TMP: "/tmp/user/1000" }, "linux"), `/tmp/user/1000/${user}`);
         assert.equal(root({}, "linux"), `/tmp/${user}`);

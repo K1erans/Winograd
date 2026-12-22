@@ -1,10 +1,15 @@
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import {
+  mergePullRequestLists,
+  type MergedPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestSummaryEdits,
+  acceptsObservedMergeability,
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
@@ -16,7 +21,6 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 
 export { newestPullRequestSummary };
-
 import {
   PullRequestListResult,
   PullRequestOperationError,
@@ -40,6 +44,7 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { useMessages } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -51,9 +56,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   UNDATED_PULL_REQUEST_UPDATED_AT,
-  mergePullRequestLists,
   type EnvironmentPullRequestStat,
-  type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
 import {
   readPullRequestDetailSnapshot,
@@ -64,7 +67,6 @@ import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore"
 import { formatEnvironmentQueryError } from "./query";
 import { environmentProjects } from "./projects";
 import { environmentThreadShells } from "./threads";
-import { Predicate } from "effect";
 
 export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
@@ -91,7 +93,7 @@ export function newestDisplayedPullRequestSummary(
 }
 
 export function pullRequestListEntryToSummary(entry: PullRequestListEntry): PullRequestSummary {
-  let summary: PullRequestSummary = {
+  return {
     provider: entry.provider,
     projectId: entry.projectId,
     repository: entry.repository,
@@ -103,19 +105,12 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
     headBranch: entry.headBranch,
     baseBranch: entry.baseBranch,
     updatedAt: entry.updatedAt,
+    ...(entry.observedAt === undefined ? {} : { observedAt: entry.observedAt }),
     author: entry.author,
+    ...(entry.reviewDecision === undefined ? {} : { reviewDecision: entry.reviewDecision }),
+    ...(entry.checksState === undefined ? {} : { checksState: entry.checksState }),
     mergeability: entry.mergeability,
   };
-
-  if (entry.observedAt !== undefined) summary = { ...summary, observedAt: entry.observedAt };
-
-  if (entry.reviewDecision !== undefined) {
-    summary = { ...summary, reviewDecision: entry.reviewDecision };
-  }
-
-  if (entry.checksState !== undefined) summary = { ...summary, checksState: entry.checksState };
-
-  return summary;
 }
 
 function projectRepositoryIdentity(
@@ -134,11 +129,9 @@ export function pullRequestObservationReference(
   const host = identity?.provider
     ? sourceControlClients.changeRequestHost(identity, identity.provider)
     : null;
-
   const selector = identity?.provider
     ? sourceControlClients.get(identity.provider).repositorySelector?.(identity)
     : undefined;
-
   if (selector !== undefined && !reference.repository.includes("/")) {
     if (
       selector?.toLowerCase() !== reference.repository.toLowerCase() ||
@@ -146,12 +139,10 @@ export function pullRequestObservationReference(
     )
       return reference;
     const [projectHost, ...path] = identity?.canonicalKey.split("/") ?? [];
-
     if (projectHost && path.length > 0) {
       return { ...reference, host: projectHost, repository: path.join("/") };
     }
   }
-
   return host === null || reference.host !== undefined ? reference : { ...reference, host };
 }
 
@@ -184,10 +175,8 @@ export function newestPullRequestObservation(
   incoming: ObservedPullRequestSummary | null,
 ): ObservedPullRequestSummary | null {
   if (current === null) return incoming;
-
   if (incoming === null) return current;
   let order = comparePullRequestSummaries(current.summary, incoming.summary);
-
   if (
     order === 0 &&
     current.summary.observedAt === undefined &&
@@ -195,9 +184,7 @@ export function newestPullRequestObservation(
   ) {
     order = incoming.observedAt - current.observedAt;
   }
-
   if (!(order > 0)) return current;
-
   // A sparse summary must not erase known status, or carry old detail stats into a new list read.
   return {
     ...incoming,
@@ -244,18 +231,54 @@ const pullRequestObservationsAtom = Atom.family((key: string) =>
   ),
 );
 
+// Checks poll independently and should not regroup the list.
+const observedMetadataAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
+);
+
+const observedMergeabilityRows = new WeakMap<
+  PullRequestListEntry,
+  WeakMap<PullRequestSummary, PullRequestListEntry>
+>();
+
+// A detail read can settle a conflict while the page still holds an older list or continuation.
+export function withObservedMergeability<Entry extends PullRequestListEntry>(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  entry: Entry,
+): Entry {
+  if (entry.state !== "open") return entry;
+  const reference = entry.repository.includes("/")
+    ? entry
+    : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
+  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
+  if (summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)) {
+    return entry;
+  }
+  // The same row for the same observation, so list readers can compare rows by identity.
+  let bySummary = observedMergeabilityRows.get(entry);
+  if (bySummary === undefined) {
+    bySummary = new WeakMap();
+    observedMergeabilityRows.set(entry, bySummary);
+  }
+  let row = bySummary.get(summary) as Entry | undefined;
+  if (row === undefined) {
+    row = { ...entry, mergeability: summary.mergeability };
+    bySummary.set(summary, row);
+  }
+  return row;
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
 ): PullRequestObservations {
   const previous = current.checks;
-
   const newer =
     previous === null ||
     (previous.readAt !== undefined && incoming.readAt !== undefined
       ? incoming.readAt >= previous.readAt
       : incoming.observedAt >= previous.observedAt);
-
   return newer ? { ...current, checks: incoming } : current;
 }
 
@@ -266,7 +289,6 @@ export function observePullRequestMetadata(
   const metadata = newestPullRequestObservation(current.metadata, incoming);
   const next = metadata === current.metadata ? current : { ...current, metadata };
   const { checksState } = incoming.summary;
-
   return checksState === undefined
     ? next
     : observePullRequestChecks(next, {
@@ -286,16 +308,12 @@ export function observedPullRequestSummary(
   observations: PullRequestObservations,
 ): PullRequestSummary | null {
   const { metadata, checks } = observations;
-
   if (metadata === null) return null;
-
   if (checks === null) return metadata.summary;
   const cached = summariesWithChecks.get(metadata.summary);
-
   if (cached?.checksState === checks.checksState) return cached;
   const summary = { ...metadata.summary, checksState: checks.checksState };
   summariesWithChecks.set(metadata.summary, summary);
-
   return summary;
 }
 
@@ -306,7 +324,6 @@ function recordObservation(
 ): void {
   registry.modify(pullRequestObservationsAtom(key), (previous) => {
     const next = observe(previous);
-
     return next === previous ? [false, previous] : [true, next];
   });
 }
@@ -325,7 +342,6 @@ function observePullRequestSummary(
 // Reading localStorage throws where the browser blocks storage; that must not break the page.
 function snapshotStorage(): Storage | undefined {
   if (typeof window === "undefined") return undefined;
-
   try {
     return window.localStorage;
   } catch {
@@ -339,25 +355,20 @@ const LIST_SCOPE_INDEX_KEY = "t3.pullRequests.listScopes";
 const LIST_SCOPE_KEY_PREFIX = "t3.pullRequests.listScope:";
 const LEGACY_SNAPSHOT_KEY_PREFIX = "t3.pullRequests.list:";
 const LIST_ANSWER_MAX_ENTRIES = 99;
-
 /**
  * A scope holds a page of rows per environment, so only the scopes visited most recently are
  * kept. Eviction drops a whole scope, never one environment's answer, so a restored list is never
  * missing environments that did answer.
  */
 const LIST_SCOPE_MAX_KEPT = 8;
-
 const listScopeCodec = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.toCodecJson(PullRequestListResult)),
 );
-
 const decodeListScope = Schema.decodeUnknownOption(listScopeCodec);
 const encodeListScope = Schema.encodeOption(listScopeCodec);
-
 const decodeListScopeIndex = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
-
 const sweptStorages = new WeakSet<ListAnswerStorage>();
 
 /**
@@ -371,11 +382,9 @@ const listScopeKey = ({ projectIds: _projectIds, ...scope }: PullRequestListInpu
 
 function readListScope(storage: ListAnswerStorage | undefined, key: string) {
   let raw: string | null = null;
-
   try {
     raw = storage?.getItem(key) ?? null;
   } catch {}
-
   return Option.getOrElse(decodeListScope(raw), (): Record<string, PullRequestListResult> => ({}));
 }
 
@@ -384,13 +393,10 @@ function sweepLegacySnapshots(storage: ListAnswerStorage): void {
   if (sweptStorages.has(storage)) return;
   sweptStorages.add(storage);
   const legacy: string[] = [];
-
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-
     if (key?.startsWith(LEGACY_SNAPSHOT_KEY_PREFIX)) legacy.push(key);
   }
-
   for (const key of legacy) storage.removeItem(key);
 }
 
@@ -406,12 +412,9 @@ export function rememberPullRequestListAnswer(
   answer: PullRequestListResult,
 ): void {
   const { input } = target;
-
   if (storage === undefined || input.query !== undefined || input.cursors !== undefined) return;
-
   if (input.limit !== undefined && input.limit > LIST_ANSWER_MAX_ENTRIES) return;
   const key = listScopeKey(input);
-
   try {
     sweepLegacySnapshots(storage);
     const scope = readListScope(storage, key);
@@ -419,14 +422,12 @@ export function rememberPullRequestListAnswer(
     // longer owns stays covered until the environment that took it over answers; the next answer
     // for all of the environment's projects, which every cold start asks for, drops them.
     const assigned = input.projectIds === undefined ? undefined : new Set(input.projectIds);
-
     const retained =
       assigned === undefined
         ? []
         : (scope[target.environmentId]?.entries ?? []).filter(
             (entry) => !assigned.has(entry.projectId),
           );
-
     const encoded = encodeListScope({
       ...scope,
       [target.environmentId]: {
@@ -437,16 +438,12 @@ export function rememberPullRequestListAnswer(
         nextCursors: {},
       },
     });
-
     if (Option.isNone(encoded)) return;
-
     const index = Option.getOrElse(
       decodeListScopeIndex(storage.getItem(LIST_SCOPE_INDEX_KEY)),
       () => [],
     );
-
     const kept = [key, ...index.filter((held) => held !== key)];
-
     for (const evicted of kept.slice(LIST_SCOPE_MAX_KEPT)) storage.removeItem(evicted);
     storage.setItem(key, encoded.value);
     storage.setItem(LIST_SCOPE_INDEX_KEY, JSON.stringify(kept.slice(0, LIST_SCOPE_MAX_KEPT)));
@@ -464,31 +461,23 @@ export function restorePullRequestList(
 ): MergedPullRequestList | null {
   const scopes = new Map<string, Record<string, PullRequestListResult>>();
   const answers: Array<readonly [EnvironmentId, PullRequestListResult]> = [];
-
   for (const target of targets) {
     const key = listScopeKey(target.input);
     const scope = scopes.get(key) ?? readListScope(storage, key);
     scopes.set(key, scope);
     const answer = scope[target.environmentId];
-
     if (answer !== undefined) answers.push([target.environmentId, answer]);
   }
-
   const merged = mergePullRequestLists(answers);
-
   if (merged === null) return null;
   // Answers kept before the projects were reassigned between environments can overlap.
   const seen = new Set<string>();
-
   const entries = merged.entries.filter((entry) => {
     const key = `${entry.host}:${entry.repository}#${entry.number}`;
-
     if (seen.has(key)) return false;
     seen.add(key);
-
     return true;
   });
-
   return { ...merged, entries };
 }
 
@@ -521,13 +510,10 @@ export function subscribePullRequestFilesViewedAnswers(
 ) {
   const key = filesViewedAnswerKey(target);
   let listeners = filesViewedAnswerListeners.get(key);
-
   if (listeners === undefined) filesViewedAnswerListeners.set(key, (listeners = new Set()));
   listeners.add(onAnswer);
-
   return () => {
     listeners.delete(onAnswer);
-
     if (listeners.size === 0) filesViewedAnswerListeners.delete(key);
   };
 }
@@ -540,18 +526,15 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         input,
         projectRepositoryIdentity((atom) => registry.get(atom), environmentId, input),
       );
-
       const saved = registry.get(
         savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)),
       );
-
       recordObservation(registry, pullRequestSummaryKey(environmentId, reference), (current) => {
         const summary = applyPullRequestSummaryEdits(
           input,
           newestPullRequestSummary(saved, observedPullRequestSummary(current)),
           [edit],
         );
-
         return summary === null ? current : { ...current, metadata: { summary, observedAt } };
       });
     }),
@@ -563,7 +546,6 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
   list: ({ environmentId, input }, answer, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       rememberPullRequestListAnswer(snapshotStorage(), { environmentId, input }, answer);
-
       for (const entry of answer.entries) {
         observePullRequestSummary(
           registry,
@@ -579,7 +561,6 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       if (input.allowStale === false) {
         writePullRequestDetailSnapshot(snapshotStorage(), environmentId, input, detail);
       }
-
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
@@ -636,7 +617,6 @@ export function threadPullRequestLinkToSummary(
   projectId: ProjectId,
 ): PullRequestSummary | null {
   if (link.snapshot === null) return null;
-
   return {
     ...link.snapshot,
     provider: (
@@ -660,28 +640,97 @@ function savedPullRequestKey(
     : `${environmentId}:${threadPullRequestKeyOf({ ...reference, host: reference.host })}`;
 }
 
-const savedPullRequestSummariesAtom = Atom.make((get) => {
-  const summaries = new Map<string, PullRequestSummary>();
+interface SavedPullRequestThreadSource {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+}
 
-  for (const thread of get(environmentThreadShells.threadShellsAtom)) {
+export interface SavedPullRequestSummariesState {
+  readonly sources: ReadonlyArray<SavedPullRequestThreadSource>;
+  readonly summaries: ReadonlyMap<string, PullRequestSummary>;
+}
+
+export function deriveSavedPullRequestSummaries(
+  threads: ReadonlyArray<SavedPullRequestThreadSource>,
+  previous: SavedPullRequestSummariesState | null,
+): SavedPullRequestSummariesState {
+  if (previous !== null) {
+    let matched = 0;
+    let unchanged = true;
+    for (const thread of threads) {
+      if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+      const prior = previous.sources[matched];
+      if (
+        prior === undefined ||
+        prior.environmentId !== thread.environmentId ||
+        prior.projectId !== thread.projectId ||
+        prior.pullRequests !== thread.pullRequests
+      ) {
+        unchanged = false;
+        break;
+      }
+      matched += 1;
+    }
+    if (unchanged && matched === previous.sources.length) {
+      return previous;
+    }
+  }
+  const sources: Array<SavedPullRequestThreadSource> = [];
+  const summaries = new Map<string, PullRequestSummary>();
+  for (const thread of threads) {
+    if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+    sources.push({
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      pullRequests: thread.pullRequests,
+    });
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       const summary = threadPullRequestLinkToSummary(link, thread.projectId);
-
       if (summary === null) continue;
       const key = savedPullRequestKey(thread.environmentId, link);
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
     }
   }
+  return { sources, summaries };
+}
 
-  return summaries;
-});
+const savedPullRequestSummariesAtom = Atom.make((get) =>
+  deriveSavedPullRequestSummaries(
+    get(environmentThreadShells.threadShellsAtom),
+    Option.getOrNull(get.self<SavedPullRequestSummariesState>()),
+  ),
+);
 
 const savedPullRequestSummaryAtom = Atom.family((key: string) =>
-  Atom.make((get) => get(savedPullRequestSummariesAtom).get(key) ?? null).pipe(
-    Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+  Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.get(key) ?? null).pipe(
+    Atom.withEquality(
+      (previous, next) => previous === next || JSON.stringify(previous) === JSON.stringify(next),
+    ),
     Atom.setIdleTTL(5 * 60_000),
   ),
 );
+
+const emptyHasSavedPullRequestSummaryAtom = Atom.make(false);
+
+const hasSavedPullRequestSummaryAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.has(key)).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  ),
+);
+
+export function useHasSavedPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  reference: Pick<PullRequestRef, "host" | "repository" | "number"> | null,
+): boolean {
+  const key =
+    environmentId === null || reference === null
+      ? ""
+      : savedPullRequestKey(environmentId, reference);
+  return useAtomValue(
+    key === "" ? emptyHasSavedPullRequestSummaryAtom : hasSavedPullRequestSummaryAtom(key),
+  );
+}
 
 export function observedPullRequestTitle(
   registry: AtomRegistry.AtomRegistry,
@@ -703,31 +752,24 @@ function restoreSharedPullRequestDetail(
 ): PullRequestSummary | null {
   const storage = snapshotStorage();
   let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
-
   if (!identity?.provider || observationReference.host === undefined) return detail;
 
   const provider = sourceControlClients.get(identity.provider);
   const hosted = { ...observationReference, host: observationReference.host };
-
   // A hostless cache entry can predate a change to the checkout's remote, so share only its own.
   const matches = (cached: PullRequestDetail | null): cached is PullRequestDetail => {
     const link =
       cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
-
     return link !== undefined && threadPullRequestKeyOf(link) === threadPullRequestKeyOf(hosted);
   };
-
   if (!matches(detail)) detail = null;
   const [projectHost, ...projectPath] = identity.canonicalKey.split("/");
-
   if (!projectHost || projectPath.length === 0) return detail;
-
   const ownKey = threadPullRequestKeyOf({
     host: projectHost,
     repository: projectPath.join("/"),
     number: reference.number,
   });
-
   if (threadPullRequestKeyOf(hosted) !== ownKey) return detail;
 
   const checkout = {
@@ -735,51 +777,40 @@ function restoreSharedPullRequestDetail(
     host: provider.checkoutChangeRequestHost(identity) ?? undefined,
     repository: sourceControlClients.repositorySelector(identity) ?? hosted.repository,
   };
-
   // Each cache key still uses the original RPC selector.
   for (const alternate of [hosted, checkout]) {
     const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
-
     if (matches(cached) && newestPullRequestSummary(detail, cached) === cached) detail = cached;
   }
-
   return detail;
 }
 
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
 const sharedPullRequestSummaries = Atom.family((key: string) => {
-  // SAFETY: The only caller, sharedPullRequestSummaryAtom, builds this key with JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]) from values of these types.
   const [environmentId, reference, restoreDetail] = JSON.parse(key) as [
     EnvironmentId,
     PullRequestRef,
     boolean,
   ];
-
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-
     const observed = observedPullRequestSummary(
       get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
     );
-
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
-
     const cached = restoreDetail
       ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
       : null;
-
     const remembered = newestPullRequestSummary(saved, cached);
     const summary = newestPullRequestSummary(remembered, observed);
-
     const withDraft =
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
         ? { ...summary, isDraft: remembered.isDraft }
         : summary;
-
     return applyPullRequestSummaryEdits(
       reference,
       withDraft,
@@ -796,7 +827,6 @@ export function sharedPullRequestSummaryAtom(
 ): Atom.Atom<PullRequestSummary | null> {
   if (environmentId === null || reference === null) return emptyPullRequestSummaryAtom;
   const { projectId, host, repository, number } = reference;
-
   return sharedPullRequestSummaries(
     JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]),
   );
@@ -811,7 +841,6 @@ export function useSharedPullRequestSummary(
     sharedPullRequestSummaryAtom(environmentId, reference, options.restoreDetail),
   );
 }
-
 type LinkedPullRequestIdentity = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
 
 export function linkedThreadPullRequestReference(
@@ -823,23 +852,18 @@ export function linkedThreadPullRequestReference(
   const link = { host, repository, number };
   const candidates = projects.filter((project) => project.environmentId === environmentId);
   const own = candidates.find((candidate) => candidate.id === threadProjectId);
-
   const ordered =
     own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
-
   const projectId = findProjectOnChangeRequestHost(ordered, link)?.id ?? threadProjectId;
-
   return projectId === null ? null : { projectId, ...link };
 }
 
 const linkedThreadPullRequestSummaries = Atom.family((key: string) => {
-  // SAFETY: The only caller, linkedThreadPullRequestSummaryAtom, builds this key with JSON.stringify([environmentId, projectId, { host, repository, number }]) from values of these types.
   const [environmentId, projectId, link] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId | null,
     LinkedPullRequestIdentity,
   ];
-
   return Atom.make((get) =>
     get(
       sharedPullRequestSummaryAtom(
@@ -863,7 +887,6 @@ function linkedThreadPullRequestSummaryAtom(
 ) {
   if (environmentId === null || link === null) return emptyPullRequestSummaryAtom;
   const { host, repository, number } = link;
-
   return linkedThreadPullRequestSummaries(
     JSON.stringify([environmentId, projectId, { host, repository, number }]),
   );
@@ -878,15 +901,12 @@ export function useLinkedThreadPullRequestSummary(
 }
 
 const emptyThreadPullRequestBadge = Atom.make(null);
-
 const threadPullRequestBadges = Atom.family((key: string) => {
-  // SAFETY: The only caller, useSharedThreadPullRequestBadge, builds this key with JSON.stringify([environmentId, projectId, links]) from values of these types, after excluding an undefined projectId.
   const [environmentId, projectId, links] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId,
     ReadonlyArray<ThreadPullRequestLink>,
   ];
-
   return Atom.make((get) =>
     resolveThreadPullRequestBadge(
       links,
@@ -921,12 +941,16 @@ export interface EnvironmentQueryTarget<Input> {
 interface EnvironmentQueryError {
   readonly environmentId: EnvironmentId;
   readonly message: string;
+  readonly failure: unknown;
 }
 
 interface MergedEnvironmentQueryView<Input, A> {
   readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
-  readonly error: EnvironmentQueryError | null;
+  readonly error: {
+    readonly environmentId: EnvironmentId;
+    readonly cause: Cause.Cause<unknown>;
+  } | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
@@ -941,18 +965,14 @@ export function observeFailedPullRequestList(
 ): { readonly value: PullRequestListResult; readonly observedAt: number } | undefined {
   if (result.waiting) return undefined;
   const error = Option.getOrNull(Cause.findErrorOption(result.cause));
-
   if ((!isUnavailableList(error) && !isFailedList(error)) || error.listResult === undefined) {
     return undefined;
   }
-
   let observedAt = failedListObservedAt.get(result.cause);
-
   if (observedAt === undefined) {
     observedAt = Date.now();
     failedListObservedAt.set(result.cause, observedAt);
   }
-
   return { value: error.listResult, observedAt };
 }
 
@@ -968,45 +988,35 @@ function createMergedEnvironmentQuery<Input, A>(
 ) {
   const family = Atom.family((key: string) =>
     Atom.make((get): MergedEnvironmentQueryView<Input, A> => {
-      // SAFETY: family keys are JSON.stringify of the targets array (see the hook below).
       const targets = JSON.parse(key) as ReadonlyArray<EnvironmentQueryTarget<Input>>;
       const values: Array<readonly [EnvironmentId, A]> = [];
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
-      let error: EnvironmentQueryError | null = null;
+      let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
-
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
-
         if (result.waiting) pendingEnvironments.add(target.environmentId);
-
-        if (Predicate.isTagged(result, "Failure") && error === null) {
+        if (result._tag === "Failure" && error === null) {
           error = {
             environmentId: target.environmentId,
-            message: formatEnvironmentQueryError(result.cause),
+            cause: result.cause,
           };
         }
-
         const value = AsyncResult.getOrElse(result, () => null);
-
         if (value !== null) values.push([target.environmentId, value]);
-
-        if (Predicate.isTagged(result, "Failure")) failed.push(target);
-
-        if (Predicate.isTagged(result, "Success")) {
+        if (result._tag === "Failure") failed.push(target);
+        if (result._tag === "Success") {
           observations.push([target.environmentId, result.value, result.timestamp]);
-        } else if (Predicate.isTagged(result, "Failure")) {
+        } else if (result._tag === "Failure") {
           const observation = observeFailure?.(result);
-
           if (observation !== undefined) {
             observations.push([target.environmentId, observation.value, observation.observedAt]);
           }
         }
       }
-
       return {
         values,
         error,
@@ -1019,7 +1029,6 @@ function createMergedEnvironmentQuery<Input, A>(
       };
     }).pipe(Atom.withLabel(`${label}:${key}`)),
   );
-
   const empty = Atom.make<MergedEnvironmentQueryView<Input, A>>({
     observations: [],
     values: [],
@@ -1027,34 +1036,35 @@ function createMergedEnvironmentQuery<Input, A>(
     failed: [],
     isPending: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
-
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {
     const key = JSON.stringify(targets);
     const view = useAtomValue(targets.length === 0 ? empty : family(key));
-
     const refresh = (override?: ReadonlyArray<EnvironmentQueryTarget<Input>>) => {
-      // SAFETY: key is JSON.stringify(targets) from this render.
       const refreshTargets =
         override ?? (JSON.parse(key) as ReadonlyArray<EnvironmentQueryTarget<Input>>);
-
       for (const atom of new Set(refreshTargets.map(atomFor))) {
         appAtomRegistry.refresh(atom);
       }
     };
-
     // Retry reloads only failed environments, so a read still in flight elsewhere is not restarted.
     const retry = () => {
-      // SAFETY: key is JSON.stringify(targets) from this render.
       for (const atom of new Set(
         (JSON.parse(key) as ReadonlyArray<EnvironmentQueryTarget<Input>>).map(atomFor),
       )) {
         const result = appAtomRegistry.get(atom);
-
-        if (Predicate.isTagged(result, "Failure") && !result.waiting) appAtomRegistry.refresh(atom);
+        if (result._tag === "Failure" && !result.waiting) appAtomRegistry.refresh(atom);
       }
     };
-
-    return { ...view, refresh, retry };
+    const m = useMessages();
+    const error =
+      view.error === null
+        ? null
+        : {
+            environmentId: view.error.environmentId,
+            message: formatEnvironmentQueryError(view.error.cause, m),
+            failure: Cause.squash(view.error.cause),
+          };
+    return { ...view, error, refresh, retry };
   };
 }
 
@@ -1095,9 +1105,15 @@ export function usePullRequestTurnRefreshes(
   ).values;
 }
 
-export function usePullRequestTurnRefresh(environmentId: EnvironmentId): number | null {
-  const result = useAtomValue(pullRequestEnvironment.refreshes({ environmentId, input: {} }));
-
+export function usePullRequestTurnRefresh(
+  environmentId: EnvironmentId,
+  reference?: PullRequestRef | undefined,
+): number | null {
+  const result = useAtomValue(
+    reference === undefined
+      ? pullRequestEnvironment.refreshes({ environmentId, input: {} })
+      : pullRequestEnvironment.refreshesForRef({ environmentId, input: reference }),
+  );
   return AsyncResult.getOrElse(result, () => null);
 }
 
@@ -1118,7 +1134,6 @@ export function usePullRequestList(
 ): MergedPullRequestListView {
   const query = usePullRequestListsQuery(targets);
   const data = mergePullRequestLists(query.values);
-
   return {
     data,
     error: query.error,
@@ -1135,7 +1150,6 @@ export function usePullRequestHostList(
 ): MergedPullRequestListView {
   const query = usePullRequestHostListsQuery(targets);
   const data = mergePullRequestLists(query.values);
-
   return {
     data,
     error: query.error,
@@ -1147,26 +1161,22 @@ export function usePullRequestHostList(
   };
 }
 
-export interface PullRequestListStats {
+export function usePullRequestListStats(
+  targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestListStatsInput>>,
+): {
   readonly stats: ReadonlyArray<EnvironmentPullRequestStat> | null;
   readonly isPending: boolean;
   readonly refresh: (
     targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListStatsInput>>,
   ) => void;
-}
-
-export function usePullRequestListStats(
-  targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestListStatsInput>>,
-): PullRequestListStats {
+} {
   const query = usePullRequestStatsQuery(targets);
-
   const stats =
     query.values.length === 0
       ? null
       : query.values.flatMap(([environmentId, result]) =>
           result.stats.map((stat) => ({ ...stat, environmentId })),
         );
-
   return { stats, isPending: query.isPending, refresh: query.refresh };
 }
 
@@ -1174,7 +1184,6 @@ export function usePullRequestFilterOptions(
   targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestFilterOptionsInput>>,
 ) {
   const query = usePullRequestFilterOptionsQuery(targets);
-
   return {
     labels: query.values.flatMap(([, options]) => options.labels),
     authors: query.values.flatMap(([, options]) => options.authors),

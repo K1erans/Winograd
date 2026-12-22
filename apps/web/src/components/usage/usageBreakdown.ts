@@ -1,6 +1,7 @@
 import type { UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
+  splitOutputTokens,
   type CategoryCost,
   type ModelTotals,
   type SpeedCost,
@@ -22,10 +23,8 @@ export function breakdownHourLabel(
   const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
   const first = hours[0];
   const last = hours.at(-1);
-
   const endsCollide =
     first !== undefined && last !== undefined && first !== last && label(first) === label(last);
-
   return endsCollide && (hourStart === first || hourStart === last)
     ? formatDateTimeShort(hourStart, timeZone, hour12, locale)
     : label(hourStart);
@@ -40,21 +39,18 @@ export function sortModelsByTokens(models: readonly ModelTotals[]) {
 /** Unknown cost yields null cost share; unpriced models still have token shares. */
 export function modelShare(model: ModelTotals, metric: "cost" | "tokens"): number | null {
   if (metric === "tokens") return model.tokenShare;
-
   return isModelCostUnknown(model) ? null : model.costShare;
 }
 
 /** Returns null without input; cache writes count as misses because input was fully processed. */
 export function cacheHitRate({ tokens }: ModelTotals): number | null {
   const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheCreationTokens;
-
   return input === 0 ? null : tokens.cachedInputTokens / input;
 }
 
 /** Effective USD per million priced tokens, or `null` when none were priced. */
 export function costPerMillionTokens(model: ModelTotals): number | null {
   const pricedTokens = model.totalTokens - model.unpricedTokens;
-
   return pricedTokens <= 0 || isModelCostUnknown(model)
     ? null
     : (model.costUsd / pricedTokens) * 1_000_000;
@@ -89,9 +85,8 @@ export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
   ];
 }
 
-export function tokenTypeSegments(
-  tokens: Omit<UsageTokenTotals, "reasoningTokens">,
-): readonly ShareSegment[] {
+export function tokenTypeSegments(tokens: UsageTokenTotals): readonly ShareSegment[] {
+  const { thinking, otherOutput } = splitOutputTokens(tokens);
   return [
     {
       label: msg({ context: "input tokens" })`Input`,
@@ -100,7 +95,12 @@ export function tokenTypeSegments(
     },
     { label: msg("Cache read"), value: tokens.cachedInputTokens, color: TYPE_COLORS.cacheRead },
     { label: msg("Cache write"), value: tokens.cacheCreationTokens, color: TYPE_COLORS.cacheWrite },
-    { label: msg("Output"), value: tokens.outputTokens, color: TYPE_COLORS.output },
+    { label: msg("Thinking"), value: thinking, color: TYPE_COLORS.other },
+    {
+      label: thinking > 0 ? msg("Other output") : msg("Output"),
+      value: otherOutput,
+      color: TYPE_COLORS.output,
+    },
   ];
 }
 

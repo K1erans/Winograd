@@ -23,7 +23,7 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
-import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
 import type { PullRequestDiffPage } from "../../review/pullRequestDiffPages.ts";
 import { pullRequestTarget, usePullRequestDiff } from "../pullRequestDiff.ts";
 import { usePullRequestPermissions } from "../pullRequestPermissions.ts";
@@ -41,20 +41,17 @@ const ATTENTION_LABELS = {
 
 function diffFilesByPath(pages: ReadonlyArray<PullRequestDiffPage>) {
   const files = new Map<string, FileDiffMetadata>();
-
   for (const page of pages) {
     try {
       for (const patch of parsePatchFiles(page.result.patch))
         for (const file of patch.files) {
           files.set(file.name, file);
-
           if (file.prevName) files.set(file.prevName, file);
         }
     } catch {
       // A page that does not parse leaves its excerpts on the "not in the loaded diff" note.
     }
   }
-
   return files;
 }
 
@@ -63,15 +60,12 @@ export function PullRequestGuideStopScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestGuideStop detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestGuideStop"];
   const state = useReviewGuide(params);
-
   const pr = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
-
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const canReview = permissions.verdicts.length > 0 && pr?.headSha === params.guideHeadSha;
   const { guide, stale } = reviewGuideState(state.data);
@@ -80,22 +74,18 @@ export function PullRequestGuideStopScreen() {
   const stop = guide?.stops[position];
   const diff = usePullRequestDiff(params);
   const files = useMemo(() => diffFilesByPath(diff.pages), [diff.pages]);
-
   const loadedPaths = new Set(
     diff.parsed.kind === "files" ? diff.parsed.files.map((file) => file.path) : [],
   );
-
   const missing = (stop ? stopFilePaths(stop) : []).some((path) => !loadedPaths.has(path));
   const { error: diffError, loadMore } = diff;
   // Reads the next diff page until the stop's files are in.
   useEffect(() => {
     if (state.enabled && missing && diffError === null) loadMore();
   }, [state.enabled, missing, diffError, loadMore]);
-
   const changedGuide =
     guide !== null &&
     (guide.headSha !== params.guideHeadSha || guide.generatedAt !== params.guideGeneratedAt);
-
   const notice = guideNoticeState(state, m);
   const hasNext = guide !== null && position < guide.stops.length - 1;
 
@@ -170,7 +160,6 @@ export function PullRequestGuideStopScreen() {
       ) : (
         stop.excerpts.map((excerpt) => {
           const file = files.get(excerpt.path);
-
           return (
             <View key={JSON.stringify(excerpt)} layout={{ gap: 12 }}>
               {excerpt.caption.trim() === "" ? null : <ForgeMarkdown text={excerpt.caption} />}
@@ -289,24 +278,26 @@ export function PullRequestGuideStopScreen() {
   );
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{
-          text: m(
-            msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
-          ),
-          subtitle: `#${params.number} · ${params.repository}`,
-        }}
-      />
-      <ScrollPage
-        gap={20}
-        paddingTop={16}
-        paddingBottom={32}
-        paddingHorizontal={16}
-        background={theme.screen}
-      >
-        {body}
-      </ScrollPage>
-    </View>
+    <ForgeChangeRequest changeRequest={pr}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: m(
+              msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
+            ),
+            subtitle: `#${params.number} · ${params.repository}`,
+          }}
+        />
+        <ScrollPage
+          gap={20}
+          paddingTop={16}
+          paddingBottom={32}
+          paddingHorizontal={16}
+          background={theme.screen}
+        >
+          {body}
+        </ScrollPage>
+      </View>
+    </ForgeChangeRequest>
   );
 }

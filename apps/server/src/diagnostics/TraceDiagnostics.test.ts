@@ -1,5 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,22 +12,13 @@ function ns(ms: number): string {
   return String(BigInt(ms) * 1_000_000n);
 }
 
-/** The span exit as the trace exporter writes it. */
-type TraceExit = Data.TaggedEnum<{
-  Success: {};
-  Failure: { readonly cause: string };
-  Interrupted: { readonly cause: string };
-}>;
-
-const TraceExit = Data.taggedEnum<TraceExit>();
-
 function record(input: {
   readonly name: string;
   readonly traceId: string;
   readonly spanId: string;
   readonly startMs: number;
   readonly durationMs: number;
-  readonly exit?: TraceExit;
+  readonly exit?: { readonly _tag: "Success" | "Failure" | "Interrupted"; readonly cause?: string };
   readonly events?: ReadonlyArray<unknown>;
 }) {
   return JSON.stringify({
@@ -44,7 +34,7 @@ function record(input: {
     attributes: {},
     events: input.events ?? [],
     links: [],
-    exit: input.exit ?? TraceExit.Success(),
+    exit: input.exit ?? { _tag: "Success" },
   });
 }
 
@@ -54,7 +44,6 @@ const readAt = DateTime.makeUnsafe("2026-05-05T10:00:00.000Z");
 function aggregateLines(lines: ReadonlyArray<string>) {
   const aggregator = TraceDiagnostics.makeTraceDiagnosticsAggregator();
   lines.forEach(aggregator.addLine);
-
   return aggregator.finish({
     traceFilePath,
     scannedFilePaths: TraceDiagnostics.toRotatedTracePaths(traceFilePath, 1),
@@ -86,7 +75,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-b",
           startMs: 2_000,
           durationMs: 1_500,
-          exit: TraceExit.Failure({ cause: "Provider crashed" }),
+          exit: { _tag: "Failure", cause: "Provider crashed" },
           events: [
             {
               name: "provider failed",
@@ -101,7 +90,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-c",
           startMs: 4_000,
           durationMs: 250,
-          exit: TraceExit.Failure({ cause: "Provider crashed" }),
+          exit: { _tag: "Failure", cause: "Provider crashed" },
         }),
         record({
           name: "git.status",
@@ -109,7 +98,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-d",
           startMs: 5_000,
           durationMs: 25,
-          exit: TraceExit.Interrupted({ cause: "Interrupted" }),
+          exit: { _tag: "Interrupted", cause: "Interrupted" },
           events: [
             {
               name: "status delayed",
@@ -171,7 +160,7 @@ describe("TraceDiagnostics", () => {
               spanId: "span-b",
               startMs: 2_000,
               durationMs: 1_500,
-              exit: TraceExit.Failure({ cause: "Provider crashed: café 🔥" }),
+              exit: { _tag: "Failure", cause: "Provider crashed: café 🔥" },
             }),
             "",
           ].join("\r\n"),
@@ -185,7 +174,7 @@ describe("TraceDiagnostics", () => {
               spanId: "span-c",
               startMs: 3_000,
               durationMs: 25,
-              exit: TraceExit.Interrupted({ cause: "Interrupted" }),
+              exit: { _tag: "Interrupted", cause: "Interrupted" },
               events: [
                 {
                   name: "status delayed ⏳",
@@ -201,12 +190,11 @@ describe("TraceDiagnostics", () => {
               spanId: "span-d",
               startMs: 4_000,
               durationMs: 250,
-              exit: TraceExit.Failure({ cause: "Provider crashed: café 🔥" }),
+              exit: { _tag: "Failure", cause: "Provider crashed: café 🔥" },
             }),
           ].join("\n"),
         ],
       ]);
-
       const encoder = new TextEncoder();
 
       const diagnostics = yield* readTraces({
@@ -220,6 +208,40 @@ describe("TraceDiagnostics", () => {
       assert.deepStrictEqual(
         diagnostics,
         aggregateLines([...files.values()].flatMap((text) => text.split(/\r?\n/))),
+      );
+    }),
+  );
+
+  it.effect("keeps unix-nano edge cases and slow-span ties", () =>
+    Effect.sync(() => {
+      const span = (spanId: string, start: string, end: string, durationMs = 1) =>
+        JSON.stringify({
+          name: "a",
+          traceId: "t",
+          spanId,
+          startTimeUnixNano: start,
+          endTimeUnixNano: end,
+          durationMs,
+        });
+      const iso = (value: Option.Option<DateTime.Utc>) =>
+        Option.match(value, { onNone: () => null, onSome: DateTime.formatIso });
+      const diagnostics = aggregateLines([
+        span("zero", "0", "1999999"),
+        span("signed", "-1500000", "-1500000"),
+        span("bad-start", "12a", "5000000"),
+        span("max", "8640000000000000999999", "8640000000000000999999"),
+        span("too-late", "0", "8640000000000001000000"),
+        span("bad-end", "0", "1e9"),
+        ...Array.from({ length: 11 }, (_, index) => span(`tie-${index}`, "0", "1000000", 7)),
+      ]);
+
+      assert.equal(diagnostics.recordCount, 15);
+      assert.equal(diagnostics.parseErrorCount, 2);
+      assert.equal(iso(diagnostics.firstSpanAt), "1969-12-31T23:59:59.999Z");
+      assert.equal(iso(diagnostics.lastSpanAt), "+275760-09-13T00:00:00.000Z");
+      assert.deepStrictEqual(
+        diagnostics.slowestSpans.map((item) => item.spanId),
+        Array.from({ length: 10 }, (_, index) => `tie-${index}`),
       );
     }),
   );

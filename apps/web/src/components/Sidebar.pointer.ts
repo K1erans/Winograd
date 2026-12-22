@@ -1,16 +1,26 @@
 import { type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { type SensorProps } from "@dnd-kit/core";
 import { getOwnerDocument, getWindow } from "@dnd-kit/utilities";
+import { isPressMove } from "../lib/pressPointer";
 
 type Options = {
   distance: number;
+  /** The handle is `touch-none`: the browser never scrolls with a finger that starts there. */
+  touchNone?: boolean;
   onAttach: (sensor: SidebarPointerSensor) => void;
   onFinish: (started: boolean) => void;
   /** Return true to claim the move and hide this position from sorting. */
   onMove?: (point: { x: number; y: number }) => boolean;
   /** Return true to consume the release and cancel sorting. */
   onDrop?: (point: { x: number; y: number }) => boolean;
+  commitReleasePosition?: boolean;
 };
+
+// A browser that scrolls with a finger takes it over after about 15px and cancels the pointer. Safari
+// can send two more moves before that, also when the page was busy, so a drag waits for a few more.
+const TOUCH_SLOP = 16;
+const TOUCH_MOVES_BEFORE_DRAG = 4;
 
 export class SidebarPointerSensor {
   static activators = [
@@ -22,12 +32,12 @@ export class SidebarPointerSensor {
   ];
   autoScrollEnabled = true;
   private phase: "pending" | "dragging" | "finished" = "pending";
+  private movesPastSlop = 0;
   private readonly pointer: PointerEvent;
   private readonly document: Document;
   private readonly window: Window;
 
   constructor(private readonly props: Omit<SensorProps<Options>, "activeNode" | "context">) {
-    // SAFETY: this sensor is only bound to pointerdown, so its activator event is a PointerEvent.
     this.pointer = props.event as PointerEvent;
     this.document = getOwnerDocument(this.pointer.target);
     this.window = getWindow(this.pointer.target);
@@ -58,45 +68,42 @@ export class SidebarPointerSensor {
   private clearSelection = () => this.document.getSelection()?.removeAllRanges();
 
   private move = (event: PointerEvent) => {
-    if (this.phase === "finished" || event.pointerId !== this.pointer.pointerId) return;
+    if (this.phase === "finished" || !isPressMove(this.pointer, event)) return;
     const coordinates = { x: event.clientX, y: event.clientY };
-
-    // Desktop may report buttons=0 before pointerup: a pending press is released like pointerup so its
-    // click lands; an active drag drops context before cancelling sort.
+    // Desktop can report release on the final move. A missed release must not apply a sweep.
     if ((event.buttons & 1) === 0) {
-      if (this.phase === "pending") return this.finish(false);
+      if (this.phase === "pending" || this.props.options.commitReleasePosition)
+        return this.end(event);
       this.props.options.onDrop?.(coordinates);
-
       return this.cancel();
     }
-
     if (this.phase === "pending") {
       const offset = {
         x: event.clientX - this.pointer.clientX,
         y: event.clientY - this.pointer.clientY,
       };
-
-      if (Math.hypot(offset.x, offset.y) <= this.props.options.distance) {
+      const distance = Math.hypot(offset.x, offset.y);
+      const starts =
+        this.pointer.pointerType === "touch" && !this.props.options.touchNone
+          ? distance > TOUCH_SLOP && ++this.movesPastSlop > TOUCH_MOVES_BEFORE_DRAG
+          : distance > this.props.options.distance;
+      if (!starts) {
         this.props.onPending(
           this.props.active,
           { distance: this.props.options.distance },
           this.coordinates(),
           offset,
         );
-
         return;
       }
-
       this.phase = "dragging";
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("selectionchange", this.clearSelection);
       this.clearSelection();
       this.props.onStart(this.coordinates());
     }
-
     if (this.phase === "dragging") {
       if (event.cancelable) event.preventDefault();
-
       if (this.props.options.onMove?.(coordinates) === true) return;
       this.props.onMove(coordinates);
     }
@@ -104,19 +111,19 @@ export class SidebarPointerSensor {
 
   private end = (event: PointerEvent) => {
     if (event.pointerId !== this.pointer.pointerId) return;
-
-    const dropped =
-      this.phase === "dragging" &&
-      this.props.options.onDrop?.({ x: event.clientX, y: event.clientY }) === true;
-
-    this.finish(dropped);
+    if (this.phase === "dragging") {
+      const point = { x: event.clientX, y: event.clientY };
+      if (this.props.options.onDrop?.(point)) return this.cancel();
+      // A fast release can beat React's last pointermove commit. Measure the release before dnd-kit ends.
+      if (this.props.options.commitReleasePosition) flushSync(() => this.props.onMove(point));
+    }
+    this.finish(false);
   };
   private pointerCancel = (event: PointerEvent) => {
     if (event.pointerId === this.pointer.pointerId) this.cancel();
   };
   private keydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
-
     // A cancelled drag claims the key so page-level Escape handlers leave it alone.
     if (this.phase === "dragging") event.preventDefault();
     this.cancel();
@@ -141,21 +148,18 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("dragstart", this.preventDefault);
     this.document.removeEventListener("contextmenu", this.preventDefault);
     this.document.removeEventListener("selectionchange", this.clearSelection);
-
     // Suppress the eventual click after cancellation; a fresh pointerdown clears suppression after
     // out-of-document release.
     if (!aborted || cancelled) {
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("pointerdown", this.clearClickSuppression, { capture: true });
     }
-
     try {
       // Release the preview before dnd-kit clears transforms; end/cancel events may be omitted before first
       // layout.
       this.props.options.onFinish(!aborted);
     } finally {
       if (aborted) this.props.onAbort(this.props.active);
-
       if (cancelled) this.props.onCancel();
       else this.props.onEnd();
     }

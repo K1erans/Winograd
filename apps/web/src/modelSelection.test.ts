@@ -12,7 +12,10 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
+import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -29,45 +32,27 @@ function provider(input: {
     (input.instanceId.startsWith("claude_")
       ? ProviderDriverKind.make("claudeAgent")
       : ProviderDriverKind.make("codex"));
-
-  return input.supportsTextGeneration === undefined
-    ? {
-        instanceId: ProviderInstanceId.make(input.instanceId),
-        driver,
-        enabled: true,
-        installed: true,
-        version: null,
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        models: (input.models ?? []).map((slug) => ({
-          slug,
-          name: slug,
-          isCustom: false,
-          capabilities: {},
-        })),
-        slashCommands: [],
-        skills: [],
-      }
-    : {
-        instanceId: ProviderInstanceId.make(input.instanceId),
-        driver,
-        supportsTextGeneration: input.supportsTextGeneration,
-        enabled: true,
-        installed: true,
-        version: null,
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        models: (input.models ?? []).map((slug) => ({
-          slug,
-          name: slug,
-          isCustom: false,
-          capabilities: {},
-        })),
-        slashCommands: [],
-        skills: [],
-      };
+  return {
+    instanceId: ProviderInstanceId.make(input.instanceId),
+    driver,
+    ...(input.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: input.supportsTextGeneration }),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: (input.models ?? []).map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: {},
+    })),
+    slashCommands: [],
+    skills: [],
+  };
 }
 
 function settingsWithProviderInstances(): UnifiedSettings {
@@ -94,7 +79,6 @@ describe("instance-scoped model selection", () => {
         models: ["claude-opus-4-6", "claude-sonnet-4-6"],
       }),
     ];
-
     const settings: UnifiedSettings = {
       ...settingsWithProviderInstances(),
       providerModelPreferences: {
@@ -206,7 +190,6 @@ describe("instance-scoped model selection", () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const driver = ProviderDriverKind.make("claudeAgent");
     const providers = [provider({ provider: driver, instanceId, models: ["claude-opus-5-5"] })];
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: {
@@ -224,7 +207,6 @@ describe("instance-scoped model selection", () => {
       projectModelSelection: null,
       settings: settingsWithProviderInstances(),
     });
-
     const dispatch = getComposerProviderState({
       provider: driver,
       model: state.selectedModel,
@@ -239,17 +221,13 @@ describe("instance-scoped model selection", () => {
   it("keeps a Codex thread's stored model when a catalog refresh omits it", () => {
     const instanceId = ProviderInstanceId.make("codex");
     const driver = ProviderDriverKind.make("codex");
-
     const stored = createModelSelection(instanceId, "gpt-6.2-sol", [
       { id: "effort", value: "high" },
     ]);
-
     const codex = provider({ provider: driver, instanceId, models: ["gpt-6-astra"] });
-
     const providers = [
       { ...codex, models: codex.models.map((model) => ({ ...model, isDefault: true })) },
     ];
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: true,
       draft: null,
@@ -264,17 +242,71 @@ describe("instance-scoped model selection", () => {
     expect(state.selectedModel).toBe("gpt-6.2-sol");
   });
 
+  it("keeps a started thread's saved model after the user hides it", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const stored = createModelSelection(instanceId, "gpt-6.1-sol", [
+      { id: "effort", value: "xhigh" },
+    ]);
+    const codex = provider({
+      provider: driver,
+      instanceId,
+      models: ["gpt-6.1-sol", "gpt-6-astra"],
+    });
+    const providers = [
+      {
+        ...codex,
+        models: codex.models.map((model) => ({
+          ...model,
+          isDefault: model.slug === "gpt-6-astra",
+        })),
+      },
+    ];
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["gpt-6.1-sol"], modelOrder: [] },
+      },
+    };
+    const state = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings,
+    });
+
+    expect(state.selectedModel).toBe("gpt-6.1-sol");
+    expect(state.modelOptions?.[instanceId]).toEqual(stored.options);
+    // ChatComposer builds the picker's options this way; the trigger label reads them.
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const pickerLabel = resolveModelPickerSelectedModel({
+      driverKind: driver,
+      model: state.selectedModel,
+      options: getAppModelOptionsForInstance(settings, entry, state.selectedModel, {
+        keepHiddenSelection: true,
+      }),
+    });
+    expect(pickerLabel?.slug).toBe("gpt-6.1-sol");
+    // A thread that has not picked the hidden model does not see it.
+    expect(
+      getAppModelOptionsForInstance(settings, entry, "gpt-6-astra", {
+        keepHiddenSelection: true,
+      }).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra"]);
+  });
+
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
     const instanceId = ProviderInstanceId.make("opencode_work");
     const driver = ProviderDriverKind.make("opencode");
-
     const draftSelection = createModelSelection(instanceId, "openrouter/kimi-k3", [
       { id: "variant", value: "max" },
       { id: "agent", value: "build" },
     ]);
-
     const providers = [provider({ provider: driver, instanceId, models: [] })];
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: {
@@ -297,12 +329,10 @@ describe("instance-scoped model selection", () => {
     const instanceId = ProviderInstanceId.make("opencode");
     const driver = ProviderDriverKind.make("opencode");
     const providers = [provider({ provider: driver, instanceId, models: ["opencode/big-pickle"] })];
-
     const saved = createModelSelection(instanceId, "opencode/kimi-k3", [
       { id: "variant", value: "max" },
       { id: "agent", value: "build" },
     ]);
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: null,
@@ -313,7 +343,6 @@ describe("instance-scoped model selection", () => {
       projectModelSelection: null,
       settings: settingsWithProviderInstances(),
     });
-
     const dispatch = getComposerProviderState({
       provider: driver,
       model: state.selectedModel,
@@ -330,7 +359,6 @@ describe("instance-scoped model selection", () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const driver = ProviderDriverKind.make("claudeAgent");
     const base = provider({ provider: driver, instanceId, models: ["claude-opus-5-5"] });
-
     const providers = [
       {
         ...base,
@@ -353,11 +381,9 @@ describe("instance-scoped model selection", () => {
         })),
       },
     ];
-
     const settingsDefault = createModelSelection(instanceId, "claude-opus-5-5", [
       { id: "effort", value: "high" },
     ]);
-
     const dispatchedSelection = (
       threadModelSelection: ReturnType<typeof createModelSelection> | null,
     ) => {
@@ -371,14 +397,12 @@ describe("instance-scoped model selection", () => {
         projectModelSelection: settingsDefault,
         settings: settingsWithProviderInstances(),
       });
-
       const dispatch = getComposerProviderState({
         provider: driver,
         model: state.selectedModel,
         models: providers[0]!.models,
         modelOptions: state.modelOptions?.[instanceId],
       });
-
       return createModelSelection(
         instanceId,
         state.selectedModel,
@@ -395,7 +419,6 @@ describe("instance-scoped model selection", () => {
       const threadSelection = createModelSelection(instanceId, "claude-opus-5-5", [
         { id: "effort", value: "medium" },
       ]);
-
       expect(dispatchedSelection(threadSelection)).toEqual(threadSelection);
     });
 
@@ -407,20 +430,16 @@ describe("instance-scoped model selection", () => {
   it("keeps a custom-instance draft model while dropping unsupported options", () => {
     const instanceId = ProviderInstanceId.make("claude_openrouter");
     const driver = ProviderDriverKind.make("claudeAgent");
-
     const providers = [
       provider({ provider: driver, instanceId: "claudeAgent", models: ["claude-opus-5"] }),
       provider({ provider: driver, instanceId, models: ["claude-opus-5"] }),
     ];
-
     const threadSelection = createModelSelection(instanceId, "claude-opus-5", [
       { id: "effort", value: "high" },
     ]);
-
     const draftSelection = createModelSelection(instanceId, "openai/gpt-5.5", [
       { id: "effort", value: "max" },
     ]);
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: {
@@ -434,7 +453,6 @@ describe("instance-scoped model selection", () => {
       projectModelSelection: null,
       settings: settingsWithProviderInstances(),
     });
-
     const dispatch = getComposerProviderState({
       provider: driver,
       model: state.selectedModel,
@@ -452,7 +470,6 @@ describe("instance-scoped model selection", () => {
     const defaultInstanceId = ProviderInstanceId.make("opencode");
     const kimiInstanceId = ProviderInstanceId.make("kimi_api");
     const kimiModel = "kimi-code-plan-global/k3.1-pro";
-
     const providers = [
       provider({
         provider: driver,
@@ -461,7 +478,6 @@ describe("instance-scoped model selection", () => {
       }),
       provider({ provider: driver, instanceId: kimiInstanceId, models: [kimiModel] }),
     ];
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: {
@@ -483,7 +499,6 @@ describe("instance-scoped model selection", () => {
 
   it("does not select a provider that cannot generate system text", () => {
     const instanceId = ProviderInstanceId.make("antigravity");
-
     const unsupported = {
       ...provider({
         provider: ProviderDriverKind.make("antigravity"),
@@ -492,9 +507,7 @@ describe("instance-scoped model selection", () => {
       }),
       supportsTextGeneration: false,
     };
-
     const supported = provider({ instanceId: "codex", models: ["gpt-5.6-sol"] });
-
     const settings = {
       ...settingsWithProviderInstances(),
       textGenerationModelSelection: createModelSelection(instanceId, "gemini-3.1-pro"),
@@ -514,7 +527,6 @@ describe("resolveAppModelSelectionState in a project scope", () => {
     const projectId = ProjectId.make("project");
     const codex = ProviderInstanceId.make("codex");
     const lab = ProviderInstanceId.make("lab");
-
     // The registry's shape for a provider it could not start.
     const unavailableClaude: ServerProvider = {
       ...provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
@@ -524,13 +536,11 @@ describe("resolveAppModelSelectionState in a project scope", () => {
       auth: { status: "unknown" },
       availability: "unavailable",
     };
-
     const providers = [
       provider({ instanceId: "codex", models: ["gpt-6-luna"] }),
       unavailableClaude,
       provider({ instanceId: "lab", models: ["gpt-6-sol"] }),
     ];
-
     const environmentSettings: UnifiedSettings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: { [lab]: { driver: ProviderDriverKind.make("codex"), enabled: true } },
@@ -539,7 +549,6 @@ describe("resolveAppModelSelectionState in a project scope", () => {
       },
       textGenerationModelSelection: createModelSelection(codex, "gpt-6-luna"),
     };
-
     // What Settings → Threads receives for the project scope.
     const settings = {
       ...environmentSettings,
@@ -568,7 +577,6 @@ describe("default model settings and new-thread composer parity", () => {
       const driver = ProviderDriverKind.make(kind);
       const instanceId = ProviderInstanceId.make(`${kind}_work`);
       const snapshot = provider({ provider: driver, instanceId });
-
       const models: ServerProvider["models"] = ["claude-opus-5-5", "claude-opus-5"].map(
         (slug, index) => ({
           slug,
@@ -588,17 +596,14 @@ describe("default model settings and new-thread composer parity", () => {
           },
         }),
       );
-
       const providers = [{ ...snapshot, models }];
       const stored = createModelSelection(instanceId, model, [{ id: "effort", value: "max" }]);
-
       const settings: UnifiedSettings = {
         ...settingsWithProviderInstances(),
         providerModelPreferences: {
           [instanceId]: { hiddenModels: visibility === "hidden" ? [model] : [], modelOrder: [] },
         },
       };
-
       // ChatView builds the local draft with the project default as its thread selection.
       const composer = deriveEffectiveComposerModelState({
         threadStarted: false,
@@ -610,9 +615,7 @@ describe("default model settings and new-thread composer parity", () => {
         projectModelSelection: stored,
         settings,
       });
-
       const effective = resolveEffectiveDefaultModelSelection(settings, providers, stored);
-
       const traits = (model: string, modelOptions: typeof stored.options) =>
         getComposerProviderState({
           provider: driver,
@@ -620,7 +623,6 @@ describe("default model settings and new-thread composer parity", () => {
           models,
           modelOptions,
         });
-
       const composerTraits = traits(composer.selectedModel, composer.modelOptions?.[instanceId]);
 
       expect(composer.selectedModel).toBe(expectedModel);
@@ -635,7 +637,6 @@ describe("composer fallback to another instance of the same driver", () => {
   const claude = ProviderDriverKind.make("claudeAgent");
   const disabled = ProviderInstanceId.make("claudeAgent");
   const fallback = ProviderInstanceId.make("claude_team");
-
   const effortModels: ServerProvider["models"] = [
     {
       slug: "claude-opus-5-5",
@@ -657,7 +658,6 @@ describe("composer fallback to another instance of the same driver", () => {
       },
     },
   ];
-
   const providers: ReadonlyArray<ServerProvider> = [
     {
       ...provider({ provider: claude, instanceId: disabled }),
@@ -666,7 +666,6 @@ describe("composer fallback to another instance of the same driver", () => {
     },
     { ...provider({ provider: claude, instanceId: fallback }), models: effortModels },
   ];
-
   const picked = createModelSelection(disabled, "claude-opus-5-5", [
     { id: "effort", value: "xhigh" },
   ]);
@@ -697,17 +696,14 @@ describe("composer fallback to another instance of the same driver", () => {
         ]),
       ),
     };
-
     const selection = resolveComposerProviderSelection({
       entries: providerInstanceEntriesFor(input.providers, settings, null),
       candidateInstanceIds: [input.threadModelSelection.instanceId],
       lockedProvider: null,
       lockedInstanceId: undefined,
     });
-
     const selectedInstanceId = selection.selectedProviderEntry!.instanceId;
     const selectedProvider = selection.selectedProviderEntry!.driverKind;
-
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: input.draft ?? null,
@@ -719,14 +715,12 @@ describe("composer fallback to another instance of the same driver", () => {
       projectModelSelection: null,
       settings,
     });
-
     const traits = getComposerProviderState({
       provider: selectedProvider,
       model: state.selectedModel,
       models: selection.selectedProviderEntry!.models,
       modelOptions: state.modelOptions?.[selectedInstanceId],
     });
-
     return { selectedInstanceId, state, traits };
   }
 

@@ -5,9 +5,9 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface AvailableCloudEnvironmentPresentation {
   readonly connectionError: string | null;
@@ -23,16 +23,14 @@ export function availableCloudEnvironmentPresentation(
     readonly statusError: string | null;
     readonly statusErrorTraceId: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AvailableCloudEnvironmentPresentation {
   const compatibilityError =
     input.status?.descriptor === undefined
       ? null
       : orchestrationProtocolCompatibilityError(input.status.descriptor);
-
   if (compatibilityError !== null) {
     const message = errorDisplayMessage(compatibilityError, resolve) ?? compatibilityError.message;
-
     return {
       connectionError: message,
       connectionErrorTraceId: null,
@@ -40,7 +38,6 @@ export function availableCloudEnvironmentPresentation(
       statusText: message,
     };
   }
-
   if (input.status?.status === "online") {
     return {
       connectionError: null,
@@ -55,7 +52,6 @@ export function availableCloudEnvironmentPresentation(
       relayOfflineReasonMessage(input.status, resolve) ??
       input.status.error ??
       resolve(msg("Relay is offline."));
-
     return {
       connectionError,
       connectionErrorTraceId: input.status.traceId ?? null,

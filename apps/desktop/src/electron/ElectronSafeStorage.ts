@@ -49,7 +49,6 @@ export const ElectronSafeStorageError = Schema.Union([
   ElectronSafeStorageEncryptError,
   ElectronSafeStorageDecryptError,
 ]);
-
 export type ElectronSafeStorageError = typeof ElectronSafeStorageError.Type;
 
 export class ElectronSafeStorage extends Context.Service<
@@ -91,7 +90,6 @@ export const make = Effect.gen(function* () {
       if (platform !== "linux") {
         return Option.none();
       }
-
       try {
         return Option.fromNullishOr(Electron.safeStorage.getSelectedStorageBackend());
       } catch {

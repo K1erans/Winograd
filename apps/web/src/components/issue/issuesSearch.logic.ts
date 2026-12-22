@@ -6,90 +6,47 @@ import {
   type IssueListInput,
   type ProjectId,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-
 import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 
+import { boundIssueFilterText } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
-import { flow, Option, Schema } from "effect";
 
 // The router reads a bare `key=42` as a number.
-const decodeSearchText = Schema.decodeUnknownOption(Schema.Union([Schema.String, Schema.Number]));
-const decodeSearchList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
-
-const boundedText = (value: string | number): string | undefined => {
-  const trimmed = String(value).trim();
-
-  return trimmed ? trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200) : undefined;
+const bounded = (value: unknown): string | undefined => {
+  const text = typeof value === "number" ? String(value) : value;
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  return trimmed ? boundIssueFilterText(trimmed) || undefined : undefined;
 };
 
-const bounded = flow(
-  decodeSearchText,
-  Option.match({ onNone: () => undefined, onSome: boundedText }),
-);
+const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
+  const names = (Array.isArray(raw) ? raw : [raw]).flatMap((name) => bounded(name) ?? []);
+  return names.length === 0 ? undefined : names.slice(0, 20);
+};
 
-const labelNames = (names: ReadonlyArray<string>): ReadonlyArray<string> | undefined =>
-  names.length === 0 ? undefined : names.slice(0, 20);
-
-const projectPair = flow(
-  decodeSearchList,
-  Option.match({
-    onNone: () => [],
-    onSome: (pair) => {
-      const environmentId = bounded(pair[0]);
-      const projectId = bounded(pair[1]);
-
-      // SAFETY: URL ids are opaque keys; a stale or unknown pair only fails to match a project.
-      return environmentId && projectId
-        ? [[environmentId as EnvironmentId, projectId as ProjectId] as const]
-        : [];
-    },
-  }),
-);
-
-const projectPairs = (
-  pairs: ReadonlyArray<readonly [EnvironmentId, ProjectId]>,
-): IssuesSearch["hideProjects"] =>
-  pairs.length === 0 ? undefined : pairs.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
-
-interface UrlSearch {
-  readonly who?: unknown;
-  readonly status?: unknown;
-  readonly hideProjects?: unknown;
-  readonly host?: unknown;
-  readonly q?: unknown;
-  readonly label?: unknown;
-  readonly assignee?: unknown;
-  readonly order?: unknown;
-  readonly selectedEnvironmentId?: unknown;
-  readonly selectedProjectId?: unknown;
-  readonly selectedHost?: unknown;
-  readonly tracker?: unknown;
-  readonly scope?: unknown;
-  readonly key?: unknown;
-}
+const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
+  const pairs = (Array.isArray(raw) ? raw : []).flatMap((pair) => {
+    const environmentId = Array.isArray(pair) ? bounded(pair[0]) : undefined;
+    const projectId = Array.isArray(pair) ? bounded(pair[1]) : undefined;
+    return environmentId && projectId
+      ? [[environmentId as EnvironmentId, projectId as ProjectId] as const]
+      : [];
+  });
+  return pairs.length === 0 ? undefined : pairs.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
+};
 
 // Every optional key is an own key, even when undefined: the router lays these over the parent
 // route's unvalidated search, where a key left out would keep its raw value.
-export const issuesSearchFromUrl = (raw: UrlSearch): IssuesSearch => ({
+export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
   who:
     raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned" ? raw.who : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
-  hideProjects: projectPairs(
-    Option.getOrElse(decodeSearchList(raw.hideProjects), () => []).flatMap(projectPair),
-  ),
+  hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
   q: bounded(raw.q),
-  label: labelNames(
-    Option.getOrElse(decodeSearchList(raw.label), () => [raw.label]).flatMap(
-      (name) => bounded(name) ?? [],
-    ),
-  ),
+  label: labels(raw.label),
   assignee: bounded(raw.assignee),
   order: raw.order === "created" ? "created" : undefined,
-  // SAFETY: URL ids are opaque keys; an unknown id only fails to select a row.
   selectedEnvironmentId: bounded(raw.selectedEnvironmentId) as EnvironmentId | undefined,
-  // SAFETY: URL ids are opaque keys; an unknown id only fails to select a row.
   selectedProjectId: bounded(raw.selectedProjectId) as ProjectId | undefined,
   selectedHost: bounded(raw.selectedHost),
   tracker: bounded(raw.tracker),
@@ -128,21 +85,18 @@ export function issueListTargets(
   hidden: IssuesSearch["hideProjects"],
   input: IssueListInput,
 ): ReadonlyArray<IssueListTarget> {
+  if (!hidden?.length) return environmentIds.map((environmentId) => ({ environmentId, input }));
   const keys = issueProjectKeys(hidden);
-
   return environmentIds.flatMap((environmentId) => {
     const own = projects.filter((project) => project.environmentId === environmentId);
-
     if (own.length > 0 && own.every((project) => keys.has(projectKey(project)))) return [];
-
     const excludeProjectIds = (
       own.length > 0
-        ? own.flatMap((project) => (keys.has(projectKey(project)) ? [project.id] : []))
-        : (hidden ?? [])
+        ? own.filter((project) => keys.has(projectKey(project))).map((project) => project.id)
+        : hidden
             .filter(([environment]) => environment === environmentId)
             .map(([, projectId]) => projectId)
     ).slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
-
     return [
       {
         environmentId,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real Node disk adapter in an isolated temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real Node disk adapter in an isolated temporary folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

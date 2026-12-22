@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests node:zlib Zstd dictionary delta encoding/decoding and SHA-256 verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests node:zlib Zstd dictionary delta encoding/decoding and SHA-256 verification.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import * as D from "./localMirrorDictDelta.ts";

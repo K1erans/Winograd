@@ -3,14 +3,12 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 import type { TimelineEntry } from "../../session-logic";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { toastManager } from "../ui/toast";
 import type { AssistantCitationRequest } from "./AssistantCitationSource";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { Data, Predicate } from "effect";
 
 /** Whether the cited response is in the loaded history, after paging toward it. */
 export type CitedHistory =
@@ -27,6 +25,8 @@ export type CitationPhase =
 export interface CitedThreadSnapshot {
   readonly message: "assistant" | "other" | null;
   readonly hasMoreHistory: boolean;
+  /** Loaded deferred turn folds; a page that opens one made progress toward the response. */
+  readonly deferredTurnFolds: number;
   readonly loadFailed?: true;
 }
 
@@ -39,26 +39,23 @@ type HistoryPageResult = Effect.Success<
   ReturnType<typeof threadEnvironment.loadEarlierHistory.run>
 >;
 
-export const CitedHistory = Data.taggedEnum<CitedHistory>();
-export const CitationPhase = Data.taggedEnum<CitationPhase>();
-export const CitedHistoryOutcome = Data.taggedEnum<CitedHistoryOutcome>();
-const HistoryPageResult = Data.taggedEnum<HistoryPageResult>();
-
 const MAX_CITATION_PAGES = 20;
 const HISTORY_COMMAND_LABEL = "load cited thread history";
 const HISTORY_LOAD_ERROR = "Could not load history.";
 
-const COULD_NOT_LOAD = CitedHistoryOutcome.failed({
+const COULD_NOT_LOAD = {
+  _tag: "failed",
   title: msg("Could not load the cited response"),
   description: msg(
     "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.",
   ),
-});
+} as const;
 
-const UNAVAILABLE = CitedHistoryOutcome.failed({
+const UNAVAILABLE = {
+  _tag: "failed",
   title: msg("The cited response is unavailable"),
   description: msg("It may have been removed. The selected text is still saved in your citation."),
-});
+} as const;
 
 /**
  * Pages history toward the cited message until it is loaded, the thread runs
@@ -71,34 +68,32 @@ export async function loadCitedHistory(input: {
   readonly readThread: () => Promise<CitedThreadSnapshot | null>;
   readonly loadThrough: () => Promise<HistoryPageResult>;
 }): Promise<CitedHistoryOutcome> {
-  for (let attempts = 0; ; attempts += 1) {
+  let attempts = 0;
+  let folds = Number.POSITIVE_INFINITY;
+  while (true) {
     const thread = await input.readThread();
-
-    if (thread === null || input.signal.aborted) return CitedHistoryOutcome.aborted();
-
+    if (thread === null || input.signal.aborted) return { _tag: "aborted" };
     if (thread.loadFailed) return COULD_NOT_LOAD;
-
-    if (thread.message === "assistant") return CitedHistoryOutcome.found();
-
+    if (thread.message === "assistant") return { _tag: "found" };
     if (thread.message === "other") {
-      return CitedHistoryOutcome.failed({
+      return {
+        _tag: "failed",
         title: msg("The citation does not refer to an assistant response"),
         description: msg("The selected text is still saved in your citation."),
-      });
+      };
     }
-
     if (!thread.hasMoreHistory) return UNAVAILABLE;
-
+    // A jump opens a couple of folds at a time, so newer folds would use up the budget. Steps
+    // that open folds only shrink the count and end on their own; only the rest count.
+    if (thread.deferredTurnFolds >= folds) attempts += 1;
+    folds = thread.deferredTurnFolds;
     if (attempts >= MAX_CITATION_PAGES) return COULD_NOT_LOAD;
     const result = await input.loadThrough();
-
-    if (input.signal.aborted) return CitedHistoryOutcome.aborted();
-
-    if (Predicate.isTagged(result, "error")) return COULD_NOT_LOAD;
-
+    if (input.signal.aborted) return { _tag: "aborted" };
+    if (result._tag === "error") return COULD_NOT_LOAD;
     // A noop page means the store has nothing older to load (no cursor, or the
     // thread is gone), so re-reading would only spin on the same snapshot.
-    if (Predicate.isTagged(result, "noop")) return UNAVAILABLE;
+    if (result._tag === "noop") return UNAVAILABLE;
   }
 }
 
@@ -109,31 +104,24 @@ export function resolveCitationPhase(input: {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly rows: ReadonlyArray<MessagesTimelineRow>;
 }): CitationPhase {
-  if (Predicate.isTagged(input.history, "failed")) return CitationPhase.failed();
-
+  if (input.history._tag === "failed") return { _tag: "failed" };
   const source = input.entries.find(
     (entry) =>
       (entry.kind === "message" && entry.message.id === input.messageId) ||
       ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
         entry.id === input.messageId),
   );
-
   // The history store can hold the message a render before the entries do.
-  if (!source) return CitationPhase.loading();
-
-  if (source.kind === "message" && source.message.role !== "assistant")
-    return CitationPhase.failed();
-
+  if (!source) return { _tag: "loading" };
+  if (source.kind === "message" && source.message.role !== "assistant") return { _tag: "failed" };
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
       ((candidate.kind === "sent-message" || candidate.kind === "proposed-plan") &&
         candidate.id === input.messageId),
   );
-
-  if (row) return CitationPhase.ready({ rowId: row.id });
-
-  return CitationPhase.expanding();
+  if (row) return { _tag: "ready", rowId: row.id };
+  return { _tag: "expanding" };
 }
 
 type ThreadDetail<K extends keyof typeof environmentThreadDetails> = Atom.Type<
@@ -145,7 +133,7 @@ type ThreadDetail<K extends keyof typeof environmentThreadDetails> = Atom.Type<
  * settling. A thread that failed to load before any projection arrived counts
  * as settled, so the citation fails instead of waiting on the stream's retries.
  */
-function citedThreadSnapshot(input: {
+export function citedThreadSnapshot(input: {
   readonly thread: ThreadDetail<"quietThreadAtom">;
   readonly history: ThreadDetail<"historyAtom">;
   readonly status: ThreadDetail<"statusAtom">;
@@ -153,13 +141,13 @@ function citedThreadSnapshot(input: {
   readonly messageId: string;
 }): CitedThreadSnapshot | null {
   if (input.history.loading) return null;
-
   if (input.thread === null) {
-    if (input.status === "deleted") return { message: null, hasMoreHistory: false };
-
-    return input.error === null ? null : { message: null, hasMoreHistory: false, loadFailed: true };
+    if (input.status === "deleted")
+      return { message: null, hasMoreHistory: false, deferredTurnFolds: 0 };
+    return input.error === null
+      ? null
+      : { message: null, hasMoreHistory: false, deferredTurnFolds: 0, loadFailed: true };
   }
-
   // Older pages merge into the visible turn items, not the message list.
   const item = input.thread.projection.visibleTurnItems.find(
     ({ item }) =>
@@ -171,11 +159,17 @@ function citedThreadSnapshot(input: {
         item.status === "completed" &&
         sentMessageFromToolItem(item) !== undefined),
   )?.item;
-
+  const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
+    (row) => row.item.deferredWork?.deferredTurn === true,
+  ).length;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    // A message the thread lacks can also sit in a gap a jump left.
-    hasMoreHistory: input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0,
+    // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
+    hasMoreHistory:
+      input.history.hasMoreHistory ||
+      (input.history.gaps?.length ?? 0) > 0 ||
+      deferredTurnFolds > 0,
+    deferredTurnFolds,
   };
 }
 
@@ -194,7 +188,6 @@ function waitForSettledThread(
   return new Promise((resolve) => {
     let unsubscribe: (() => void) | null = null;
     let settled = false;
-
     const finish = (value: CitedThreadSnapshot | null) => {
       if (settled) return;
       settled = true;
@@ -202,16 +195,12 @@ function waitForSettledThread(
       signal.removeEventListener("abort", onAbort);
       resolve(value);
     };
-
     const onAbort = () => finish(null);
-
     const check = (value: CitedThreadSnapshot | null) => {
       if (value !== null) finish(value);
     };
-
     signal.addEventListener("abort", onAbort);
     unsubscribe = registry.subscribe(atom, check);
-
     if (settled) unsubscribe();
     else check(registry.get(atom));
   });
@@ -229,7 +218,6 @@ const citedHistoryAtom = Atom.family(
     const historyAtom = environmentThreadDetails.historyAtom(ref);
     const statusAtom = environmentThreadDetails.statusAtom(ref);
     const errorAtom = environmentThreadDetails.errorAtom(ref);
-
     const settledThreadAtom = Atom.make((get) =>
       citedThreadSnapshot({
         thread: get(threadAtom),
@@ -239,7 +227,6 @@ const citedHistoryAtom = Atom.family(
         messageId,
       }),
     );
-
     return Atom.make((get): CitedHistory => {
       const controller = new AbortController();
       get.addFinalizer(() => controller.abort());
@@ -253,31 +240,29 @@ const citedHistoryAtom = Atom.family(
             { environmentId, input: { threadId, throughEntryId: messageId, detach: true } },
             { label: HISTORY_COMMAND_LABEL, reportFailure: false },
           );
-
-          return Predicate.isTagged(result, "Success")
+          return result._tag === "Success"
             ? result.value
-            : HistoryPageResult.error({ message: HISTORY_LOAD_ERROR });
+            : { _tag: "error", message: HISTORY_LOAD_ERROR };
         },
-      }).then((outcome) => {
-        if (Predicate.isTagged(outcome, "aborted")) return;
-
-        if (Predicate.isTagged(outcome, "failed")) {
+      }).then(async (outcome) => {
+        if (outcome._tag === "aborted") return;
+        if (outcome._tag === "failed") {
+          const m = await getMessages();
+          if (controller.signal.aborted) return;
           toastManager.add({
             type: "warning",
             title: m(outcome.title),
             description: m(outcome.description),
           });
         }
-
         get.setSelf({ _tag: outcome._tag });
       });
-
-      return CitedHistory.loading();
+      return { _tag: "loading" };
     }).pipe(Atom.withLabel(`assistant-citation:history:${key}`));
   },
 );
 
-const NO_CITED_HISTORY_ATOM = Atom.make<CitedHistory>(CitedHistory.loading());
+const NO_CITED_HISTORY_ATOM = Atom.make<CitedHistory>({ _tag: "loading" });
 
 export function useCitedHistory(request: AssistantCitationRequest | null): CitedHistory {
   return useAtomValue(

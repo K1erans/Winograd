@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueLabels,
   noIssuePicks,
   type IssuePicks,
 } from "./issueSelection.ts";
@@ -35,26 +37,20 @@ describe("issue picker picks", () => {
 
   it("builds a second write on the first while the detail has not caught up", () => {
     type Label = ReturnType<typeof label>;
-
     const stale = { labels: [label("bug")] };
     const names = (detail: typeof stale) => detail.labels.map((entry) => entry.name);
-
     const pick = (picks: IssuePicks<Label>, detail: typeof stale, name: string) => {
       const current = issuePicksFor(picks, detail, true);
       const held = names(detail).includes(name);
-
       return { ...current, draft: toggleSelection(current.draft, name, label(name), held) };
     };
-
     const close = (picks: IssuePicks<Label>, detail: typeof stale) => {
       const current = issuePicksFor(picks, detail, true);
-
       const write = issueWriteAfterPicks(
         issueLabelsAfterPicks(detail, current.draft),
         names(detail),
         current.written,
       );
-
       return { write, picks: write === null ? current : { ...current, written: write } };
     };
 
@@ -77,5 +73,36 @@ describe("issue picker picks", () => {
       "ui",
       "p1",
     ]);
+  });
+
+  it("finds loaded assignees by names typed without their accents", () => {
+    const view = issueAssigneeSearchView({
+      loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
+      searchable: false,
+      query: "jose mul",
+      debouncedQuery: "jose mul",
+      search: { data: null, isPending: false, error: null },
+    });
+    expect(view.candidates.map((candidate) => candidate.id)).toEqual(["u1"]);
+  });
+
+  it("finds labels by names and descriptions typed without their accents", () => {
+    const labels = [
+      label("Priorité"),
+      { ...label("ux"), description: "Expérience utilisateur" },
+      label("bug"),
+    ];
+    const names = (query: string) => matchingIssueLabels(labels, query).map((entry) => entry.name);
+    expect(names("priorite")).toEqual(["Priorité"]);
+    expect(names("experience")).toEqual(["ux"]);
+    expect(names("ux exp")).toEqual(["ux"]);
+    expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
+  });
+
+  it("keeps Greek labels visible when a search prefix ends in sigma", () => {
+    const names = (query: string) =>
+      matchingIssueLabels([label("Κόσμος"), label("ux")], query).map((entry) => entry.name);
+    expect(names("ΚΌΣ")).toEqual(["Κόσμος"]);
+    expect(names("κόσμοσ")).toEqual(["Κόσμος"]);
   });
 });

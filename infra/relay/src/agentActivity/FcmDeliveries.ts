@@ -22,13 +22,8 @@ import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
-import {
-  androidActivityData,
-  androidRecipientData,
-  fitFcmData,
-  type FcmDataMap,
-} from "./fcmPayloads.ts";
-import { createAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
+import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
   alertForActivityRows,
@@ -45,26 +40,16 @@ export const FcmDeliveryJob = Schema.Struct({
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
 });
-
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
-
-const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
-
-export const decodeFcmDeliveryJob = <A>(body: A) =>
-  decodeJob(body).pipe(
-    Effect.mapError((cause) => new FcmDeliveryError({ operation: "decode-job", cause })),
-  );
-
 const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
 );
-
 const decodePreviousActivity = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateState),
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
-  operation: Schema.Literals(["enqueue", "decode-job", "invalidate-token"]),
+  operation: Schema.Literals(["enqueue", "invalidate-token"]),
   cause: Schema.Defect(),
 }) {
   override get message() {
@@ -79,7 +64,6 @@ export function androidAlertForState(
 ) {
   if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
   const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
-
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
@@ -90,27 +74,22 @@ export function androidAlertForState(
 }
 
 export function androidAlertForAggregate(input: {
-  readonly previousAggregate: RelayAgentActivityAggregateState;
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences;
   readonly nowMs: number;
 }) {
   if (!input.preferences.notificationsEnabled) return null;
   const attention = attentionTransitionRows(input);
-
   const activities =
     attention.length > 0
       ? attention
       : terminalTransitionRows({ ...input, includeUnobserved: true });
-
   const first = activities[0];
   const alert = alertForActivityRows(activities);
-
   if (!first || !alert) return null;
-
   if (activities.length === 1) {
     const notification = notificationForActivity(first);
-
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
@@ -119,7 +98,6 @@ export function androidAlertForAggregate(input: {
       alert_path: notification.deepLink,
     };
   }
-
   return {
     // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
     alert_id: JSON.stringify(
@@ -132,6 +110,24 @@ export function androidAlertForAggregate(input: {
     // Target the overview so one visible thread cannot suppress other threads' alerts.
     alert_path: "/",
   };
+}
+
+// Most Android devices have both alerts and the ongoing card turned off. Processing such a job
+// would only re-read the device and stop, so skip it unless it must clear a card or replay.
+function showsNothing(input: {
+  readonly target: LiveActivities.TargetRow;
+  readonly state: RelayAgentActivityState | null;
+  readonly replay?: boolean;
+}) {
+  return Option.match(decodePreferences(input.target.preferences_json), {
+    onNone: () => true,
+    onSome: (preferences) =>
+      !preferences.notificationsEnabled &&
+      !preferences.liveActivitiesEnabled &&
+      input.state !== null &&
+      input.replay !== true &&
+      !input.target.last_aggregate_json,
+  });
 }
 
 export class FcmDeliveries extends Context.Service<
@@ -171,10 +167,9 @@ const make = Effect.gen(function* () {
   return FcmDeliveries.of({
     enqueue: Effect.fn("relay.fcm.enqueue")(function* (input) {
       if (input.target.platform !== "android" || !input.target.push_token) return null;
-
+      if (showsNothing(input)) return null;
       if (!config.fcmServiceAccount) {
         yield* Effect.logWarning("Android notifications are not configured for this relay");
-
         return {
           deviceId: input.target.device_id,
           kind: "push_notification",
@@ -184,29 +179,17 @@ const make = Effect.gen(function* () {
           apnsId: null,
         };
       }
-
       const now = yield* DateTime.now;
       yield* sender
-        .send(
-          input.replay
-            ? {
-                userId: input.target.user_id,
-                deviceId: input.target.device_id,
-                token: input.target.push_token,
-                state: input.state,
-                replay: true,
-                queuedAt: now.epochMilliseconds,
-              }
-            : {
-                userId: input.target.user_id,
-                deviceId: input.target.device_id,
-                token: input.target.push_token,
-                state: input.state,
-                queuedAt: now.epochMilliseconds,
-              },
-        )
+        .send({
+          userId: input.target.user_id,
+          deviceId: input.target.device_id,
+          token: input.target.push_token,
+          state: input.state,
+          ...(input.replay ? { replay: true } : {}),
+          queuedAt: now.epochMilliseconds,
+        })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
-
       return {
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -219,71 +202,62 @@ const make = Effect.gen(function* () {
     }),
     process: Effect.fn("relay.fcm.process")(function* (job) {
       const now = yield* DateTime.now;
-
       if (now.epochMilliseconds - job.queuedAt > 5 * 60_000) return;
       const targets = yield* devices.listTargets({ userId: job.userId });
-
       const target = targets.find(
         (device) =>
           device.device_id === job.deviceId &&
           device.platform === "android" &&
           device.push_token === job.token,
       );
-
       if (!target) return;
       const preferences = decodePreferences(target.preferences_json);
-
       if (Option.isNone(preferences)) return;
 
       // Re-read at consumption to honor current links, tokens, preferences, and thread states.
       const states = preferences.value.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
-
-      const aggregate = createAggregateState({
+      const aggregate = makeAggregateState({
         activeStates: states,
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
-
+      // A cleared card still has a delivery timestamp. Compare all queued threads against
+      // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : null;
-
+        : target.last_live_activity_delivery_at && aggregate
+          ? { activities: [] }
+          : null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
-
       if (job.state && preferences.value.notificationsEnabled) {
         const state = yield* rows.getForUserThread({
           userId: job.userId,
           environmentId: job.state.environmentId,
           threadId: job.state.threadId,
         });
-
         if (
           !previousAggregate &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
         )
           return;
-
         const link = yield* links.getForUser({
           userId: job.userId,
           environmentId: job.state.environmentId,
         });
-
         const deliveryUsers = link
           ? yield* links.listDeliveryUsersForEnvironment({
               environmentId: job.state.environmentId,
               environmentPublicKey: link.environmentPublicKey,
             })
           : [];
-
         const deliveryUser = deliveryUsers.find((user) => user.userId === job.userId);
         // Notification-only jobs must not acknowledge another environment's pending card transitions.
         acknowledgeAggregate =
           deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
-
         if (
           deliveryUser?.liveActivitiesEnabled &&
           preferences.value.liveActivitiesEnabled &&
@@ -292,25 +266,20 @@ const make = Effect.gen(function* () {
         ) {
           const environmentIds = [...new Set(aggregate.activities.map((row) => row.environmentId))];
           const allowedEnvironments = new Set<string>();
-
           for (const environmentId of environmentIds) {
             const environmentLink = yield* links.getForUser({
               userId: job.userId,
               environmentId,
             });
-
             if (!environmentLink) continue;
-
             const users = yield* links.listDeliveryUsersForEnvironment({
               environmentId,
               environmentPublicKey: environmentLink.environmentPublicKey,
             });
-
             if (users.some((user) => user.userId === job.userId && user.notificationsEnabled)) {
               allowedEnvironments.add(environmentId);
             }
           }
-
           alert = androidAlertForAggregate({
             previousAggregate,
             nextAggregate: {
@@ -331,37 +300,30 @@ const make = Effect.gen(function* () {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
         }
       }
-
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
-
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
-
-      const data: FcmDataMap = {
+      const data: Record<string, string> = {
         t3_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
         ...androidActivityData(displayedAggregate),
         ...alert,
       };
-
       if (alert) {
         // Hash the full stable group identity to stay within the payload budget.
         const digest = yield* crypto.digest(
           Digest.sha256,
           new TextEncoder().encode(alert.alert_id),
         );
-
         data.alert_id = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
       }
-
       const result = yield* client.send({
         token: job.token,
         packageName: target.bundle_id,
         alert: alert !== null,
         data: fitFcmData(data),
       });
-
       if (result.unregistered) {
         yield* db
           .update(relayMobileDevices)

@@ -4,7 +4,6 @@ export type HistoryDirection = "back" | "forward";
 
 function subscribeToNavigationHistory(onChange: () => void): () => void {
   window.navigation.addEventListener("currententrychange", onChange);
-
   return () => window.navigation.removeEventListener("currententrychange", onChange);
 }
 

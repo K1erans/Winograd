@@ -78,7 +78,6 @@ describe("Claude model catalog", () => {
   it("resolves capacity from selected options and fixed catalog windows without guessing custom models", () => {
     const source = manifest();
     const profile = source.providers!.claudeAgent!.profiles.synthetic!;
-
     const catalog = catalogFromManifest({
       ...source,
       providers: {
@@ -106,7 +105,6 @@ describe("Claude model catalog", () => {
         },
       },
     });
-
     const selection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "synthetic" };
     assert.equal(resolveClaudeCatalogContextWindowTokens(catalog, selection), 1_000_000);
     assert.equal(
@@ -140,14 +138,12 @@ describe("Claude model catalog", () => {
       formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
       "Claude Code v3.1.9 is too old for Claude Synthetic Next. Upgrade to v3.2.0 or newer to access it.",
     );
-
     // A Homebrew cask that still ships 3.1.9 cannot deliver the upgrade the check asked for.
     const probed = {
       version: "3.1.9",
       message: formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
       versionAdvisory: { latestVersion: "3.1.9", updateCommand: "brew upgrade --cask claude-code" },
     };
-
     assert.strictEqual(
       scopeClaudeUpgradeMessageToChannel(catalog, probed).message,
       "Claude Code v3.1.9 is too old for Claude Synthetic Next, which needs v3.2.0 or newer, but the claude-code Homebrew cask only has v3.1.9. Switch to the claude-code@latest cask: brew uninstall --cask claude-code && brew install --cask claude-code@latest",
@@ -177,7 +173,6 @@ describe("Claude model catalog", () => {
 
   it("resolves aliases and declarative adapter mappings", () => {
     const base = manifest();
-
     const input: ModelManifestData = {
       ...base,
       providers: {
@@ -196,7 +191,6 @@ describe("Claude model catalog", () => {
         },
       },
     };
-
     const catalog = catalogFromManifest(input);
     assert.strictEqual(resolveClaudeModelSlug(catalog, "synthetic"), "claude-synthetic-next");
     assert.strictEqual(
@@ -215,7 +209,6 @@ describe("Claude model catalog", () => {
 
   it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
     const catalog = catalogFromManifest(manifest());
-
     const reported = [
       {
         value: "gateway/current[1m]",
@@ -235,6 +228,45 @@ describe("Claude model catalog", () => {
     });
   });
 
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
+  it("keeps the modelPicker label of a model the family aliases resolve to", () => {
+    // Claude Code 2.1.352 lists the alias rows first, then the labeled modelPicker row for the same id.
+    const reported = [
+      { value: "default", resolvedModel: "acme/route[1m]", displayName: "Default (recommended)" },
+      { value: "opus", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "sonnet", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "haiku", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "acme/route[1m]", resolvedModel: "acme/route[1m]", displayName: "route · gateway" },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const route = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.find(
+      (model) => model.slug.startsWith("acme/route"),
+    );
+
+    assert.strictEqual(route?.name, "route · gateway");
+  });
+
   it.each([
     ["synthetic", "gateway/current", ["synthetic"], true],
     ["synthetic", "gateway/current", [], false],
@@ -244,13 +276,12 @@ describe("Claude model catalog", () => {
     (value, resolvedModel, customModels, hasNonCatalogModels) => {
       const catalog =
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
-
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), {
-        models: [],
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
         hasNonCatalogModels,
-      });
+      );
     },
   );
 
@@ -321,12 +352,11 @@ describe("Claude model catalog", () => {
       model: string,
       options?: ModelSelection["options"],
     ) =>
-      resolveClaudeCatalogApiModelId(
-        catalog,
-        options
-          ? { instanceId: ProviderInstanceId.make("claudeAgent"), model, options }
-          : { instanceId: ProviderInstanceId.make("claudeAgent"), model },
-      );
+      resolveClaudeCatalogApiModelId(catalog, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model,
+        ...(options ? { options } : {}),
+      });
 
     // Bedrock with ANTHROPIC_DEFAULT_*_MODEL and an availableModels allowlist of their ids.
     const configuredBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
@@ -335,7 +365,6 @@ describe("Claude model catalog", () => {
       { value: "opus", resolvedModel: "global.anthropic.claude-opus-5-5" },
       { value: "haiku", resolvedModel: "global.anthropic.claude-haiku-5-5" },
     ]);
-
     assert.strictEqual(apiModel(configuredBedrock, "claude-haiku-5-5"), "haiku");
     assert.strictEqual(apiModel(configuredBedrock, "haiku-5.5"), "haiku");
     assert.strictEqual(apiModel(configuredBedrock, "claude-sonnet-5-5"), "sonnet");
@@ -354,7 +383,6 @@ describe("Claude model catalog", () => {
       },
       { value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
     ]);
-
     assert.strictEqual(
       apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "1m" }]),
       "us.anthropic.claude-opus-4-6-v1[1m]",
@@ -373,7 +401,6 @@ describe("Claude model catalog", () => {
       { value: "claude-fable-5-1[1m]", resolvedModel: "claude-fable-5-1[1m]" },
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
-
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
   });
 });

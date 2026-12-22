@@ -17,7 +17,6 @@ export class ElectronDialogPickFolderError extends Schema.TaggedError<ElectronDi
   override get message(): string {
     const owner = this.ownerWindowId === null ? "the application" : `window ${this.ownerWindowId}`;
     const defaultPath = this.defaultPath === null ? "no default path" : this.defaultPath;
-
     return `Failed to open the Electron folder picker for ${owner} with ${defaultPath}.`;
   }
 }
@@ -33,7 +32,6 @@ export class ElectronDialogPickFilesError extends Schema.TaggedError<ElectronDia
   override get message(): string {
     const owner = this.ownerWindowId === null ? "the application" : `window ${this.ownerWindowId}`;
     const defaultPath = this.defaultPath === null ? "no default path" : this.defaultPath;
-
     return `Failed to open the Electron file picker for ${owner} with ${defaultPath}.`;
   }
 }
@@ -51,7 +49,6 @@ export class ElectronDialogShowMessageBoxError extends Schema.TaggedError<Electr
 ) {
   override get message(): string {
     const type = this.type === null ? "untyped" : this.type;
-
     return `Failed to show the Electron ${type} message box with ${this.buttonCount} buttons.`;
   }
 }
@@ -75,7 +72,6 @@ export const ElectronDialogError = Schema.Union([
   ElectronDialogShowMessageBoxError,
   ElectronDialogShowErrorBoxError,
 ]);
-
 export type ElectronDialogError = typeof ElectronDialogError.Type;
 
 export interface ElectronDialogPickFolderInput {
@@ -104,9 +100,24 @@ export class ElectronDialog extends Context.Service<
       options: Electron.MessageBoxOptions,
       owner?: Electron.BrowserWindow,
     ) => Effect.Effect<Electron.MessageBoxReturnValue, ElectronDialogShowMessageBoxError>;
+    /** Blocks the main process until answered; only for an answer an Electron event needs before it returns. */
+    readonly showMessageBoxSync: (
+      options: Electron.MessageBoxSyncOptions,
+      owner?: Electron.BrowserWindow,
+    ) => Effect.Effect<number, ElectronDialogShowMessageBoxError>;
     readonly showErrorBox: (title: string, content: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
+
+const showMessageBoxError = (options: Electron.MessageBoxSyncOptions, cause: unknown) =>
+  new ElectronDialogShowMessageBoxError({
+    type: options.type ?? null,
+    titleLength: options.title?.length ?? null,
+    messageLength: options.message.length,
+    detailLength: options.detail?.length ?? null,
+    buttonCount: options.buttons?.length ?? 0,
+    cause,
+  });
 
 /** @public */
 export const make = ElectronDialog.of({
@@ -115,9 +126,7 @@ export const make = ElectronDialog.of({
       onNone: () => null,
       onSome: (owner) => owner.id,
     });
-
     const defaultPath = Option.getOrNull(input.defaultPath);
-
     const openDialogOptions: Electron.OpenDialogOptions = Option.match(input.defaultPath, {
       onNone: () => ({
         properties: ["openDirectory", "createDirectory"],
@@ -127,7 +136,6 @@ export const make = ElectronDialog.of({
         defaultPath,
       }),
     });
-
     const result = yield* Effect.tryPromise({
       try: () =>
         Option.match(input.owner, {
@@ -145,7 +153,6 @@ export const make = ElectronDialog.of({
     if (result.canceled) {
       return Option.none();
     }
-
     return Option.fromNullishOr(result.filePaths[0]);
   }),
   pickFiles: Effect.fn("desktop.electron.dialog.pickFiles")(function* (input) {
@@ -153,21 +160,12 @@ export const make = ElectronDialog.of({
       onNone: () => null,
       onSome: (owner) => owner.id,
     });
-
     const defaultPath = Option.getOrNull(input.defaultPath);
-
-    const openDialogOptions: Electron.OpenDialogOptions =
-      defaultPath === null
-        ? {
-            properties: input.multiple ? ["openFile", "multiSelections"] : ["openFile"],
-            filters: [...input.filters],
-          }
-        : {
-            properties: input.multiple ? ["openFile", "multiSelections"] : ["openFile"],
-            filters: [...input.filters],
-            defaultPath,
-          };
-
+    const openDialogOptions: Electron.OpenDialogOptions = {
+      properties: input.multiple ? ["openFile", "multiSelections"] : ["openFile"],
+      filters: [...input.filters],
+      ...(defaultPath === null ? {} : { defaultPath }),
+    };
     const result = yield* Effect.tryPromise({
       try: () =>
         Option.match(input.owner, {
@@ -181,7 +179,6 @@ export const make = ElectronDialog.of({
           cause,
         }),
     });
-
     return result.canceled ? [] : result.filePaths;
   }),
   showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
@@ -190,15 +187,16 @@ export const make = ElectronDialog.of({
         owner === undefined
           ? Electron.dialog.showMessageBox(options)
           : Electron.dialog.showMessageBox(owner, options),
-      catch: (cause) =>
-        new ElectronDialogShowMessageBoxError({
-          type: options.type ?? null,
-          titleLength: options.title?.length ?? null,
-          messageLength: options.message.length,
-          detailLength: options.detail?.length ?? null,
-          buttonCount: options.buttons?.length ?? 0,
-          cause,
-        }),
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showMessageBoxSync: Effect.fn("ElectronDialog.showMessageBoxSync")(function (options, owner) {
+    return Effect.try({
+      try: () =>
+        owner === undefined
+          ? Electron.dialog.showMessageBoxSync(options)
+          : Electron.dialog.showMessageBoxSync(owner, options),
+      catch: (cause) => showMessageBoxError(options, cause),
     });
   }),
   showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {

@@ -32,11 +32,9 @@ export const recordReviewTurnDiffAnswer = (
     if (target.input.ignoreWhitespace === true || value.fromTurnCount !== value.toTurnCount - 1) {
       return;
     }
-
     const atom = lastReviewTurnDiffsAtom(target.environmentId, value.threadId);
     const current = registry.get(atom);
     const diff = reviewTurnDiffText(value);
-
     if (current[value.toTurnCount] === diff) return;
     registry.set(atom, { ...current, [value.toTurnCount]: diff });
   });

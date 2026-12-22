@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
@@ -16,7 +15,12 @@ const centre = (box: { x: number; y: number; width: number; height: number }): P
 
 // `mouse.move` jumps straight to its target and takes tens of milliseconds a call, which the
 // safe polygon reads as a resting pointer. Queue the steps together so they arrive like a real glide.
-async function glide(mouse: Browser["mouse"], from: Point, to: Point, count: number) {
+async function glide(
+  mouse: { move(x: number, y: number): Promise<unknown> },
+  from: Point,
+  to: Point,
+  count: number,
+) {
   await Promise.all(
     Array.from({ length: count }, (_, step) =>
       mouse.move(
@@ -68,7 +72,6 @@ test(
           clientY: bounds.y + 20,
         }),
       );
-
       return null;
     }, rowSelector);
     const snooze = browser.locator('[data-context-menu="true"] button:has-text("Snooze")');
@@ -77,11 +80,9 @@ test(
     await browser.mouse.move(snoozeCentre.x, snoozeCentre.y);
     const submenu = browser.locator('[data-context-menu="true"][data-level="1"]');
     await submenu.waitFor();
-
     const custom = browser.locator(
       '[data-context-menu="true"][data-level="1"] button:has-text("Custom")',
     );
-
     // The straight line to Custom crosses Rename and the items below Snooze.
     await glide(browser.mouse, snoozeCentre, centre((await custom.boundingBox())!), 40);
     await app.screenshot("submenu-after-diagonal");

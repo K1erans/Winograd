@@ -4,13 +4,8 @@ import type { ReviewHighlightedToken } from "./reviewHighlightedToken.types.ts";
 
 interface ReviewDiffOperation {
   readonly value: string;
-  readonly added?: boolean;
-  readonly removed?: boolean;
-}
-
-interface WordAltDiffRanges {
-  readonly deletion: ReadonlyArray<ReviewDiffHighlightRange>;
-  readonly addition: ReadonlyArray<ReviewDiffHighlightRange>;
+  readonly added?: true;
+  readonly removed?: true;
 }
 
 interface ReviewDiffHighlightRange {
@@ -36,18 +31,15 @@ function pushOrJoinSpan(input: {
 
   if (!lastSpan || isLastOperation || !enableJoin) {
     spans.push([isNeutral ? 0 : 1, operation.value]);
-
     return;
   }
 
   const lastSpanIsNeutral = lastSpan[0] === 0;
-
   if (
     isNeutral === lastSpanIsNeutral ||
     (isNeutral && operation.value.length === 1 && !lastSpanIsNeutral)
   ) {
     lastSpan[1] += operation.value;
-
     return;
   }
 
@@ -62,11 +54,9 @@ function spansToRanges(
 
   spans.forEach(([kind, value]) => {
     const nextOffset = offset + value.length;
-
     if (kind === 1 && value.length > 0) {
       ranges.push({ start: offset, end: nextOffset });
     }
-
     offset = nextOffset;
   });
 
@@ -84,13 +74,10 @@ function mergeNearbyRanges(
 
   ranges.forEach((range) => {
     const previous = merged.at(-1);
-
     if (previous && range.start - previous.end <= 1) {
       merged[merged.length - 1] = { start: previous.start, end: range.end };
-
       return;
     }
-
     merged.push({ ...range });
   });
 
@@ -108,7 +95,6 @@ function appendTokenSegment(
   }
 
   const previous = target.at(-1);
-
   if (
     previous &&
     previous.color === source.color &&
@@ -116,7 +102,6 @@ function appendTokenSegment(
     previous.diffHighlight === diffHighlight
   ) {
     previous.content += content;
-
     return;
   }
 
@@ -131,7 +116,10 @@ function appendTokenSegment(
 export function computeWordAltDiffRanges(input: {
   readonly deletionLine: string;
   readonly additionLine: string;
-}): WordAltDiffRanges {
+}): {
+  readonly deletion: ReadonlyArray<ReviewDiffHighlightRange>;
+  readonly addition: ReadonlyArray<ReviewDiffHighlightRange>;
+} {
   const deletionLine = cleanLineEnding(input.deletionLine);
   const additionLine = cleanLineEnding(input.additionLine);
 
@@ -146,18 +134,16 @@ export function computeWordAltDiffRanges(input: {
     return { deletion: [], addition: [] };
   }
 
-  const operations: ReadonlyArray<ReviewDiffOperation> = diffWordsWithSpace(
+  const operations = diffWordsWithSpace(
     deletionLine,
     additionLine,
-  );
-
+  ) as ReadonlyArray<ReviewDiffOperation>;
   const deletionSpans: Array<[0 | 1, string]> = [];
   const additionSpans: Array<[0 | 1, string]> = [];
   const lastOperation = operations.at(-1);
 
   operations.forEach((operation) => {
     const isLastOperation = operation === lastOperation;
-
     if (!operation.added && !operation.removed) {
       pushOrJoinSpan({
         operation,
@@ -173,7 +159,6 @@ export function computeWordAltDiffRanges(input: {
         isNeutral: true,
         isLastOperation,
       });
-
       return;
     }
 
@@ -184,7 +169,6 @@ export function computeWordAltDiffRanges(input: {
         enableJoin: true,
         isLastOperation,
       });
-
       return;
     }
 
@@ -221,7 +205,6 @@ export function applyDiffRangesToTokens(
 
     if (token.content.length === 0) {
       nextTokens.push(token);
-
       return;
     }
 
@@ -231,7 +214,6 @@ export function applyDiffRangesToTokens(
 
     if ((ranges[rangeIndex]?.start ?? Number.POSITIVE_INFINITY) >= tokenEnd) {
       nextTokens.push(token.diffHighlight ? { ...token, diffHighlight: false } : token);
-
       return;
     }
 
@@ -240,7 +222,6 @@ export function applyDiffRangesToTokens(
 
     while ((ranges[localRangeIndex]?.start ?? Number.POSITIVE_INFINITY) < tokenEnd) {
       const range = ranges[localRangeIndex];
-
       if (!range) {
         break;
       }
@@ -267,7 +248,6 @@ export function applyDiffRangesToTokens(
       }
 
       cursor = highlightedEnd;
-
       if (range.end <= tokenEnd) {
         localRangeIndex += 1;
       } else {

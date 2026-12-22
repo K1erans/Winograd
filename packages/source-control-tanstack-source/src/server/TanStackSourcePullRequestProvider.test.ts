@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Credentials from "./TanStackSourceCredentials.ts";
@@ -35,6 +36,16 @@ const PRIVATE_PULL = {
   changedLines: null,
 };
 
+const CLOSED_PULL = { ...PRIVATE_PULL, number: 43, state: "closed" };
+const MERGED_PULL = {
+  ...PRIVATE_PULL,
+  number: 44,
+  state: "merged",
+  mergeCommitSha: "d".repeat(40),
+  mergedAt: 2_000,
+  mergedBy: "alice",
+};
+
 const FILES = {
   baseSha: "b".repeat(40),
   headSha: "c".repeat(40),
@@ -47,54 +58,50 @@ const FILES = {
   ],
 };
 
-const RESPONSES = new Map<string, Schema.Json>([
-  ["/repos/acme/web/pulls/42", PRIVATE_PULL],
-  ["/repos/acme/web/pulls/42/files", FILES],
-  ["/repos/acme/web/pulls/42/checks", { checks: [], upToDate: null, mayMerge: true }],
-  ["/repos/acme/web/pulls/42/stack", { members: [] }],
-  [`/repos/acme/web/check-runs?sha=${"c".repeat(40)}`, []],
-  ["/repos/acme/web/ci/runs?pull=42&limit=30", { items: [], next: null }],
-  [
-    "/repos/acme/web/issues/42",
-    {
-      timeline: [
-        { id: 1, comment: "Looks good", author: "alice", at: 2_000 },
-        { event: "head_updated", actor: "bob", at: 3_000 },
-      ],
-      next: null,
-    },
-  ],
-  ["/repos/acme/web/pulls/42/comments", []],
-  [
-    "/repos/acme/web/pulls/42/commits",
-    {
-      baseSha: null,
-      headSha: null,
-      mergeBaseSha: null,
-      available: true,
-      commits: [],
-    },
-  ],
-  ["/user", { username: "alice" }],
-]);
+const RESPONSES: Record<string, unknown> = {
+  "/repos/acme/web/pulls/42": PRIVATE_PULL,
+  "/repos/acme/web/pulls/42/files": FILES,
+  "/repos/acme/web/pulls/42/checks": { checks: [], upToDate: null, mayMerge: true },
+  "/repos/acme/web/pulls/42/stack": { members: [] },
+  [`/repos/acme/web/check-runs?sha=${"c".repeat(40)}`]: [],
+  "/repos/acme/web/ci/runs?pull=42&limit=30": { items: [], next: null },
+  "/repos/acme/web/issues/42": {
+    timeline: [
+      { id: 1, comment: "Looks good", author: "alice", at: 2_000 },
+      { event: "head_updated", actor: "bob", at: 3_000 },
+    ],
+    next: null,
+  },
+  "/repos/acme/web/pulls/42/comments": [],
+  "/repos/acme/web/pulls/42/commits": {
+    baseSha: null,
+    headSha: null,
+    mergeBaseSha: null,
+    available: true,
+    commits: [],
+  },
+  "/repos/acme/web/pulls?state=closed": { items: [MERGED_PULL, CLOSED_PULL], next: null },
+  "/repos/acme/web/pulls/43": CLOSED_PULL,
+  "/repos/acme/web/pulls/44": MERGED_PULL,
+  "/user": { username: "alice" },
+};
 
 const api = TanStackSourceApi.TanStackSourceApi.of({
-  request: (input) => {
-    const body = RESPONSES.get(input.path);
-
-    return body !== undefined
-      ? Effect.succeed(JSON.stringify(body))
-      : Effect.die(`unexpected ${input.path}`);
-  },
+  request: (input) =>
+    input.path in RESPONSES
+      ? Effect.succeed(JSON.stringify(RESPONSES[input.path]))
+      : Effect.die(`unexpected ${input.path}`),
   response: () => Effect.die("unexpected response read"),
 });
 
 const provider = TanStackSourcePullRequestProvider.make.pipe(
+  Effect.provide(Digest.layerWebCrypto),
   Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
   Effect.provideService(
     Credentials.TanStackSourceCredentials,
     Credentials.TanStackSourceCredentials.of({
-      get: () => Effect.die("unexpected credential read"),
+      get: (host) =>
+        Effect.succeed({ host, token: Redacted.make("token"), source: "src" as const }),
       invalidate: () => Effect.void,
     }),
   ),
@@ -117,7 +124,6 @@ describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
           number: 42,
           cwd: "/repo",
         });
-
         assert.strictEqual(detail.url, `https://${HOST}/@acme/web/pull/42`);
         assert.strictEqual(detail.visibility, "private");
         assert.strictEqual(detail.headBranch, "fix/thing");
@@ -131,6 +137,26 @@ describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
   );
 });
 
+describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
+  it.effect("lists closed pull requests without the merged ones", () =>
+    Effect.gen(function* () {
+      const listed = yield* (yield* provider).listChangeRequests({
+        host: HOST,
+        repository: "acme/web",
+        cwd: "/repo",
+        state: "closed",
+        involvement: "all",
+        viewer: "alice",
+        limit: 10,
+      });
+      assert.deepStrictEqual(
+        listed.items.map((item) => [item.number, item.state]),
+        [[43, "closed"]],
+      );
+    }),
+  );
+});
+
 describe("TanStackSourcePullRequestProvider.getChangeRequestActivity", () => {
   it.effect("reads the comments of a timeline that also holds events", () =>
     Effect.gen(function* () {
@@ -140,7 +166,6 @@ describe("TanStackSourcePullRequestProvider.getChangeRequestActivity", () => {
         number: 42,
         cwd: "/repo",
       });
-
       assert.deepStrictEqual(
         activity.comments.map((comment) => comment.body),
         ["Looks good"],

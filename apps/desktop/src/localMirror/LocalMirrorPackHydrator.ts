@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalDate:off nodeBuiltinImport:off -- Runs inside the Electron UtilityProcess sync engine for 4-stream H2/H3 pack hydration.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- Runs inside the Electron UtilityProcess sync engine for 4-stream H2/H3 pack hydration.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

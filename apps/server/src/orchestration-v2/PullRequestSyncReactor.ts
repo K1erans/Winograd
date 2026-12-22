@@ -25,18 +25,15 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import type * as Types from "effect/Types";
 
 import * as GitManager from "../git/GitManager.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -46,20 +43,16 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
-import { Predicate } from "effect";
 
 const SLOW_SYNC_INTERVAL_MS = 15 * 60 * 1_000;
-
 // Every server polls every open linked pull request, and most of them sit untouched for days.
 // One nobody has updated for QUIET_AFTER_MS is read on the quiet cadence instead of each sweep;
 // requested refreshes, watches and a host CLI's merge command still read it at once.
 export const QUIET_AFTER_MS = 30 * 60 * 1_000;
 export const QUIET_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
-
 // A pull request closed this long ago is rarely reopened, so the sweep stops reading it, as it
 // does merged ones. A reader that sees it open, or a requested refresh, still reads it at once.
 const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
-
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
@@ -67,7 +60,6 @@ const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
 const COMMAND_START =
   "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env|time|nohup|timeout\\s+\\S+)\\s+)*";
-
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
@@ -81,10 +73,8 @@ const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
           },
         ],
 );
-
 const createCommandCount = (code: string) =>
   CREATE_COMMANDS.reduce((count, { run }) => count + [...code.matchAll(run)].length, 0);
-
 // A push, directly or through a stack tool, that can start checks on a linked pull request.
 const PUSH_COMMAND = new RegExp(
   `${COMMAND_START}(?:git(?:\\s+-[cC]\\s+\\S+)*\\s+push|gh\\s+stack\\s+(?:push|submit)|cafe\\s+stack\\s+submit|jj\\s+git\\s+push)(?=$|[\\s;&|)])`,
@@ -98,17 +88,14 @@ const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
 const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
-
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
-
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
 /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
 function shellScript(input: string): string {
   const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
-
   return wrapped === undefined
     ? input
     : Array.from(
@@ -121,7 +108,6 @@ function shellScript(input: string): string {
 function heredocOpener(script: string, at: number) {
   HEREDOC_OPENER.lastIndex = at;
   const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
-
   return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
 }
 
@@ -130,54 +116,42 @@ function heredocBodyEnd(script: string, lineStart: number, tag: string): number 
   while (lineStart !== -1) {
     const lineEnd = script.indexOf("\n", lineStart + 1);
     const end = lineEnd === -1 ? script.length : lineEnd;
-
     if (script.slice(lineStart + 1, end).trim() === tag) return end;
     lineStart = lineEnd;
   }
-
   return script.length;
 }
 
 /** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
 function heredocEnd(script: string, at: number): number | undefined {
   const heredoc = heredocOpener(script, at);
-
   if (heredoc === undefined) return undefined;
   const lineStart = script.indexOf("\n", heredoc.end);
-
   return lineStart === -1 ? undefined : heredocBodyEnd(script, lineStart, heredoc.tag);
 }
 
 /** Where a double-quoted string opened at `at` ends. A heredoc that `$(` opens inside it is read first. */
 function doubleQuoteEnd(script: string, at: number): number {
   let index = at + 1;
-
   while (index < script.length) {
     const char = script[index];
-
     if (char === '"') return index + 1;
-
     if (char === "\\") {
       index += 2;
       continue;
     }
-
     if (script.startsWith("$(", index)) {
       let opener = index + 2;
-
       while (opener < script.length && !'"()'.includes(script[opener] ?? "")) {
         if (script.startsWith("<<", opener)) break;
         opener++;
       }
-
       const end = heredocEnd(script, opener);
       index = end ?? index + 2;
       continue;
     }
-
     index++;
   }
-
   return script.length;
 }
 
@@ -198,16 +172,13 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
   const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
   let index = 0;
-
   const carry = (end: number, kind: CarriedText["kind"]) => {
     pieces.push({ start: index, end: Math.min(end, script.length), kind });
     index = end;
     wordStart = false;
   };
-
   while (index < script.length) {
     const char = script[index] ?? "";
-
     if (char === "\n" && pending.length > 0) {
       for (const { opener, tag } of pending) {
         if (index >= script.length) break;
@@ -215,12 +186,10 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
         pieces.push({ start: index, end, kind: "heredoc", opener });
         index = end;
       }
-
       pending.length = 0;
     } else if (char === "\\") carry(index + 2, "escape");
     else if (script.startsWith("$'", index)) {
       let end = index + 2;
-
       while (end < script.length && script[end] !== "'") end += script[end] === "\\" ? 2 : 1;
       carry(end + 1, "text");
     } else if (char === "'") {
@@ -236,7 +205,6 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
       wordStart = false;
     } else {
       const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
-
       if (heredoc !== undefined) {
         pending.push({ opener: index, tag: heredoc.tag });
         index = heredoc.end;
@@ -247,7 +215,6 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
       }
     }
   }
-
   return pieces;
 }
 
@@ -259,24 +226,17 @@ function replaceCarriedText(
 ): string {
   let result = "";
   let index = 0;
-
   for (const piece of pieces) {
     result += script.slice(index, piece.start) + replace(piece);
     index = piece.end;
   }
-
   return result + script.slice(index);
 }
 
 /** The commands a script runs, without the text it carries. */
 const shellCode = (script: string) =>
   replaceCarriedText(script, ({ start, end, kind }) =>
-    Match.value(kind).pipe(
-      Match.when("escape", () => script.slice(start, end)),
-      Match.when("heredoc", () => ""),
-      Match.when("text", () => "''"),
-      Match.exhaustive,
-    ),
+    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
   );
 
 /**
@@ -289,35 +249,26 @@ function shellSegments(script: string): ReadonlyArray<string> {
   const heredocs = pieces.filter((piece) => piece.kind === "heredoc");
   let body = 0;
   let owner = 0;
-
   const slice = (from: number, to: number) => {
     let text = "";
     let pos = from;
-
     for (let h = heredocs[body]; h !== undefined && h.start < to; h = heredocs[++body]) {
       text += script.slice(pos, h.start);
       pos = h.end;
     }
-
     text += script.slice(pos, to);
-
     for (let h = heredocs[owner]; h?.opener !== undefined && h.opener < to; h = heredocs[++owner]) {
       text += script.slice(h.start, h.end);
     }
-
     return text;
   };
-
   const segments: Array<string> = [];
   let start = 0;
-
   for (const separator of masked.matchAll(COMMAND_SEPARATORS)) {
     segments.push(slice(start, separator.index));
     start = separator.index + separator[0].length;
   }
-
   segments.push(slice(start, script.length));
-
   return segments;
 }
 
@@ -336,40 +287,30 @@ export function changeRequestsCreatedBy(input: string, output: string) {
   const script = shellScript(input);
   const code = shellCode(script);
   const creates = createCommandCount(code);
-
   if (creates === 0) return [];
-
   const otherCommands = code
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");
-
   if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
-
   const otherScript = shellSegments(script)
     .filter((segment) => createCommandCount(shellCode(segment)) === 0)
     .join("\n");
-
   const creators = new Set(
     CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
   );
-
   const created = new Map<string, ThreadPullRequestKey & { readonly url: string }>();
-
   for (const [, url = ""] of output.matchAll(URL_LINE)) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
-
     // Only the host whose create command ran can have printed a new change request.
     if (parsed === null || !creators.has(parsed.definition.kind)) continue;
     const { link } = parsed;
     const named = new RegExp(`(?:^|(?<=[\\s#/=("']))${link.number}(?=$|[\\s);&|/"'])`, "u");
-
     // Quoted text in the other commands counts, as in `printf '.../pull/12'`.
     if (named.test(otherScript)) continue;
     const key = normalizeThreadPullRequestKey(link);
     created.set(threadPullRequestKeyOf(key), { ...key, url });
   }
-
   return created.size > creates ? [] : [...created.values()];
 }
 
@@ -392,7 +333,6 @@ const referenceOf = ({ thread, link }: LinkEntry) => ({
 /** Pauses and batching both belong to a project's host. */
 const pauseKeyOf = (entry: LinkEntry) => {
   const { projectId, host } = referenceOf(entry);
-
   return `${projectId}\0${host}`;
 };
 
@@ -400,10 +340,8 @@ const pauseKeyOf = (entry: LinkEntry) => {
 function siblingChangeRequestUrl(url: string, number: number): string | null {
   if (!Number.isSafeInteger(number) || number < 1) return null;
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
-
   if (parsed === null) return null;
   const { definition, link } = parsed;
-
   return definition.changeRequestUrl({
     host: link.host,
     repository: link.repository,
@@ -415,16 +353,14 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 /** The host's address for the pull request, when it differs from the one the link was given. */
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
-
   if (url === link.url) return null;
-
   return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
     ? url
     : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
-  const fields: Types.Mutable<SnapshotFields> = {
+  return {
     state: summary.state,
     title: summary.title,
     headBranch: summary.headBranch,
@@ -433,25 +369,15 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     updatedAt: summary.updatedAt,
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
+    ...(summary.author === undefined ? {} : { author: summary.author }),
+    ...(summary.additions === undefined ? {} : { additions: summary.additions }),
+    ...(summary.deletions === undefined ? {} : { deletions: summary.deletions }),
+    ...(summary.changedFiles === undefined ? {} : { changedFiles: summary.changedFiles }),
+    ...(summary.reviewDecision === undefined ? {} : { reviewDecision: summary.reviewDecision }),
+    ...(summary.checksState === undefined ? {} : { checksState: summary.checksState }),
+    ...(summary.mergeability === undefined ? {} : { mergeability: summary.mergeability }),
+    ...(summary.rebaseRequired === undefined ? {} : { rebaseRequired: summary.rebaseRequired }),
   };
-
-  if (summary.author !== undefined) fields.author = summary.author;
-
-  if (summary.additions !== undefined) fields.additions = summary.additions;
-
-  if (summary.deletions !== undefined) fields.deletions = summary.deletions;
-
-  if (summary.changedFiles !== undefined) fields.changedFiles = summary.changedFiles;
-
-  if (summary.reviewDecision !== undefined) fields.reviewDecision = summary.reviewDecision;
-
-  if (summary.checksState !== undefined) fields.checksState = summary.checksState;
-
-  if (summary.mergeability !== undefined) fields.mergeability = summary.mergeability;
-
-  if (summary.rebaseRequired !== undefined) fields.rebaseRequired = summary.rebaseRequired;
-
-  return fields;
 }
 
 // GitHub briefly returns unknown after base pushes; other hosts may mean a lasting condition.
@@ -468,7 +394,6 @@ function withKnownMergeability(
   )
     return fields;
   const known = previous?.state === "open" ? previous.mergeability : undefined;
-
   return known === undefined || known === "unknown" ? fields : { ...fields, mergeability: known };
 }
 
@@ -476,13 +401,10 @@ function withKnownMergeability(
 function avatarIdentity(avatarUrl: string | null | undefined): string | null {
   if (avatarUrl === null || avatarUrl === undefined) return null;
   const url = URL.parse(avatarUrl);
-
   if (url === null || (url.hostname !== "ghe.com" && !url.hostname.endsWith(".ghe.com"))) {
     return avatarUrl;
   }
-
   url.searchParams.delete("token");
-
   return url.href;
 }
 
@@ -513,7 +435,6 @@ function stacksEqual(
   right: ThreadPullRequestStack | null,
 ): boolean {
   if (left === null || right === null) return left === right;
-
   return (
     left.kind === right.kind &&
     left.id === right.id &&
@@ -523,7 +444,6 @@ function stacksEqual(
     left.layers.length === right.layers.length &&
     left.layers.every((layer, index) => {
       const other = right.layers[index]!;
-
       return (
         layer.number === other.number &&
         layer.headBranch === other.headBranch &&
@@ -536,7 +456,6 @@ function stacksEqual(
 /** Stack ids are unique only within a repository, e.g. GitHub's fallback to the stack number. */
 function nativeStackKeyOf(link: ThreadPullRequestLink, stack: ThreadPullRequestStack): string {
   const key = normalizeThreadPullRequestKey(link);
-
   return `${key.host}/${key.repository}#stack:${stack.id}`;
 }
 
@@ -549,71 +468,33 @@ function sameLayerNumbers(left: ThreadPullRequestStack, right: ThreadPullRequest
 
 function skipReason(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-
   return error instanceof Error ? error.message : String(error);
 }
 
 function rateLimitRetryAt(cause: Cause.Cause<unknown>): number | undefined {
   let error: unknown = Cause.squash(cause);
-
   while (error instanceof Error) {
     if (isPullRequestProviderError(error) && error.reason === "rate-limited") return error.retryAt;
     error = error.cause;
   }
-
   return undefined;
-}
-
-function isMissingCause(cause: Cause.Cause<unknown>): boolean {
-  let error: unknown = Cause.squash(cause);
-
-  while (error instanceof Error) {
-    if (
-      (isPullRequestProviderError(error) && error.reason === "not-found") ||
-      Predicate.isTagged(error, "PullRequestUnavailableError") ||
-      (Predicate.isTagged(error, "PullRequestOperationError") &&
-        Predicate.hasProperty(error, "reason") &&
-        error.reason === "not-found")
-    ) {
-      return true;
-    }
-
-    error = error.cause;
-  }
-
-  return false;
-}
-
-type GroupCadence = Data.TaggedEnum<{
-  NeverSynced: {};
-  Synced: { readonly atMs: number };
-  Missing: { readonly checkedAtMs: number };
-  Backoff: {
-    readonly retryAtMs: number;
-    readonly backoffMs: number;
-    readonly lastSyncedAtMs: number | undefined;
-  };
-}>;
-
-const GroupCadence = Data.taggedEnum<GroupCadence>();
-
-const lastSyncedAtMsOf = GroupCadence.$match({
-  NeverSynced: () => undefined,
-  Synced: ({ atMs }) => atMs,
-  Missing: () => undefined,
-  Backoff: ({ lastSyncedAtMs }) => lastSyncedAtMs,
-});
-
-type SkipLogFields = { readonly threadId?: ThreadId; readonly key?: string };
-
-interface GroupSyncState {
-  cadence: GroupCadence;
-  requested: boolean;
-  retryStack: boolean;
 }
 
 function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): boolean {
   return thread.settledOverride !== "settled" && thread.settledAt === null;
+}
+
+// A side chat's unwatched copy of its parent's link (same linkedAt) syncs only while the parent does.
+function isActiveEntry(entry: LinkEntry, group: ReadonlyArray<LinkEntry>): boolean {
+  if (!isUnsettled(entry.thread)) return false;
+  const { lineage } = entry.thread;
+  if (lineage.sideChat !== true || entry.link.watch !== undefined) return true;
+  const parent = group.find(
+    (candidate) =>
+      candidate.thread.id === lineage.parentThreadId &&
+      candidate.link.linkedAt === entry.link.linkedAt,
+  );
+  return parent === undefined || isActiveEntry(parent, group);
 }
 
 export class PullRequestSyncReactor extends Context.Service<
@@ -634,77 +515,50 @@ export const make = Effect.gen(function* () {
   const git = yield* GitManager.GitManager;
   const random = yield* SecureRandom.SecureRandom;
 
-  const groupStates = new Map<string, GroupSyncState>();
-
-  const getOrCreateGroupState = (key: string): GroupSyncState => {
-    let state = groupStates.get(key);
-
-    if (state === undefined) {
-      state = { cadence: GroupCadence.NeverSynced(), requested: false, retryStack: false };
-      groupStates.set(key, state);
-    }
-
-    return state;
-  };
-
+  const lastSyncedAt = new Map<string, number>();
+  const requested = new Set<string>();
   // Requests arriving during a host read wait for the next sweep.
   const pendingRequests = new Set<string>();
   // PR keys wait in `pendingRequests` for one queued sweep, so a burst of links (an agent
   // linking dozens of pull requests) is read together and shares the summary batches.
   let requestedSweepQueued = false;
+  const retryStacks = new Set<string>();
+  const failedReads = new Map<string, { readonly retryAtMs: number; readonly backoffMs: number }>();
+  // Group keys the host answered not-found for, or this server cannot read (no CLI, signed out,
+  // unsupported host); they are read on the slow cadence until a read succeeds.
+  const missing = new Set<string>();
   // Pause per project and host because credentials are project-specific; leave paused PRs due until reset.
   const pausedUntil = new Map<string, number>();
 
   const isDue = (key: string, entries: ReadonlyArray<LinkEntry>, nowMs: number): boolean => {
-    const state = groupStates.get(key);
-    const cadence = state?.cadence ?? GroupCadence.NeverSynced();
-
-    if (GroupCadence.$is("Backoff")(cadence) && cadence.retryAtMs > nowMs) return false;
-
-    if (state?.requested === true) return true;
-    const active = entries.filter((entry) => isUnsettled(entry.thread));
-
+    if ((failedReads.get(key)?.retryAtMs ?? 0) > nowMs) return false;
+    if (requested.has(key)) return true;
+    const active = entries.filter((entry) => isActiveEntry(entry, entries));
     if (active.length === 0) return false;
-
-    if (GroupCadence.$is("Missing")(cadence)) {
-      return nowMs - cadence.checkedAtMs >= SLOW_SYNC_INTERVAL_MS;
-    }
-
-    if (state?.retryStack === true || active.some((entry) => entry.link.snapshot === null)) {
-      return true;
-    }
-
+    const last = lastSyncedAt.get(key);
+    const sinceLastMs = last === undefined ? Number.POSITIVE_INFINITY : nowMs - last;
+    if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
+    if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
     // Merged snapshots without mergedAt cannot settle threads; reread slowly until supplied.
     const isFinal = ({ link: { snapshot } }: LinkEntry) =>
       snapshot?.state === "merged"
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
           nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
-
     if (active.every(isFinal)) return false;
-
-    const lastSyncedMs = lastSyncedAtMsOf(cadence);
-
-    const sinceLastMs =
-      lastSyncedMs === undefined ? Number.POSITIVE_INFINITY : nowMs - lastSyncedMs;
-
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
-
     if (open.length > 0) {
       const quiet = open.every((entry) => {
         const updatedAt = entry.link.snapshot?.updatedAt;
-
         return updatedAt != null && nowMs - Date.parse(updatedAt) >= QUIET_AFTER_MS;
       });
-
       return !quiet || sinceLastMs >= QUIET_SYNC_INTERVAL_MS;
     }
-
     return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
   };
 
   const logSkipped =
-    (message: string, fields: SkipLogFields) =>
+    (message: string, fields: Record<string, unknown>) =>
     <E>(cause: Cause.Cause<E>): Effect.Effect<void, E> =>
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
 
@@ -715,7 +569,6 @@ export const make = Effect.gen(function* () {
     const nowIso = DateTime.formatIso(now);
 
     const groups = new Map<string, Array<LinkEntry>>();
-
     for (const thread of threads) {
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
         // Reads depend on the project's checkout and credentials, including their failures.
@@ -729,26 +582,18 @@ export const make = Effect.gen(function* () {
     // A host-level refresh reaches every project, each retaining its own pending retry.
     for (const [key, entries] of groups) {
       if (!pendingRequests.has(threadPullRequestKeyOf(entries[0]!.link))) continue;
-      const state = getOrCreateGroupState(key);
-      state.requested = true;
-
+      requested.add(key);
       // A new request reads at once; a failure after it backs off further, not from the start.
-      if (GroupCadence.$is("Backoff")(state.cadence)) {
-        state.cadence = GroupCadence.Backoff({
-          retryAtMs: nowMs,
-          backoffMs: state.cadence.backoffMs,
-          lastSyncedAtMs: state.cadence.lastSyncedAtMs,
-        });
-      }
+      const failed = failedReads.get(key);
+      if (failed !== undefined) failedReads.set(key, { ...failed, retryAtMs: nowMs });
     }
-
     pendingRequests.clear();
 
-    for (const key of groupStates.keys()) if (!groups.has(key)) groupStates.delete(key);
-
-    for (const [pauseKey, untilMs] of pausedUntil) {
-      if (untilMs <= nowMs) pausedUntil.delete(pauseKey);
-    }
+    for (const key of lastSyncedAt.keys()) if (!groups.has(key)) lastSyncedAt.delete(key);
+    for (const key of retryStacks) if (!groups.has(key)) retryStacks.delete(key);
+    for (const key of failedReads.keys()) if (!groups.has(key)) failedReads.delete(key);
+    for (const key of missing) if (!groups.has(key)) missing.delete(key);
+    for (const key of requested.keys()) if (!groups.has(key)) requested.delete(key);
 
     const linkedThisSweep = new Set<string>();
     // Fresh stack reads by group, so a member flagged by a sibling is compared against what the
@@ -768,13 +613,11 @@ export const make = Effect.gen(function* () {
       const fields = withKnownMergeability(link.snapshot, hostFields, summary.provider);
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
       const url = hostUrlFor(link, summary);
-
       const changed =
         url !== null ||
         link.snapshot === null ||
         !snapshotFieldsEqual(link.snapshot, fields) ||
         !stacksEqual(link.stack, nextStack);
-
       // Persist siblings before terminal snapshots trigger settlement; settled threads get snapshots without new links.
       for (const layer of isUnsettled(thread) ? (fetchedStack?.stack?.layers ?? []) : []) {
         const layerKey = {
@@ -782,11 +625,8 @@ export const make = Effect.gen(function* () {
           repository: link.repository,
           number: layer.number,
         };
-
         const dedupeKey = `${thread.id}:${threadPullRequestKeyOf(layerKey)}`;
-
         if (linkedThisSweep.has(dedupeKey)) continue;
-
         // Tombstones count as present: a dismissed layer is never re-added.
         if (
           (thread.pullRequests ?? []).some((existing) =>
@@ -795,9 +635,7 @@ export const make = Effect.gen(function* () {
         ) {
           continue;
         }
-
         const layerUrl = siblingChangeRequestUrl(url ?? link.url, layer.number);
-
         if (layerUrl === null) continue;
         const uuid = yield* random.uuidV4();
         yield* engine.dispatch({
@@ -810,7 +648,6 @@ export const make = Effect.gen(function* () {
         });
         linkedThisSweep.add(dedupeKey);
       }
-
       if (changed) {
         const uuid = yield* random.uuidV4();
         yield* engine.dispatch({
@@ -830,38 +667,33 @@ export const make = Effect.gen(function* () {
     const syncGroup = Effect.fnUntraced(function* (key: string, entries: ReadonlyArray<LinkEntry>) {
       const first = entries[0]!;
       const ref = referenceOf(first);
-      const state = getOrCreateGroupState(key);
-      const refreshRequested = state.requested;
-
+      const refreshRequested = requested.has(key);
       // A held merged summary is served without asking the host, so a snapshot still missing its
       // merge time has to drop it or the slow-cadence re-read would hand back the same gap.
       const missingMergedAt = entries.some(
         (entry) => entry.link.snapshot?.state === "merged" && entry.link.snapshot.mergedAt == null,
       );
-
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
-      const invalidated = refreshRequested || missingMergedAt || state.retryStack;
-
+      const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
       if (invalidated) yield* pullRequests.invalidate({ reference: ref });
-
       const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
         Effect.tapError((error) =>
-          error.reason === "not-found" || Predicate.isTagged(error, "PullRequestUnavailableError")
+          error.reason === "not-found" || error._tag === "PullRequestUnavailableError"
             ? Effect.sync(() => {
                 // Not-found, or a host this server cannot read, won't change by asking again
-                // next sweep: it consumes the refresh and switches to the slow cadence.
-                state.cadence = GroupCadence.Missing({ checkedAtMs: nowMs });
-                state.requested = false;
+                // next sweep: it consumes the refresh and starts the backoff.
+                missing.add(key);
+                lastSyncedAt.set(key, nowMs);
+                requested.delete(key);
               })
             : Effect.void,
         ),
       );
-
+      missing.delete(key);
       const fields = snapshotFieldsOf(summary);
-
       const needsStack =
         refreshRequested ||
-        state.retryStack ||
+        retryStacks.has(key) ||
         entries.some(
           (entry) =>
             entry.link.snapshot === null ||
@@ -872,20 +704,16 @@ export const make = Effect.gen(function* () {
             (summary.stack !== undefined &&
               (entry.link.stack?.number ?? null) !== (summary.stack?.number ?? null)),
         );
-
       const knownUnstacked =
         summary.stack === null && entries.every((entry) => entry.link.stack === null);
-
       // A sibling can flag this group while its summary read is in flight.
-      if (!invalidated && state.retryStack && !knownUnstacked) {
+      if (!invalidated && retryStacks.has(key) && !knownUnstacked) {
         yield* pullRequests.invalidate({ reference: ref });
       }
-
       // The retry this read answers is consumed before the read, not after it: a sibling may
       // flag this group again while the read is in flight, and that flag must survive to the
       // next sweep because the answer below may predate the sibling's layers.
-      if (needsStack) state.retryStack = false;
-
+      if (needsStack) retryStacks.delete(key);
       const fetchedStack = !needsStack
         ? null
         : knownUnstacked
@@ -898,62 +726,52 @@ export const make = Effect.gen(function* () {
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
                   rateLimitRetryAt(cause) !== undefined
-                    ? Effect.sync(() => {
-                        state.retryStack = true;
-                      }).pipe(Effect.andThen(Effect.failCause(cause)))
+                    ? Effect.sync(() => retryStacks.add(key)).pipe(
+                        Effect.andThen(Effect.failCause(cause)),
+                      )
                     : Effect.logWarning("pull request stack lookup failed", {
                         key,
                       }).pipe(Effect.as(null)),
               ),
             );
-
       if (needsStack) {
         if (fetchedStack === null) {
-          state.retryStack = true;
-
+          retryStacks.add(key);
           return;
         }
-
         const fetched = fetchedStack.stack;
         stacksReadThisSweep.set(key, fetched);
-
         // New upper layers leave older members' fields unchanged; differing layer lists need a stack read.
         // Only flag siblings in the same project: different credentials can yield lists that never agree.
         if (fetched !== null) {
           const fetchedKey = nativeStackKeyOf(first.link, fetched);
-
           for (const [siblingKey, siblingEntries] of groups) {
             if (siblingKey === key) continue;
-
             if (siblingEntries[0]!.thread.projectId !== first.thread.projectId) continue;
             const readThisSweep = stacksReadThisSweep.get(siblingKey);
-
             const stale = siblingEntries.some(({ link }) => {
               const stack = readThisSweep === undefined ? link.stack : readThisSweep;
-
               return (
                 stack !== null &&
                 nativeStackKeyOf(link, stack) === fetchedKey &&
                 !sameLayerNumbers(stack, fetched)
               );
             });
-
-            if (stale) getOrCreateGroupState(siblingKey).retryStack = true;
+            if (stale) retryStacks.add(siblingKey);
           }
         }
       }
-
       // The host answered, so the cadence clock ticks even if a dispatch below is rejected.
-      state.cadence = GroupCadence.Synced({ atMs: nowMs });
-      state.requested = false;
+      lastSyncedAt.set(key, nowMs);
+      failedReads.delete(key);
+      requested.delete(key);
       yield* Effect.forEach(
         entries,
         (entry) =>
           syncEntry(entry, fields, fetchedStack, summary).pipe(
             persistence.withPermits(1),
             Effect.catchCause((cause) => {
-              if (!Cause.hasInterruptsOnly(cause)) state.retryStack = true;
-
+              if (!Cause.hasInterruptsOnly(cause)) retryStacks.add(key);
               return logSkipped("pull request sync skipped", { threadId: entry.thread.id, key })(
                 cause,
               );
@@ -964,39 +782,28 @@ export const make = Effect.gen(function* () {
     }, Effect.withSpan("PullRequestSyncReactor.syncGroup"));
 
     const skips = new Map<string, { count: number; readonly key: string }>();
-
     const readGroup = (key: string, entries: ReadonlyArray<LinkEntry>, pauseKey: string) =>
       syncGroup(key, entries).pipe(
         Effect.catchCause((cause) => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
           const retryAt = rateLimitRetryAt(cause);
-
           if (retryAt !== undefined) {
             pausedUntil.set(pauseKey, Math.max(retryAt, pausedUntil.get(pauseKey) ?? 0));
-          } else if (!isMissingCause(cause)) {
-            const state = getOrCreateGroupState(key);
-
-            const backoffMs = GroupCadence.$is("Backoff")(state.cadence)
-              ? Math.min(state.cadence.backoffMs * 2, SLOW_SYNC_INTERVAL_MS)
-              : FAILED_READ_BACKOFF_MS;
-
-            state.cadence = GroupCadence.Backoff({
-              retryAtMs: nowMs + backoffMs,
-              backoffMs,
-              lastSyncedAtMs: lastSyncedAtMsOf(state.cadence),
-            });
+          } else {
+            const previous = failedReads.get(key);
+            const backoffMs =
+              previous === undefined
+                ? FAILED_READ_BACKOFF_MS
+                : Math.min(previous.backoffMs * 2, SLOW_SYNC_INTERVAL_MS);
+            failedReads.set(key, { retryAtMs: nowMs + backoffMs, backoffMs });
           }
-
           const reason = skipReason(cause);
           const skip = skips.get(reason);
-
           if (skip === undefined) skips.set(reason, { count: 1, key });
           else skip.count += 1;
-
           return Effect.void;
         }),
       );
-
     const pools = {
       // Wider than one summary batch, so reads that finish their cache checks at different
       // times still share batches.
@@ -1004,9 +811,7 @@ export const make = Effect.gen(function* () {
       // One read per pull request, often a CLI process, so these keep the narrower width.
       unbatched: { width: 25, reads: yield* Semaphore.make(25) },
     };
-
     const isPaused = (pauseKey: string, atMs: number) => (pausedUntil.get(pauseKey) ?? 0) > atMs;
-
     // Judged once a slot is free, so a stack retry a sibling flags meanwhile still counts, and
     // pauses set during the sweep apply at once.
     const readIfDue = (
@@ -1026,14 +831,10 @@ export const make = Effect.gen(function* () {
             : Effect.void,
         ),
       );
-
     const groupsByHost = Map.groupBy(
-      Array.from(groups).filter(
-        ([key]) => scope === "all" || groupStates.get(key)?.requested === true,
-      ),
+      Array.from(groups).filter(([key]) => scope === "all" || requested.has(key)),
       ([, entries]) => pauseKeyOf(entries[0]!),
     );
-
     yield* Effect.forEach(
       groupsByHost,
       ([pauseKey, hostGroups]) => {
@@ -1045,11 +846,9 @@ export const make = Effect.gen(function* () {
         ) {
           return Effect.void;
         }
-
         return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
           Effect.flatMap((batches) => {
             const { width, reads } = batches ? pools.batched : pools.unbatched;
-
             return Effect.forEach(
               hostGroups,
               ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
@@ -1063,7 +862,6 @@ export const make = Effect.gen(function* () {
       },
       { concurrency: "unbounded", discard: true },
     );
-
     for (const [reason, { count, key }] of skips) {
       yield* Effect.logWarning("pull request sync skipped", { count, key, reason });
     }
@@ -1072,7 +870,6 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((scope: "all" | "requested") =>
     Effect.suspend(() => {
       if (scope === "requested") requestedSweepQueued = false;
-
       return pullRequests.withSharedProjectReads(sweep(scope));
     }).pipe(
       Effect.provideService(VcsProcess.Background, true),
@@ -1082,7 +879,6 @@ export const make = Effect.gen(function* () {
 
   // Threads that ran a close command this run, with the commands already read for.
   const closeCommands = new Map<ThreadId, Set<string>>();
-
   const refreshUnmergedLinks = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
       Effect.flatMap((threads) =>
@@ -1101,33 +897,19 @@ export const make = Effect.gen(function* () {
 
   // A thread's sibling syncs and relinks must not re-read a pull request its project's host
   // could not find; the slow cadence and explicit refreshes still do.
-  const hasAnyMissing = () => {
-    for (const state of groupStates.values()) {
-      if (GroupCadence.$is("Missing")(state.cadence)) return true;
-    }
-
-    return false;
-  };
-
   const requestUnsyncedLinks = Effect.fnUntraced(
     function* (threadId: ThreadId, links: ReadonlyArray<ThreadPullRequestLink>) {
       const unsynced = links.filter((link) => link.snapshot === null);
-
       if (unsynced.length === 0) return;
-
-      const [thread] = hasAnyMissing()
-        ? yield* projections.getThreadsWithPullRequests(threadId)
-        : [];
-
+      const [thread] =
+        missing.size === 0 ? [] : yield* projections.getThreadsWithPullRequests(threadId);
       for (const link of unsynced) {
         if (
           thread !== undefined &&
-          groupStates.get(`${thread.projectId}\0${threadPullRequestKeyOf(link)}`)?.cadence._tag ===
-            "Missing"
+          missing.has(`${thread.projectId}\0${threadPullRequestKeyOf(link)}`)
         ) {
           continue;
         }
-
         yield* requestSync(link);
       }
     },
@@ -1169,17 +951,16 @@ export const make = Effect.gen(function* () {
     function* (threadId: ThreadId, item: CommandExecution) {
       if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
-
-      const answered = threads.some((thread) =>
-        (thread.pullRequests ?? []).some((link) => link.watch?.checksPending !== undefined),
+      const watching = threads.some((thread) =>
+        thread.pullRequests?.some((link) => link.watch !== undefined),
       );
-
-      if (!answered) return;
+      if (!watching) return;
       yield* engine.dispatch({
         type: "thread.pull-request-watch.checks-reopen",
         // Stable per command, so a repeated settlement clears an answer read since only once.
         commandId: CommandId.make(`server:pr-push-checks:${threadId}:${item.id}`),
         threadId,
+        afterPush: true,
       });
     },
     (effect, threadId) =>
@@ -1193,11 +974,10 @@ export const make = Effect.gen(function* () {
   const start: PullRequestSyncReactor["Service"]["start"] = Effect.fn(
     "PullRequestSyncReactor.start",
   )(function* () {
-    const events = engine.streamDomainEvents;
+    const events = engine.streamReactorEvents("withTurnItems");
     // Linking and reopening dispatch under the thread's lock, so a busy thread delays only its
     // own reactions. Refreshes queue with them, so each thread's reactions keep event order.
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
-
     const inThreadOrder = <E>(threadId: ThreadId, reaction: Effect.Effect<void, E>) =>
       threadReactions.run(
         threadId,
@@ -1208,12 +988,10 @@ export const make = Effect.gen(function* () {
             : Effect.logWarning("pull request sync reaction failed", { threadId, cause }),
         ),
       );
-
     const stateChanges = Stream.merge(
       yield* pullRequests.subscribeStateChanges,
       yield* git.subscribePullRequestStateChanges,
     );
-
     yield* forkParked(
       Stream.runForEach(stateChanges, requestSync).pipe(
         Effect.catchCause(logSkipped("pull request state change stream failed", {})),
@@ -1224,6 +1002,7 @@ export const make = Effect.gen(function* () {
         switch (event.type) {
           case "thread.pull-request-link-updated":
             return requestUnsyncedLinks(event.threadId, [event.payload]);
+          case "thread.created":
           case "thread.pull-request-synced":
             return requestUnsyncedLinks(
               event.threadId,
@@ -1235,30 +1014,23 @@ export const make = Effect.gen(function* () {
           // ends. Read again when the run ends, since `merge --auto` returns before it merges.
           case "turn-item.updated": {
             const item = event.payload;
-
             if (item.type !== "command_execution") return Effect.void;
-
             let reaction = Effect.andThen(
               linkCreatedChangeRequests(event.threadId, item),
               reopenWatchedChecks(event.threadId, item),
             );
-
             const active = isOrchestrationV2WorkActive(item.status);
-
             if (isChangeRequestCloseCommand(item.input)) {
               const ended = closeCommands.get(event.threadId) ?? new Set<string>();
               closeCommands.set(event.threadId, ended);
-
               if (!active && !ended.has(item.id)) {
                 ended.add(item.id);
                 reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
               }
             }
-
             // Every reaction skips a running command, so only an ended one forks.
             return active ? Effect.void : inThreadOrder(event.threadId, reaction);
           }
-
           // Settled threads are not swept, so read their links once to settle with fresh status.
           case "thread.settled":
             return inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId));
@@ -1282,10 +1054,8 @@ export const make = Effect.gen(function* () {
   const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
     Effect.suspend(() => {
       pendingRequests.add(threadPullRequestKeyOf(key));
-
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
-
       return worker.enqueue("requested");
     });
 

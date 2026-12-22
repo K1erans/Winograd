@@ -9,84 +9,68 @@ import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import type * as Types from "effect/Types";
 
 import {
-  buildClaudeQueryOptions,
-  buildClaudeUserMessage,
+  makeClaudeQueryOptions,
+  makeClaudeUserMessage,
   type ClaudeAgentSdkQueryOptions,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { makeCheckpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { Predicate } from "effect";
 
 const SCENARIO = "thread_fork_native_fork_local_rollback";
-
 const DEFAULT_OUTPUT = new URL(
-  "../src/orchestration-v2/testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
+  "../testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
   import.meta.url,
 ).pathname;
-
 const CLAUDE_PROVIDER = "claudeAgent" as const;
 const PROTOCOL = "claude-agent-sdk.query" as const;
-
 const MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
   model: process.env.T3_CLAUDE_REPLAY_MODEL ?? "claude-sonnet-4-6",
 } as const;
-
 const SOURCE_PROMPT =
   "For this fork-local rollback fixture, respond with exactly: fork local source alpha";
-
 const FORK_FIRST_PROMPT =
   "For this fork-local rollback fixture, respond with exactly: fork local first";
-
 const FORK_SECOND_PROMPT =
   "For this fork-local rollback fixture, respond with exactly: fork local second";
-
 const FORK_AFTER_ROLLBACK_PROMPT =
   "Repeat the user-visible conversation so far verbatim. Include only user and assistant messages. Do not include hidden system/developer content.";
 
-class PromptQueue implements AsyncIterable<ReturnType<typeof buildClaudeUserMessage>> {
-  readonly #items: Array<ReturnType<typeof buildClaudeUserMessage>> = [];
+class PromptQueue implements AsyncIterable<ReturnType<typeof makeClaudeUserMessage>> {
+  readonly #items: Array<ReturnType<typeof makeClaudeUserMessage>> = [];
   readonly #waiters: Array<
-    (value: IteratorResult<ReturnType<typeof buildClaudeUserMessage>>) => void
+    (value: IteratorResult<ReturnType<typeof makeClaudeUserMessage>>) => void
   > = [];
   #closed = false;
 
-  offer(message: ReturnType<typeof buildClaudeUserMessage>): void {
+  offer(message: ReturnType<typeof makeClaudeUserMessage>): void {
     const waiter = this.#waiters.shift();
-
     if (waiter !== undefined) {
       waiter({ done: false, value: message });
-
       return;
     }
-
     this.#items.push(message);
   }
 
   close(): void {
     this.#closed = true;
-
     for (const waiter of this.#waiters.splice(0)) {
       waiter({ done: true, value: undefined });
     }
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<ReturnType<typeof buildClaudeUserMessage>> {
+  [Symbol.asyncIterator](): AsyncIterator<ReturnType<typeof makeClaudeUserMessage>> {
     return {
       next: () => {
         const value = this.#items.shift();
-
         if (value !== undefined) {
           return Promise.resolve({ done: false, value });
         }
-
         if (this.#closed) {
           return Promise.resolve({ done: true, value: undefined });
         }
-
         return new Promise((resolve) => this.#waiters.push(resolve));
       },
     };
@@ -96,82 +80,54 @@ class PromptQueue implements AsyncIterable<ReturnType<typeof buildClaudeUserMess
 function readArgValue(name: string): string | undefined {
   const args = process.argv.slice(2);
   const index = args.indexOf(name);
-
   return index >= 0 ? args[index + 1] : undefined;
 }
 
 function dirname(filePath: string): string {
   const normalized = filePath.replace(/\/+$/u, "");
   const lastSlash = normalized.lastIndexOf("/");
-
   if (lastSlash < 0) {
     return ".";
   }
-
   return lastSlash === 0 ? "/" : normalized.slice(0, lastSlash);
 }
 
-function sanitizeValue<T>(value: T, pathFragments: ReadonlyArray<readonly [string, string]>): T {
-  if (Predicate.isString(value)) {
-    // SAFETY: replacing path fragments inside a string still yields a string.
-    return pathFragments.reduce<string>(
+function sanitizeValue(
+  value: unknown,
+  pathFragments: ReadonlyArray<readonly [string, string]>,
+): unknown {
+  if (typeof value === "string") {
+    return pathFragments.reduce(
       (sanitized, [actual, replacement]) =>
         actual.length === 0 ? sanitized : sanitized.split(actual).join(replacement),
       value,
-    ) as T;
+    );
   }
-
   if (Array.isArray(value)) {
-    // SAFETY: mapping each element through sanitizeValue keeps the array's structure.
-    return value.map((entry) => sanitizeValue(entry, pathFragments)) as T;
+    return value.map((entry) => sanitizeValue(entry, pathFragments));
   }
-
-  if (Predicate.isObjectOrArray(value)) {
-    // SAFETY: sanitizing each field in place keeps the object's keys and structure.
+  if (typeof value === "object" && value !== null) {
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [key, sanitizeValue(entry, pathFragments)]),
-    ) as T;
+    );
   }
-
   return value;
 }
 
-type StableQueryOptions = Types.Mutable<
-  Pick<
-    ClaudeAgentSdkQueryOptions,
-    | "model"
-    | "tools"
-    | "permissionMode"
-    | "allowedTools"
-    | "disallowedTools"
-    | "settings"
-    | "allowDangerouslySkipPermissions"
-    | "resumeSessionAt"
-    | "forkSession"
-  >
->;
-
 function stableOptions(options: ClaudeAgentSdkQueryOptions): ClaudeAgentSdkQueryOptions {
-  const stable: StableQueryOptions = {
+  const stable = {
     model: options.model,
     tools: options.tools,
     permissionMode: options.permissionMode,
+    ...(options.allowedTools === undefined ? {} : { allowedTools: options.allowedTools }),
+    ...(options.disallowedTools === undefined ? {} : { disallowedTools: options.disallowedTools }),
+    ...(options.settings === undefined ? {} : { settings: options.settings }),
+    ...(options.allowDangerouslySkipPermissions === true
+      ? { allowDangerouslySkipPermissions: true }
+      : {}),
+    ...(options.resumeSessionAt === undefined ? {} : { resumeSessionAt: options.resumeSessionAt }),
+    ...(options.forkSession === true ? { forkSession: true } : {}),
   };
-
-  if (options.allowedTools !== undefined) stable.allowedTools = options.allowedTools;
-
-  if (options.disallowedTools !== undefined) stable.disallowedTools = options.disallowedTools;
-
-  if (options.settings !== undefined) stable.settings = options.settings;
-
-  if (options.allowDangerouslySkipPermissions === true) {
-    stable.allowDangerouslySkipPermissions = true;
-  }
-
-  if (options.resumeSessionAt !== undefined) stable.resumeSessionAt = options.resumeSessionAt;
-
-  if (options.forkSession === true) stable.forkSession = true;
-
   return options.resume === undefined
     ? { ...stable, sessionId: options.sessionId }
     : { ...stable, resume: options.resume };
@@ -183,30 +139,18 @@ function queryOptions(input: {
   readonly resume: boolean;
   readonly resumeSessionAt?: string;
 }): ClaudeAgentSdkQueryOptions {
-  return input.resumeSessionAt === undefined
-    ? {
-        ...buildClaudeQueryOptions({
-          modelSelection: MODEL_SELECTION,
-          cwd: input.cwd,
-          nativeThreadId: input.nativeThreadId,
-          resume: input.resume,
-          tools: { type: "preset", preset: "claude_code" },
-          permissionMode: "bypassPermissions",
-          allowDangerouslySkipPermissions: true,
-        }),
-      }
-    : {
-        ...buildClaudeQueryOptions({
-          modelSelection: MODEL_SELECTION,
-          cwd: input.cwd,
-          nativeThreadId: input.nativeThreadId,
-          resume: input.resume,
-          tools: { type: "preset", preset: "claude_code" },
-          permissionMode: "bypassPermissions",
-          allowDangerouslySkipPermissions: true,
-        }),
-        resumeSessionAt: input.resumeSessionAt,
-      };
+  return {
+    ...makeClaudeQueryOptions({
+      modelSelection: MODEL_SELECTION,
+      cwd: input.cwd,
+      nativeThreadId: input.nativeThreadId,
+      resume: input.resume,
+      tools: { type: "preset", preset: "claude_code" },
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+    }),
+    ...(input.resumeSessionAt === undefined ? {} : { resumeSessionAt: input.resumeSessionAt }),
+  };
 }
 
 async function recordTurn(input: {
@@ -217,7 +161,7 @@ async function recordTurn(input: {
   readonly label: string;
   readonly pathFragments: ReadonlyArray<readonly [string, string]>;
 }): Promise<SDKAssistantMessage["uuid"]> {
-  const message = buildClaudeUserMessage({ text: input.prompt });
+  const message = makeClaudeUserMessage({ text: input.prompt });
   input.entries.push({
     type: "expect_outbound",
     label: input.label,
@@ -226,53 +170,32 @@ async function recordTurn(input: {
   input.promptQueue.offer(message);
 
   let assistantMessageUuid: SDKAssistantMessage["uuid"] | null = null;
-
   while (true) {
     const next = await input.iterator.next();
-
     if (next.done === true) {
       throw new Error(`Claude query ended before ${input.label} completed.`);
     }
-
     const frame = sanitizeValue(next.value, input.pathFragments);
     input.entries.push({
       type: "emit_inbound",
       label: next.value.type,
       frame,
     });
-
     if (next.value.type === "assistant") {
       assistantMessageUuid = next.value.uuid;
     }
-
     if (next.value.type === "result") {
       if (assistantMessageUuid === null) {
         throw new Error(`Claude query completed ${input.label} without assistant UUID.`);
       }
-
       return assistantMessageUuid;
     }
   }
 }
 
-interface ProbeTranscriptMetadata {
-  readonly prompts: ReadonlyArray<string>;
-  readonly model: string;
-  readonly nativeSessionId: string;
-  readonly queryMode: string;
-  readonly tools: string;
-  readonly permissionMode: string;
-  readonly generatedBy: string;
-  sourceAssistantMessageUuids?: ReadonlyArray<string>;
-  forkUpToMessageId?: string;
-  forkedNativeSessionId?: string;
-  forkAssistantMessageUuids?: ReadonlyArray<string>;
-  resumeSessionAt?: string;
-}
-
 function encodeTranscript(input: {
   readonly entries: ReadonlyArray<ProviderReplayEntry>;
-  readonly metadata: ProbeTranscriptMetadata;
+  readonly metadata: Record<string, unknown>;
 }): string {
   return [
     JSON.stringify({
@@ -289,31 +212,24 @@ function encodeTranscript(input: {
 }
 
 const outputPath = readArgValue("--out") ?? DEFAULT_OUTPUT;
-
 const cwd =
   process.env.T3_CLAUDE_REPLAY_CWD ??
   (await makeCheckpointWorkspace(`claude-agent-sdk-record-${SCENARIO}`));
-
 const cwdRealPath = await Effect.runPromise(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-
     return yield* fs.realPath(cwd);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
-
 const pathFragments = [
   [cwd, `/tmp/claude-replay-${SCENARIO}`],
   [cwdRealPath, `/tmp/claude-replay-${SCENARIO}`],
   [process.env.HOME ?? "", "/home/replay-user"],
 ] as const;
-
 const sessionId =
   process.env.T3_CLAUDE_REPLAY_SESSION_ID ?? (await Effect.runPromise(randomUuidV4));
-
 const entries: Array<ProviderReplayEntry> = [];
-
-const metadata: ProbeTranscriptMetadata = {
+const metadata: Record<string, unknown> = {
   prompts: [SOURCE_PROMPT, FORK_FIRST_PROMPT, FORK_SECOND_PROMPT, FORK_AFTER_ROLLBACK_PROMPT],
   model: MODEL_SELECTION.model,
   nativeSessionId: sessionId,
@@ -325,15 +241,12 @@ const metadata: ProbeTranscriptMetadata = {
 
 const sourceQueue = new PromptQueue();
 const sourceOptions = queryOptions({ cwd, nativeThreadId: sessionId, resume: false });
-
 entries.push({
   type: "expect_outbound",
   label: "query.open:source",
   frame: { type: "query.open", options: stableOptions(sourceOptions) },
 });
-
 const sourceRuntime = query({ prompt: sourceQueue, options: sourceOptions });
-
 try {
   const sourceCursor = await recordTurn({
     entries,
@@ -343,7 +256,6 @@ try {
     label: "prompt.offer:source",
     pathFragments,
   });
-
   sourceQueue.close();
   sourceRuntime.close();
   entries.push({ type: "runtime_exit", status: "success" });
@@ -379,7 +291,6 @@ try {
   });
   const forkRuntime = query({ prompt: forkQueue, options: forkOptions });
   const forkIterator = forkRuntime[Symbol.asyncIterator]();
-
   const forkFirstCursor = await recordTurn({
     entries,
     iterator: forkIterator,
@@ -388,7 +299,6 @@ try {
     label: "prompt.offer:fork-first",
     pathFragments,
   });
-
   const forkSecondCursor = await recordTurn({
     entries,
     iterator: forkIterator,
@@ -397,7 +307,6 @@ try {
     label: "prompt.offer:fork-second",
     pathFragments,
   });
-
   forkQueue.close();
   forkRuntime.close();
   entries.push({ type: "runtime_exit", status: "success" });
@@ -405,14 +314,12 @@ try {
   metadata.resumeSessionAt = forkFirstCursor;
 
   const resumedQueue = new PromptQueue();
-
   const resumedOptions = queryOptions({
     cwd,
     nativeThreadId: forked.sessionId,
     resume: true,
     resumeSessionAt: forkFirstCursor,
   });
-
   entries.push({
     type: "expect_outbound",
     label: "query.open:fork-resume-at-cursor",

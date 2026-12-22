@@ -15,16 +15,19 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
+import { Icon } from "./Icon.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
 
 const IDLE_TTL_MS = 60 * 60_000;
-
 // Enough for a 48 pt icon at 3x; the loader scales it down to each view.
 const SVG_PIXEL_SIZE = 144;
 
 type ProjectIcon = NonNullable<EnvironmentProject["projectIcon"]>;
+
+// apps/mobile's resolveProjectIconSymbol: the lucide icons it draws as a symbol, not a monogram.
+const SYMBOL_BY_LUCIDE_NAME = new Map([["message-square-dashed", "text.bubble"]]);
 
 class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLoadError", {
   cause: Schema.Defect(),
@@ -33,13 +36,10 @@ class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLo
 /** UIImage cannot decode SVG, so SVG favicons are recolored for the scheme and rasterized. */
 async function loadFavicon(url: string, scheme: FaviconColorScheme, signal: AbortSignal) {
   const response = await fetch(url, { signal });
-
   if (!response.ok) throw new Error(`Favicon request failed with ${response.status}`);
-
   if (!(response.headers.get("content-type") ?? "").includes("svg")) {
     return response.arrayBuffer();
   }
-
   return rasterizeSvg(resolveSvgColorScheme(await response.text(), scheme), SVG_PIXEL_SIZE);
 }
 
@@ -63,25 +63,19 @@ interface FaviconTarget {
 
 /** The project has no favicon to load, so a row may show another checkout's. */
 const NO_FAVICON = "none";
-
 /** A loaded favicon, `NO_FAVICON`, or null while one loads or after it failed. */
 type FaviconImage = ImageLoader | typeof NO_FAVICON | null;
 
 const projectFaviconImage = Atom.family(({ scheme, ...target }: FaviconTarget) => {
   const urlAtom = projectFaviconUrlAtom(target);
-
   return Atom.make((get): FaviconImage => {
     const url = get(urlAtom);
-
     if (url === null || isProjectFaviconFallbackUrl(url)) return NO_FAVICON;
     const result = get(faviconLoader({ url, scheme }));
-
     if (AsyncResult.isSuccess(result)) return result.value;
-
     if (AsyncResult.isFailure(result)) return null;
     // A re-minted URL keeps showing the icon it replaces while it loads.
     const previous = Option.getOrNull(get.self<FaviconImage>());
-
     return previous === NO_FAVICON ? null : previous;
   }).pipe(Atom.setIdleTTL(IDLE_TTL_MS), Atom.withLabel("project-favicon-image"));
 });
@@ -103,7 +97,6 @@ const faviconStores = new Map<string, FaviconStore>();
 function faviconStoreFor(target: FaviconTarget): FaviconStore {
   const key = `${target.environmentId}\0${target.cwd}\0${target.faviconPath ?? ""}\0${target.scheme}`;
   const existing = faviconStores.get(key);
-
   if (existing !== undefined) return existing;
   const atom = projectFaviconImage(target);
   let value = appAtomRegistry.get(atom);
@@ -111,35 +104,27 @@ function faviconStoreFor(target: FaviconTarget): FaviconStore {
   appAtomRegistry.subscribe(atom, (next) => {
     if (next === value) return;
     value = next;
-
     for (const listener of listeners) listener();
   });
-
   const store: FaviconStore = {
     subscribe: (listener) => {
       listeners.add(listener);
-
       return () => {
         listeners.delete(listener);
       };
     },
     getSnapshot: () => value,
   };
-
   faviconStores.set(key, store);
-
   return store;
 }
 
 const imageLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
-
 const imageStyleByKey = new Map<
   string,
   { readonly cornerRadius: number; readonly opacity?: number }
 >();
-
 const opacityStyleByValue = new Map<number, { readonly opacity: number }>();
-
 const glyphLayoutBySize = new Map<
   number,
   {
@@ -152,15 +137,12 @@ const glyphLayoutBySize = new Map<
 
 function sizeMetrics(size: number, opacity?: number) {
   let imageLayout = imageLayoutBySize.get(size);
-
   if (imageLayout === undefined) {
     imageLayout = { width: size, height: size };
     imageLayoutBySize.set(size, imageLayout);
   }
-
   const styleKey = opacity === undefined || opacity === 1 ? `${size}` : `${size}@${opacity}`;
   let imageStyle = imageStyleByKey.get(styleKey);
-
   if (imageStyle === undefined) {
     imageStyle =
       opacity === undefined || opacity === 1
@@ -168,26 +150,21 @@ function sizeMetrics(size: number, opacity?: number) {
         : { cornerRadius: size * 0.16, opacity };
     imageStyleByKey.set(styleKey, imageStyle);
   }
-
   let glyphLayout = glyphLayoutBySize.get(size);
-
   if (glyphLayout === undefined) {
     glyphLayout = { width: size, height: size, justifyContent: "center", alignItems: "center" };
     glyphLayoutBySize.set(size, glyphLayout);
   }
-
   return { imageLayout, imageStyle, glyphLayout };
 }
 
 function leafOpacityStyle(opacity?: number) {
   if (opacity === undefined || opacity === 1) return undefined;
   let style = opacityStyleByValue.get(opacity);
-
   if (style === undefined) {
     style = { opacity };
     opacityStyleByValue.set(opacity, style);
   }
-
   return style;
 }
 
@@ -195,12 +172,9 @@ function scaleHexAlpha(color: string, opacity?: number): string {
   if (opacity === undefined || opacity === 1 || color.length !== 9 || !color.startsWith("#")) {
     return color;
   }
-
   const baseAlpha = Number.parseInt(color.slice(7, 9), 16);
-
   if (Number.isNaN(baseAlpha)) return color;
   const scaled = Math.max(0, Math.min(255, Math.round(baseAlpha * opacity)));
-
   return `${color.slice(0, 7)}${scaled.toString(16).padStart(2, "0")}`;
 }
 
@@ -227,7 +201,6 @@ function ProjectFaviconView(props: {
 }) {
   const scheme = useTheme().appearance;
   const icon = props.projectIcon ?? null;
-
   const store =
     icon !== null || !props.workspaceRoot
       ? NO_FAVICON_STORE
@@ -237,11 +210,9 @@ function ProjectFaviconView(props: {
           faviconPath: props.faviconPath || null,
           scheme,
         });
-
   const loader = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(props.size, props.opacity);
   const fallback = icon === null && loader === NO_FAVICON ? props.fallbackProjects?.[0] : undefined;
-
   if (fallback !== undefined) {
     return (
       <ProjectFavicon
@@ -256,7 +227,6 @@ function ProjectFaviconView(props: {
       />
     );
   }
-
   if (loader === null || loader === NO_FAVICON) {
     return (
       <ProjectGlyph
@@ -268,14 +238,12 @@ function ProjectFaviconView(props: {
       />
     );
   }
-
   return <Image image={loader} resizeMode="contain" layout={imageLayout} style={imageStyle} />;
 }
 
 export const ProjectFavicon = memo(ProjectFaviconView);
 
 const NO_FALLBACKS: ReadonlyArray<ProjectFaviconSource> = [];
-
 const fallbackTails = new WeakMap<
   ReadonlyArray<ProjectFaviconSource>,
   ReadonlyArray<ProjectFaviconSource>
@@ -285,12 +253,10 @@ const fallbackTails = new WeakMap<
 function restOf(fallbacks: ReadonlyArray<ProjectFaviconSource>) {
   if (fallbacks.length <= 1) return NO_FALLBACKS;
   let rest = fallbackTails.get(fallbacks);
-
   if (rest === undefined) {
     rest = fallbacks.slice(1);
     fallbackTails.set(fallbacks, rest);
   }
-
   return rest;
 }
 
@@ -303,13 +269,21 @@ function monogramStyle(background: string, size: number, opacity?: number) {
   const effectiveBackground = scaleHexAlpha(background, opacity);
   const key = `${effectiveBackground}:${size}`;
   let style = monogramStyleCache.get(key);
-
   if (style === undefined) {
     style = { background: effectiveBackground, cornerRadius: size * 0.25 };
     monogramStyleCache.set(key, style);
   }
-
   return style;
+}
+
+export function ThreadGroupGlyph({
+  icon,
+  size,
+}: {
+  icon: Exclude<ProjectIcon, { kind: "lucide" }>;
+  size: number;
+}) {
+  return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
 }
 
 function ProjectGlyph(props: {
@@ -326,12 +300,21 @@ function ProjectGlyph(props: {
 }) {
   const { icon, size, layout, opacity } = props;
   const textOpacityStyle = leafOpacityStyle(opacity);
-
   const colors = projectChipColors(
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
   );
-
+  const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
+  if (symbol !== undefined) {
+    return (
+      <Icon
+        name={symbol}
+        size={size}
+        color={colors.foreground}
+        {...(opacity === undefined ? {} : { opacity })}
+      />
+    );
+  }
   if (icon?.kind === "emoji") {
     return (
       <View layout={layout}>
@@ -344,9 +327,7 @@ function ProjectGlyph(props: {
       </View>
     );
   }
-
   const text = icon?.kind === "monogram" ? icon.text : projectMonogram(props.title);
-
   return (
     <View layout={layout} style={monogramStyle(colors.background, size, opacity)}>
       <Text
@@ -354,6 +335,7 @@ function ProjectGlyph(props: {
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
       >
         {text}

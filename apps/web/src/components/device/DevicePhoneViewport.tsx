@@ -5,15 +5,16 @@ import type {
   DeviceAccessorySource,
   DeviceModelSource,
 } from "@t3tools/client-runtime/device/model";
-import type { DeviceBodyProfile } from "@t3tools/client-runtime/device/shape-profile";
+import type { DeviceShapeProfile } from "@t3tools/client-runtime/device/shape-profile";
 import type { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
 import type { DeviceScreenSize, DeviceStreamClient } from "@t3tools/client-runtime/device/stream";
 import { mountDeviceViewer } from "./mountDeviceViewer";
+import { isPressMove } from "~/lib/pressPointer";
 
 const loadPhoneViewer = () => import("@t3tools/client-runtime/device/phone-viewer");
 
 export function DevicePhoneViewport(props: {
-  readonly profile: DeviceBodyProfile;
+  readonly profile: DeviceShapeProfile;
   readonly model: DeviceModelSource | null;
   readonly accessory: DeviceAccessorySource | null;
   readonly source: HTMLCanvasElement;
@@ -28,6 +29,7 @@ export function DevicePhoneViewport(props: {
   const gt = useGT();
   const viewerRef = useRef<PhoneViewer | null>(null);
   const interactionRef = useRef<ReturnType<typeof createPhoneInteraction> | null>(null);
+  const pressRef = useRef<{ pointerId: number; pointerType: string } | null>(null);
   const screenRef = useRef(props.screen);
   const foldAngleRef = useRef(props.foldAngle);
   const profileRef = useRef(props.profile);
@@ -56,9 +58,7 @@ export function DevicePhoneViewport(props: {
   // The 3D viewer lives as long as its canvas; later prop changes are pushed into it above.
   const mountViewer = (canvas: HTMLCanvasElement | null) => {
     const host = canvas?.parentElement;
-
     if (!canvas || !host) return;
-
     return mountDeviceViewer(canvas, host, {
       load: () =>
         loadPhoneViewer().then(
@@ -84,7 +84,6 @@ export function DevicePhoneViewport(props: {
       onUnavailable,
       ready: ({ viewer }) => {
         viewer.setScreen(screenRef.current);
-
         return { frame: viewer.frameUpdated };
       },
     });
@@ -92,13 +91,11 @@ export function DevicePhoneViewport(props: {
 
   const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-
     return {
       x: (event.clientX - rect.left) / rect.width,
       y: (event.clientY - rect.top) / rect.height,
     };
   };
-
   return (
     <div className="absolute inset-0">
       <div className="absolute inset-0">
@@ -112,15 +109,17 @@ export function DevicePhoneViewport(props: {
           className="size-full touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
-
             if (!interactionRef.current?.begin(event.pointerId, point(event), event.altKey)) return;
+            pressRef.current = { pointerId: event.pointerId, pointerType: event.pointerType };
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
-            const application = event.currentTarget.closest('[role="application"]');
-
-            if (application instanceof HTMLElement) application.focus();
+            (event.currentTarget.closest('[role="application"]') as HTMLElement | null)?.focus();
           }}
-          onPointerMove={(event) => interactionRef.current?.move(event.pointerId, point(event))}
+          onPointerMove={(event) => {
+            const press = pressRef.current;
+            if (press && isPressMove(press, event))
+              interactionRef.current?.move(press.pointerId, point(event));
+          }}
           onPointerUp={(event) => {
             interactionRef.current?.move(event.pointerId, point(event));
             interactionRef.current?.end(event.pointerId);

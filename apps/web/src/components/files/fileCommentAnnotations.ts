@@ -1,6 +1,6 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -20,11 +20,13 @@ let fileCommentSequence = 0;
 
 export function nextFileCommentId(): string {
   fileCommentSequence += 1;
-
   return `file-comment-${Date.now()}-${fileCommentSequence}`;
 }
 
-export function normalizeFileCommentRange(range: SelectedLineRange) {
+export function normalizeFileCommentRange(range: SelectedLineRange): {
+  startLine: number;
+  endLine: number;
+} {
   return {
     startLine: Math.min(range.start, range.end),
     endLine: Math.max(range.start, range.end),
@@ -34,7 +36,7 @@ export function normalizeFileCommentRange(range: SelectedLineRange) {
 export function formatFileCommentRange(
   startLine: number,
   endLine: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return startLine === endLine
     ? `L${startLine}`
@@ -49,7 +51,6 @@ export function remapFileCommentAnnotations(
     metadata: {
       entries: annotation.metadata.entries.map((entry) => {
         const lineCount = entry.endLine - entry.startLine;
-
         return {
           ...entry,
           endLine: annotation.lineNumber,

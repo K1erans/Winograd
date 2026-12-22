@@ -9,7 +9,6 @@ import {
   MAX_TERMINALS_PER_GROUP,
   type ThreadTerminalGroup,
 } from "./types";
-import { Predicate } from "effect";
 
 interface ThreadTerminalUiState {
   terminalOpen: boolean;
@@ -28,16 +27,16 @@ interface PersistedTerminalUiStateStoreState {
 }
 
 function migratePersistedTerminalUiStateStoreState(
-  persistedState: PersistedTerminalUiStateStoreState | null,
+  persistedState: unknown,
   _version: number,
 ): PersistedTerminalUiStateStoreState {
-  if (!persistedState) {
+  if (!persistedState || typeof persistedState !== "object") {
     return { terminalUiStateByThreadKey: {} };
   }
 
+  const candidate = persistedState as PersistedTerminalUiStateStoreState;
   const persistedUiStateByThreadKey =
-    persistedState.terminalUiStateByThreadKey ?? persistedState.terminalStateByThreadKey ?? {};
-
+    candidate.terminalUiStateByThreadKey ?? candidate.terminalStateByThreadKey ?? {};
   const terminalUiStateByThreadKey = Object.fromEntries(
     Object.entries(persistedUiStateByThreadKey).filter(([threadKey]) =>
       parseScopedThreadKey(threadKey),
@@ -54,15 +53,12 @@ function createTerminalUiStateStorage() {
 function normalizeTerminalIds(terminalIds: string[]): string[] {
   const normalizedIds: string[] = [];
   const seen = new Set<string>();
-
   for (const id of terminalIds) {
     const trimmedId = id.trim();
-
     if (trimmedId.length === 0 || seen.has(trimmedId)) continue;
     seen.add(trimmedId);
     normalizedIds.push(trimmedId);
   }
-
   return normalizedIds;
 }
 
@@ -73,14 +69,11 @@ function fallbackGroupId(terminalId: string): string {
 function assignUniqueGroupId(baseId: string, usedGroupIds: Set<string>): string {
   let candidate = baseId;
   let index = 2;
-
   while (usedGroupIds.has(candidate)) {
     candidate = `${baseId}-${index}`;
     index += 1;
   }
-
   usedGroupIds.add(candidate);
-
   return candidate;
 }
 
@@ -111,32 +104,22 @@ function normalizeTerminalGroups(
   for (const group of terminalGroups) {
     const groupTerminalIds = normalizeTerminalGroupIds(group.terminalIds).filter((terminalId) => {
       if (!validTerminalIdSet.has(terminalId)) return false;
-
       if (assignedTerminalIds.has(terminalId)) return false;
-
       return true;
     });
-
     if (groupTerminalIds.length === 0) continue;
-
     for (const terminalId of groupTerminalIds) {
       assignedTerminalIds.add(terminalId);
     }
-
     const baseGroupId =
       group.id.trim().length > 0
         ? group.id.trim()
         : fallbackGroupId(groupTerminalIds[0] ?? terminalIds[0] ?? "");
-
-    nextGroups.push(
-      group.splitDirection === "vertical"
-        ? {
-            id: assignUniqueGroupId(baseGroupId, usedGroupIds),
-            terminalIds: groupTerminalIds,
-            splitDirection: "vertical" as const,
-          }
-        : { id: assignUniqueGroupId(baseGroupId, usedGroupIds), terminalIds: groupTerminalIds },
-    );
+    nextGroups.push({
+      id: assignUniqueGroupId(baseGroupId, usedGroupIds),
+      terminalIds: groupTerminalIds,
+      ...(group.splitDirection === "vertical" ? { splitDirection: "vertical" as const } : {}),
+    });
   }
 
   for (const terminalId of terminalIds) {
@@ -152,34 +135,26 @@ function normalizeTerminalGroups(
 
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
-
   for (let index = 0; index < a.length; index += 1) {
     if (a[index] !== b[index]) return false;
   }
-
   return true;
 }
 
 function terminalGroupsEqual(left: ThreadTerminalGroup[], right: ThreadTerminalGroup[]): boolean {
   if (left.length !== right.length) return false;
-
   for (let index = 0; index < left.length; index += 1) {
     const leftGroup = left[index];
     const rightGroup = right[index];
-
     if (!leftGroup || !rightGroup) return false;
-
     if (leftGroup.id !== rightGroup.id) return false;
-
     if (
       (leftGroup.splitDirection ?? "horizontal") !== (rightGroup.splitDirection ?? "horizontal")
     ) {
       return false;
     }
-
     if (!arraysEqual(leftGroup.terminalIds, rightGroup.terminalIds)) return false;
   }
-
   return true;
 }
 
@@ -220,19 +195,15 @@ function getDefaultThreadTerminalUiState(): ThreadTerminalUiState {
 
 function normalizeThreadTerminalUiState(state: ThreadTerminalUiState): ThreadTerminalUiState {
   const nextTerminalIds = normalizeTerminalIds(state.terminalIds);
-
   const activeTerminalId = nextTerminalIds.includes(state.activeTerminalId)
     ? state.activeTerminalId
     : (nextTerminalIds[0] ?? "");
-
   const terminalGroups = normalizeTerminalGroups(state.terminalGroups, nextTerminalIds);
-
   const activeGroupIdFromState = terminalGroups.some(
     (group) => group.id === state.activeTerminalGroupId,
   )
     ? state.activeTerminalGroupId
     : null;
-
   const activeGroupIdFromTerminal =
     terminalGroups.find((group) => group.terminalIds.includes(activeTerminalId))?.id ?? null;
 
@@ -248,13 +219,11 @@ function normalizeThreadTerminalUiState(state: ThreadTerminalUiState): ThreadTer
     activeTerminalGroupId:
       activeGroupIdFromState ?? activeGroupIdFromTerminal ?? terminalGroups[0]?.id ?? "",
   };
-
   return threadTerminalUiStateEqual(state, normalized) ? state : normalized;
 }
 
 function isDefaultThreadTerminalUiState(state: ThreadTerminalUiState): boolean {
   const normalized = normalizeThreadTerminalUiState(state);
-
   return threadTerminalUiStateEqual(normalized, DEFAULT_THREAD_TERMINAL_UI_STATE);
 }
 
@@ -267,11 +236,11 @@ function terminalThreadKey(threadRef: ScopedThreadRef): string {
 }
 
 function copyTerminalGroups(groups: ThreadTerminalGroup[]): ThreadTerminalGroup[] {
-  return groups.map((group) =>
-    group.splitDirection === "vertical"
-      ? { id: group.id, terminalIds: [...group.terminalIds], splitDirection: "vertical" as const }
-      : { id: group.id, terminalIds: [...group.terminalIds] },
-  );
+  return groups.map((group) => ({
+    id: group.id,
+    terminalIds: [...group.terminalIds],
+    ...(group.splitDirection === "vertical" ? { splitDirection: "vertical" as const } : {}),
+  }));
 }
 
 function upsertTerminalIntoGroups(
@@ -282,26 +251,21 @@ function upsertTerminalIntoGroups(
 ): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
   const effectiveMode: "split" | "new" = normalized.terminalIds.length === 0 ? "new" : mode;
-
   if (!isValidTerminalId(terminalId)) {
     return normalized;
   }
 
   const isNewTerminal = !normalized.terminalIds.includes(terminalId);
-
   const terminalIds = isNewTerminal
     ? [...normalized.terminalIds, terminalId]
     : normalized.terminalIds;
-
   const terminalGroups = copyTerminalGroups(normalized.terminalGroups);
 
   const existingGroupIndex = findGroupIndexByTerminalId(terminalGroups, terminalId);
-
   if (existingGroupIndex >= 0) {
     terminalGroups[existingGroupIndex]!.terminalIds = terminalGroups[
       existingGroupIndex
     ]!.terminalIds.filter((id) => id !== terminalId);
-
     if (terminalGroups[existingGroupIndex]!.terminalIds.length === 0) {
       terminalGroups.splice(existingGroupIndex, 1);
     }
@@ -311,7 +275,6 @@ function upsertTerminalIntoGroups(
     const usedGroupIds = new Set(terminalGroups.map((group) => group.id));
     const nextGroupId = assignUniqueGroupId(fallbackGroupId(terminalId), usedGroupIds);
     terminalGroups.push({ id: nextGroupId, terminalIds: [terminalId] });
-
     return normalizeThreadTerminalUiState({
       ...normalized,
       terminalOpen: true,
@@ -325,29 +288,23 @@ function upsertTerminalIntoGroups(
   let activeGroupIndex = terminalGroups.findIndex(
     (group) => group.id === normalized.activeTerminalGroupId,
   );
-
   if (activeGroupIndex < 0) {
     activeGroupIndex = findGroupIndexByTerminalId(terminalGroups, normalized.activeTerminalId);
   }
-
   if (activeGroupIndex < 0) {
     const usedGroupIds = new Set(terminalGroups.map((group) => group.id));
-
     const nextGroupId = assignUniqueGroupId(
       fallbackGroupId(normalized.activeTerminalId),
       usedGroupIds,
     );
-
     terminalGroups.push({ id: nextGroupId, terminalIds: [normalized.activeTerminalId] });
     activeGroupIndex = terminalGroups.length - 1;
   }
 
   const destinationGroup = terminalGroups[activeGroupIndex];
-
   if (!destinationGroup) {
     return normalized;
   }
-
   const destinationTerminalIdSet = new Set(destinationGroup.terminalIds);
 
   if (
@@ -360,14 +317,12 @@ function upsertTerminalIntoGroups(
 
   if (!destinationTerminalIdSet.has(terminalId)) {
     const anchorIndex = destinationGroup.terminalIds.indexOf(normalized.activeTerminalId);
-
     if (anchorIndex >= 0) {
       destinationGroup.terminalIds.splice(anchorIndex + 1, 0, terminalId);
     } else {
       destinationGroup.terminalIds.push(terminalId);
     }
   }
-
   if (splitDirection === "vertical") {
     destinationGroup.splitDirection = "vertical";
   } else {
@@ -386,13 +341,10 @@ function upsertTerminalIntoGroups(
 
 function setThreadTerminalOpen(state: ThreadTerminalUiState, open: boolean): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
-
   if (open && normalized.terminalIds.length === 0) {
     return upsertTerminalIntoGroups(normalized, DEFAULT_THREAD_TERMINAL_ID, "new");
   }
-
   if (normalized.terminalOpen === open) return normalized;
-
   return { ...normalized, terminalOpen: open };
 }
 
@@ -401,11 +353,9 @@ function setThreadTerminalHeight(
   height: number,
 ): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
-
   if (!Number.isFinite(height) || height <= 0 || normalized.terminalHeight === height) {
     return normalized;
   }
-
   return { ...normalized, terminalHeight: height };
 }
 
@@ -429,22 +379,18 @@ function setThreadActiveTerminal(
   terminalId: string,
 ): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
-
   if (!normalized.terminalIds.includes(terminalId)) {
     return normalized;
   }
-
   const activeTerminalGroupId =
     normalized.terminalGroups.find((group) => group.terminalIds.includes(terminalId))?.id ??
     normalized.activeTerminalGroupId;
-
   if (
     normalized.activeTerminalId === terminalId &&
     normalized.activeTerminalGroupId === activeTerminalGroupId
   ) {
     return normalized;
   }
-
   return {
     ...normalized,
     activeTerminalId: terminalId,
@@ -457,25 +403,20 @@ function closeThreadTerminal(
   terminalId: string,
 ): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
-
   if (!normalized.terminalIds.includes(terminalId)) {
     return normalized;
   }
 
   const remainingTerminalIds = normalized.terminalIds.filter((id) => id !== terminalId);
-
   if (remainingTerminalIds.length === 0) {
     return createDefaultThreadTerminalUiState();
   }
 
   const closedTerminalIndex = normalized.terminalIds.indexOf(terminalId);
-
   const groupTerminalIds =
     normalized.terminalGroups.find((group) => group.terminalIds.includes(terminalId))
       ?.terminalIds ?? [];
-
   const groupIndex = groupTerminalIds.indexOf(terminalId);
-
   const nextActiveTerminalId =
     normalized.activeTerminalId === terminalId
       ? (groupTerminalIds[groupIndex + 1] ??
@@ -486,10 +427,8 @@ function closeThreadTerminal(
       : normalized.activeTerminalId;
 
   const terminalGroups: ThreadTerminalGroup[] = [];
-
   for (const group of normalized.terminalGroups) {
     const terminalIds = group.terminalIds.filter((id) => id !== terminalId);
-
     if (terminalIds.length > 0) {
       terminalGroups.push({ ...group, terminalIds });
     }
@@ -519,7 +458,6 @@ function reconcileThreadTerminalSessionIds(
   const serverIdSet = new Set(serverIds);
   const localIdSet = new Set(normalized.terminalIds);
   const added = serverIds.filter((id) => !localIdSet.has(id));
-
   let next =
     added.length === 0
       ? normalized
@@ -533,14 +471,12 @@ function reconcileThreadTerminalSessionIds(
       next = closeThreadTerminal(next, id);
     }
   }
-
   if (
     !serverIdSet.has(normalized.activeTerminalId) &&
     previousServerIds.includes(normalized.activeTerminalId)
   ) {
     next = closeThreadTerminal(next, normalized.activeTerminalId);
   }
-
   return next;
 }
 
@@ -551,7 +487,6 @@ export function selectThreadTerminalUiState(
   if (!threadRef || threadRef.threadId.length === 0) {
     return getDefaultThreadTerminalUiState();
   }
-
   return (
     terminalUiStateByThreadKey[terminalThreadKey(threadRef)] ?? getDefaultThreadTerminalUiState()
   );
@@ -561,7 +496,7 @@ function updateTerminalUiStateByThreadKey(
   terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState>,
   threadRef: ScopedThreadRef,
   updater: (state: ThreadTerminalUiState) => ThreadTerminalUiState,
-) {
+): Record<string, ThreadTerminalUiState> {
   if (threadRef.threadId.length === 0) {
     return terminalUiStateByThreadKey;
   }
@@ -569,7 +504,6 @@ function updateTerminalUiStateByThreadKey(
   const threadKey = terminalThreadKey(threadRef);
   const current = selectThreadTerminalUiState(terminalUiStateByThreadKey, threadRef);
   const next = updater(current);
-
   if (next === current) {
     return terminalUiStateByThreadKey;
   }
@@ -578,9 +512,7 @@ function updateTerminalUiStateByThreadKey(
     if (terminalUiStateByThreadKey[threadKey] === undefined) {
       return terminalUiStateByThreadKey;
     }
-
     const { [threadKey]: _removed, ...rest } = terminalUiStateByThreadKey;
-
     return rest;
   }
 
@@ -595,21 +527,17 @@ function updateSuppressedTerminalId(
   threadRef: ScopedThreadRef,
   terminalId: string,
   suppressed: boolean,
-) {
+): Record<string, string[]> {
   const normalizedTerminalId = terminalId.trim();
-
   if (normalizedTerminalId.length === 0) {
     return suppressedTerminalIdsByThreadKey;
   }
-
   const threadKey = terminalThreadKey(threadRef);
   const currentIds = suppressedTerminalIdsByThreadKey[threadKey] ?? [];
   const currentlySuppressed = currentIds.includes(normalizedTerminalId);
-
   if (currentlySuppressed === suppressed) {
     return suppressedTerminalIdsByThreadKey;
   }
-
   if (suppressed) {
     return {
       ...suppressedTerminalIdsByThreadKey,
@@ -618,14 +546,12 @@ function updateSuppressedTerminalId(
   }
 
   const remainingIds = currentIds.filter((id) => id !== normalizedTerminalId);
-
   if (remainingIds.length > 0) {
     return {
       ...suppressedTerminalIdsByThreadKey,
       [threadKey]: remainingIds,
     };
   }
-
   return removeRecordEntry(suppressedTerminalIdsByThreadKey, threadKey);
 }
 
@@ -633,9 +559,7 @@ function removeRecordEntry<T>(record: Record<string, T>, key: string): Record<st
   if (record[key] === undefined) {
     return record;
   }
-
   const { [key]: _removed, ...remaining } = record;
-
   return remaining;
 }
 
@@ -648,19 +572,15 @@ function forgetObservedTerminalId(
   serverObservationsByThreadKey: Record<string, TerminalServerObservation>,
   threadKey: string,
   terminalId: string,
-) {
+): Record<string, TerminalServerObservation> {
   const observation = serverObservationsByThreadKey[threadKey];
-
   if (!observation?.ids.includes(terminalId)) {
     return serverObservationsByThreadKey;
   }
-
   const ids = observation.ids.filter((id) => id !== terminalId);
-
   if (ids.length === 0) {
     return removeRecordEntry(serverObservationsByThreadKey, threadKey);
   }
-
   return { ...serverObservationsByThreadKey, [threadKey]: { ...observation, ids } };
 }
 
@@ -696,7 +616,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
       const removeTerminalUiState = (threadRef: ScopedThreadRef) =>
         set((state) => {
           const threadKey = terminalThreadKey(threadRef);
-
           if (
             state.terminalUiStateByThreadKey[threadKey] === undefined &&
             state.suppressedTerminalIdsByThreadKey[threadKey] === undefined &&
@@ -704,7 +623,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           ) {
             return state;
           }
-
           return {
             terminalUiStateByThreadKey: removeRecordEntry(
               state.terminalUiStateByThreadKey,
@@ -732,7 +650,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
             threadRef,
             updater,
           );
-
           const nextSuppressedTerminalIdsByThreadKey = suppression
             ? updateSuppressedTerminalId(
                 state.suppressedTerminalIdsByThreadKey,
@@ -741,7 +658,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                 suppression.suppressed,
               )
             : state.suppressedTerminalIdsByThreadKey;
-
           // A listing from before this client placed the id is about an earlier terminal, so it
           // must not make reconcile close the new one.
           const nextServerObservationsByThreadKey =
@@ -757,7 +673,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                   suppression.terminalId,
                 )
               : state.serverObservationsByThreadKey;
-
           if (
             nextTerminalUiStateByThreadKey === state.terminalUiStateByThreadKey &&
             nextSuppressedTerminalIdsByThreadKey === state.suppressedTerminalIdsByThreadKey &&
@@ -765,7 +680,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           ) {
             return state;
           }
-
           return {
             terminalUiStateByThreadKey: nextTerminalUiStateByThreadKey,
             suppressedTerminalIdsByThreadKey: nextSuppressedTerminalIdsByThreadKey,
@@ -783,7 +697,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
             get().terminalUiStateByThreadKey,
             threadRef,
           );
-
           updateTerminal(
             threadRef,
             (state) => setThreadTerminalOpen(state, open),
@@ -814,11 +727,9 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
             threadRef,
             (state) => {
               let nextState = state;
-
               if (!state.terminalIds.includes(terminalId)) {
                 nextState = newThreadTerminal(nextState, terminalId);
               }
-
               if (options?.active === false) {
                 nextState = {
                   ...nextState,
@@ -826,15 +737,12 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                   activeTerminalGroupId: state.activeTerminalGroupId,
                 };
               }
-
               if (options?.active ?? true) {
                 nextState = setThreadActiveTerminal(nextState, terminalId);
               }
-
               if (options?.open) {
                 nextState = setThreadTerminalOpen(nextState, true);
               }
-
               return normalizeThreadTerminalUiState(nextState);
             },
             { terminalId, suppressed: false },
@@ -852,7 +760,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           const state = get();
           const previous = state.serverObservationsByThreadKey[threadKey];
           const suppressedIds = new Set(state.suppressedTerminalIdsByThreadKey[threadKey]);
-
           const terminalUiStateByThreadKey = updateTerminalUiStateByThreadKey(
             state.terminalUiStateByThreadKey,
             threadRef,
@@ -864,11 +771,9 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                 previous?.snapshotId === snapshotId ? (previous?.ids ?? []) : [],
               ),
           );
-
           // Metadata is ordered by activity, which does not change which terminals were seen.
           const observedIds = [...serverIds].sort();
           let serverObservationsByThreadKey = state.serverObservationsByThreadKey;
-
           if (observedIds.length === 0) {
             serverObservationsByThreadKey = removeRecordEntry(
               serverObservationsByThreadKey,
@@ -884,7 +789,6 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
               [threadKey]: { ids: observedIds, snapshotId },
             };
           }
-
           if (
             terminalUiStateByThreadKey !== state.terminalUiStateByThreadKey ||
             serverObservationsByThreadKey !== state.serverObservationsByThreadKey
@@ -903,25 +807,19 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                 ...Object.keys(state.serverObservationsByThreadKey),
               ].filter((key) => !activeThreadKeys.has(key)),
             );
-
             if (orphanedIds.size === 0) {
               return state;
             }
-
             const nextTerminalUiStateByThreadKey = { ...state.terminalUiStateByThreadKey };
-
             const nextSuppressedTerminalIdsByThreadKey = {
               ...state.suppressedTerminalIdsByThreadKey,
             };
-
             const serverObservationsByThreadKey = { ...state.serverObservationsByThreadKey };
-
             for (const id of orphanedIds) {
               delete nextTerminalUiStateByThreadKey[id];
               delete nextSuppressedTerminalIdsByThreadKey[id];
               delete serverObservationsByThreadKey[id];
             }
-
             return {
               terminalUiStateByThreadKey: nextTerminalUiStateByThreadKey,
               suppressedTerminalIdsByThreadKey: nextSuppressedTerminalIdsByThreadKey,
@@ -934,17 +832,12 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
       name: TERMINAL_UI_STATE_STORAGE_KEY,
       version: 4,
       storage: createJSONStorage(createTerminalUiStateStorage),
-      migrate: (persistedState, version) =>
-        migratePersistedTerminalUiStateStoreState(
-          // SAFETY: this storage key only ever holds partialize output from this store or its older versions.
-          persistedState as PersistedTerminalUiStateStoreState | null,
-          version,
-        ),
+      migrate: migratePersistedTerminalUiStateStoreState,
       partialize: (state) => ({
         terminalUiStateByThreadKey: state.terminalUiStateByThreadKey,
         serverObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.serverObservationsByThreadKey).filter(([, observation]) =>
-            Predicate.isString(observation.snapshotId),
+          Object.entries(state.serverObservationsByThreadKey).filter(
+            ([, observation]) => typeof observation.snapshotId === "string",
           ),
         ),
       }),

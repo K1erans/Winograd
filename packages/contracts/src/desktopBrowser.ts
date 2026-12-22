@@ -26,7 +26,6 @@ export const DesktopBrowserEvent = Schema.Union([
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
   Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
 ]);
-
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
 export const DesktopBrowserCommand = Schema.Union([
@@ -52,5 +51,4 @@ export const DesktopBrowserCommand = Schema.Union([
     active: Schema.Boolean,
   }),
 ]);
-
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;

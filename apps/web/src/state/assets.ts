@@ -2,8 +2,8 @@ import type { ProjectFaviconTarget } from "@t3tools/client-runtime/project-favic
 import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
-  projectFaviconResource,
 } from "@t3tools/client-runtime/state/assets";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -13,17 +13,14 @@ import { isElectron } from "../env";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentProjectClonesAtom } from "./projectClones";
 import { environmentSession } from "./session";
-import { Predicate } from "effect";
 
 const localMediaEnvironment = Atom.make((get) => {
   if (!isElectron) return null;
   const environmentId = get(primaryEnvironmentIdAtom);
-
   if (environmentId === null) return null;
   const connection = get(environmentSession.preparedConnectionValueAtom(environmentId));
   const config = get(environmentSession.initialConfigValueAtom(environmentId));
-
-  return Predicate.isTagged(connection, "None") || config === null
+  return connection._tag === "None" || config === null
     ? null
     : { environmentId, httpBaseUrl: connection.value.httpBaseUrl };
 });
@@ -34,9 +31,8 @@ export const assetEnvironment = createAssetEnvironmentAtoms(
 );
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
+  runtime: connectionAtomRuntime,
   imageCache: projectFaviconCache,
-  createUrl: assetEnvironment.createUrl,
-  preparedConnection: environmentSession.preparedConnectionValueAtom,
   projectClones: environmentProjectClonesAtom,
 });
 
@@ -45,10 +41,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
  * otherwise reuse that path's cached URL, which says "missing" if the file did not exist then.
  */
 export function refreshProjectFaviconUrl(target: ProjectFaviconTarget) {
-  appAtomRegistry.refresh(
-    assetEnvironment.createUrl({
-      environmentId: target.environmentId,
-      input: { resource: projectFaviconResource(target.cwd, target.faviconPath) },
-    }),
-  );
+  void runAtomCommand(appAtomRegistry, projectFaviconUrlAtom.refresh, target, {
+    reportFailure: false,
+  });
 }

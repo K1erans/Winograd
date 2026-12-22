@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Opening a failed worktree thread shows checkout details",
@@ -13,7 +13,6 @@ test(
     const project = await t3.project("failed-checkout", {
       "t3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
     });
-
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);
@@ -25,7 +24,6 @@ test(
                 : event.type === "providerStatuses"
                   ? event.payload.providers
                   : [];
-
             return providers.some(
               (provider) =>
                 provider.instanceId === "devReplay" &&
@@ -36,9 +34,8 @@ test(
         );
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
-
     const { stdout } = await runPromise(
-      createState(T3_HOME).cli(
+      makeState(T3_HOME).cli(
         [
           "thread",
           "start",
@@ -56,20 +53,15 @@ test(
         [1],
       ),
     );
-
-    // SAFETY: `thread start --wait --json` prints one JSON object whose `threadId` is the thread id string (the finishRun summary or the launch result in apps/server/src/cli/thread.ts), and exit code 1 (run ended) still prints it first.
     const thread = JSON.parse(stdout) as { threadId: string };
-
     const snapshot = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);
-
         return yield* client
           .subscribeWorktreeSetup({ threadId: ThreadId.make(thread.threadId) })
           .pipe(Stream.runHead);
       }).pipe(Effect.scoped),
     );
-
     if (
       snapshot._tag !== "Some" ||
       snapshot.value?.phase !== "failed" ||
@@ -77,7 +69,6 @@ test(
     ) {
       throw new Error("The checkout did not fail before T3 recorded a worktree");
     }
-
     await t3.open(thread);
     await screen.getByRole("button", "Retry", { exact: true }).waitFor();
     await app.screenshot("checkout-failure-on-open");

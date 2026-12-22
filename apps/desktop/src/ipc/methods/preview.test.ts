@@ -41,7 +41,6 @@ describe("preview IPC methods", () => {
     Effect.scoped(
       Effect.gen(function* () {
         let listener: DesktopIpc.DesktopIpcHandleListener | undefined;
-
         const ipc = DesktopIpc.make(
           {
             removeHandler: vi.fn(),
@@ -53,16 +52,13 @@ describe("preview IPC methods", () => {
           },
           () => Effect.succeed(true),
         );
-
         yield* ipc.handle(method);
-
         return yield* Effect.promise(async () =>
           structuredClone(await listener!({ sender: { id: 7 } }, { tabId: "capture-tab" })),
         );
       }).pipe(
         Effect.provideService(
           PreviewManager.PreviewManager,
-          // SAFETY: the code under test only uses the PreviewManager members this fake implements.
           manager as PreviewManager.PreviewManager["Service"],
         ),
         Effect.provideService(DesktopClientSettings.DesktopClientSettings, {
@@ -93,14 +89,12 @@ describe("preview IPC methods", () => {
               }),
             ),
         });
-
         expect(result).toEqual({
           _tag: "PreviewCaptureFailure",
           reason,
           stage: "capture-page",
         });
         const failure = yield* decodeCaptureFailure(result);
-
         for (const phrase of guidance) expect(failure.message).toContain(phrase);
       }),
   );

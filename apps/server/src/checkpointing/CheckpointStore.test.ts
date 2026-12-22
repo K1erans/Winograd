@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- joins fixture repo paths inline where yielding Path would only add noise
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,7 +11,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
-import type * as Types from "effect/Types";
 import { describe, expect } from "vite-plus/test";
 
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -28,18 +27,14 @@ function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): Chec
 const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-checkpoint-store-test-",
 });
-
 const layerVcsProcessTest = VcsProcess.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-
 const layerVcsDriverTest = VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcessTest));
-
 const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
   Layer.provideMerge(layerVcsDriverTest),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-
 const layerTest = layerCheckpointStoreTest.pipe(
   Layer.provideMerge(layerVcsProcessTest),
   Layer.provideMerge(layerVcsDriverTest),
@@ -52,7 +47,6 @@ function makeTmpDir(
 ): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Scope.Scope> {
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-
     return yield* fileSystem.makeTempDirectoryScoped({ prefix });
   });
 }
@@ -74,23 +68,19 @@ function git(
 ): Effect.Effect<string, VcsError, VcsProcess.VcsProcess> {
   return Effect.gen(function* () {
     const vcsProcess = yield* VcsProcess.VcsProcess;
-
-    const input: Types.Mutable<Parameters<typeof vcsProcess.run>[0]> = {
+    const result = yield* vcsProcess.run({
       operation: "CheckpointStore.test.git",
       command: "git",
       cwd,
       args,
       timeoutMs: 10_000,
-    };
-
-    if (options.committedAt !== undefined) {
-      input.env = { ...process.env, GIT_COMMITTER_DATE: options.committedAt };
-    }
-
-    if (options.allowNonZeroExit !== undefined) input.allowNonZeroExit = options.allowNonZeroExit;
-
-    const result = yield* vcsProcess.run(input);
-
+      ...(options.committedAt === undefined
+        ? {}
+        : { env: { ...process.env, GIT_COMMITTER_DATE: options.committedAt } }),
+      ...(options.allowNonZeroExit === undefined
+        ? {}
+        : { allowNonZeroExit: options.allowNonZeroExit }),
+    });
     return result.stdout.trim();
   });
 }
@@ -261,7 +251,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           toCheckpointRef,
           ignoreWhitespace: false,
         });
-
         const whitespaceIgnoredDiff = yield* checkpointStore.diffCheckpoints({
           cwd: tmp,
           fromCheckpointRef,
@@ -286,7 +275,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
             ignoreWhitespace,
             format: "numstat",
           });
-
           expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
             {
               path: "Component.tsx",
@@ -311,15 +299,12 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const baseline = checkpointRefForThreadTurn(threadId, 0);
         const firstTurn = checkpointRefForThreadTurn(threadId, 1);
         const secondTurn = checkpointRefForThreadTurn(threadId, 2);
-
         const copiedText = Array.from({ length: 20 }, (_, index) => `copy line ${index}\n`).join(
           "",
         );
-
         const platform = yield* HostProcess.Platform;
         const renamedPath = platform === "win32" ? "renamed café.txt" : "renamed\tcafé\nname.txt";
         const addedPath = platform === "win32" ? "new café.txt" : "new\tfile\n名.txt";
-
         for (const [path, contents] of Object.entries({
           "copy-source.txt": copiedText,
           "deleted.txt": "delete me\n",
@@ -328,7 +313,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         })) {
           yield* writeTextFile(NodePath.join(tmp, path), contents);
         }
-
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: baseline });
 
         yield* fileSystem.rename(
@@ -336,7 +320,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           NodePath.join(tmp, renamedPath),
         );
         yield* fileSystem.remove(NodePath.join(tmp, "deleted.txt"));
-
         for (const [path, contents] of Object.entries({
           "copy-source.txt": `${copiedText}one more\n`,
           "copied.txt": copiedText,
@@ -347,10 +330,8 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         })) {
           yield* writeTextFile(NodePath.join(tmp, path), contents);
         }
-
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: firstTurn });
         const userIndex = yield* fileSystem.readFile(NodePath.join(tmp, ".git/index"));
-
         const input = {
           cwd: tmp,
           fromCheckpointRef: baseline,
@@ -358,11 +339,9 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           ignoreWhitespace: false,
           format: "numstat" as const,
         };
-
         const firstSummary = parseTurnDiffFilesFromNumstat(
           yield* checkpointStore.diffCheckpoints(input),
         );
-
         const expectedFiles = [
           { path: "binary.bin", additions: 0, deletions: 0 },
           { path: "copied.txt", previousPath: "copy-source.txt", additions: 0, deletions: 0 },
@@ -372,13 +351,11 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           { path: addedPath, additions: 2, deletions: 0 },
           { path: renamedPath, previousPath: "rename-old.txt", additions: 1, deletions: 1 },
         ].toSorted((left, right) => left.path.localeCompare(right.path));
-
         expect(firstSummary).toEqual(expectedFiles);
 
         yield* fileSystem.remove(NodePath.join(tmp, "empty.txt"));
         yield* writeTextFile(NodePath.join(tmp, "copy-source.txt"), "replacement\n");
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: secondTurn });
-
         const secondSummary = parseTurnDiffFilesFromNumstat(
           yield* checkpointStore.diffCheckpoints({
             ...input,
@@ -386,7 +363,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
             toCheckpointRef: secondTurn,
           }),
         );
-
         expect(secondSummary).toEqual([
           { path: "copy-source.txt", additions: 1, deletions: 21 },
           { path: "empty.txt", additions: 0, deletions: 0 },
@@ -395,13 +371,12 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const inclusiveSummary = parseTurnDiffFilesFromNumstat(
           yield* checkpointStore.diffCheckpoints({ ...input, toCheckpointRef: secondTurn }),
         );
-
         expect(inclusiveSummary).toEqual(
-          expectedFiles.flatMap((file) =>
-            file.path !== "empty.txt"
-              ? [file.path === "copy-source.txt" ? { ...file, additions: 1, deletions: 20 } : file]
-              : [],
-          ),
+          expectedFiles
+            .filter((file) => file.path !== "empty.txt")
+            .map((file) =>
+              file.path === "copy-source.txt" ? { ...file, additions: 1, deletions: 20 } : file,
+            ),
         );
         expect(
           yield* checkpointStore.diffCheckpoints({ ...input, toCheckpointRef: baseline }),
@@ -420,7 +395,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
         yield* writeTextFile(NodePath.join(tmp, "README.md"), "changed\n");
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
-
         const input = {
           cwd: tmp,
           fromCheckpointRef,
@@ -431,14 +405,43 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
 
         const error = yield* Effect.flip(checkpointStore.diffCheckpoints(input));
         expect(error._tag).toBe("VcsProcessExitError");
-
         const numstat = yield* checkpointStore.diffCheckpoints({
           ...input,
           fallbackFromToHead: true,
         });
-
         expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
           { path: "README.md", additions: 1, deletions: 1 },
+        ]);
+      }),
+    );
+
+    it.effect("does not count lines in a PDF whose first 8 KB has no NUL byte", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        const threadId = ThreadId.make("checkpoint-summary-pdf");
+        const fromCheckpointRef = checkpointRefForThreadTurn(threadId, 0);
+        const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: fromCheckpointRef });
+        const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
+        const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.writeFile(
+          NodePath.join(tmp, "summary.pdf"),
+          new Uint8Array([...new TextEncoder().encode(header), ...body]),
+        );
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
+
+        const numstat = yield* checkpointStore.diffCheckpoints({
+          cwd: tmp,
+          fromCheckpointRef,
+          toCheckpointRef,
+          ignoreWhitespace: false,
+          format: "numstat",
+        });
+        expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
+          { path: "summary.pdf", additions: 0, deletions: 0 },
         ]);
       }),
     );
@@ -451,13 +454,11 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         yield* initRepoWithCommit(tmp);
         const checkpointStore = yield* CheckpointStore.CheckpointStore;
         const threadId = ThreadId.make("checkpoint-authored-paths");
-
         const refs = {
           cwd: tmp,
           fromCheckpointRef: checkpointRefForThreadTurn(threadId, 0),
           toCheckpointRef: checkpointRefForThreadTurn(threadId, 1),
         };
-
         const commitBeforeTurn = (file: string, contents: string) =>
           Effect.gen(function* () {
             yield* writeTextFile(NodePath.join(tmp, file), contents);
@@ -489,7 +490,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           ignoreWhitespace: false,
           format: "numstat",
         });
-
         expect(parseTurnDiffFilesFromNumstat(numstat).map((file) => file.path)).toEqual([
           "README.md",
           "shared.txt",
@@ -509,21 +509,17 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           yield* initRepoWithCommit(tmp);
           const checkpointStore = yield* CheckpointStore.CheckpointStore;
           const threadId = ThreadId.make("checkpoint-branch-switch");
-
-          const first = checkpointRefForThreadTurn(threadId, 0);
-          const second = checkpointRefForThreadTurn(threadId, 1);
-          const third = checkpointRefForThreadTurn(threadId, 2);
-
+          const [first, second, third] = [0, 1, 2].map((turn) =>
+            checkpointRefForThreadTurn(threadId, turn),
+          ) as [CheckpointRef, CheckpointRef, CheckpointRef];
           const changedSince = (fromCheckpointRef: CheckpointRef, toCheckpointRef: CheckpointRef) =>
             Effect.gen(function* () {
               const refs = { cwd: tmp, fromCheckpointRef, toCheckpointRef };
-
               return {
                 patch: yield* checkpointStore.diffCheckpoints({ ...refs, ignoreWhitespace: false }),
                 authored: yield* checkpointStore.listAuthoredPaths(refs),
               };
             });
-
           const commitOnA = git(tmp, ["commit", "-am", "work on a"]);
 
           yield* git(tmp, ["branch", "b"]);
@@ -531,7 +527,6 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           yield* writeTextFile(NodePath.join(tmp, "a.txt"), "a\n");
           yield* writeTextFile(NodePath.join(tmp, "README.md"), "# on a\n");
           yield* git(tmp, ["add", "."]);
-
           if (committed === "before the turn") yield* commitOnA;
           yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: first });
 
@@ -583,17 +578,14 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         yield* git(tmp, ["add", "."]);
         yield* git(tmp, ["commit", "-m", "ignore a clone"]);
         const fileSystem = yield* FileSystem.FileSystem;
-
         for (const clone of ["plain-clone", "ignored-clone"]) {
           yield* fileSystem.makeDirectory(NodePath.join(tmp, clone));
           yield* initRepoWithCommit(NodePath.join(tmp, clone));
         }
-
         const refs = {
           fromCheckpointRef: CheckpointRef.make("refs/t3/test/nested/0"),
           toCheckpointRef: CheckpointRef.make("refs/t3/test/nested/1"),
         };
-
         // Captured before the clone was tracked, so this snapshot holds it as a gitlink.
         yield* checkpointStore.captureCheckpoint({
           cwd: tmp,

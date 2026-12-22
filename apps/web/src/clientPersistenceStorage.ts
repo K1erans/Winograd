@@ -29,15 +29,12 @@ export function subscribeBrowserClientSettingsWrites(onChange: () => void): () =
   if (!hasWindow()) {
     return () => undefined;
   }
-
   const handleStorage = (event: StorageEvent) => {
     if (event.key === CLIENT_SETTINGS_STORAGE_KEY || event.key === null) {
       onChange();
     }
   };
-
   const target = window;
   target.addEventListener("storage", handleStorage);
-
   return () => target.removeEventListener("storage", handleStorage);
 }

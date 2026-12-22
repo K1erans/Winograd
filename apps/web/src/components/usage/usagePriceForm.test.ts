@@ -12,7 +12,6 @@ describe("model price entry", () => {
       cacheReadCostPerMillionTokens: "0",
       cacheWriteCostPerMillionTokens: " ",
     });
-
     expect(parsed?.price).toEqual({
       inputCostPerMillionTokens: 2,
       outputCostPerMillionTokens: 8,
@@ -37,10 +36,8 @@ describe("model price entry", () => {
       inputCostPerMillionTokens: 2,
       outputCostPerMillionTokens: 1,
     });
-
     expect(parseUsagePriceForm({ ...form, cacheReadCostPerMillionTokens: "1e-324" })).toBeNull();
     expect(parseUsagePriceForm({ ...form, inputCostPerMillionTokens: "0,1e-400" })).toBeNull();
-
     for (const [raw, value] of [
       ["0e-324", 0],
       ["0.000e-999", 0],

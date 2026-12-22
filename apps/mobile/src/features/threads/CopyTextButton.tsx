@@ -12,6 +12,7 @@ const COPY_FEEDBACK_DURATION_MS = 1200;
 export const CopyTextButton = memo(function CopyTextButton(props: {
   readonly accessibilityLabel: string;
   readonly text: string;
+  readonly onBeforeCopy?: () => void;
   readonly onCopy?: () => Promise<void>;
   /** Lets a long-press menu wrap the button (`Menu` injects it on Android). */
   readonly onLongPress?: () => void;
@@ -24,11 +25,9 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
 }) {
   const gt = useGT();
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
-
   const feedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
   );
-
   const copied = copiedAtMs !== null && !feedbackEnded;
 
   return (
@@ -39,19 +38,17 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
       hitSlop={8}
       onLongPress={props.onLongPress}
       onPress={async () => {
+        props.onBeforeCopy?.();
         try {
           if (props.onCopy) await props.onCopy();
           else if (!(await tryCopyTextWithHaptic(props.text))) {
             Dialog.alert(gt`Could not copy`, gt`Try again.`);
-
             return;
           }
         } catch {
           Dialog.alert(gt`Could not copy`, gt`Try again.`);
-
           return;
         }
-
         setCopiedAtMs(Date.now());
       }}
       style={({ pressed }) => ({

@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -16,7 +17,6 @@ import {
   type PullRequestListResult,
   type PullRequestListStatsInput,
 } from "@t3tools/contracts";
-import type * as Types from "effect/Types";
 
 export { pullRequestListKey };
 
@@ -60,11 +60,6 @@ export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
   updatedAt: new Map(),
 };
 
-interface ListedPullRequests {
-  readonly cache: PullRequestStatsCache;
-  readonly refresh: ReadonlyArray<PullRequestListStatsInput>;
-}
-
 /**
  * Records the rows a list answered. Stats carry no head, so a row whose `updatedAt` moved drops
  * its cached stat, and the stats queries that answered it are returned to refresh.
@@ -74,22 +69,22 @@ export function withListedPullRequests(
   entries: ReadonlyArray<
     Pick<PullRequestListEntry, "projectId" | "host" | "repository" | "number" | "updatedAt">
   >,
-): ListedPullRequests {
+): {
+  readonly cache: PullRequestStatsCache;
+  readonly refresh: ReadonlyArray<PullRequestListStatsInput>;
+} {
   const moved = entries.filter(
     (entry) => cache.updatedAt.get(pullRequestStatKey(entry)) !== entry.updatedAt,
   );
-
   if (moved.length === 0) return { cache, refresh: [] };
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
   const updatedAt = new Map(cache.updatedAt);
   const refresh = new Set<PullRequestListStatsInput>();
-
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
     const legacy = pullRequestStatKey({ ...entry, host: undefined });
     const query = readPullRequestStat(answeredBy, entry);
-
     if (query) refresh.add(query);
     stats.delete(key);
     stats.delete(legacy);
@@ -97,7 +92,6 @@ export function withListedPullRequests(
     answeredBy.delete(legacy);
     updatedAt.set(key, entry.updatedAt);
   }
-
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
 }
 
@@ -109,13 +103,11 @@ export function withAnsweredPullRequestStats(
   if (answered.length === 0) return cache;
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
-
   for (const row of answered) {
     const key = pullRequestStatKey(row);
     stats.set(key, row);
     answeredBy.set(key, input);
   }
-
   return { ...cache, stats, answeredBy };
 }
 
@@ -135,45 +127,32 @@ export function withShownPullRequestStats(
       stats.map((row) => [`${environmentId}:${pullRequestStatKey(row)}`, row] as const),
     ),
   );
-
   if (shown.size === 0) return entries;
   let changed = false;
-
   const next = entries.map((entry) => {
     const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
-
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
-
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
-
     return { ...entry, additions: stat.additions, deletions: stat.deletions };
   });
-
   return changed ? next : entries;
-}
-
-function compareUpdatedAtDesc(left: PullRequestListEntry, right: PullRequestListEntry): number {
-  const rightTime = Date.parse(right.updatedAt);
-  const leftTime = Date.parse(left.updatedAt);
-
-  return (Number.isNaN(rightTime) ? 0 : rightTime) - (Number.isNaN(leftTime) ? 0 : leftTime);
 }
 
 export function mergePullRequestListEntries(
   previous: ReadonlyArray<PullRequestListEntry>,
   incoming: ReadonlyArray<PullRequestListEntry>,
 ): ReadonlyArray<PullRequestListEntry> {
-  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
-
+  const entries = new Map<string, PullRequestListEntry>();
+  for (const entry of previous) {
+    entries.set(pullRequestListKey(entry), entry);
+  }
   for (const entry of incoming) {
     const key = pullRequestListKey(entry);
     const held = entries.get(key);
-
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
-
-  return [...entries.values()].sort(compareUpdatedAtDesc);
+  return sortByUpdatedAtDesc([...entries.values()]);
 }
 
 export interface PullRequestListPages {
@@ -190,7 +169,6 @@ export function pullRequestListHead(
   head: PullRequestListResult,
 ): PullRequestListPages {
   if (previous?.head === head) return previous;
-
   return previous?.continued
     ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
     : {
@@ -220,19 +198,14 @@ export function pullRequestListInput(
   query: string,
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
-
-  const input: Types.Mutable<PullRequestListInput> = {
+  return {
     state: controls.state,
     involvement: controls.involvement,
     filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
+    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+    ...(parsed.text ? { query: parsed.text } : {}),
   };
-
-  if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
-
-  if (parsed.text) input.query = parsed.text;
-
-  return input;
 }
 
 export function nextPullRequestListInput(
@@ -242,7 +215,6 @@ export function nextPullRequestListInput(
   if (Object.keys(pages.nextCursors).length > 0) {
     return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
   }
-
   return pages.truncated && pages.limit < PR_LIST_MAX_LIMIT
     ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, PR_LIST_MAX_LIMIT) }
     : null;
@@ -263,10 +235,19 @@ export function appendPullRequestListPage(
   };
 }
 
+/** Notices above the list, each once: environments sharing a project report the same error. */
+export function pullRequestListNotices(
+  failures: ReadonlyArray<string>,
+  errors: ReadonlyArray<{ readonly message: string }>,
+) {
+  return [...new Set([...failures, ...errors.map((error) => error.message)])];
+}
+
 /**
- * Rows from every environment that answered. Two environments holding the same repository list
- * the same pull request; the first keeps it. Viewers and local-search hosts are keyed
- * `${environmentId} ${host}`, as client-runtime's `filterPullRequestList` reads them.
+ * Rows from every environment that answered. Each environment keeps its copy so client-runtime's
+ * `filterPullRequestList` can deduplicate while preferring connected rows and dropping stale
+ * offline rows for covered repositories. Viewers and local-search hosts are keyed
+ * `${environmentId} ${host}`, as `filterPullRequestList` reads them.
  */
 export function mergeEnvironmentPullRequestPages(
   sources: ReadonlyArray<{
@@ -274,33 +255,26 @@ export function mergeEnvironmentPullRequestPages(
     readonly pages: PullRequestListPages;
   }>,
 ) {
-  const entries = new Map<string, EnvironmentPullRequestListEntry>();
+  const entries: Array<EnvironmentPullRequestListEntry> = [];
   const errors: Array<{ readonly environmentId: EnvironmentId; readonly message: string }> = [];
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
-
   for (const { environmentId, pages } of sources) {
     for (const entry of pages.entries) {
-      const key = pullRequestListKey(entry);
-
-      if (!entries.has(key)) entries.set(key, { ...entry, environmentId });
+      entries.push({ ...entry, environmentId });
     }
-
     for (const [host, viewer] of Object.entries(pages.head.viewers)) {
       viewers[`${environmentId} ${host}`] = viewer;
     }
-
     for (const provider of pages.head.providers) {
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
     }
-
     for (const error of pages.head.errors) {
       errors.push({ environmentId, message: `${error.projectTitle}: ${error.message}` });
     }
   }
-
   return {
-    entries: [...entries.values()].sort(compareUpdatedAtDesc),
+    entries: sortByUpdatedAtDesc(entries),
     viewers,
     localSearchHosts,
     errors,

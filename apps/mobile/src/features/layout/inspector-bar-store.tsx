@@ -1,9 +1,5 @@
 import { createContext, useMemo, useState } from "react";
 
-import type { WorkspaceSlotOptions } from "../../native/v5-workspace-context";
-
-type InspectorBarOptions = Parameters<WorkspaceSlotOptions["set"]>[1];
-
 /** Closes the inspector from its bar: hides the column, or dismisses the sheet. */
 export const InspectorCloseContext = createContext<(() => void) | null>(null);
 
@@ -13,16 +9,13 @@ const NO_ROUTES: ReadonlyMap<string, object> = new Map();
 function createInspectorBarStore() {
   let snapshot: object | undefined;
   const listeners = new Set<() => void>();
-
   return {
-    set(options: InspectorBarOptions) {
+    set(options: object) {
       snapshot = { ...snapshot, ...options };
-
       for (const listener of listeners) listener();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
-
       return () => {
         listeners.delete(listener);
       };
@@ -36,14 +29,12 @@ export type InspectorBarStore = ReturnType<typeof createInspectorBarStore>;
 /** Routes a pane's AppBar options into its own bar instead of the thread route's. */
 export function useInspectorBarSlot() {
   const [store] = useState(createInspectorBarStore);
-
   const slot = useMemo(
-    (): WorkspaceSlotOptions => ({
+    () => ({
       byRoute: NO_ROUTES,
-      set: (_routeKey, options) => store.set(options),
+      set: (_routeKey: string, options: object) => store.set(options),
     }),
     [store],
   );
-
   return { store, slot };
 }

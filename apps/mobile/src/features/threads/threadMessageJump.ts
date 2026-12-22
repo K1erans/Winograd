@@ -5,13 +5,11 @@ import type { MessageId } from "@t3tools/contracts";
 // the feed is there or the message cannot be found. A request whose thread
 // never showed lapses, so a later plain open does not jump, as on web.
 const PENDING_JUMP_MS = 30_000;
-
 let pending: {
   readonly threadKey: string;
   readonly messageId: MessageId;
   readonly at: number;
 } | null = null;
-
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -38,7 +36,6 @@ export function finishThreadMessageJump(threadKey: string): void {
 
 export function subscribeThreadMessageJump(listener: () => void): () => void {
   listeners.add(listener);
-
   return () => {
     listeners.delete(listener);
   };

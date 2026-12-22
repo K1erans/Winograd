@@ -15,8 +15,6 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import * as Match from "effect/Match";
-import { AsyncResult } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { T, useGT, useMessages, plural, part, n } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
@@ -52,9 +50,7 @@ export function LinkSeveralEnvironmentsAction(props: {
   const config = useEnvironmentServerConfig(props.environmentId);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const otherMachines = useEnvironments().environments.length - 1;
-
   if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 2) return null;
-
   return (
     <View className="mt-3">
       <Button
@@ -81,16 +77,12 @@ function LinkSeveralSheet(props: {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const machines = useLinkableMachines(props.environmentId, true);
-
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
-
   const linksState = linkListState(links);
   const machineIds = machines.map((machine) => machine.environmentId).join("\n");
-
-  // SAFETY: machineIds joins EnvironmentIds, so each non-empty line is one.
   const scoped = useMemo(
     () =>
       machineIds
@@ -99,7 +91,6 @@ function LinkSeveralSheet(props: {
         .map((id) => ({ environmentId: id as EnvironmentId })),
     [machineIds],
   );
-
   const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
   const [selected, setSelected] = useState(NO_MACHINES);
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
@@ -107,20 +98,16 @@ function LinkSeveralSheet(props: {
   const [linking, setLinking] = useState(NO_MACHINES);
   // Two taps can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-
   const link = useAtomCommand(peerLinkEnvironment.linkInBatch, {
     label: "link several environments",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
-
   const candidates = linkBatchCandidates(machines, writable, linksState);
-
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
-
   const chosen = selectable.filter((machine) => selected.has(machine.environmentId));
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
@@ -129,25 +116,20 @@ function LinkSeveralSheet(props: {
   const toggle = (id: EnvironmentId) =>
     setSelected((current) => {
       const next = new Set(current);
-
       if (!next.delete(id)) next.add(id);
-
       return next;
     });
-
   const submit = async () => {
     if (inFlight.current || chosen.length === 0) return;
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
-
     const results = await runLinkBatch({
       machines: chosen,
       access,
       mint: mintPairingCodeOn,
       link: async (input) => {
         const result = await link({ environmentId: props.environmentId, input });
-
-        return AsyncResult.isSuccess(result)
+        return result._tag === "Success"
           ? Result.succeed(result.value)
           : Result.fail(squashAtomCommandFailure(result));
       },
@@ -157,12 +139,10 @@ function LinkSeveralSheet(props: {
         setLinking((current) => {
           const next = new Set(current);
           next.delete(id);
-
           return next;
         });
       },
     });
-
     inFlight.current = false;
     setLinking(NO_MACHINES);
     // What failed stays picked, so linking again retries only those.
@@ -196,40 +176,35 @@ function LinkSeveralSheet(props: {
           </Text>
         ) : (
           <>
-            {Match.value(linksState).pipe(
-              Match.when("loading", () => (
+            {linksState === "loading" ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className="font-sans text-sm leading-5 text-foreground-muted"
+              >
+                <T>Checking which machines are already linked…</T>
+              </Text>
+            ) : linksState === "failed" ? (
+              <View className="gap-2">
                 <Text
                   accessibilityLiveRegion="polite"
-                  className="font-sans text-sm leading-5 text-foreground-muted"
+                  className="font-sans text-sm leading-5 text-danger-foreground"
                 >
-                  <T>Checking which machines are already linked…</T>
+                  {gt`Could not check which machines are already linked, so none can be picked: ${{ error: links.error ?? "" }}`}
                 </Text>
-              )),
-              Match.when("failed", () => (
-                <View className="gap-2">
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    className="font-sans text-sm leading-5 text-danger-foreground"
-                  >
-                    {gt`Could not check which machines are already linked, so none can be picked: ${{ error: links.error ?? "" }}`}
-                  </Text>
-                  <Button
-                    label={gt`Retry`}
-                    size="compact"
-                    disabled={links.isPending}
-                    onPress={links.refresh}
-                  />
-                </View>
-              )),
-              Match.orElse(() => null),
-            )}
+                <Button
+                  label={gt`Retry`}
+                  size="compact"
+                  disabled={links.isPending}
+                  onPress={links.refresh}
+                />
+              </View>
+            ) : null}
             <SettingsSection title={gt`Machines`}>
               {candidates.map(({ machine, blocked }, index) => {
                 const id = machine.environmentId;
                 const outcome = outcomes.get(id);
                 const available = blocked === null && outcome?.kind !== "linked";
                 const checked = available && selected.has(id);
-
                 const status = linking.has(id)
                   ? gt`Linking…`
                   : outcome?.kind === "linked"
@@ -239,7 +214,6 @@ function LinkSeveralSheet(props: {
                       : blocked === null
                         ? null
                         : linkBatchBlockLabel(blocked, m);
-
                 return (
                   <Pressable
                     key={id}

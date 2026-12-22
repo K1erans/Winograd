@@ -1,4 +1,3 @@
-import * as Match from "effect/Match";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
@@ -6,6 +5,7 @@ import {
   type PullRequestCommit,
   type PullRequestConversationThread,
 } from "@t3tools/contracts";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
 
 export type ActivityEvent =
   | { readonly kind: "comment"; readonly key: string; readonly comment: PullRequestComment }
@@ -17,16 +17,11 @@ export type ActivityEvent =
   | { readonly kind: "commit"; readonly key: string; readonly commit: PullRequestCommit };
 
 function eventDate(event: ActivityEvent) {
-  const date = Match.value(event).pipe(
-    Match.when({ kind: "comment" }, ({ comment }) => comment.createdAt),
-    Match.when({ kind: "discussion" }, ({ thread }) => thread.comments[0]?.createdAt ?? ""),
-    Match.when({ kind: "commit" }, ({ commit }) => commit.committedDate),
-    Match.exhaustive,
-  );
-
-  const time = Date.parse(date);
-
-  return Number.isFinite(time) ? time : 0;
+  return event.kind === "comment"
+    ? event.comment.createdAt
+    : event.kind === "discussion"
+      ? (event.thread.comments[0]?.createdAt ?? "")
+      : event.commit.committedDate;
 }
 
 /**
@@ -38,11 +33,9 @@ export function pullRequestActivityEvents(
   newestFirst: boolean,
 ): ReadonlyArray<ActivityEvent> {
   const threads = pullRequestConversationThreads(activity);
-
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
-
   const events: ActivityEvent[] = [
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
@@ -58,8 +51,5 @@ export function pullRequestActivityEvents(
       commit,
     })),
   ];
-
-  return events.sort((left, right) =>
-    newestFirst ? eventDate(right) - eventDate(left) : eventDate(left) - eventDate(right),
-  );
+  return orderByTime(events, eventDate, newestFirst);
 }

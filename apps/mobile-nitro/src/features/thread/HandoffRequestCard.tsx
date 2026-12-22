@@ -25,7 +25,6 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
@@ -62,12 +61,10 @@ function ChoiceRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -81,7 +78,13 @@ function ChoiceRow(props: {
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.label}
         </Text>
         {props.description ? (
@@ -90,7 +93,7 @@ function ChoiceRow(props: {
           </Text>
         ) : null}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
@@ -102,17 +105,13 @@ export function HandoffRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
-
   if (item.type !== "handoff_request") return null;
   const display = handoffRequestDisplay(item, visibility, m);
-
   if (display.kind === "pending") {
     return <PendingHandoffRequest environmentId={props.environmentId} item={item} />;
   }
-
   const icon =
     display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "checkmark" : "minus";
-
   return <RequestOutcome icon={icon} label={`${m(TITLE)} · ${display.label}`} />;
 }
 
@@ -124,57 +123,49 @@ function PendingHandoffRequest(props: {
   const m = useMessages();
   const { item } = props;
   const canMove = useCanMoveThreads(props.environmentId);
-
   const optionsAtom = threadHandoffEnvironment.options({
     environmentId: props.environmentId,
     input: { threadId: item.threadId },
   });
-
   const targetsResult = useAtomValue(optionsAtom);
   const refreshTargets = useAtomRefresh(optionsAtom);
   const targetsData = AsyncResult.getOrElse(targetsResult, () => null);
-
-  const targetsError = Predicate.isTagged(targetsResult, "Failure")
-    ? (errorDisplayMessage(Cause.squash(targetsResult.cause), m) ??
-      m(msg("Could not load linked machines.")))
-    : null;
-
+  const targetsError =
+    targetsResult._tag === "Failure"
+      ? (errorDisplayMessage(Cause.squash(targetsResult.cause), m) ??
+        m(msg("Could not load linked machines.")))
+      : null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some(
       (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
     ),
   );
-
   const options = targetsData?.options ?? [];
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
-
   const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
     (machine) =>
       targetsData !== null &&
       mayLinkHere &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
-
   const wanted = picked ?? item.environmentId;
   const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? pickedLinkable : undefined;
   const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
-
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
-
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
-
+    (toLink !== undefined
+      ? targetsData?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -190,10 +181,12 @@ function PendingHandoffRequest(props: {
       threadHandoffEnvironment.start,
       {
         environmentId: props.environmentId,
-        input:
-          projectId === undefined
-            ? { threadId: item.threadId, environmentId, turnItemId: item.id }
-            : { threadId: item.threadId, environmentId, turnItemId: item.id, projectId },
+        input: {
+          threadId: item.threadId,
+          environmentId,
+          turnItemId: item.id,
+          ...(projectId === undefined ? {} : { projectId }),
+        },
       },
       { reportFailure: false },
     );
@@ -206,67 +199,40 @@ function PendingHandoffRequest(props: {
     inFlight.current = true;
     setBusy(key);
     setError(null);
-
     const result = await send().finally(() => {
       inFlight.current = false;
       setBusy(null);
     });
-
-    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(
       failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")),
     );
   };
 
-  // A raw failure that is null reads as no failure, and the string "interrupted" as an interruption.
-  const linkFailure = <E,>(failure: E): "interrupted" | { readonly cause: E } | null => {
-    if (failure === null) return null;
-
-    return failure === "interrupted" ? "interrupted" : { cause: failure };
-  };
-
-  const linkTo = async (
-    machine: LinkableMachine,
-  ): Promise<"interrupted" | { readonly cause: unknown } | null> => {
+  const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
     const [url, ...alternateUrls] = machine.urls;
-
     if (url === undefined) return "interrupted";
     const code = await mintPairingCodeOn(machine.environmentId, access);
-
-    if (Result.isFailure(code)) return linkFailure(code.failure);
-
+    if (Result.isFailure(code)) return code.failure;
     const linked = await runAtomCommand(
       appAtomRegistry,
       peerLinkEnvironment.link,
       {
         environmentId: props.environmentId,
-        input:
-          alternateUrls.length === 0
-            ? {
-                url,
-                pairingCode: code.success,
-                access,
-                expectedEnvironmentId: machine.environmentId,
-                expectedLabel: machine.label,
-              }
-            : {
-                url,
-                alternateUrls,
-                pairingCode: code.success,
-                access,
-                expectedEnvironmentId: machine.environmentId,
-                expectedLabel: machine.label,
-              },
+        input: {
+          url,
+          ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
+          pairingCode: code.success,
+          access,
+          expectedEnvironmentId: machine.environmentId,
+          expectedLabel: machine.label,
+        },
       },
       { reportFailure: false, reportDefect: false },
     );
-
-    if (!Predicate.isTagged(linked, "Failure")) return null;
-
-    return isAtomCommandInterrupted(linked)
-      ? "interrupted"
-      : linkFailure(squashAtomCommandFailure(linked));
+    if (linked._tag !== "Failure") return null;
+    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
   const linkAndMove = async (machine: LinkableMachine) => {
@@ -277,22 +243,17 @@ function PendingHandoffRequest(props: {
     const failure = await linkTo(machine);
     inFlight.current = false;
     setBusy(null);
-
     if (failure !== null) {
-      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure.cause, mNow));
-
+      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, mNow));
       return;
     }
-
     const stillQueued = appAtomRegistry
       .get(threadOutboxAtom)
       .some(
         (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
       );
-
     if (stillQueued) return;
     refreshTargets();
-
     if (project.clone) project.clone();
     else {
       await answer("move", () =>

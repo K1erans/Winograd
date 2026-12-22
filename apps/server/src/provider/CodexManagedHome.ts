@@ -9,7 +9,6 @@ export const resolveManagedCodexHomeLayout = Effect.fn("resolveManagedCodexHomeL
   config: CodexSettings,
 ) {
   const path = yield* Path.Path;
-
   return yield* resolveCodexHomeLayout({
     ...config,
     shadowHomePath:

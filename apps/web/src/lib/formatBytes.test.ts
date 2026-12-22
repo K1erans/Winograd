@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { formatBytes } from "./formatBytes";
 
-// SAFETY: "en" is a string, so widening it to `string | undefined` only admits the `undefined` that tests may assign.
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
-
 vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => runtime.formattingLocale }));
 
 afterEach(() => {
@@ -18,5 +16,10 @@ describe("formatBytes", () => {
     [1_048_576, "1.00 MB"],
   ])("formats %d bytes as %s", (value, label) => {
     expect(formatBytes(value)).toBe(label);
+  });
+
+  it("uses locale digits below one kilobyte", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatBytes(512)).toBe("٥١٢ B");
   });
 });

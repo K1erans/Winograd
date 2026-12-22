@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2LimitRecovery,
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
@@ -6,7 +7,6 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
-
 /** Only error items are read, so callers may pass items stripped of other fields. */
 type FailureScanTurnItem =
   | ErrorTurnItem
@@ -25,7 +25,6 @@ export function latestRootProviderFailureItem(
 ): ErrorTurnItem | null {
   if (run?.status !== "failed") return null;
   let latest: ErrorTurnItem | null = null;
-
   for (const item of turnItems) {
     if (
       item.type !== "error" ||
@@ -34,7 +33,6 @@ export function latestRootProviderFailureItem(
       item.nodeId !== run.rootNodeId
     )
       continue;
-
     if (
       latest === null ||
       DateTime.toEpochMillis(item.updatedAt) > DateTime.toEpochMillis(latest.updatedAt) ||
@@ -44,7 +42,6 @@ export function latestRootProviderFailureItem(
       latest = item;
     }
   }
-
   return latest;
 }
 
@@ -54,7 +51,6 @@ export function threadErrorSummary(
 ) {
   const currentFailure =
     sessionError !== null && sessionError !== failure?.message ? null : failure;
-
   return {
     usageLimitResetAt:
       currentFailure?.class === "usage_limit" ? (currentFailure.resetAt ?? null) : null,
@@ -68,15 +64,11 @@ export function latestExecutedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
-
   for (const run of runs) {
     if (run.status === "queued") continue;
-
     if (run.status === "cancelled" && run.startedAt === null) continue;
-
     if (latest === null || runRanAfter(run, latest)) latest = run;
   }
-
   return latest;
 }
 
@@ -90,7 +82,6 @@ export function orchestrationV2WorktreePending(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): boolean {
   const latest = latestExecutedRun(runs);
-
   return (
     worktreePath === null &&
     (latest?.status === "preparing" ||
@@ -110,7 +101,6 @@ export function runRanAfter(
     !candidate.completedAt
       ? Number.POSITIVE_INFINITY
       : DateTime.toEpochMillis(candidate.completedAt);
-
   return end(run) === end(other) ? run.ordinal > other.ordinal : end(run) > end(other);
 }
 
@@ -120,11 +110,98 @@ export function usageLimitBlockedRun(
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const executed = latestExecutedRun(runs);
-
   if (executed?.status !== "failed") return null;
   const summary = threadErrorSummary(latestRootProviderFailure(executed, turnItems), sessionError);
-
   return summary.lastErrorClass === "usage_limit" ? executed : null;
+}
+
+const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
+
+/** A usage-limit failure's reset when it is after the run ended; null when not limited. */
+function laterUsageLimitReset(
+  run: OrchestrationV2Run,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): { readonly resetAt: string | null } | null {
+  const failure = latestRootProviderFailure(run, turnItems);
+  if (failure?.class !== "usage_limit") return null;
+  const endedMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
+  return {
+    resetAt: failure.resetAt && Date.parse(failure.resetAt) > endedMs ? failure.resetAt : null,
+  };
+}
+
+/**
+ * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
+ * ended. A continuation refused with no later reset retries after a backoff, giving up after
+ * the last step; any other limited run without a later reset has nothing to wait for.
+ */
+export function usageLimitRecoveryResetAt(
+  run: OrchestrationV2Run | null,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): string | null {
+  const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
+  if (run === null || limit === null) return null;
+  if (limit.resetAt !== null) return limit.resetAt;
+  let refusals = 0;
+  for (const current of usageLimitContinuationChain(run, runs)) {
+    if (current.usageLimitContinuationOfRunId === undefined) break;
+    const refused = laterUsageLimitReset(current, turnItems);
+    if (refused === null || refused.resetAt !== null) break;
+    refusals += 1;
+  }
+  return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
+}
+
+/** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
+export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
+  const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
+  return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
+}
+
+/**
+ * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
+ * long or cyclic chain costs at most one more step than the backoff has.
+ */
+export function usageLimitContinuationChain(
+  run: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlyArray<OrchestrationV2Run> {
+  const chain = [run];
+  let current: OrchestrationV2Run | undefined = run;
+  while (
+    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length &&
+    current.usageLimitContinuationOfRunId !== undefined
+  ) {
+    const sourceRunId: string = current.usageLimitContinuationOfRunId;
+    current = runs.find((candidate) => candidate.id === sourceRunId);
+    if (current === undefined) break;
+    chain.push(current);
+  }
+  return chain;
+}
+
+/**
+ * The reset a usage-limit notice offers for `runId`, which stopped at `stoppedAtMs`: the
+ * provider's reset when it is later. Otherwise a recovery still armed for the run (auto-resume
+ * on, or its snooze still ahead) carries the server's retry time; else the provider's reset.
+ */
+export function usageLimitNoticeResetAt(input: {
+  readonly runId: string | null | undefined;
+  readonly resetAt: string | null | undefined;
+  readonly stoppedAtMs: number;
+  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
+  readonly snoozedUntilMs: number | null;
+  readonly nowMs: number;
+}): string | null {
+  const { runId, resetAt, stoppedAtMs, recovery, snoozedUntilMs, nowMs } = input;
+  if (resetAt != null && Date.parse(resetAt) > stoppedAtMs) return resetAt;
+  if (runId == null || recovery?.runId !== runId) return resetAt ?? null;
+  const retryMs = Date.parse(recovery.resetAt);
+  const armed =
+    recovery.autoResume ||
+    (recovery.snooze === true && snoozedUntilMs === retryMs && retryMs > nowMs);
+  return armed && retryMs > stoppedAtMs ? recovery.resetAt : (resetAt ?? null);
 }
 
 /** Retains a limited run's outcome when higher-ordinal runs never started. */
@@ -134,7 +211,6 @@ export function usageLimitRunPresentedAsLatest(
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
-
   return blocked !== null && runs.some((run) => run.ordinal > blocked.ordinal) ? blocked : null;
 }
 
@@ -142,15 +218,11 @@ export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
-
   for (const run of runs) {
     if (run.status === "queued" && run.queueHeld === true) continue;
-
     if (outlivedBeforeStart(run, runs)) continue;
-
     if (latest === null || run.ordinal > latest.ordinal) latest = run;
   }
-
   return latest;
 }
 
@@ -162,7 +234,6 @@ function outlivedBeforeStart(
 ): boolean {
   if (run.status !== "cancelled" || run.startedAt !== null || !run.completedAt) return false;
   const cancelledAt = DateTime.toEpochMillis(run.completedAt);
-
   return runs.some(
     (earlier) =>
       earlier.ordinal < run.ordinal &&

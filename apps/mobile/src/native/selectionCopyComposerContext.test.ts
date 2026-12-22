@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   type ComposerContextClipboardFragment,
-  ComposerContextId,
+  type ComposerContextId,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
@@ -13,7 +13,7 @@ const fragment: ComposerContextClipboardFragment = {
     {
       version: 1,
       kind: "file",
-      contextId: ComposerContextId.make("file_1"),
+      contextId: "file_1" as ComposerContextId,
       label: "index.ts",
       name: "index.ts",
       mimeType: "text/typescript",
@@ -26,10 +26,8 @@ const fragment: ComposerContextClipboardFragment = {
 describe("writeCopiedSelectionComposerContext", () => {
   it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
     const attach = vi.fn().mockResolvedValue(undefined);
-
     const copied =
       "Check [short](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
-
     const canonical =
       "Check [index.ts](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
 

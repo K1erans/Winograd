@@ -1,6 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { Predicate } from "effect";
 
 export interface ThirdPartyLicenseEntry {
   readonly bundles: ReadonlyArray<string>;
@@ -17,42 +16,42 @@ export interface ThirdPartyLicenseManifest {
   readonly entries: ReadonlyArray<ThirdPartyLicenseEntry>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isStringArray(value: unknown): value is ReadonlyArray<string> {
-  return Array.isArray(value) && value.every((entry) => Predicate.isString(entry));
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 function isHttpUrl(value: unknown): value is string {
-  if (!Predicate.isString(value)) return false;
-
+  if (typeof value !== "string") return false;
   try {
     const protocol = new URL(value).protocol;
-
     return protocol === "http:" || protocol === "https:";
   } catch {
     return false;
   }
 }
 
-function decodeEntry<T>(value: T, index: number, resolve: M): ThirdPartyLicenseEntry {
-  if (!Predicate.isObject(value)) {
+function decodeEntry(value: unknown, index: number, resolve: M): ThirdPartyLicenseEntry {
+  if (!isRecord(value)) {
     throw new Error(resolve(msg`License entry ${{ number: String(index + 1) }} is not an object.`));
   }
-
   if (
     !isStringArray(value.bundles) ||
     value.bundles.length === 0 ||
     (value.kind !== "custom" && value.kind !== "package") ||
-    !Predicate.isString(value.license) ||
-    !Predicate.isString(value.name) ||
-    !Predicate.isString(value.noticeText) ||
+    typeof value.license !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.noticeText !== "string" ||
     (value.sourceUrl !== null && !isHttpUrl(value.sourceUrl)) ||
-    (value.version !== null && !Predicate.isString(value.version))
+    (value.version !== null && typeof value.version !== "string")
   ) {
     throw new Error(
       resolve(msg`License entry ${{ number: String(index + 1) }} has an invalid shape.`),
     );
   }
-
   return {
     bundles: value.bundles,
     kind: value.kind,
@@ -64,29 +63,24 @@ function decodeEntry<T>(value: T, index: number, resolve: M): ThirdPartyLicenseE
   };
 }
 
-export function decodeThirdPartyLicenseManifest<T>(
-  value: T,
-  resolve: M = mFallback,
+export function decodeThirdPartyLicenseManifest(
+  value: unknown,
+  resolve: M = mSource,
 ): ThirdPartyLicenseManifest {
-  if (!Predicate.isObject(value) || value.schemaVersion !== 1 || !Array.isArray(value.entries)) {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.entries)) {
     throw new Error(resolve(msg("The open-source license manifest has an unsupported format.")));
   }
-
   const entries = value.entries.map((entry, index) => decodeEntry(entry, index, resolve));
   const entryKeys = new Set<string>();
-
   for (const entry of entries) {
     const key = thirdPartyLicenseEntryKey(entry);
-
     if (entryKeys.has(key)) {
       throw new Error(
         resolve(msg`The open-source license manifest contains a duplicate entry: ${{ key }}`),
       );
     }
-
     entryKeys.add(key);
   }
-
   return {
     schemaVersion: 1,
     entries,
@@ -96,16 +90,14 @@ export function decodeThirdPartyLicenseManifest<T>(
 export function filterThirdPartyLicenseEntries(
   entries: ReadonlyArray<ThirdPartyLicenseEntry>,
   query: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
   const terms = query
     .trim()
     .toLowerCase()
     .split(/\s+/)
     .filter((term) => term.length > 0);
-
   if (terms.length === 0) return entries;
-
   return entries.filter((entry) => {
     const searchable = [
       entry.name,
@@ -117,32 +109,28 @@ export function filterThirdPartyLicenseEntries(
       .filter((value): value is string => value !== null)
       .join(" ")
       .toLowerCase();
-
     return terms.every((term) => searchable.includes(term));
   });
 }
 
-const BUNDLE_LABELS: ReadonlyMap<string, string> = new Map([
-  ["android", "Android"],
-  ["assets", msg("Assets")],
-  ["desktop", msg("Desktop")],
-  ["device-tools", msg("Device tools")],
-  ["ios", "iOS"],
-  ["mobile", msg("Mobile")],
-  ["server", msg("Server")],
-  ["web", msg("Web")],
-]);
+const BUNDLE_LABELS: Readonly<Record<string, string>> = {
+  android: "Android",
+  assets: msg("Assets"),
+  desktop: msg("Desktop"),
+  "device-tools": msg("Device tools"),
+  ios: "iOS",
+  mobile: msg("Mobile"),
+  server: msg("Server"),
+  web: msg("Web"),
+};
 
-export function formatLicenseBundles(
-  bundles: ReadonlyArray<string>,
-  resolve: M = mFallback,
-): string {
+export function formatLicenseBundles(bundles: ReadonlyArray<string>, resolve: M = mSource): string {
   return bundles
-    .map((bundle) => {
-      const label = BUNDLE_LABELS.get(bundle);
-
-      return label === undefined ? bundle : resolve(label);
-    })
+    .map((bundle) =>
+      Object.prototype.hasOwnProperty.call(BUNDLE_LABELS, bundle)
+        ? resolve(BUNDLE_LABELS[bundle]!)
+        : bundle,
+    )
     .join(", ");
 }
 

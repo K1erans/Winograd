@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -30,7 +29,6 @@ export function PullRequestInlineCommentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // SAFETY: this screen is only registered as the PullRequestInlineComment detail route, so its params are that route's.
   const params = useRoute().params as DetailRoutes["PullRequestInlineComment"];
   const store = usePullRequestReviewDraft(params);
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
@@ -40,25 +38,18 @@ export function PullRequestInlineCommentScreen() {
   const body = editedBody ?? saved?.body ?? "";
   const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
-
   const detailError =
-    Predicate.isTagged(detailResult, "Failure") && pr === null
-      ? formatQueryError(detailResult.cause)
-      : null;
-
+    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
   const permissions = usePullRequestPermissions(params.environmentId, pr);
-
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     support: pr?.capabilities ?? null,
     onChangeText: setBody,
   });
-
   const stale = pr !== null && pr.headSha !== params.headSha;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-
   const canSave =
     store.ready &&
     body.trim() !== "" &&
@@ -72,41 +63,36 @@ export function PullRequestInlineCommentScreen() {
     pending.current = true;
     dismissKeyboard();
     setBusy(true);
-    const identity = { id: commentId, path: params.path };
-
-    const placement = {
-      position: params.position,
-      headSha: params.headSha,
-      code: params.code,
-      body,
-    };
-
-    const comment = params.oldPath
-      ? { ...identity, oldPath: params.oldPath, ...placement }
-      : { ...identity, ...placement };
-
     store.update((draft) => ({
       ...draft,
-      comments: [...draft.comments.filter((existing) => existing.id !== commentId), comment],
+      comments: [
+        ...draft.comments.filter((comment) => comment.id !== commentId),
+        {
+          id: commentId,
+          path: params.path,
+          ...(params.oldPath ? { oldPath: params.oldPath } : {}),
+          position: params.position,
+          headSha: params.headSha,
+          code: params.code,
+          body,
+        },
+      ],
     }));
     // false when the write failed; the store's error says why.
     const written = await store.flush();
     pending.current = false;
     setBusy(false);
-
     if (written) navigation.goBack();
   };
 
   const remove = async () => {
     if (saved === undefined) return;
-
     const confirmed = await confirmAlert({
       title: mNow(msg("Delete this draft?")),
       message: mNow(msg("Your other review comments will be kept.")),
       confirmTitle: mNow(msg("Delete")),
       destructive: true,
     });
-
     if (!confirmed) return;
     store.update((draft) => ({
       ...draft,
@@ -124,6 +110,7 @@ export function PullRequestInlineCommentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -151,7 +138,7 @@ export function PullRequestInlineCommentScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
-            {...completions.inputProps}
+            {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
             multiline
             defaultValue={body}
             placeholder={m(msg("Write feedback on this line…"))}
@@ -168,12 +155,7 @@ export function PullRequestInlineCommentScreen() {
           onPress={() => void save()}
         />
         {saved ? (
-          <TextButton
-            key="delete"
-            label={m(msg("Delete draft"))}
-            color={theme.danger}
-            onPress={() => void remove()}
-          />
+          <TextButton key="delete" label={m(msg("Delete draft"))} onPress={() => void remove()} />
         ) : null}
         <ErrorText
           key="error"

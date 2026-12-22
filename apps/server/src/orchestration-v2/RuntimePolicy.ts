@@ -14,7 +14,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Types from "effect/Types";
 
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { buildProjectTree } from "@t3tools/shared/projectTree";
@@ -24,6 +23,7 @@ import * as ProjectContext from "../project/ProjectContext.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -77,14 +77,15 @@ export const RuntimePolicyV2Override = Schema.Struct({
 
 export type RuntimePolicyV2Override = typeof RuntimePolicyV2Override.Type;
 
-export interface RuntimePolicyV2Api {
+export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
+    readonly includeWorkspace?: boolean;
+  }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
-export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Api>()(
+export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
   "wino/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
@@ -148,12 +149,14 @@ export const layerFromProjectStore: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | ServerConfig.ServerConfig
   | WorkspaceFolders.WorkspaceFolders
+  | AgentSourceControlEnvironment.AgentSourceControlEnvironment
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const serverConfig = yield* ServerConfig.ServerConfig;
+    const agentEnvironment = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
@@ -185,7 +188,7 @@ export const layerFromProjectStore: Layer.Layer<
               Effect.as({ directory: "", entries: [] }),
             ),
           ),
-          Effect.map((context): ProviderAdapter.ProviderAdapterV2ProjectContext => ({
+          Effect.map((context): ProviderAdapter.ProviderAdapterProjectContext => ({
             instructions: resolveProjectSettings(settings, sourceId).settings.projectInstructions,
             contextDirectory: context.entries.length === 0 ? null : context.directory,
             contextEntries: context.entries.map(({ name, kind, target }) =>
@@ -194,7 +197,7 @@ export const layerFromProjectStore: Layer.Layer<
           })),
         );
 
-      const contributes = (source: ProviderAdapter.ProviderAdapterV2ProjectContext) =>
+      const contributes = (source: ProviderAdapter.ProviderAdapterProjectContext) =>
         source.instructions !== "" || source.contextDirectory !== null;
 
       const [own, inherited] = yield* Effect.all(
@@ -256,7 +259,14 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
-
+        const policy = {
+          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          interactionMode: input.thread.interactionMode,
+          cwd,
+          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+        };
+        if (input.includeWorkspace === false)
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -270,7 +280,6 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.mapError(
             (cause) =>
@@ -287,16 +296,6 @@ export const layerFromProjectStore: Layer.Layer<
           input.thread.projectId,
           input.modelSelection.instanceId,
         );
-
-        const policy: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
-          interactionMode: input.thread.interactionMode,
-          cwd,
-        };
-
-        if (maxRuntimeMode !== undefined) policy.maxRuntimeMode = maxRuntimeMode;
-
-        if (disabledSkills.length > 0) policy.disabledSkills = disabledSkills;
 
         const project = yield* projectContextFor(input.thread.projectId).pipe(
           Effect.provideService(ServerConfig.ServerConfig, serverConfig),
@@ -324,22 +323,31 @@ export const layerFromProjectStore: Layer.Layer<
           ),
         ];
 
-        if (workspace !== undefined && workspace.folders.length > 0) {
-          policy.workspace =
-            contextRoots.length === 0
+        const policyWorkspace =
+          workspace !== undefined && workspace.folders.length > 0
+            ? contextRoots.length === 0
               ? workspace
               : {
                   ...workspace,
                   extraRoots: [...new Set([...workspace.extraRoots, ...contextRoots])],
-                };
-        } else if (contextRoots.length > 0) {
-          // No folder list to show; the roots only grant sandboxed providers access to the context.
-          policy.workspace = { folders: [], extraRoots: contextRoots };
-        }
+                }
+            : contextRoots.length > 0
+              ? // No folder list to show; the roots only grant sandboxed providers access to the context.
+                { folders: [], extraRoots: contextRoots }
+              : undefined;
 
-        if (project !== undefined) policy.project = project;
-
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(policy);
+        // A GitHub token set on the provider instance itself names who that agent is.
+        const instanceSetsToken = (
+          settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []
+        ).some((variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN");
+        const environment = instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd);
+        return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          ...policy,
+          ...(policyWorkspace === undefined ? {} : { workspace: policyWorkspace }),
+          ...(Object.keys(environment).length === 0 ? {} : { environment }),
+          ...(disabledSkills.length === 0 ? {} : { disabledSkills }),
+          ...(project === undefined ? {} : { project }),
+        });
       }),
     });
   }),
@@ -356,29 +364,23 @@ export function layerWithOverride(
       return {
         resolve: (input) =>
           base.resolve(input).pipe(
-            Effect.map((policy) => {
-              const overridden: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> & {
-                reasoningEffort?: string;
-              } = { ...policy };
-
-              if (override.cwd !== undefined) overridden.cwd = override.cwd;
-
-              if (override.approvalPolicy !== undefined) {
-                overridden.approvalPolicy = override.approvalPolicy;
-              }
-
-              if (override.sandboxPolicy !== undefined) {
-                overridden.sandboxPolicy = override.sandboxPolicy;
-              }
-
-              if (override.reasoningEffort !== undefined) {
-                overridden.reasoningEffort = override.reasoningEffort;
-              }
-
-              return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(overridden);
-            }),
+            Effect.map((policy) =>
+              ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                ...policy,
+                ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
+                ...(override.approvalPolicy === undefined
+                  ? {}
+                  : { approvalPolicy: override.approvalPolicy }),
+                ...(override.sandboxPolicy === undefined
+                  ? {}
+                  : { sandboxPolicy: override.sandboxPolicy }),
+                ...(override.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: override.reasoningEffort }),
+              }),
+            ),
           ),
-      } satisfies RuntimePolicyV2Api;
+      } satisfies RuntimePolicyV2Shape;
     }),
   );
 }

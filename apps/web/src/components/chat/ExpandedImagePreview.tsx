@@ -8,9 +8,10 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
+
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
@@ -20,7 +21,6 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
-import { Predicate } from "effect";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
 
@@ -58,68 +58,60 @@ export async function resolveMarkdownMediaPreview(input: {
     input: { resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, unknown>>;
 }): Promise<ExpandedImagePreview | null> {
+  const m = await getMessages();
   const media = resolveMediaSource(input.source, {
     threadId: input.threadRef?.threadId,
     workspaceRoot: input.cwd,
     resolvedFilePath: input.resolvedFilePath,
   });
-
   if (media === null) return null;
   const { kind, name, reference } = media;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
 
   let src: string;
   let asset: MediaActionSource["asset"];
-
   if (media.access === "direct") {
     src = resolveProtocolRelativeMediaUrl(media.uri);
   } else {
     if (media.access === "unavailable" || !input.threadRef || !input.httpBaseUrl) {
       throw new Error(m(msg("Reconnect to this environment and open the media again.")));
     }
-
     asset = { environmentId: input.threadRef.environmentId, resource: media.resource };
-
     const result = await input.createAssetUrl({
       environmentId: asset.environmentId,
       input: { resource: asset.resource },
     });
-
-    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     const assetUrl = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
-
     if (assetUrl === null) {
       throw new Error(m(msg("The environment returned an invalid media URL.")));
     }
-
     src = assetUrl + media.srcFragment;
   }
-
-  const image: ExpandedImageItem = { src, name };
-
-  if (kind === "video") {
-    image.type = "video";
-    image.autoPlay = false;
-  }
-
-  if (media.access === "direct" && resolveExternalWebLinkHost(media.uri) !== null) {
-    image.originalUrl = media.uri;
-  }
-
-  if (media.srcFragment) image.srcFragment = media.srcFragment;
-  let actionsSource: MediaActionSource = { kind, name, src };
-
-  if (reference) actionsSource = { ...actionsSource, reference };
-
-  if (asset) actionsSource = { ...actionsSource, asset };
-
-  if (relativePath && input.onOpenFile) {
-    actionsSource = { ...actionsSource, onOpenFile: () => input.onOpenFile?.(relativePath) };
-  }
-
-  image.actionsSource = actionsSource;
-
-  return { images: [image], index: 0 };
+  return {
+    images: [
+      {
+        src,
+        name,
+        ...(kind === "video" ? { type: "video", autoPlay: false } : {}),
+        ...(media.access === "direct" && resolveExternalWebLinkHost(media.uri) !== null
+          ? { originalUrl: media.uri }
+          : {}),
+        ...(media.srcFragment ? { srcFragment: media.srcFragment } : {}),
+        actionsSource: {
+          kind,
+          name,
+          src,
+          ...(reference ? { reference } : {}),
+          ...(asset ? { asset } : {}),
+          ...(relativePath && input.onOpenFile
+            ? { onOpenFile: () => input.onOpenFile?.(relativePath) }
+            : {}),
+        },
+      },
+    ],
+    index: 0,
+  };
 }
 
 export function buildAttachmentVideoAsset(
@@ -143,23 +135,23 @@ export function buildAttachmentVideoPreview(
 ): ExpandedImagePreview | null {
   if (!isVideoAttachment(attachment)) return null;
   const src = attachment.previewUrl ?? null;
-
   const asset =
     attachment.downloadable === false
       ? undefined
       : buildAttachmentVideoAsset(environmentId, attachment);
-
   if (src === null && asset === undefined) return null;
-
   return {
     images: [
       {
         src,
         name: attachment.name,
         type: "video",
-        actionsSource: asset
-          ? { kind: "video", name: attachment.name, src, asset }
-          : { kind: "video", name: attachment.name, src },
+        actionsSource: {
+          kind: "video",
+          name: attachment.name,
+          src,
+          ...(asset ? { asset } : {}),
+        },
       },
     ],
     index: 0,
@@ -169,14 +161,12 @@ export function buildAttachmentVideoPreview(
 export function expandedImageKey(preview: ExpandedImagePreview): string {
   const item = preview.images[preview.index];
   const asset = item?.actionsSource?.asset;
-
   return `${item?.src ?? (asset ? JSON.stringify([asset.environmentId, asset.resource]) : "image")}:${preview.index}`;
 }
 
 export function attachVideoThumbnail(video: HTMLVideoElement, file: File): () => void {
   const url = URL.createObjectURL(file);
   video.src = url;
-
   return () => URL.revokeObjectURL(url);
 }
 
@@ -187,7 +177,6 @@ export function buildExpandedImagePreview(
   onSaveImageEdit?: (id: string, file: File) => Promise<EditedImage | null>,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
-
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
     return {
       images: [
@@ -201,16 +190,17 @@ export function buildExpandedImagePreview(
       index: 0,
     };
   }
-
-  const previewableImages = images.flatMap((image) =>
-    image.type === "image" && image.previewUrl
+  const previewableImages = images.flatMap((image) => {
+    // Older messages can hold a photo as a file attachment with a generic MIME type.
+    const mimeType = image.type === "image" ? image.mimeType : imageMimeType(image);
+    return mimeType && "previewUrl" in image && image.previewUrl
       ? [
           {
             id: image.id,
             src: image.previewUrl,
             name: image.name,
-            mimeType: image.mimeType,
-            source: image.source,
+            mimeType,
+            source: "source" in image ? image.source : undefined,
             file:
               "file" in image &&
               image.file instanceof File &&
@@ -219,42 +209,37 @@ export function buildExpandedImagePreview(
                 : null,
           },
         ]
-      : [],
-  );
-
+      : [];
+  });
   if (previewableImages.length === 0) {
     return null;
   }
-
   const selectedIndex = previewableImages.findIndex((image) => image.id === selectedImageId);
-
   if (selectedIndex < 0) {
     return null;
   }
-
   return {
-    images: previewableImages.map((image) => {
-      const edit =
-        onSaveImageEdit && image.file
-          ? {
+    images: previewableImages.map((image) => ({
+      src: image.src,
+      name: image.name,
+      mimeType: image.mimeType,
+      ...(onSaveImageEdit && image.file
+        ? {
+            edit: {
               file: image.file,
               name: image.name,
               mimeType: image.mimeType,
               save: (file: File) => onSaveImageEdit(image.id, file),
-            }
-          : undefined;
-
-      return image.source?.kind === "snap-shot"
+            },
+          }
+        : {}),
+      ...(image.source?.kind === "snap-shot"
         ? {
-            src: image.src,
-            name: image.name,
-            mimeType: image.mimeType,
-            edit,
             source: image.source,
             onCopySnapshot: onCopySnapshot ? () => onCopySnapshot(image.id) : undefined,
           }
-        : { src: image.src, name: image.name, mimeType: image.mimeType, edit };
-    }),
+        : {}),
+    })),
     index: selectedIndex,
   };
 }

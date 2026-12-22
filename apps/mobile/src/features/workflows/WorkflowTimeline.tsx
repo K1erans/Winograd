@@ -22,7 +22,6 @@ import { useResolveClassNames } from "uniwind";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
-import { Match, Predicate } from "effect";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
@@ -43,11 +42,7 @@ interface Palette {
 const colorOf = (
   style: ReturnType<typeof useResolveClassNames>,
   key: "color" | "backgroundColor",
-) => {
-  const flattened = StyleSheet.flatten(style);
-
-  return String((Predicate.hasProperty(flattened, key) ? flattened[key] : null) ?? "transparent");
-};
+) => String((StyleSheet.flatten(style) as Record<string, unknown>)[key] ?? "transparent");
 
 /** The theme's colours for what is drawn rather than styled: marks and the branch. */
 function usePalette(): Palette {
@@ -64,14 +59,14 @@ function usePalette(): Palette {
 /** A step's place on the rail: a ring, filled while it works, ticked when it is done. */
 function StepMark(props: { readonly tone: StepTone; readonly palette: Palette }) {
   const { tone, palette } = props;
-
-  const ring = Match.value(tone).pipe(
-    Match.when("working", () => palette.working),
-    Match.when("input", () => palette.input),
-    Match.when("failed", () => palette.failed),
-    Match.orElse(() => palette.muted),
-  );
-
+  const ring =
+    tone === "working"
+      ? palette.working
+      : tone === "input"
+        ? palette.input
+        : tone === "failed"
+          ? palette.failed
+          : palette.muted;
   return (
     <Svg width={20} height={20} viewBox="0 0 20 20">
       {/* Keyed by state: react-native-svg keeps a dash pattern once the prop is removed. */}
@@ -115,16 +110,15 @@ function StepMark(props: { readonly tone: StepTone; readonly palette: Palette })
 /** A fork's step: a small dot on the branch, filled while it works or once it is done. */
 function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) {
   const { tone, palette } = props;
-
-  const color = Match.value(tone).pipe(
-    Match.when("working", () => palette.working),
-    Match.when("input", () => palette.input),
-    Match.when("failed", () => palette.failed),
-    Match.orElse(() => palette.muted),
-  );
-
+  const color =
+    tone === "working"
+      ? palette.working
+      : tone === "input"
+        ? palette.input
+        : tone === "failed"
+          ? palette.failed
+          : palette.muted;
   const filled = tone !== "quiet";
-
   return (
     <Svg width={10} height={10} viewBox="0 0 10 10">
       <Circle
@@ -161,11 +155,9 @@ function TimelineRow(props: {
   readonly onPress?: () => void;
 }) {
   const live = props.tone === "working" || props.tone === "input";
-
   const label = [props.name, props.verb ?? props.aside ?? "", props.time ?? ""]
     .filter((part) => part !== "")
     .join(", ");
-
   const body = (
     <>
       {props.sub === true ? (
@@ -206,9 +198,7 @@ function TimelineRow(props: {
       </Text>
     </>
   );
-
   const height = props.sub === true ? SUB_ROW : ROW;
-
   return props.onPress === undefined ? (
     <View className="flex-row items-center gap-2.5" style={{ height }}>
       {body}
@@ -229,7 +219,6 @@ function TimelineRow(props: {
 /** The rail beside a row: from the row above to its mark, and on unless the row is last. */
 function Rail(props: { readonly first: boolean; readonly last: boolean }) {
   if (props.first && props.last) return null;
-
   return (
     <View
       pointerEvents="none"
@@ -320,7 +309,6 @@ export function WorkflowTimeline(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const palette = usePalette();
-
   const asks = (beat: WorkflowBeat) =>
     beat.status === "running" && (beat.kind === "ask" || props.question(beat) !== null);
 
@@ -334,15 +322,12 @@ export function WorkflowTimeline(props: {
             ? "quiet"
             : "working"
           : "done";
-
   const verbOf = (beat: WorkflowBeat): string | null => {
     if (beat.status !== "running") return null;
-
     if (asks(beat))
       return props.question(beat) === null
         ? null
         : gt({ context: "workflow run status: it waits on a person" })`Needs you`;
-
     switch (beat.kind) {
       case "agent":
         return gt`working`;
@@ -364,22 +349,16 @@ export function WorkflowTimeline(props: {
         return gt`under way`;
     }
   };
-
   const asideOf = (beat: WorkflowBeat): string | null => {
     if (beat.status === "failed") return workflowOneLine(beat.detail ?? gt`failed`);
-
     if (beat.status === "running") return null;
-
     switch (beat.kind) {
       case "agent": {
         const said = workflowAgentSummary(beat).said;
-
         return said === null ? null : workflowOneLine(said);
       }
-
       case "ask": {
         const answer = workflowAnswer(beat.result);
-
         if (answer !== null)
           return isOwnWorkflowAnswer(answer, props.sessionId)
             ? gt`You answered ${{ choice: answer.choice }}`
@@ -387,39 +366,31 @@ export function WorkflowTimeline(props: {
               ? gt`Answered ${{ choice: answer.choice }}`
               : gt`${{ who: answer.answeredBy }} answered ${{ choice: answer.choice }}`;
         const withdrawal = workflowWithdrawal(beat.result);
-
         return withdrawal === null
           ? gt`nobody answered`
           : gt`withdrawn by ${{ by: withdrawal.by }}`;
       }
-
       case "run": {
         const child = node.children.find(
           (candidate) => candidate.run.runId === beat.childRun?.runId,
         );
-
         return child === undefined ? null : workflowRunNow(child, m);
       }
-
       case "step": {
         const first = workflowResultLines(beat.result)[0];
-
         return first === undefined
           ? null
           : first.label === null
             ? first.value
             : `${first.label}: ${first.value}`;
       }
-
       default:
         return null;
     }
   };
-
   // The page has no ticking clock, so a step under way shows no time.
   const timeOf = (beat: WorkflowBeat) =>
     beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
-
   const enters = (startMs: number) =>
     startMs > props.openedAtMs ? FadeIn.duration(180) : undefined;
 
@@ -443,10 +414,8 @@ export function WorkflowTimeline(props: {
       onPress={() => props.onOpenStep(beat.name)}
     />
   );
-
   const under = (beat: WorkflowBeat) => {
     const asked = props.question(beat);
-
     return (
       <>
         {asked === null ? null : (
@@ -463,7 +432,6 @@ export function WorkflowTimeline(props: {
     readonly branch?: boolean;
     readonly body: ReactNode;
   }> = [];
-
   for (const row of props.rows) {
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
@@ -488,10 +456,8 @@ export function WorkflowTimeline(props: {
       });
       continue;
     }
-
     if (row.kind === "together") {
       const running = row.beats.filter((beat) => beat.status === "running").length;
-
       const working = row.beats.some(
         (beat) =>
           beat.status === "running" &&
@@ -499,7 +465,6 @@ export function WorkflowTimeline(props: {
           beat.kind !== "wait" &&
           beat.kind !== "queue",
       );
-
       const startMs = Math.min(...row.beats.map((beat) => beat.startMs));
       const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
       items.push({
@@ -531,7 +496,6 @@ export function WorkflowTimeline(props: {
               {row.beats.map((beat, index) => {
                 const first = index === 0;
                 const last = index === row.beats.length - 1;
-
                 return (
                   <View key={beat.name}>
                     {first && last ? null : (
@@ -557,7 +521,6 @@ export function WorkflowTimeline(props: {
       });
       continue;
     }
-
     items.push({
       key: row.name,
       startMs: row.startMs,
@@ -569,7 +532,6 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   for (const asked of props.loose) {
     items.push({
       key: asked.name,
@@ -590,7 +552,6 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   if (run.status === "paused" && props.pausedAt === null) {
     items.push({
       key: "pause",
@@ -610,9 +571,7 @@ export function WorkflowTimeline(props: {
       ),
     });
   }
-
   const ended = run.endedAt !== null;
-
   // A finished run needs no closing row; one that stopped another way says how.
   if (ended && run.status !== "completed") {
     items.push({
@@ -622,11 +581,13 @@ export function WorkflowTimeline(props: {
         <TimelineRow
           tone="ended"
           palette={palette}
-          name={Match.value(run.status).pipe(
-            Match.when("stopped", () => gt({ context: "how a workflow run ended" })`Stopped`),
-            Match.when("skipped", () => gt({ context: "how a workflow run ended" })`Skipped`),
-            Match.orElse(() => gt({ context: "how a workflow run ended" })`Cancelled`),
-          )}
+          name={
+            run.status === "stopped"
+              ? gt({ context: "how a workflow run ended" })`Stopped`
+              : run.status === "skipped"
+                ? gt({ context: "how a workflow run ended" })`Skipped`
+                : gt({ context: "how a workflow run ended" })`Cancelled`
+          }
           aside={run.detail}
           verb={null}
           time={null}

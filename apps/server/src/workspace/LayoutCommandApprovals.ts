@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
-import { Predicate } from "effect";
 
 /**
  * Which of a project's `worktreeLayout` commands a person approved, by the hash of the exact
@@ -55,9 +54,7 @@ const make = Effect.gen(function* () {
   return LayoutCommandApprovals.of({
     isApproved: Effect.fn("LayoutCommandApprovals.isApproved")(function* (input) {
       const approved = yield* findHash(input).pipe(Effect.mapError(failed));
-
-      if (Predicate.isTagged(approved, "None")) return false;
-
+      if (approved._tag === "None") return false;
       return approved.value.commandHash === (yield* commandHash(digest, input.command));
     }),
   });

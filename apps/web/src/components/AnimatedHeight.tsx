@@ -11,7 +11,6 @@ export function AnimatedHeight({
   readonly holdHeight?: boolean;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
-
   const [heightState, setHeightState] = useState<{
     readonly height: number | null;
     readonly isClipping: boolean;
@@ -20,13 +19,11 @@ export function AnimatedHeight({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fallback timer that ends clipping when the height transition never reports its end
   useEffect(() => {
     if (!heightState.isClipping) return;
-
     const timeoutId = window.setTimeout(() => {
       setHeightState((currentState) =>
         currentState.isClipping ? { ...currentState, isClipping: false } : currentState,
       );
     }, HEIGHT_TRANSITION_FALLBACK_MS);
-
     return () => window.clearTimeout(timeoutId);
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A height change mid-transition starts a new transition, so the fallback timer restarts.
@@ -38,7 +35,6 @@ export function AnimatedHeight({
   useLayoutEffect(() => {
     if (holdHeight) return;
     const element = contentRef.current;
-
     if (!element) return;
     let firstFrameId: number | null = null;
     let secondFrameId: number | null = null;
@@ -47,26 +43,22 @@ export function AnimatedHeight({
       const nextHeight = Math.ceil(element.scrollHeight || element.getBoundingClientRect().height);
       setHeightState((currentState) => {
         if (currentState.height === nextHeight) return currentState;
-
         return {
           height: nextHeight,
           isClipping: currentState.height !== null,
         };
       });
     };
-
     const cancelPendingFrames = () => {
       if (firstFrameId !== null) {
         window.cancelAnimationFrame(firstFrameId);
         firstFrameId = null;
       }
-
       if (secondFrameId !== null) {
         window.cancelAnimationFrame(secondFrameId);
         secondFrameId = null;
       }
     };
-
     const updateHeightAfterPaint = () => {
       cancelPendingFrames();
       updateHeight();
@@ -82,7 +74,6 @@ export function AnimatedHeight({
 
     updateHeightAfterPaint();
     const stopObserving = observeResize(element, updateHeightAfterPaint);
-
     return () => {
       stopObserving();
       cancelPendingFrames();

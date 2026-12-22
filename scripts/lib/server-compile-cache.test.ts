@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds temp bundle layouts and spawns node to exercise the real compile cache
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -13,11 +13,9 @@ it.each([
   "skips cache generation for $reason",
   async ({ platform, hostArch, arch, reason, untrusted }) => {
     const { spawnSync } = await import("node:child_process");
-
     const hook = NodeURL.fileURLToPath(
       new URL("../prepare-server-compile-cache.cjs", import.meta.url),
     );
-
     const result = spawnSync(
       process.execPath,
       [
@@ -31,7 +29,6 @@ it.each([
         env: { ...process.env, T3CODE_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
       },
     );
-
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain(`Skipping ${reason}`);
   },
@@ -49,11 +46,9 @@ it.each([
   { platform: "linux", hostArch: "x64", arch: 1, resources: "resources", executable: "fixture" },
 ])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
   const { spawnSync } = await import("node:child_process");
-
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hook-cache-")),
   );
-
   try {
     const resources = NodePath.join(root, layout.resources);
     const archive = NodePath.join(resources, "app.asar");
@@ -67,11 +62,9 @@ it.each([
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
     );
-
     const hook = NodeURL.fileURLToPath(
       new URL("../prepare-server-compile-cache.cjs", import.meta.url),
     );
-
     // Node stands in for the packaged engine.
     const result = spawnSync(
       process.execPath,
@@ -94,13 +87,10 @@ it.each([
       ],
       { encoding: "utf8" },
     );
-
     expect(result.status, result.stderr).toBe(0);
-
     const manifest = JSON.parse(
       NodeFS.readFileSync(NodePath.join(resources, "server-compile-cache/manifest.json"), "utf8"),
     );
-
     expect(
       manifest.entries.sort((a: { module: string }, b: { module: string }) =>
         a.module.localeCompare(b.module),
@@ -128,20 +118,17 @@ it("seeds relocated cache entries without allowing writes into shipped resources
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prepared-test-")),
   );
-
   try {
     const prepared = NodePath.join(root, "resources", "server-compile-cache");
     const active = NodePath.join(root, "user", "different-uid-tag");
     NodeFS.mkdirSync(prepared, { recursive: true });
     NodeFS.mkdirSync(active, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(prepared, "12345678"), "prepared bytes");
-
     const manifest = {
       format: 1,
       runtime: "matching",
       entries: [{ module: "app.asar/apps/server/dist/chunk.mjs", file: "12345678" }],
     };
-
     NodeFS.writeFileSync(NodePath.join(prepared, "manifest.json"), JSON.stringify(manifest));
     expect(seedPreparedCache(prepared, active, "wrong-engine")).toBe(false);
     expect(seedPreparedCache(prepared, active, "matching")).toBe(true);
@@ -154,7 +141,6 @@ it("seeds relocated cache entries without allowing writes into shipped resources
     expect(seedPreparedCache(prepared, active, "matching")).toBe(true);
     expect(NodeFS.readFileSync(NodePath.join(active, key), "utf8")).toBe("runtime replacement");
     const missing = { module: "app.asar/apps/server/dist/missing.mjs", file: "87654321" };
-
     for (const entries of [
       [...manifest.entries, missing],
       [missing, ...manifest.entries],
@@ -165,7 +151,6 @@ it("seeds relocated cache entries without allowing writes into shipped resources
       );
       expect(seedPreparedCache(prepared, active, "matching")).toBe(false);
     }
-
     NodeFS.writeFileSync(NodePath.join(prepared, "manifest.json"), "corrupt");
     expect(seedPreparedCache(prepared, active, "matching")).toBe(false);
     expect(seedPreparedCache(NodePath.join(root, "missing"), active, "matching")).toBe(false);
@@ -179,11 +164,9 @@ it.each(["app"])(
   async (archive) => {
     const { spawnSync } = await import("node:child_process");
     const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
-
     const root = NodeFS.realpathSync(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-engine-")),
     );
-
     const run = (code: string) => {
       const env = {
         ...process.env,
@@ -191,17 +174,13 @@ it.each(["app"])(
         NODE_COMPILE_CACHE: undefined,
         NODE_DISABLE_COMPILE_CACHE: undefined,
       };
-
       const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
         env,
         encoding: "utf8",
       });
-
       expect(result.status, result.stderr).toBe(0);
-
       return result.stderr;
     };
-
     try {
       const producer = NodePath.join(root, "producer", "resources");
       const consumer = NodePath.join(root, "relocated", "resources");
@@ -219,37 +198,66 @@ it.each(["app"])(
         `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
       );
       NodeFS.cpSync(producer, consumer, { recursive: true });
-
       const consume = (home: string, appImage = false) =>
         run(
           `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
         );
-
       const prepared = NodePath.join(consumer, "server-compile-cache");
       NodeFS.chmodSync(prepared, 0o555);
-
       try {
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
         expect(first).toMatch(/server-fixture\.mjs was accepted/);
+
+        const server = NodePath.join(root, "first-user", "server");
+        const install = NodePath.join(server, NodeFS.readdirSync(server)[0]!);
+        const active = NodePath.join(install, NodeFS.readdirSync(install)[0]!);
+        const stale = NodePath.join(install, "v22.0.0-x64-12345678-501");
+        const recent = NodePath.join(install, "v24.0.0-x64-12345678");
+        const outside = NodePath.join(root, "outside", NodePath.basename(stale));
+        for (const path of [stale, recent, outside]) NodeFS.mkdirSync(path, { recursive: true });
+        NodeFS.symlinkSync(
+          NodePath.dirname(outside),
+          NodePath.join(server, "deadbeef"),
+          "junction",
+        );
+        for (const path of [active, stale, outside]) NodeFS.utimesSync(path, 1, 1);
+        expect(consume("first-user")).toContain("was accepted");
+        expect(NodeFS.statSync(active).mtimeMs).toBeGreaterThan(1_000);
+        expect(NodeFS.existsSync(stale)).toBe(false);
+        expect(NodeFS.existsSync(recent)).toBe(true);
+        expect(NodeFS.existsSync(outside)).toBe(true);
+
         expect(consume("appimage-user", true)).toContain("was accepted");
         expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
       } finally {
         NodeFS.chmodSync(prepared, 0o755);
       }
-
       for (const file of NodeFS.readdirSync(prepared).filter((file) => file !== "manifest.json")) {
         NodeFS.writeFileSync(NodePath.join(prepared, file), "broken");
       }
-
       expect(consume("second-user")).toContain("was not initialized");
-
       for (const file of NodeFS.readdirSync(prepared).filter((file) => file !== "manifest.json")) {
         expect(NodeFS.readFileSync(NodePath.join(prepared, file), "utf8")).toBe("broken");
       }
-
       NodeFS.rmSync(prepared, { recursive: true });
       expect(consume("third-user")).toContain("was not initialized");
+
+      NodeFS.writeFileSync(
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/binCli-stale.mjs`),
+        "export const answer = 41;",
+      );
+      const stale = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain("Ambiguous bundled CLI entry");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

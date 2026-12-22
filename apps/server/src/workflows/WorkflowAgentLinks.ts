@@ -35,8 +35,8 @@ import {
 // only ceiling on what it starts there is the access the link was paired with.
 const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as const;
 
-// T3 Connect's edge drops a request that is idle for about 100 s, so a wait goes out in pieces.
-const WAIT_PIECE = Duration.seconds(50);
+// T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
+const WAIT_PIECE = Duration.seconds(45);
 
 /** The link is gone or the thread is: asking again cannot help. */
 const isFinal = (error: OrchestratorMcpFailure) =>
@@ -54,10 +54,6 @@ const retried = {
 
 type Service = WorkflowAgents["Service"];
 
-type PeerToolArguments = Parameters<PeerMcpClient.PeerMcpClient["Service"]["call"]>[0]["arguments"];
-
-type ThreadReadCursor = { beforePosition?: number; afterPosition?: number };
-
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
@@ -66,10 +62,9 @@ export const make = Effect.gen(function* () {
     environment: string,
     tool: string,
     success: S,
-    args: PeerToolArguments,
+    args: Record<string, unknown>,
   ) =>
     peers.call({
-      // SAFETY: callers pass an environment id taken from a peer link or a run's recorded location.
       environmentId: environment as EnvironmentId,
       tool,
       arguments: args,
@@ -84,7 +79,7 @@ export const make = Effect.gen(function* () {
     environment: string,
     tool: string,
     success: S,
-    args: PeerToolArguments,
+    args: Record<string, unknown>,
   ) =>
     callPeer(environment, tool, success, args).pipe(
       Effect.retry(retried),
@@ -99,24 +94,19 @@ export const make = Effect.gen(function* () {
   ) {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
-
     while (cursor !== null) {
-      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.t3_project_list.successSchema> =
-        yield* call(
-          environment,
-          "t3_project_list",
-          ProjectToolkit.tools.t3_project_list.successSchema,
-          { cursor, limit: 100 },
-        );
-
+      const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type = yield* call(
+        environment,
+        "t3_project_list",
+        ProjectToolkit.tools.t3_project_list.successSchema,
+        { cursor, limit: 100 },
+      );
       const found = page.projects.find(
         (project) => normalizeProjectPathForComparison(project.workspaceRoot) === target,
       );
-
       if (found !== undefined) return found.id;
       cursor = page.nextCursor;
     }
-
     return undefined;
   });
 
@@ -130,22 +120,17 @@ export const make = Effect.gen(function* () {
     path: string,
   ) {
     const known = yield* listed(environment, path);
-
     if (known !== undefined) return known;
-
     const title = isWindowsDrivePath(path)
       ? fileBasename(path)
       : (path.split("/").findLast((part) => part.length > 0) ?? path);
-
     const created = yield* call(
       environment,
       "t3_project_create",
       ProjectToolkit.tools.t3_project_create.successSchema,
       { title, workspaceRoot: path },
     ).pipe(Effect.result);
-
     if (Result.isSuccess(created)) return created.success.id;
-
     return (yield* listed(environment, path)) ?? (yield* created.failure);
   });
 
@@ -155,8 +140,7 @@ export const make = Effect.gen(function* () {
     environment: string,
   ) {
     let last: OrchestratorMcpThreadReadResult["items"][number] | undefined;
-    let cursor: ThreadReadCursor = {};
-
+    let cursor: { beforePosition?: number; afterPosition?: number } = {};
     while (true) {
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
@@ -164,20 +148,17 @@ export const make = Effect.gen(function* () {
         limit: 100,
         ...cursor,
       });
-
       last =
         read.items.findLast(
           (item) => item.type === "assistant_message" && item.runId === turn.turnId,
         ) ?? last;
       const { earlierPosition, nextPosition, hasMore } = read;
-
       // Backward pages are chronological too, and hasMore points toward newer items.
       if (cursor.afterPosition === undefined && earlierPosition != null) {
         if (last !== undefined || earlierPosition >= (cursor.beforePosition ?? Infinity)) break;
         cursor = { beforePosition: earlierPosition };
         continue;
       }
-
       if (
         cursor.beforePosition !== undefined ||
         !hasMore ||
@@ -187,26 +168,22 @@ export const make = Effect.gen(function* () {
         break;
       cursor = { afterPosition: nextPosition };
     }
-
     if (last === undefined) return "";
     let text = last.text ?? "";
     let textOffset = last.textTruncated ? (last.nextTextOffset ?? null) : null;
-
     while (textOffset !== null) {
       const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         itemId: last.itemId,
         textOffset,
         maxCharsPerItem: 50_000,
+        runLimit: 1,
       });
-
       const part = rest.items[0];
-
       if (part === undefined) break;
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
-
     return text;
   });
 
@@ -216,19 +193,13 @@ export const make = Effect.gen(function* () {
     requestId: string,
     here: EnvironmentId,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new WorkflowAgentError({
-        reason:
-          "Linked environments is off on this machine, so an agent step cannot run in another one. Turn it on in Settings → Labs.",
-      });
+    if (links.disabled !== undefined) {
+      return yield* new WorkflowAgentError({ reason: links.disabled });
     }
-
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
-
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-
       const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
         threadId: input.thread,
         message: input.prompt,
@@ -236,40 +207,16 @@ export const make = Effect.gen(function* () {
         ...outputSchema,
         clientRequestId: requestId,
       });
-
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
-
     if (input.project === undefined) {
       return yield* new WorkflowAgentError({
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
       });
     }
-
     const projectId = isProjectPath(input.project)
       ? yield* projectAt(environment, input.project)
       : input.project;
-
-    const launchOptions: PeerToolArguments = {};
-
-    if (input.model !== undefined) {
-      // SAFETY: a model selection is plain strings and `{ id, value }` pairs; JSON drops an unset `options`.
-      launchOptions.modelSelection = { ...input.model } as Schema.JsonObject;
-    }
-
-    if (input.launch?.runtimeMode !== undefined) {
-      launchOptions.runtimeMode = input.launch.runtimeMode;
-    }
-
-    if (input.launch?.interactionMode !== undefined) {
-      launchOptions.interactionMode = input.launch.interactionMode;
-    }
-
-    if (input.launch?.workspace !== undefined) {
-      // SAFETY: a workspace strategy is plain strings; an unset `branch` is dropped as JSON.
-      launchOptions.workspaceStrategy = input.launch.workspace as Schema.Json;
-    }
-
     const launched = yield* call(
       environment,
       "t3_thread_launch",
@@ -277,7 +224,16 @@ export const make = Effect.gen(function* () {
       {
         projectId,
         title: input.title,
-        ...launchOptions,
+        ...(input.model === undefined ? {} : { modelSelection: input.model }),
+        ...(input.launch?.runtimeMode === undefined
+          ? {}
+          : { runtimeMode: input.launch.runtimeMode }),
+        ...(input.launch?.interactionMode === undefined
+          ? {}
+          : { interactionMode: input.launch.interactionMode }),
+        ...(input.launch?.workspace === undefined
+          ? {}
+          : { workspaceStrategy: input.launch.workspace }),
         message: input.prompt,
         ...outputSchema,
         clientRequestId: requestId,
@@ -285,13 +241,11 @@ export const make = Effect.gen(function* () {
         workflowRun: { environmentId: here, ...input.origin },
       },
     );
-
     if (launched.runId === null) {
       return yield* new WorkflowAgentError({
         reason: `Thread ${launched.threadId} in ${environment} started without a turn for its first message.`,
       });
     }
-
     return { threadId: launched.threadId, turnId: launched.runId, environment };
   });
 
@@ -301,7 +255,6 @@ export const make = Effect.gen(function* () {
     options?: { readonly quiet?: Duration.Duration | undefined },
   ): Effect.fn.Return<AgentResult, WorkflowAgentError> {
     const ended = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
-
     /** The result a later turn submits, or nothing once the thread has been quiet. */
     const owed = Effect.fn("WorkflowAgentLinks.owed")(function* (
       turnId: string,
@@ -310,95 +263,76 @@ export const make = Effect.gen(function* () {
       let left = Duration.toMillis(quiet);
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
       let counted = turnId;
-
       while (true) {
         const piece = Math.min(left, Duration.toMillis(WAIT_PIECE));
-
         const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
           threadId: turn.threadId,
           runId: turnId,
           untilOutput: true,
           timeoutMs: piece,
         });
-
         if (waited.output !== undefined) return Option.some(waited.output);
-
         // An environment that does not know `untilOutput` answers at once: nothing to wait on.
         if (!waited.timedOut) return Option.none<Schema.Json>();
         left -= piece;
-
         if (left > 0) continue;
-
         const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
           threadId: turn.threadId,
           limit: 1,
           runLimit: 1,
         });
-
         const latest = read.recentRuns[0];
-
         if (latest === undefined || latest.runId === counted) return Option.none<Schema.Json>();
-
         // Quiet is counted from the thread's last turn: one under way, or one not yet counted.
         if (ended.has(latest.status)) counted = latest.runId;
         left = Duration.toMillis(quiet);
       }
     });
-
     while (true) {
       const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
         threadId: turn.threadId,
         runId: turn.turnId,
         timeoutMs: Duration.toMillis(WAIT_PIECE),
       });
-
       if (waited.timedOut) continue;
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
-
+      // The newest activity carries a turn's error, so a failed turn needs no second read.
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
-        limit: 1,
+        view: "activity",
+        limit: 10,
         runLimit: 50,
       });
-
-      const status = read.recentRuns.find((run) => run.runId === turnId)?.status;
-
-      if (status === undefined) {
-        return yield* new WorkflowAgentError({
-          reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
-        });
-      }
-
+      // The read lists only the newest runs; an older turn's status is the one the wait gave.
+      const status = read.recentRuns.find((run) => run.runId === turnId)?.status ?? waited.status;
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined
             ? Option.fromUndefinedOr(waited.output)
             : yield* owed(turnId, options.quiet);
-
-        return Option.isNone(output)
-          ? {
-              ending: "completed",
-              detail: "",
-              reply: yield* reply({ ...turn, turnId }, environment),
-            }
-          : {
-              ending: "completed",
-              detail: "",
-              reply: yield* reply({ ...turn, turnId }, environment),
-              output: output.value,
-            };
+        return {
+          ending: "completed",
+          detail: "",
+          reply: yield* reply({ ...turn, turnId }, environment),
+          ...(Option.isNone(output) ? {} : { output: output.value }),
+        };
       }
-
       if (
         status === "failed" ||
         status === "interrupted" ||
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+        const error = read.items.findLast(
+          (item) => item.type === "error" && item.runId === turnId,
+        )?.text;
+        return {
+          ending: status === "failed" ? "failed" : "stopped",
+          detail: error ? `${status}: ${error}` : status,
+          reply: "",
+        };
       }
-
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");
     }
@@ -411,16 +345,11 @@ export const make = Effect.gen(function* () {
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
-
-    const request = callPeer(
-      environment,
-      tool,
-      OrchestratorMcpThreadInterruptResult,
-      runId === undefined
-        ? { threadId, reason: "Its workflow run was cancelled" }
-        : { threadId, runId, reason: "Its workflow run was cancelled" },
-    );
-
+    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+      threadId,
+      ...(runId === undefined ? {} : { runId }),
+      reason: "Its workflow run was cancelled",
+    });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",

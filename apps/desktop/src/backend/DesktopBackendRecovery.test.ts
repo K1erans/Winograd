@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drive actual subprocesses and their file permissions.
+// oxlint-disable effecttsgo/node-builtin-import -- Drive actual subprocesses and their file permissions.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
@@ -10,6 +10,7 @@ import * as NodeProcess from "node:process";
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import { make } from "./DesktopBackendRecovery.ts";
+import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 import { loadMacProcessAuditToken } from "./MacProcessAuditToken.ts";
 
@@ -62,44 +63,35 @@ async function spawnTrackedBackend(
   options: { readonly execPath?: string; readonly env?: NodeJS.ProcessEnv } = {},
 ) {
   const moduleUrl = new URL("./DesktopBackendRecovery.ts", import.meta.url).href;
-
   const launcher = NodeChildProcess.spawn(
     options.execPath ?? NodeProcess.execPath,
     ["--input-type=module", "-e", launcherCode, moduleUrl, appDataDirectory, stateDir, childCode],
     { stdio: ["ignore", "ignore", "inherit", "ipc"], env: options.env ?? NodeProcess.env },
   );
-
   const exited = NodeEvents.EventEmitter.once(launcher, "exit");
-
   const stopLauncher = async () => {
     launcher.kill("SIGKILL");
     await exited;
   };
-
   cleanup.defer(stopLauncher);
-
   const backend = await Promise.race([
     NodeEvents.EventEmitter.once(launcher, "message").then(
-      // SAFETY: the code under test only touches the { pid: number; port: number } members this fake provides.
       ([message]) => message as { pid: number; port: number },
     ),
     exited.then(() => {
       throw new Error("Fixture launcher exited before its backend was ready");
     }),
   ]);
-
   const native = await loadNative();
   const token = native.read(backend.pid);
   assert.isDefined(token);
   cleanup.defer(() => native.signal(token, "SIGKILL"));
-
   return { ...backend, token, stopLauncher };
 }
 
 async function checkPortIsFree(port: number) {
   const listener = NodeNet.createServer();
   listener.listen(port, "127.0.0.1");
-
   try {
     await NodeEvents.EventEmitter.once(listener, "listening");
   } finally {
@@ -110,13 +102,26 @@ async function checkPortIsFree(port: number) {
 describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "linux")(
   "desktop backend recovery",
   () => {
+    it("skips the recovery worker only for a missing or empty owner-only directory", async () => {
+      await using appData = await NodeFSP.mkdtempDisposable(
+        NodePath.join(NodeOS.tmpdir(), "t3-backend-records-"),
+      );
+      const records = recoveryDirectory(appData.path);
+      assert.isTrue(await records.hasNoPendingRecords());
+      await NodeFSP.mkdir(records.path, { mode: 0o700 });
+      assert.isTrue(await records.hasNoPendingRecords());
+      await NodeFSP.chmod(records.path, 0o755);
+      assert.isFalse(await records.hasNoPendingRecords());
+      await NodeFSP.chmod(records.path, 0o700);
+      await NodeFSP.writeFile(NodePath.join(records.path, "pending.partial"), "");
+      assert.isFalse(await records.hasNoPendingRecords());
+    });
+
     it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
       await using cleanup = new AsyncDisposableStack();
-
       const appDataDirectory = await NodeFSP.mkdtemp(
         NodePath.join(NodeOS.tmpdir(), "t3-backend-recovery-"),
       );
-
       cleanup.defer(() => NodeFSP.rm(appDataDirectory, { recursive: true, force: true }));
       // The first launcher records ownership before the home exists.
       const stateDir = NodePath.join(appDataDirectory, "home", "userdata");
@@ -126,7 +131,6 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       const native = await loadNative();
       const recovered: number[] = [];
       const errors: unknown[] = [];
-
       const recovery = make({
         appDataDirectory,
         stateDir,
@@ -151,18 +155,15 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
         onRecovery: (pid) => recovered.push(pid),
         onError: (_, error) => errors.push(error),
       });
-
       await otherHome.recover();
       assert.deepEqual(recovered, []);
 
       const records = NodePath.join(appDataDirectory, "t3code-backend-recovery");
-
       for (const name of await NodeFSP.readdir(records))
         await NodeFSP.chmod(NodePath.join(records, name), 0o644);
       await recovery.recover();
       assert.deepEqual(recovered, []);
       assert.equal(native.read(orphan.pid), orphan.token);
-
       for (const name of await NodeFSP.readdir(records))
         await NodeFSP.chmod(NodePath.join(records, name), 0o600);
 

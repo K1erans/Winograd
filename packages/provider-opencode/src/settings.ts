@@ -59,5 +59,4 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
     order: ["binaryPath", "serverUrl", "serverPassword"],
   },
 );
-
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

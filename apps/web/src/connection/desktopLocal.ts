@@ -4,7 +4,6 @@ import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
 } from "@t3tools/contracts";
-import { Data, Predicate } from "effect";
 
 const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 
@@ -16,7 +15,7 @@ export function isDesktopLocalConnectionTarget(
   target: ConnectionTarget,
 ): target is Extract<ConnectionTarget, { readonly _tag: "BearerConnectionTarget" }> {
   return (
-    Predicate.isTagged(target, "BearerConnectionTarget") &&
+    target._tag === "BearerConnectionTarget" &&
     target.connectionId.startsWith(DESKTOP_LOCAL_CONNECTION_ID_PREFIX)
   );
 }
@@ -27,48 +26,33 @@ export function desktopLocalBackendId(target: ConnectionTarget): string | null {
     : null;
 }
 
-export type DesktopSecondaryBootstrapsRead =
+export type DesktopBootstrapsRead =
   | {
       readonly _tag: "Success";
-      readonly bootstraps: ReadonlyArray<DesktopEnvironmentBootstrap>;
+      readonly primary: DesktopEnvironmentBootstrap | null;
+      readonly secondaries: ReadonlyArray<DesktopEnvironmentBootstrap>;
     }
   | {
       readonly _tag: "Failure";
       readonly cause: unknown;
     };
 
-export const DesktopSecondaryBootstrapsRead = Data.taggedEnum<DesktopSecondaryBootstrapsRead>();
-
-export interface DesktopSecondaryBootstrapsReader {
-  readonly readResult: () => DesktopSecondaryBootstrapsRead;
-  readonly readSnapshot: () => ReadonlyArray<DesktopEnvironmentBootstrap>;
-}
-
 /** Empty reads clear the snapshot; failed reads retain platform registrations. */
-export function createDesktopSecondaryBootstrapsReader(
+export function createDesktopBootstrapsReader(
   resolveBridge: () => Pick<DesktopBridge, "getLocalEnvironmentBootstraps"> | undefined,
-): DesktopSecondaryBootstrapsReader {
+) {
   let snapshot: ReadonlyArray<DesktopEnvironmentBootstrap> = [];
 
-  const readResult = (): DesktopSecondaryBootstrapsRead => {
-    const bridge = resolveBridge();
-
-    if (bridge === undefined) {
-      if (snapshot.length > 0) snapshot = [];
-
-      return DesktopSecondaryBootstrapsRead.Success({ bootstraps: snapshot });
-    }
-
+  const readResult = (): DesktopBootstrapsRead => {
     try {
-      const next = bridge
-        .getLocalEnvironmentBootstraps()
-        .filter((entry) => entry.id !== PRIMARY_LOCAL_ENVIRONMENT_ID);
-
+      const bridge = resolveBridge();
+      const bootstraps = bridge === undefined ? [] : bridge.getLocalEnvironmentBootstraps();
+      const primary = bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID) ?? null;
+      const next = bootstraps.filter((entry) => entry.id !== PRIMARY_LOCAL_ENVIRONMENT_ID);
       if (
         next.length !== snapshot.length ||
         next.some((entry, index) => {
           const previous = snapshot[index];
-
           return (
             previous === undefined ||
             entry.id !== previous.id ||
@@ -82,31 +66,22 @@ export function createDesktopSecondaryBootstrapsReader(
       ) {
         snapshot = next;
       }
-
-      return DesktopSecondaryBootstrapsRead.Success({ bootstraps: snapshot });
+      return { _tag: "Success", primary, secondaries: snapshot };
     } catch (cause) {
-      return DesktopSecondaryBootstrapsRead.Failure({ cause });
+      return { _tag: "Failure", cause };
     }
   };
 
   return {
     readResult,
-    readSnapshot: () => {
-      const result = readResult();
-
-      return Predicate.isTagged(result, "Success") ? result.bootstraps : snapshot;
+    readSecondarySnapshot: () => {
+      readResult();
+      return snapshot;
     },
   };
 }
 
-const desktopSecondaryBootstrapsReader = createDesktopSecondaryBootstrapsReader(
-  () => window.desktopBridge,
-);
-
-export function readDesktopSecondaryBootstrapsResult(): DesktopSecondaryBootstrapsRead {
-  return desktopSecondaryBootstrapsReader.readResult();
-}
-
-export function readDesktopSecondaryBootstraps(): ReadonlyArray<DesktopEnvironmentBootstrap> {
-  return desktopSecondaryBootstrapsReader.readSnapshot();
-}
+export const {
+  readResult: readDesktopBootstrapsResult,
+  readSecondarySnapshot: readDesktopSecondaryBootstraps,
+} = createDesktopBootstrapsReader(() => window.desktopBridge);

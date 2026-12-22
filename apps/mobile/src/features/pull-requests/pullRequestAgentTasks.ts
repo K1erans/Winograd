@@ -2,20 +2,19 @@ import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
-import { msg, select } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 export function pullRequestAgentThreadActions(
   threads: PullRequestLinkedThreadsResult["threads"],
   task: PullRequestAgentTask,
   canAsk: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): MenuAction[] {
   const active: MenuAction[] = [];
   const settled: MenuAction[] = [];
-
   for (const thread of threads) {
     const action = {
       id: `${task}:${thread.id}`,
@@ -28,10 +27,8 @@ export function pullRequestAgentThreadActions(
       image: "bubble.left.and.bubble.right",
       attributes: { disabled: task !== "ask" && Boolean(thread.archivedAt) },
     };
-
     (thread.settled ? settled : active).push(action);
   }
-
   return [
     ...(canAsk
       ? [{ id: `${task}:new`, title: resolve(msg("Start a new thread")), image: "plus" }]
@@ -46,10 +43,9 @@ export function pullRequestAgentThreadActions(
 export function pullRequestAgentActions(
   pr: PullRequestDetail,
   canWatch: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const term = changeRequestTermKind(sourceControlClients.get(pr.provider).changeRequest);
-
   return [
     {
       task: "ask",

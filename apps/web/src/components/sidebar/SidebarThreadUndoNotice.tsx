@@ -66,10 +66,8 @@ export function SidebarThreadUndoNotice() {
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);
-
   if (summary && summary !== shownSummary) setShownSummary(summary);
   const text = summary ?? shownSummary;
-
   if (!text) return null;
 
   return (

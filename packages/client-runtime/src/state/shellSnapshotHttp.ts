@@ -25,6 +25,8 @@ export interface ShellSnapshotOptions {
   readonly omitOlderSettled?: boolean;
   /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
   readonly resumeFrom?: number;
+  readonly compactShell?: boolean;
+  readonly compactIds?: boolean;
 }
 
 /** `projectIdentities` names the repository identities the snapshot carried. */
@@ -39,12 +41,6 @@ export type ShellHttpAnswer = ShellHttpSnapshot | OrchestrationV2ShellResumable;
 // setups where /api fails but /ws works, such as a proxy that blocks /api.
 const DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS = 20_000;
 
-type ShellSnapshotQuery = {
-  omitIdleSubagents?: string;
-  omitOlderSettled?: string;
-  resumeFrom?: string;
-};
-
 export const fetchEnvironmentShellSnapshot = Effect.fn(
   "clientRuntime.state.fetchEnvironmentShellSnapshot",
 )(function* (
@@ -57,15 +53,15 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
     readonly timeoutMs?: number;
   } & ShellSnapshotOptions,
 ) {
-  const query: ShellSnapshotQuery = {};
-
-  if (input.omitIdleSubagents === true) query.omitIdleSubagents = "1";
-
-  if (input.omitOlderSettled === true) query.omitOlderSettled = "1";
-
-  if (input.resumeFrom !== undefined) query.resumeFrom = String(input.resumeFrom);
-  const endpoint = { query };
-
+  const endpoint = {
+    query: {
+      ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
+      ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
+      ...(input.compactShell === false ? {} : { compactShell: "1" }),
+      ...(input.compactIds === false ? {} : { compactIds: "1" }),
+    },
+  };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -99,12 +95,10 @@ const decodeShellSnapshotResponse = (
     return response.json.pipe(
       Effect.flatMap((json): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
         if (isShellResumable(json)) return Effect.succeed(json);
-
         const projectIdentities =
-          Predicate.isObject(json) && Predicate.isString(json.projectIdentities)
+          Predicate.isObject(json) && typeof json.projectIdentities === "string"
             ? json.projectIdentities
             : undefined;
-
         return decodeShellSnapshotDeferringPullRequests(json).pipe(
           Effect.map((snapshot) =>
             projectIdentities === undefined ? snapshot : { ...snapshot, projectIdentities },
@@ -113,11 +107,9 @@ const decodeShellSnapshotResponse = (
       }),
     );
   }
-
   const statusError = new HttpClientError.HttpClientError({
     reason: new HttpClientError.StatusCodeError({ request: response.request, response }),
   });
-
   return response.json.pipe(
     Effect.flatMap(decodeEnvironmentHttpCommonError),
     Effect.matchEffect({
@@ -144,11 +136,9 @@ export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClien
     // Resolve the DPoP signer optionally: it is only needed for relay/DPoP
     // connections, so the loader must not hard-require it.
     const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-
     const remoteAuthorization = yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
-
     return ShellSnapshotLoader.of({
       load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {
         return fetchEnvironmentShellSnapshot({

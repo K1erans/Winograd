@@ -8,18 +8,19 @@ export function computeThreadContentInsets(input: {
   readonly safeRight: number;
   readonly splitExpanded: boolean;
   readonly isAndroid: boolean;
-}) {
+}): {
+  readonly left: number;
+  readonly right: number;
+  readonly contentWidth: number;
+} {
   const usableWidth = Math.max(0, input.width - input.safeLeft - input.safeRight);
-
   const maxWidth = input.isAndroid
     ? ANDROID_READING_MAX_WIDTH
     : input.splitExpanded
       ? CHAT_CONTENT_MAX_WIDTH
       : null;
-
   const extra =
     maxWidth !== null && usableWidth > maxWidth ? Math.floor((usableWidth - maxWidth) / 2) : 0;
-
   return {
     left: input.safeLeft + extra,
     right: input.safeRight + extra,

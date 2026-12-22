@@ -1,7 +1,4 @@
 import type { DesktopBridge } from "@t3tools/contracts";
-
-type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
-
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,11 +9,9 @@ import * as PrimaryEnvironmentHttpLayer from "./httpLayer";
 
 function createSignal<A>() {
   let resolve!: (value: A) => void;
-
   const promise = new Promise<A>((complete) => {
     resolve = complete;
   });
-
   return { promise, resolve };
 }
 
@@ -59,12 +54,17 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
       value: {
         location: { origin: "t3code://app" },
         desktopBridge: {
+          getLocalEnvironmentBootstrap: () => ({
+            label: "Local environment",
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            bootstrapToken: "desktop-bootstrap-token",
+          }),
           getLocalEnvironmentBearerToken: () => {
             requested.resolve(undefined);
-
             return bearerToken.promise;
           },
-        } satisfies Fixture<DesktopBridge>,
+        } as unknown as DesktopBridge,
       },
     });
 
@@ -72,7 +72,6 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
       const requestFiber = yield* HttpClient.get(
         "http://127.0.0.1:3773/api/connect/link-state",
       ).pipe(Effect.forkChild);
-
       yield* Effect.promise(() => requested.promise);
       expect(fetchMock).not.toHaveBeenCalled();
       bearerToken.resolve("desktop-bearer-token");

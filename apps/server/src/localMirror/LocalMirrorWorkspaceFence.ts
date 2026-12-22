@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Needs O_NOFOLLOW/O_NONBLOCK open flags, lstat, readlink, and case-preserving realpath.
+// oxlint-disable effecttsgo/node-builtin-import -- Needs O_NOFOLLOW/O_NONBLOCK open flags, lstat, readlink, and case-preserving realpath.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -319,15 +319,16 @@ const make = Effect.gen(function* () {
         return yield* blocked(w, r, "vcs_metadata");
       const prefixes = segs.map((_, i) => path.join(root, ...segs.slice(0, i + 1)));
 
-      const probes = yield* Effect.promise(() =>
-        Promise.all(
-          prefixes.map((p) =>
+      const probes = yield* Effect.forEach(
+        prefixes,
+        (p) =>
+          Effect.promise(() =>
             NodeFSP.lstat(p).then(
               (stat) => ({ ok: true as const, stat }),
               (cause) => ({ ok: false as const, cause }),
             ),
           ),
-        ),
+        { concurrency: "unbounded" },
       );
 
       let isSymlink = false;

@@ -34,7 +34,6 @@ function keyboardEvent(
   overrides: KeyboardEventOverrides = {},
 ): TerminalCloseShortcutEvent & { readonly defaultPrevented: boolean } {
   let defaultPrevented = false;
-
   return {
     key: "w",
     code: "KeyW",
@@ -59,11 +58,9 @@ describe("terminal close shortcut guards", () => {
     expect(preventTerminalCloseShortcut(firstPress, keybindings, "Linux x86_64")).toBe(true);
 
     let browserCloseCount = 0;
-
     for (const repeat of [true, true, true]) {
       const event = keyboardEvent({ repeat });
       preventRepeatedTerminalCloseShortcut(event, keybindings, "Linux x86_64");
-
       if (!event.defaultPrevented) browserCloseCount += 1;
     }
 

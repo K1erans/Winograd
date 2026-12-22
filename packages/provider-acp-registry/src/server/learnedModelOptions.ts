@@ -35,26 +35,13 @@ const decodeStored = Schema.decodeUnknownEffect(
     }),
   ),
 );
-
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-
-type LearnedModelHashInput =
-  | string
-  | Pick<
-      AcpRegistrySettings,
-      "source" | "agentId" | "commandPath" | "commandArgs" | "distribution"
-    >;
-
-const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (
-  value: LearnedModelHashInput,
-) {
+const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (value: unknown) {
   const crypto = yield* Digest.Digest;
   const json = yield* encodeJson(value).pipe(Effect.orDie);
-
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(json))
     .pipe(Effect.orDie);
-
   return Hex.encode(digest);
 });
 
@@ -70,8 +57,8 @@ interface LearnedState {
  * Per-model options kept on disk, trusted only for the agent version they were read from.
  * Live sessions replace an entry; discovery only fills models nothing has reported yet.
  */
-export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
-  "createAcpRegistryLearnedModelOptionsStore",
+export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
+  "makeAcpRegistryLearnedModelOptionsStore",
 )(function* (input: {
   readonly cacheDir: string;
   readonly instanceId: ProviderInstanceId;
@@ -79,12 +66,10 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
   const filePath = path.join(
     input.cacheDir,
     `acp-model-options-${yield* hash(input.instanceId)}.json`,
   );
-
   const binding = yield* hash({
     source: input.settings.source,
     agentId: input.settings.agentId,
@@ -92,12 +77,10 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
     commandArgs: input.settings.commandArgs,
     distribution: input.settings.distribution,
   });
-
   const saved = yield* fs.readFileString(filePath).pipe(
     Effect.flatMap(decodeStored),
     Effect.orElseSucceed(() => undefined),
   );
-
   const state = yield* Ref.make<LearnedState>({
     version: null,
     models: new Map(),
@@ -106,9 +89,7 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
         ? { version: saved.version, models: new Map(Object.entries(saved.models)) }
         : undefined,
   });
-
   const lock = yield* Semaphore.make(1);
-
   const persist = (current: LearnedState) =>
     writeFileStringAtomically({
       filePath,
@@ -123,12 +104,10 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
       Effect.tapError(() => Effect.logWarning("Could not save ACP model options.")),
       Effect.ignore,
     );
-
   const update = (next: (current: LearnedState) => LearnedState) =>
     lock.withPermit(
       Ref.modify(state, (current) => {
         const updated = next(current);
-
         return [updated === current ? undefined : updated, updated] as const;
       }).pipe(
         Effect.flatMap((updated) => (updated === undefined ? Effect.void : persist(updated))),
@@ -142,10 +121,8 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
         if (version === null || version === current.version) return current;
         // Options learned before the version was known came from this same binary.
         const learnedThisRun = current.version === null ? current.models : new Map();
-
         const stored =
           current.saved?.version === version ? current.saved.models : new Map<string, never>();
-
         return { version, models: new Map([...stored, ...learnedThisRun]), saved: undefined };
       }),
     learn: (
@@ -155,14 +132,12 @@ export const createAcpRegistryLearnedModelOptionsStore = Effect.fn(
     ) =>
       update((current) => {
         const existing = current.models.get(modelId);
-
         if (
           existing !== undefined &&
           (source === "discovered" || Equal.equals(existing, options))
         ) {
           return current;
         }
-
         return { ...current, models: new Map(current.models).set(modelId, options) };
       }),
     clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
@@ -182,9 +157,7 @@ export function acpRegistryCurrentModelOptions(
   ) {
     return undefined;
   }
-
   const modelOptionIds = new Set(configuration.modelOptionIds ?? []);
-
   return {
     modelId: configuration.currentModelId,
     options: configuration.configOptions.filter((option) => modelOptionIds.has(option.id)),
@@ -198,24 +171,19 @@ export function withAcpRegistryLearnedModelOptions(
 ): ServerProvider {
   if (learned.size === 0) return provider;
   let changed = false;
-
   const models = provider.models.map((model): ServerProviderModel => {
     const options = learned.get(model.slug);
-
     if (model.isCustom || model.isDefault === true || options === undefined) return model;
     const current = model.capabilities?.optionDescriptors ?? [];
     // Levels the model advertises itself (`_meta`) keep their place.
     const missing = options.filter((option) => !current.some(({ id }) => id === option.id));
-
     if (missing.length === 0) return model;
     changed = true;
-
     return {
       ...model,
       capabilities: createModelCapabilities({ optionDescriptors: [...current, ...missing] }),
     };
   });
-
   return changed ? { ...provider, models } : provider;
 }
 
@@ -231,22 +199,17 @@ export function acpRegistryModelsToDiscover(input: {
   const { provider, settings, learned } = input;
   const preferences = settings.providerModelPreferences?.[provider.instanceId];
   const hidden = new Set(preferences?.hiddenModels ?? []);
-
   const rank = (slugs: ReadonlyArray<string>) =>
     new Map(slugs.map((slug, index) => [slug, index] as const));
-
   const favoriteRank = rank(
     (settings.favorites ?? [])
       .filter((favorite) => favorite.provider === provider.instanceId)
       .map((favorite) => favorite.model),
   );
-
   const orderRank = rank(preferences?.modelOrder ?? []);
   const catalogRank = rank(provider.models.map((model) => model.slug));
-
   const ranked = (ranks: ReadonlyMap<string, number>, slug: string) =>
     ranks.get(slug) ?? Number.POSITIVE_INFINITY;
-
   return provider.models
     .filter(
       (model) =>

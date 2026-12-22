@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
@@ -10,12 +11,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { Predicate } from "effect";
-import { msg, useGT } from "gt-react";
+import { mSource, msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { environmentCatalog } from "~/connection/catalog";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {
@@ -28,7 +29,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
-import { stackedThreadToast, toastManager, type StackedThreadToastOptions } from "../ui/toast";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
@@ -38,12 +39,10 @@ type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "hando
 /** Why the composer is closed while a thread moves away, or null when it is open. */
 export function threadHandoffSendBlockReason(
   shell: Pick<EnvironmentThreadShell, "handoff"> | null | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const handoff = shell?.handoff;
-
   if (!threadHandoffClosesComposer(handoff)) return null;
-
   return handoff.state === "departing"
     ? resolve(msg`Moving to ${{ machine: handoff.label }}`)
     : resolve(msg`Continues on ${{ machine: handoff.label }}`);
@@ -52,7 +51,7 @@ export function threadHandoffSendBlockReason(
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A machine the user switched off is not followed: this copy stays.
  */
 export function ThreadHandoffFollower({
   shell,
@@ -60,11 +59,11 @@ export function ThreadHandoffFollower({
   readonly shell: HandoffShell | null | undefined;
 }) {
   const connected = useConnectedEnvironmentIds();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const handoff = shell?.handoff;
-
   if (shell == null || handoff?.state !== "departed") return null;
+  if (environmentTurnedOff(catalog, handoff.environmentId)) return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-
   return connected.includes(handoff.environmentId) ? (
     <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
   ) : (
@@ -92,73 +91,59 @@ export function useThreadHandoffBannerItem(
   const [cancelling, setCancelling] = useState(false);
   const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
-
-  // SAFETY: the empty id only stands in while there is no shell. It matches no server config, and
-  // offersLinkedEnvironments is false without one, so the atom reads false for it.
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
-
   // Adopting is local to this machine, so it does not need linked environments switched on.
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
   );
-
   const handoff = shell?.handoff ?? null;
-
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";
-
-    const adoptItem: ComposerBannerStackItem = {
+    return {
       id: `thread-handoff:${shell.id}:adopt`,
       variant: "info",
       icon: <MonitorUpIcon />,
       title: gt`This thread was moved here over a limited link`,
       description: gt`Its agent can change only what ${{ origin }} started here and cannot use this machine's links, until you make it a normal thread.`,
-    };
-
-    if (!canAdopt) return adoptItem;
-
-    return {
-      ...adoptItem,
-      actions: (
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={adopting}
-          onClick={() => {
-            setAdopting(true);
-            void adopt({
-              environmentId: shell.environmentId,
-              input: { threadId: shell.id },
-            }).then((result) => {
-              setAdopting(false);
-
-              if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result))
-                return;
-              const error = squashAtomCommandFailure(result);
-
-              const toast: StackedThreadToastOptions = {
-                type: "error",
-                title: gt`Could not make it a normal thread`,
-              };
-
-              if (error instanceof Error) toast.description = error.message;
-              toastManager.add(stackedThreadToast(toast));
-            });
-          }}
-        >
-          {gt`Make it a normal thread`}
-        </Button>
-      ),
+      ...(canAdopt
+        ? {
+            actions: (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={adopting}
+                onClick={() => {
+                  setAdopting(true);
+                  void adopt({
+                    environmentId: shell.environmentId,
+                    input: { threadId: shell.id },
+                  }).then((result) => {
+                    setAdopting(false);
+                    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+                    const error = squashAtomCommandFailure(result);
+                    toastManager.add(
+                      stackedThreadToast({
+                        type: "error",
+                        title: gt`Could not make it a normal thread`,
+                        ...(error instanceof Error ? { description: error.message } : {}),
+                      }),
+                    );
+                  });
+                }}
+              >
+                {gt`Make it a normal thread`}
+              </Button>
+            ),
+          }
+        : {}),
     };
   }
-
   if (shell == null || handoff === null) return null;
   const id = `thread-handoff:${shell.id}:${handoff.handoffId}:${handoff.state}`;
   const icon = <MonitorUpIcon />;
   const machine = handoff.label;
-
   switch (handoff.state) {
     case "pending":
       return {
@@ -179,20 +164,15 @@ export function useThreadHandoffBannerItem(
                 input: { threadId: shell.id },
               }).then((result) => {
                 setCancelling(false);
-
-                if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) {
-                  return;
-                }
-
+                if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
                 const error = squashAtomCommandFailure(result);
-
-                const toast: StackedThreadToastOptions = {
-                  type: "error",
-                  title: gt`Could not cancel the move`,
-                };
-
-                if (error instanceof Error) toast.description = error.message;
-                toastManager.add(stackedThreadToast(toast));
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: gt`Could not cancel the move`,
+                    ...(error instanceof Error ? { description: error.message } : {}),
+                  }),
+                );
               });
             }}
           >
@@ -204,7 +184,6 @@ export function useThreadHandoffBannerItem(
       return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-
       return {
         id,
         variant: "info",
@@ -237,42 +216,41 @@ export function useThreadHandoffBannerItem(
         ),
       };
     }
-
-    case "failed": {
+    case "failed":
       if (dismissed.has(handoff.handoffId)) return null;
-
-      const failedItem: ComposerBannerStackItem = {
+      return {
         id,
         variant: "error",
         icon: <TriangleAlertIcon />,
         title: gt`Could not move to ${{ machine }}`,
         description: handoff.lastError,
-      };
-
-      const dismissal = {
+        ...(canMove
+          ? {
+              actions: (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    openThreadHandoffDialog(scopeThreadRef(shell.environmentId, shell.id))
+                  }
+                >
+                  {gt`Try again`}
+                </Button>
+              ),
+            }
+          : {}),
         dismissLabel: gt`Dismiss`,
-        onDismiss: () =>
+        onDismiss: () => {
+          // Hidden here at once; clearing it on the environment closes it on every client.
           appAtomRegistry.set(
             dismissedThreadHandoffsAtom,
             new Set([...dismissed, handoff.handoffId]),
-          ),
+          );
+          void cancel({
+            environmentId: shell.environmentId,
+            input: { threadId: shell.id, handoffId: handoff.handoffId },
+          });
+        },
       };
-
-      if (!canMove) return { ...failedItem, ...dismissal };
-
-      return {
-        ...failedItem,
-        actions: (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => openThreadHandoffDialog(scopeThreadRef(shell.environmentId, shell.id))}
-          >
-            {gt`Try again`}
-          </Button>
-        ),
-        ...dismissal,
-      };
-    }
   }
 }

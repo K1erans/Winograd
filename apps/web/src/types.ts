@@ -28,14 +28,12 @@ import { videoMimeType } from "@t3tools/shared/video";
 export { videoMimeType } from "@t3tools/shared/video";
 
 export type SessionPhase = "disconnected" | "connecting" | "ready" | "running";
-
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
 
 export const DEFAULT_INTERACTION_MODE: ProviderInteractionMode = "default";
 export const DEFAULT_THREAD_TERMINAL_HEIGHT = 280;
 export const DEFAULT_THREAD_TERMINAL_ID = "term-1";
 export const MAX_TERMINALS_PER_GROUP = 4;
-
 export type ProjectScript = ContractProjectScript;
 
 export interface ThreadTerminalGroup {
@@ -62,7 +60,6 @@ export type ChatAttachment = ChatImageAttachment | ChatFileAttachment | ChatUnkn
 export function isImageAttachment(attachment: ChatAttachment): attachment is ChatImageAttachment {
   // Legacy file attachments can be images; unknown types must never be reclassified by name.
   if (attachment.type === "image") return true;
-
   return attachment.type === "file" && imageMimeType(attachment) !== null;
 }
 
@@ -81,6 +78,7 @@ export interface ChatMessage {
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly createdBy?: OrchestrationV2Actor;
@@ -102,17 +100,12 @@ export interface ProposedPlan {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
-
 export type TurnDiffFileChange = ThreadCheckpointSummary["files"][number];
-
 export type TurnDiffSummary = ThreadCheckpointSummary;
 
 export type Project = EnvironmentProject;
-
 export type Thread = EnvironmentThreadShell;
-
 export type ThreadShell = EnvironmentThreadShell;
 
 export type SidebarThreadSummary = EnvironmentThreadShell;
-
 export type ThreadSession = ThreadRuntimeSummary;

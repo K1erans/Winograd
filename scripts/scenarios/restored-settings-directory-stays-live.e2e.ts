@@ -19,17 +19,13 @@ test(
     const active = `${T3_HOME}/active-settings`;
     const previous = `${T3_HOME}/old-settings`;
     const restored = `${T3_HOME}/restored-settings`;
-
     const original = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-
         return yield* fs.readFileString(settingsPath);
       }),
     );
-
     const settings = decodeSettings(original);
-
     const contents = (days: number) =>
       JSON.stringify({
         ...settings,
@@ -47,7 +43,6 @@ test(
         yield* fs.rename(`${settingsPath}.link`, settingsPath);
       }),
     );
-
     try {
       await t3.open("/settings/maintenance");
       const days = screen.getByLabel("Delete old rotated logs in days");
@@ -68,21 +63,18 @@ test(
           yield* fs.rename(restored, active);
         }),
       );
-
       try {
         await expect(days).toHaveValue("8");
       } catch (error) {
         await app.screenshot("retention-after-settings-directory-restore");
         throw error;
       }
-
       await runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           yield* fs.writeFileString(`${active}/settings.json`, contents(9));
         }),
       );
-
       try {
         await expect(days).toHaveValue("9");
         await runPromise(
@@ -100,7 +92,6 @@ test(
           const fs = yield* FileSystem.FileSystem;
           yield* fs.writeFileString(`${settingsPath}.original`, original);
           yield* fs.rename(`${settingsPath}.original`, settingsPath);
-
           for (const directory of [active, previous, restored]) {
             yield* fs.remove(directory, { recursive: true, force: true });
           }

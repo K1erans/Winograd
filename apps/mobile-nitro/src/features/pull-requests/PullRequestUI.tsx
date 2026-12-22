@@ -7,22 +7,26 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-/** A full-width capsule button, like apps/mobile's contrast Button. */
+/** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
 export function PrimaryButton(props: {
   readonly label: string;
   readonly enabled: boolean;
-  readonly color?: ColorValue;
+  readonly tone?: "contrast" | "primary" | "secondary";
   readonly icon?: string;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const foreground = props.enabled ? theme.primaryForeground : theme.tertiary;
-
+  const [background, enabledForeground] =
+    props.tone === "primary"
+      ? [theme.primary, theme.primaryForeground]
+      : props.tone === "secondary"
+        ? [theme.secondaryButton, theme.secondaryButtonForeground]
+        : [theme.foreground, theme.screen];
+  const foreground = props.enabled ? enabledForeground : theme.tertiary;
   return (
     <Pressable
-      onPress={() => {
-        if (props.enabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={!props.enabled}
       layout={{
         height: 50,
         flexDirection: "row",
@@ -31,7 +35,7 @@ export function PrimaryButton(props: {
         alignItems: "center",
       }}
       style={{
-        background: props.enabled ? (props.color ?? theme.primary) : theme.groupedCard,
+        background: props.enabled ? background : theme.groupedCard,
         cornerRadius: 25,
       }}
     >
@@ -47,7 +51,6 @@ export function PrimaryButton(props: {
 export function CardGroup(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   const rows = Children.toArray(props.children);
-
   return (
     <View style={{ background: theme.groupedCard, cornerRadius: 22 }}>
       {rows.map((row, index) => (
@@ -78,7 +81,6 @@ export function CardRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
-
   const content = (
     <View
       layout={{
@@ -139,7 +141,6 @@ export function CardRow(props: {
       ) : null}
     </View>
   );
-
   return props.onPress === undefined ? (
     content
   ) : (
@@ -149,7 +150,6 @@ export function CardRow(props: {
 
 export function SectionHeading(props: { readonly title: string }) {
   const theme = useTheme();
-
   return (
     <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
       {props.title}
@@ -160,9 +160,7 @@ export function SectionHeading(props: { readonly title: string }) {
 /** An actor's avatar, or a tinted circle with their initial. */
 export function Avatar(props: { readonly actor: PullRequestActor | null; readonly size: number }) {
   const theme = useTheme();
-
   if (props.actor?.avatarUrl) return <RemoteImage url={props.actor.avatarUrl} size={props.size} />;
-
   return (
     <View
       layout={{
@@ -188,14 +186,12 @@ export function SkeletonBar(props: {
   readonly flex?: boolean;
 }) {
   const theme = useTheme();
-
   return (
     <View
-      layout={
-        props.flex === true
-          ? { height: props.height }
-          : { height: props.height, width: props.width ?? 48 }
-      }
+      layout={{
+        height: props.height,
+        ...(props.flex === true ? {} : { width: props.width ?? 48 }),
+      }}
       style={{ background: theme.subtle, cornerRadius: Math.min(6, props.height / 2) }}
     />
   );
@@ -203,7 +199,6 @@ export function SkeletonBar(props: {
 
 const DIFF_STATS_LAYOUT = { flexDirection: "row" as const, gap: 4 };
 const countFormatter = new Intl.NumberFormat();
-
 function formatCount(value: number): string {
   return value < 1000 && value > -1000 ? String(value) : countFormatter.format(value);
 }
@@ -213,10 +208,9 @@ export const DiffStats = memo(function DiffStats(props: {
   readonly deletions: number;
 }) {
   const theme = useTheme();
-
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.done}>
+      <Text fontSize={12} fontWeight="medium" color={theme.online}>
         {`+${formatCount(props.additions)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={theme.danger}>
@@ -229,9 +223,7 @@ export const DiffStats = memo(function DiffStats(props: {
 /** Error text in the danger color. */
 export function ErrorText(props: { readonly message: string | null }) {
   const theme = useTheme();
-
   if (props.message === null) return null;
-
   return (
     <Text fontSize={14} color={theme.danger} numberOfLines={0}>
       {props.message}

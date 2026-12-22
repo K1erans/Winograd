@@ -40,7 +40,6 @@ export function useWorktreeRepositoryChoices(
   options?: { readonly revalidateOnReturn?: boolean },
 ): WorktreeRepositoryChoices {
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
-
   const folders = useEnvironmentQuery(
     project !== null && tracksFolders
       ? filesystemEnvironment.listFolders({
@@ -49,7 +48,6 @@ export function useWorktreeRepositoryChoices(
         })
       : null,
   );
-
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsChoice =
     project !== null &&
@@ -60,37 +58,30 @@ export function useWorktreeRepositoryChoices(
         folders: folders.data.folders,
         projectRoot: project.workspaceRoot,
       }).length === 0);
-
   const refreshFolders = useEffectEvent(folders.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the window's return to re-read folders changed outside the app
   useEffect(() => {
     if (!awaitsChoice) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-
     const unsubscribe = subscribeDocumentReturn(() => {
       clearTimeout(timer);
       timer = setTimeout(refreshFolders, RETURN_DEBOUNCE_MS);
     });
-
     return () => {
       unsubscribe();
       clearTimeout(timer);
     };
   }, [awaitsChoice]);
-
   if (project === null || !tracksFolders) return NO_TRACKED_FOLDERS;
-
   if (folders.data === null) {
     // Unknown, whether loading or unreadable: the server decides, so a worktree send it cannot
     // serve fails there and never runs in the original checkouts.
     return { choices: null, tracksGitRepositories: true, refresh: folders.refresh };
   }
-
   const choices = worktreeRepositoryChoices({
     folders: folders.data.folders,
     projectRoot: project.workspaceRoot,
   });
-
   return {
     choices,
     // A repository with no commit yet is no choice, but the worktree is still the server's to plan.

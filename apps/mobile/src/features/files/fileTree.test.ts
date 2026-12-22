@@ -10,9 +10,7 @@ it("prunes unmatched subtrees without losing adjacent rows or their depths", () 
     { kind: "file", path: "root/c/hidden.txt" },
     { kind: "file", path: "tail.txt" },
   ]);
-
   const expanded = new Set(["root", "root/a", "root/b", "root/c"]);
-
   const rows = (searchResultPaths: ReadonlySet<string> | null) =>
     flattenFileTree({ nodes, expanded, searchResultPaths }).map(
       ({ node, depth }) => `${depth}:${node.path}`,

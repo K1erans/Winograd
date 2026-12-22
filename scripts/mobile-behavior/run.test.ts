@@ -10,7 +10,6 @@ it("fails a case when half or more of its graded samples fail", () => {
     failures: [],
     metrics: { backwardPx: value },
   });
-
   expect(
     caseResult("c", "phone", "backwardPx", [row(true, 1), row(true, 3), row(false, 90)]),
   ).toMatchObject({

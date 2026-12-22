@@ -2,13 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { GitCommandError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { ChildProcessSpawner } from "effect/process";
 
 import * as TanStackSource from "../shared/definition.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
@@ -38,38 +36,6 @@ const PULL = {
   changedFiles: null,
 };
 
-interface CheckoutOptions {
-  readonly force?: boolean;
-  readonly remote?: { readonly name: string; readonly url: string };
-}
-
-interface CheckoutInput {
-  cwd: string;
-  reference: string;
-  force?: boolean;
-  context?: SourceControlProviderContext;
-}
-
-function checkoutInput(options: CheckoutOptions) {
-  const input: CheckoutInput = { cwd: "/repo", reference: "42" };
-
-  if (options.force !== undefined) input.force = options.force;
-
-  if (options.remote !== undefined) {
-    input.context = {
-      provider: {
-        kind: TanStackSource.definition.kind,
-        name: "TanStack Source",
-        baseUrl: "https://source.tanstack.com",
-      },
-      remoteName: options.remote.name,
-      remoteUrl: options.remote.url,
-    };
-  }
-
-  return input;
-}
-
 function checkout(options: {
   readonly recordedOwner: string | null;
   readonly isAncestor: boolean;
@@ -79,11 +45,9 @@ function checkout(options: {
   readonly remote?: { readonly name: string; readonly url: string };
 }) {
   const git: Array<string> = [];
-
   const config = new Map<string, string>(
     options.recordedOwner === null ? [] : [[OWNER_KEY, options.recordedOwner]],
   );
-
   const api = TanStackSourceApi.TanStackSourceApi.of({
     request: (input) =>
       input.path === "/repos/acme/web/pulls/42"
@@ -91,14 +55,12 @@ function checkout(options: {
         : Effect.die(`unexpected ${input.path}`),
     response: () => Effect.die("unexpected response read"),
   });
-
   const host = TestSourceControlHost.layer({
     git: {
       resolvePrimaryRemoteName: () => Effect.succeed("origin"),
       ensureRemote: (input) =>
         Effect.sync(() => {
           git.push(`remote ${input.preferredName} ${input.url}`);
-
           return input.url === REMOTE ? "origin" : input.preferredName;
         }),
       fetchRemoteBranch: (input) =>
@@ -119,7 +81,6 @@ function checkout(options: {
       switchRef: (input) =>
         Effect.sync(() => {
           git.push(`switch ${input.refName}`);
-
           return { refName: input.refName };
         }),
       execute: (input) =>
@@ -136,24 +97,40 @@ function checkout(options: {
             )
           : Effect.sync(() => {
               git.push(input.args.join(" "));
-
               return {
-                exitCode: ChildProcessSpawner.ExitCode(0),
+                exitCode: 0,
                 stdout: "",
                 stderr: "",
                 stdoutTruncated: false,
                 stderrTruncated: false,
-              };
+              } as never;
             }),
     },
   });
-
   const run = TanStackSourceSourceControlProvider.make.pipe(
-    Effect.flatMap((provider) => provider.checkoutChangeRequest(checkoutInput(options))),
+    Effect.flatMap((provider) =>
+      provider.checkoutChangeRequest({
+        cwd: "/repo",
+        reference: "42",
+        ...(options.force === undefined ? {} : { force: options.force }),
+        ...(options.remote === undefined
+          ? {}
+          : {
+              context: {
+                provider: {
+                  kind: TanStackSource.definition.kind,
+                  name: "TanStack Source",
+                  baseUrl: "https://source.tanstack.com",
+                },
+                remoteName: options.remote.name,
+                remoteUrl: options.remote.url,
+              },
+            }),
+      }),
+    ),
     Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
     Effect.provide(Layer.merge(host, FileSystem.layerNoop({}))),
   );
-
   return { run, git, config };
 }
 
@@ -163,7 +140,6 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
     () => {
       // An unrelated branch at the pull request's base is an ancestor of its head.
       const { run, git, config } = checkout({ recordedOwner: null, isAncestor: true });
-
       return Effect.gen(function* () {
         const error = yield* Effect.flip(run);
         assert.include(error.detail, "pr-42 was not made for pull request #42");
@@ -177,7 +153,6 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
 
   it.effect("moves the branch it made for the pull request up to the new head", () => {
     const { run, git } = checkout({ recordedOwner: "acme/web#42", isAncestor: true });
-
     return Effect.gen(function* () {
       yield* run;
       assert.deepStrictEqual(
@@ -189,7 +164,6 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
 
   it.effect("keeps local commits on its own branch rather than moving it", () => {
     const { run, git } = checkout({ recordedOwner: "acme/web#42", isAncestor: false });
-
     return Effect.gen(function* () {
       const error = yield* Effect.flip(run);
       assert.include(error.detail, "has commits pull request #42 does not");
@@ -202,7 +176,6 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
     const pull = { head: "acme:fix-thing", headRepo: "acme/web.private" };
     const { run, git, config } = checkout({ recordedOwner: null, isAncestor: true, pull });
     const forced = checkout({ recordedOwner: null, isAncestor: true, pull, force: true });
-
     return Effect.gen(function* () {
       yield* forced.run;
       assert.include(forced.git, "checkout --no-track -B fix-thing refs/remotes/acme/fix-thing --");
@@ -228,7 +201,6 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest from a compa
       pull: { head: "fix-thing", headRepo: "acme/web" },
       remote: { name: "acme", url: "https://source.tanstack.com/@acme/web.private.git" },
     });
-
     return Effect.gen(function* () {
       yield* run;
       assert.include(git, "fetch origin fix-thing:fix-thing");
@@ -240,11 +212,9 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest from a compa
 describe("TanStackSourceSourceControlProvider private pull requests", () => {
   it.effect("asks Source for the companion and opens the pull request as private", () => {
     const requests: Array<{ method: string; path: string; body: unknown }> = [];
-
     const api = TanStackSourceApi.TanStackSourceApi.of({
       request: (input) => {
         requests.push({ method: input.method ?? "GET", path: input.path, body: input.body });
-
         return Effect.succeed(
           JSON.stringify({
             owner: "acme",
@@ -256,9 +226,7 @@ describe("TanStackSourceSourceControlProvider private pull requests", () => {
       },
       response: () => Effect.die("unexpected response read"),
     });
-
     const files = FileSystem.layerNoop({ readFileString: () => Effect.succeed("Body") });
-
     return Effect.gen(function* () {
       const provider = yield* TanStackSourceSourceControlProvider.make;
       const companion = provider.privateChangeRequestRemote;
@@ -303,12 +271,10 @@ describe("TanStackSourceSourceControlProvider private pull requests", () => {
 describe("TanStackSourceSourceControlProvider.makeDiscovery", () => {
   const probe = (environment: NodeJS.ProcessEnv) => {
     const spawned: Array<string> = [];
-
     const api = TanStackSourceApi.TanStackSourceApi.of({
       request: () => Effect.succeed(JSON.stringify({ username: "token-user" })),
       response: () => Effect.die("unused"),
     });
-
     const run = TanStackSourceSourceControlProvider.makeDiscovery.pipe(
       Effect.flatMap((spec) => spec.probe("/repo")),
       Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
@@ -317,7 +283,6 @@ describe("TanStackSourceSourceControlProvider.makeDiscovery", () => {
           process: {
             run: ({ command, args }) => {
               spawned.push([command, ...args].join(" "));
-
               return Effect.die("src must not be spawned");
             },
           },
@@ -326,7 +291,6 @@ describe("TanStackSourceSourceControlProvider.makeDiscovery", () => {
       Effect.provideService(SpawnExecutableResolution, () => undefined),
       Effect.provideService(HostProcess.Environment, environment),
     );
-
     return { run, spawned };
   };
 

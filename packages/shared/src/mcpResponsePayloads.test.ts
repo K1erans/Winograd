@@ -20,9 +20,10 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
       for (const dataLineSeparator of ["\n", "\r", "\r\n"]) {
         const bytes = new TextEncoder().encode(
           `: keep-alive${separator}data: {"id":1,${dataLineSeparator}data: "result":{"text":"café😀"}}${separator}` +
-            'data: {"id":2,"result":{}}\n\ndata: {"id":3}',
+            `event: ping${dataLineSeparator}data: keepalive${separator}` +
+            `event: ping${dataLineSeparator}event${dataLineSeparator}data: {"id":5}${separator}` +
+            `event:message${dataLineSeparator}data: {"id":2,"result":{}}\n\ndata: {"id":3}`,
         );
-
         for (let cut = 0; cut <= bytes.length; cut += 1) {
           const response = new Response(
             new ReadableStream<Uint8Array>({
@@ -34,7 +35,6 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
             }),
             { headers: { "content-type": "text/event-stream" } },
           );
-
           const payloads = yield* Stream.runCollect(
             responsePayloads(response, (cause) => ({
               _tag: "ResponsePayloadError" as const,
@@ -44,17 +44,12 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
               cut,
             })),
           );
-
           expect(
             Array.from(payloads),
             JSON.stringify({ separator, dataLineSeparator, cut }),
-          ).toEqual([
-            { id: 1, result: { text: "café😀" } },
-            { id: 2, result: {} },
-          ]);
+          ).toEqual([{ id: 1, result: { text: "café😀" } }, { id: 5 }, { id: 2, result: {} }]);
         }
       }
-
       const response = new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
@@ -63,7 +58,6 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
         }),
         { headers: { "content-type": "text/event-stream" } },
       );
-
       const payloads = yield* Stream.runCollect(
         responsePayloads(response, (cause) => ({
           _tag: "ResponsePayloadError" as const,
@@ -71,7 +65,6 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
           separator,
         })).pipe(Stream.take(1)),
       );
-
       expect(Array.from(payloads)).toEqual([{ id: 4 }]);
     }
   }),
@@ -80,13 +73,10 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
 it.effect("reads a multi-megabyte SSE event delivered in small chunks", () =>
   Effect.gen(function* () {
     const text = "x".repeat(8 * 1024 * 1024);
-
     const bytes = new TextEncoder().encode(
       `data: ${JSON.stringify({ id: 1, result: { text } })}\n\n`,
     );
-
     let offset = 0;
-
     const response = new Response(
       new ReadableStream<Uint8Array>({
         pull(controller) {
@@ -97,11 +87,9 @@ it.effect("reads a multi-megabyte SSE event delivered in small chunks", () =>
       }),
       { headers: { "content-type": "text/event-stream" } },
     );
-
     const payloads = yield* Stream.runCollect(
       responsePayloads(response, (cause) => ({ _tag: "ResponsePayloadError" as const, cause })),
     );
-
     expect(Array.from(payloads)).toEqual([{ id: 1, result: { text } }]);
   }),
 );
@@ -111,11 +99,9 @@ it.effect("picks the SSE reader from the media type alone, whatever its case", (
     const response = new Response('data: {"id":1}\n\n', {
       headers: { "content-type": "Text/Event-Stream; charset=utf-8" },
     });
-
     const payloads = yield* Stream.runCollect(
       responsePayloads(response, (cause) => ({ _tag: "ResponsePayloadError" as const, cause })),
     );
-
     expect(Array.from(payloads)).toEqual([{ id: 1 }]);
 
     const json = new Response('{"jsonrpc":"2.0","id":1,"result":{}}', {
@@ -123,11 +109,9 @@ it.effect("picks the SSE reader from the media type alone, whatever its case", (
         "content-type": 'application/json; profile="https://example.com/Text/Event-Stream"',
       },
     });
-
     const jsonPayloads = yield* Stream.runCollect(
       responsePayloads(json, (cause) => ({ _tag: "ResponsePayloadError" as const, cause })),
     );
-
     expect(Array.from(jsonPayloads)).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
   }),
 );
@@ -138,7 +122,6 @@ it.effect.each(["text/event-stream"])(
     Effect.gen(function* () {
       const reading = Promise.withResolvers<void>();
       let controller!: ReadableStreamDefaultController<Uint8Array>;
-
       const body = new ReadableStream<Uint8Array>(
         {
           start(value) {
@@ -150,16 +133,12 @@ it.effect.each(["text/event-stream"])(
         },
         { highWaterMark: 0 },
       );
-
       const response = new Response(body, { headers: { "content-type": contentType } });
-
       const consumer = yield* Stream.runDrain(responsePayloads(response, String)).pipe(
         Effect.forkChild,
       );
-
       yield* Effect.promise(() => reading.promise);
       yield* Fiber.interrupt(consumer);
-
       try {
         expect(
           () => controller.enqueue(new TextEncoder().encode("late response bytes")),

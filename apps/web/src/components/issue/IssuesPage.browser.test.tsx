@@ -3,14 +3,16 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
+  type IssueDetail,
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
   who: "all",
@@ -21,44 +23,40 @@ const selectedIssue = {
   scope: "owner/repo",
   key: "7",
 } as const;
-
-// SAFETY: each cast only gives an initial value its wider field type; setup() replaces the
-// registry, the detail reads and the search before any test or mock reads them.
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   loadPage:
     vi.fn<
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
-  registry: null as AtomRegistry.AtomRegistry | null,
+  registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
+  detailAtomFactory: null as
+    | ((target: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly key: string };
+      }) => Atom.Atom<AsyncResult.AsyncResult<IssueDetail, Error>>)
+    | null,
   search: null as Record<string, string> | null,
+  listError: null as string | null,
 }));
-
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
-  // SAFETY: the page only calls the navigate function this hook returns.
   useNavigate: (() => state.navigate) as never,
-  // SAFETY: `selectedIssue` holds every key the issues route's search validator produces.
   useSearch: (() => state.search ?? selectedIssue) as never,
 }));
-
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     ...(await original()),
-    // SAFETY: the real atom holds resolved keybindings too; this one is just never refreshed.
     primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS) as never,
   };
 });
-
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  // SAFETY: the page reads only the id, label and issue capability of each environment.
   useEnvironments: (() => ({
     environments: [
       {
@@ -70,31 +68,26 @@ vi.mock(import("~/state/environments"), async (original) => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
-
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
-
 vi.mock(import("~/state/issues"), async (original) => {
   const actual = await original();
-
   return {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      // SAFETY: the spy forwards to the real detail atom family, so callers get the same atom.
       detail: ((target: Parameters<typeof actual.issueEnvironment.detail>[0]) => {
         state.detailReads.push(JSON.stringify(target));
-
-        return actual.issueEnvironment.detail(target);
+        return state.detailAtomFactory?.(target) ?? actual.issueEnvironment.detail(target);
       }) as never,
     },
     useIssueList: () => ({
       answers: useAtomValue(answers),
-      readAnswers: () => state.registry!.get(answers),
+      readAnswers: () => state.registry.get(answers),
       isPending: false,
-      error: null,
+      error: state.listError,
       refresh: () => {},
       reload: () => {},
       retry: () => {},
@@ -111,16 +104,14 @@ vi.mock(import("~/state/issues"), async (original) => {
       error: null,
       isPending: false,
       truncated: false,
+      assigneeSearch: [],
     }),
   };
 });
-
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
   const { issueEnvironment } = await import("~/state/issues");
-
   return {
-    // SAFETY: the list page command resolves through the test's own loader.
     useAtomCommand: (command, options) =>
       Object.is(command, issueEnvironment.listPage)
         ? (state.loadPage as never)
@@ -139,11 +130,12 @@ function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
   state.detailReads = [];
+  state.detailAtomFactory = null;
   state.search = null;
+  state.listError = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
-
   return { registry, [Symbol.dispose]: () => registry.dispose() };
 }
 
@@ -154,7 +146,6 @@ const cursorKey = "github.com owner/repo";
 
 function issuePage(key: string, title: string, next: string): IssueListResult {
   const tracker = IssueTrackerKind.make("github");
-
   return {
     viewers: {},
     trackers: [
@@ -194,26 +185,38 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 }
 
 describe("IssuesPage selection", () => {
+  it("names issues, not pull requests, when the issue list cannot load", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listError = "The server could not be reached.";
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("Could not load issues")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("pull requests");
+    expect(
+      screen.container.querySelector('[data-slot="empty-media"] svg.lucide-circle-dot'),
+    ).not.toBeNull();
+  });
+
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
     const listOnly = { who: "all", status: "open" };
     state.search = listOnly;
-
     const ui = () => (
       <RegistryContext value={setupState.registry}>
         <IssuesPage />
       </RegistryContext>
     );
-
     await using screen = await render(ui());
     const row = screen.getByRole("button", { name: /Selected issue/ });
-
     const panelOpen = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
         .isOpen;
 
-    // SAFETY: the row is matched by the button role, so its element is an HTMLButtonElement.
     await act(() => (row.element() as HTMLButtonElement).click());
     state.search = selectedIssue;
     await screen.rerender(ui());
@@ -230,5 +233,67 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+
+  it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    const row = screen.getByRole("button", { name: /Selected issue/ });
+    await act(() => (row.element() as HTMLButtonElement).click());
+
+    await act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "C",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+  });
+
+  it("mounts hovered issue detail without re-rendering IssuesPage when it loads", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    const page = issuePage("7", "First issue", "next");
+    setupState.registry.set(answers, [[environmentId, page]]);
+    const detailAtom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(
+      AsyncResult.initial(true),
+    );
+    state.detailAtomFactory = () => detailAtom;
+    let renderCount = 0;
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <Profiler id="issues-page" onRender={() => (renderCount += 1)}>
+          <IssuesPage />
+        </Profiler>
+      </RegistryContext>,
+    );
+    using _timers = fakeTimers();
+
+    const row = screen.getByRole("button", { name: /First issue/ }).element() as HTMLElement;
+    await act(() => row.focus());
+    await act(() => vi.advanceTimersByTime(150));
+    expect(setupState.registry.getNodes().has(detailAtom)).toBe(true);
+    const rendersAfterHover = renderCount;
+
+    const detail = { ...page.entries[0]!, comments: [], events: [] } as unknown as IssueDetail;
+    await act(() => setupState.registry.set(detailAtom, AsyncResult.success(detail)));
+
+    expect(renderCount).toBe(rendersAfterHover);
   });
 });

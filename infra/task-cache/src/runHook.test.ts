@@ -1,23 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises the real native runner and local HTTP collector.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the real native runner and local HTTP collector.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
-import { Predicate } from "effect";
 
 it("rejects invalid setup credentials before installing anything and never prints the token", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-setup-"));
   const token = "private-credential-that-must-not-appear-in-output";
   const server = NodeHttp.createServer((_request, response) => response.writeHead(401).end());
-
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-
-    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
-
+    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
@@ -33,7 +29,6 @@ it("rejects invalid setup credentials before installing anything and never print
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
-
       let output = "";
       child.stdout.on("data", (chunk) => {
         output += chunk;
@@ -44,7 +39,6 @@ it("rejects invalid setup credentials before installing anything and never print
       child.once("error", reject);
       child.once("close", (code) => resolve({ code, output }));
     });
-
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("Credential verification failed (401)");
     expect(result.output).not.toContain(token);
@@ -60,14 +54,12 @@ it("rejects invalid setup credentials before installing anything and never print
 it("installs without masking .profile and configures CI through bash", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-login-"));
   const server = NodeHttp.createServer((_request, response) => response.writeHead(204).end());
-
   const run = (args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(args[0]!, args.slice(1), {
         env: { ...process.env, ...env, HOME: home, NODE_OPTIONS: "" },
         stdio: ["ignore", "pipe", "pipe"],
       });
-
       let output = "";
       child.stdout.on("data", (chunk) => {
         output += chunk;
@@ -78,12 +70,10 @@ it("installs without masking .profile and configures CI through bash", async () 
       child.once("error", reject);
       child.once("close", (code) => (code === 0 ? resolve(output) : reject(new Error(output))));
     });
-
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-
-    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
+    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
     await NodeFSP.writeFile(NodePath.join(home, ".profile"), "export EXISTING_PROFILE=preserved\n");
     await NodeFSP.mkdir(NodePath.join(home, ".config/t3-task-cache"), { recursive: true });
     await NodeFSP.writeFile(
@@ -116,21 +106,17 @@ it("installs without masking .profile and configures CI through bash", async () 
     });
     const values = await NodeFSP.readFile(githubEnv, "utf8");
     expect(values).not.toContain("\nNODE_OPTIONS=");
-
     const bashEnv = values
       .split("\n")
       .find((line) => line.startsWith("BASH_ENV="))
       ?.slice(9);
-
     const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], { BASH_ENV: bashEnv });
     expect(output).toContain("--import=file:");
     expect(output).toContain("/infra/task-cache/src/preload.mjs");
     await NodeFSP.rm(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"));
-
     const missing = await run(["bash", "-c", `node -e 'console.log("missing preload is safe")'`], {
       BASH_ENV: NodePath.join(home, ".config/t3-task-cache/env"),
     });
-
     expect(missing).toContain("missing preload is safe");
 
     await NodeFSP.writeFile(
@@ -155,7 +141,6 @@ it("installs without masking .profile and configures CI through bash", async () 
     expect(await NodeFSP.readdir(NodePath.join(home, ".config/t3-task-cache"))).not.toContain(
       "credentials.json",
     );
-
     const remaining = await run(
       [
         process.execPath,
@@ -166,7 +151,6 @@ it("installs without masking .profile and configures CI through bash", async () 
       ],
       {},
     );
-
     expect(remaining).toContain("node survives uninstall");
   } finally {
     await new Promise<void>((resolve, reject) =>

@@ -16,7 +16,6 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import type { MenuPopupProps } from "./MenuPopup";
 import { isAppSymbolName, SymbolView, type AppSymbolName } from "./AppSymbol.android";
-import { Predicate } from "effect";
 
 // The Compose glyph host consumes touches; run the action here and keep accessibility on the row.
 function MenuIcon(props: {
@@ -27,7 +26,6 @@ function MenuIcon(props: {
   readonly disabled?: boolean;
 }) {
   const { iconSize } = useAndroidControlSizing();
-
   return (
     <RNHostView matchContents modifiers={[size(iconSize, iconSize)]}>
       <Pressable
@@ -42,7 +40,7 @@ function MenuIcon(props: {
           name={props.name}
           size={iconSize}
           type="monochrome"
-          {...(Predicate.isString(props.color) && !props.disabled
+          {...(typeof props.color === "string" && !props.disabled
             ? { tintColor: props.color }
             : {
                 tintColorClassName: props.disabled
@@ -68,7 +66,6 @@ export function MenuPopupItems(
   const muted = colors["--color-foreground-muted"];
   // A fixed native item height clips wrapped labels; a minimum lets each row grow.
   const itemModifiers = [width(props.menuWidth), defaultMinSize({ minHeight: menuItemHeight })];
-
   return (
     <>
       {props.parent ? (
@@ -113,6 +110,8 @@ export function MenuPopupItems(
             <Column>
               <Text
                 style={{ typography: "bodyLarge", ...body }}
+                maxLines={action.title.includes("…") ? 1 : undefined}
+                overflow={action.title.includes("…") ? "ellipsis" : undefined}
                 color={
                   action.attributes?.disabled
                     ? muted
@@ -156,7 +155,6 @@ export function MenuPopupItems(
 export function MenuPopup(props: MenuPopupProps) {
   const { themeVariables: colors } = useAppearancePreferences();
   const items = <MenuPopupItems {...props} />;
-
   if (props.inline) {
     return (
       <NativeThemeHost
@@ -168,7 +166,6 @@ export function MenuPopup(props: MenuPopupProps) {
       </NativeThemeHost>
     );
   }
-
   return (
     <NativeThemeHost
       ignoreSafeAreaKeyboardInsets

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests native helper discovery, stdio NDJSON client hardening (H2/H3/H4/M2/L2), and pure-TS fallback.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests native helper discovery, stdio NDJSON client hardening (H2/H3/H4/M2/L2), and pure-TS fallback.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

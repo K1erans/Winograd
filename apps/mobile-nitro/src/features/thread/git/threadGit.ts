@@ -16,25 +16,21 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type GitRunStackedActionResult,
-  type ProjectId,
   type ScopedThreadRef,
+  type VcsListRefsInput,
+  type VcsRef,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import {
-  dedupeRemoteBranchesWithLocalMatches,
-  resolveAutoFeatureBranchName,
-  sanitizeFeatureBranchName,
-} from "@t3tools/shared/git";
+import { resolveAutoFeatureBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
-import * as Match from "effect/Match";
-import type * as Types from "effect/Types";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m, useMessages } from "../../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../../platform/native.ts";
 import type { DetailRoutes } from "../../../routes.ts";
-import { commandError } from "../../../state/forge.ts";
+import { commandError, formatQueryError } from "../../../state/forge.ts";
+import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import {
   serverEnvironment,
@@ -63,10 +59,6 @@ export interface ThreadGitTarget extends ScopedThreadRef {
   readonly projectId: string;
 }
 
-const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
-  Atom.withLabel("nitro:thread-git:no-status"),
-);
-
 const connectedAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
     get(workspaceConnections.environmentsAtom).some(
@@ -79,19 +71,19 @@ const connectedAtom = Atom.family((environmentId: EnvironmentId) =>
 // Opening a thread or reconnecting its environment refreshes the checkout's status once.
 const statusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
+  makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: connectedAtom,
 });
 
 /** apps/mobile's selected-thread git state: the checkout, its live status and running action. */
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
   const cwd = worktreePath ?? workspaceRoot;
-
   const target: ThreadGitTarget | null =
     cwd === null || workspaceRoot === null || shell === null
       ? null
@@ -103,31 +95,33 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
           branch: shell.branch,
           projectId: shell.projectId,
         };
-
-  const status = AsyncResult.getOrElse(
-    useAtomValue<AsyncResult.AsyncResult<VcsStatusResult | null, unknown>>(
-      cwd === null
-        ? NO_STATUS
-        : vcsEnvironment.status({ environmentId: threadRef.environmentId, input: { cwd } }),
-    ),
-    () => null,
-  );
-
+  const statusAtom =
+    cwd === null
+      ? null
+      : vcsEnvironment.status({ environmentId: threadRef.environmentId, input: { cwd } });
+  const statusResult = useOptionalAtomValue(statusAtom);
+  const refreshStatusQuery = () => {
+    if (statusAtom !== null) appAtomRegistry.refresh(statusAtom);
+  };
+  const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
+  const statusError =
+    statusResult !== null && statusResult._tag === "Failure"
+      ? formatQueryError(statusResult.cause)
+      : null;
   useAtomMount(
     statusRevalidation(cwd === null ? null : { environmentId: threadRef.environmentId, cwd }),
   );
-
   const actionState = useAtomValue(
     vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd }),
   );
-
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-
   return {
     target,
     shell,
     status,
+    statusError,
+    refreshStatusQuery,
     operationLabel: vcsActionLabelText(actionState, m),
     canWrite,
     canChangeBranch: canWrite && canOperate,
@@ -162,15 +156,13 @@ async function refreshStatus(
   options?: { readonly quiet?: boolean; readonly cwd?: string },
 ): Promise<boolean> {
   const cwd = options?.cwd ?? target.cwd;
-
   const execute = () =>
     runAtomCommand(
       appAtomRegistry,
       vcsEnvironment.refreshStatus,
-      { environmentId: target.environmentId, input: { cwd } },
+      { environmentId: target.environmentId, input: { cwd, omitResult: true } },
       { reportFailure: false },
     );
-
   const result = options?.quiet
     ? await execute()
     : await vcsActionManager.track(
@@ -179,17 +171,14 @@ async function refreshStatus(
         { operation: "refresh_status", label: m(msg("Refreshing source control status")) },
         execute,
       );
-
   if (AsyncResult.isFailure(result)) {
     if (!options?.quiet)
       void showAlert(
         m(msg("Couldn't refresh")),
         failureMessage(result, m(msg("Failed to refresh git status."))),
       );
-
     return false;
   }
-
   return true;
 }
 
@@ -211,7 +200,6 @@ async function mutate<T>(
   ) {
     return null;
   }
-
   const result =
     options?.managedExternally === true
       ? await execute()
@@ -221,13 +209,10 @@ async function mutate<T>(
           { operation, label },
           execute,
         );
-
   if (AsyncResult.isFailure(result)) {
     showFailure(failureMessage(result, m(msg("Git action failed."))));
-
     return null;
   }
-
   return result.value;
 }
 
@@ -252,9 +237,7 @@ async function syncThreadBranch(
         { reportFailure: false },
       )
     : null;
-
   await refreshStatus(target, { quiet: true, cwd });
-
   return update !== null && AsyncResult.isFailure(update)
     ? AsyncResult.failure(update.cause)
     : AsyncResult.success(undefined);
@@ -272,14 +255,11 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
         { environmentId: target.environmentId, input: { cwd: target.cwd, refName: branch } },
         { reportFailure: false },
       );
-
       if (AsyncResult.isFailure(result)) return result;
-
       const sync = await syncThreadBranch(target, target.cwd, {
         branch: result.value.refName ?? target.branch,
         worktreePath: target.worktreePath,
       });
-
       return AsyncResult.isFailure(sync) ? AsyncResult.failure(sync.cause) : result;
     },
     { changesThreadBranch: true },
@@ -301,14 +281,11 @@ export function createThreadBranch(target: ThreadGitTarget, branch: string) {
         },
         { reportFailure: false },
       );
-
       if (AsyncResult.isFailure(result)) return result;
-
       const sync = await syncThreadBranch(target, target.cwd, {
         branch: result.value.refName ?? target.branch,
         worktreePath: target.worktreePath,
       });
-
       return AsyncResult.isFailure(sync) ? AsyncResult.failure(sync.cause) : result;
     },
     { changesThreadBranch: true },
@@ -338,14 +315,11 @@ export function createThreadWorktree(
         },
         { reportFailure: false },
       );
-
       if (AsyncResult.isFailure(result)) return result;
-
       const sync = await syncThreadBranch(target, result.value.worktree.path, {
         branch: result.value.worktree.refName,
         worktreePath: result.value.worktree.path,
       });
-
       return AsyncResult.isFailure(sync) ? AsyncResult.failure(sync.cause) : result;
     },
     { changesThreadBranch: true },
@@ -360,7 +334,6 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
       { environmentId: target.environmentId, input: { cwd: target.cwd } },
       { reportFailure: false },
     );
-
     if (AsyncResult.isFailure(result)) return result;
     await refreshStatus(target, { quiet: true });
     showResult(
@@ -368,7 +341,6 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
         ? m(msg("Already up to date"))
         : m(msg`Pulled latest on ${{ branch: result.value.refName }}`),
     );
-
     return result;
   });
 }
@@ -383,51 +355,39 @@ export function runThreadGitAction(
     "run_change_request",
     m(msg("Running source control action")),
     async () => {
-      const actionInput: Types.Mutable<RunVcsStackedActionInput> = {
-        actionId: randomUUID(),
-        action: input.action,
-        threadId: target.threadId,
-      };
-
-      if (input.commitMessage) actionInput.commitMessage = input.commitMessage;
-
-      if (input.featureBranch) actionInput.featureBranch = input.featureBranch;
-
-      if (input.expectedBranch !== undefined) actionInput.expectedBranch = input.expectedBranch;
-
-      if (input.filePaths?.length) actionInput.filePaths = [...input.filePaths];
-
-      if (input.onProgress) actionInput.onProgress = input.onProgress;
-
       const result = await runAtomCommand(
         appAtomRegistry,
         vcsActionManager.runStackedAction({
           environmentId: target.environmentId,
           cwd: target.cwd,
         }),
-        actionInput,
+        {
+          actionId: randomUUID(),
+          action: input.action,
+          ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
+          ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
+          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
+          ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          threadId: target.threadId,
+          ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+        },
         { reportFailure: false },
       );
-
       if (AsyncResult.isFailure(result)) return result;
-
       if (result.value.branch.status === "created" && result.value.branch.name) {
         const sync = await syncThreadBranch(target, target.cwd, {
           branch: result.value.branch.name,
           worktreePath: target.worktreePath,
         });
-
         if (AsyncResult.isFailure(sync)) return AsyncResult.failure(sync.cause);
       } else {
         await refreshStatus(target, { quiet: true });
       }
-
       const { toast } = result.value;
       const prUrl = toast.cta.kind === "open_pr" ? toast.cta.url : undefined;
       showResult(toast.title, toast.description, prUrl, () => {
         if (prUrl) void openThreadPullRequest(navigation, target, prUrl);
       });
-
       return result;
     },
     { managedExternally: true, changesThreadBranch: input.featureBranch === true },
@@ -435,41 +395,46 @@ export function runThreadGitAction(
 }
 
 /** The local branches, read fresh for decisions such as naming a feature branch. */
-async function readLocalBranches(target: ThreadGitTarget) {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    vcsEnvironment.readRefs,
-    {
-      environmentId: target.environmentId,
-      input: { cwd: target.workspaceRoot, limit: 100, refresh: true },
-    },
-    { reportFailure: false },
-  );
-
-  if (AsyncResult.isFailure(result)) {
-    showFailure(failureMessage(result, m(msg("Failed to refresh branches."))));
-
-    return null;
+async function readLocalBranches(target: ThreadGitTarget): Promise<ReadonlyArray<VcsRef> | null> {
+  // Auto feature branch names must avoid every local ref, not just the first page.
+  const refs: VcsRef[] = [];
+  let cursor: number | null = 0;
+  while (cursor !== null) {
+    const input: VcsListRefsInput = {
+      cwd: target.workspaceRoot,
+      refKind: "local",
+      limit: 100,
+      cursor,
+      refresh: cursor === 0,
+    };
+    const page = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.readRefs,
+      { environmentId: target.environmentId, input },
+      { reportFailure: false },
+    );
+    if (AsyncResult.isFailure(page)) {
+      showFailure(failureMessage(page, m(msg("Failed to refresh branches."))));
+      return null;
+    }
+    for (const branch of page.value.refs) {
+      if (!branch.isRemote) refs.push(branch);
+    }
+    const nextCursor: number | null = page.value.nextCursor;
+    cursor = nextCursor !== null && nextCursor > cursor ? nextCursor : null;
   }
-
-  return dedupeRemoteBranchesWithLocalMatches(result.value.refs).filter(
-    (branch) => !branch.isRemote,
-  );
+  return refs;
 }
 
 /** Pops back to the thread, so it shows the action's progress. */
 export function returnToThread(navigation: Navigation, target: ScopedThreadRef) {
   const state = navigation.getState();
-
-  // SAFETY: the assertion sits behind the `route.name === "Thread"` check, and a Thread route carries DetailRoutes["Thread"] params (or none).
   const index = state.routes.findLastIndex(
     (route) =>
       route.name === "Thread" &&
       (route.params as DetailRoutes["Thread"] | undefined)?.threadId === target.threadId,
   );
-
   const count = state.index - index;
-
   if (index >= 0 && count > 0) navigation.pop(count);
 }
 
@@ -477,12 +442,7 @@ export type TermKind = "pr" | "mr" | "cr";
 
 export function termKind(status: VcsStatusResult | null): TermKind {
   const { singular } = changeRequestTerminologyFor(status);
-
-  return Match.value(singular).pipe(
-    Match.when("merge request", () => "mr" as const),
-    Match.when("change request", () => "cr" as const),
-    Match.orElse(() => "pr" as const),
-  );
+  return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
 }
 
 /** Opens a change request in its PR screen when a project here reads it, else in Safari. */
@@ -492,34 +452,27 @@ export function openThreadPullRequest(
   url: string,
 ) {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-
-  // SAFETY: target.projectId is always a project id read from a thread shell, a project or a route's projectId; ProjectId is a type-only brand over that string.
   const link = resolveChangeRequestLinkTarget({
     url,
     projects,
     configLoaded: (environmentId) =>
       appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
     environmentId: target.environmentId,
-    projectId: target.projectId as ProjectId,
+    projectId: target.projectId as never,
     lendHostProject: true,
   });
-
   if (link === null) {
     openUrl(url);
-
     return;
   }
-
-  const params: Types.Mutable<DetailRoutes["PullRequest"]> = {
+  navigation.push("PullRequest", {
     environmentId: target.environmentId,
     projectId: link.project.id,
     repository: link.repository,
     number: link.number,
     title: `#${link.number}`,
-  };
-
-  if (link.host !== undefined) params.host = link.host;
-  navigation.push("PullRequest", params);
+    ...(link.host === undefined ? {} : { host: link.host }),
+  });
 }
 
 export function openExistingPullRequest(
@@ -529,7 +482,6 @@ export function openExistingPullRequest(
 ) {
   const term = termKind(status);
   const url = status?.pr?.state === "open" ? status.pr.url : null;
-
   if (url === null) {
     void showAlert(
       m(
@@ -539,10 +491,8 @@ export function openExistingPullRequest(
         msg`${select({ term }, { mr: "This branch does not have an open merge request.", cr: "This branch does not have an open change request.", other: "This branch does not have an open pull request." })}`,
       ),
     );
-
     return;
   }
-
   openThreadPullRequest(navigation, target, url);
 }
 
@@ -572,7 +522,6 @@ export async function runThreadGitActionWithPrompt(
   if (!git.canWrite) return;
   const action = confirmableAction(input.action);
   const branchName = git.status?.refName;
-
   if (
     branchName &&
     action !== null &&
@@ -584,10 +533,8 @@ export async function runThreadGitActionWithPrompt(
       threadId: git.target.threadId,
       confirmAction: action,
     });
-
     return;
   }
-
   returnToThread(navigation, git.target);
   await runThreadGitAction(git.target, input, navigation);
 }
@@ -605,32 +552,24 @@ export async function continueDefaultBranchAction(
 ) {
   if (featureBranch ? !git.canChangeBranch : !git.canWrite) return;
   returnToThread(navigation, git.target);
-
   if (!featureBranch) {
-    const input: Types.Mutable<GitActionRequestInput> = { action };
-
-    if (expectedBranch !== undefined) input.expectedBranch = expectedBranch;
-
-    await runThreadGitAction(git.target, input, navigation);
-
+    await runThreadGitAction(
+      git.target,
+      { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
+      navigation,
+    );
     return;
   }
-
   if (action === "commit_push" || action === "commit_push_pr") {
     await runThreadGitAction(git.target, { action, featureBranch: true }, navigation);
-
     return;
   }
-
   const branches = await readLocalBranches(git.target);
-
   if (branches === null) return;
-
   const created = await createThreadBranch(
     git.target,
     resolveAutoFeatureBranchName(branches.map((branch) => branch.name)),
   );
-
   if (created === null) return;
   await runThreadGitAction(git.target, { action }, navigation);
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect's spawner has no windowsVerbatimArguments option.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's spawner has no windowsVerbatimArguments option.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Cause from "effect/Cause";
@@ -14,15 +14,12 @@ export type WindowsVerbatimSpawner = (
 export const awaitDetachedSpawn = (spawn: () => NodeChildProcess.ChildProcess) =>
   Effect.callback<void, Error>((resume) => {
     let child: NodeChildProcess.ChildProcess;
-
     try {
       child = spawn();
     } catch (error) {
       resume(Effect.fail(error instanceof Error ? error : new Cause.UnknownError(error)));
-
       return;
     }
-
     child.once("error", (error) => resume(Effect.fail(error)));
     child.once("spawn", () => {
       child.unref();

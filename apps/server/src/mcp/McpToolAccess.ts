@@ -4,6 +4,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
+  type RunId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
   assertNotLinked,
@@ -66,7 +68,6 @@ let declare: <P, A, E, R>(
 type RemoteCheck<P> = (
   params: P,
 ) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
-
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
 
 /** What a call answered in a linked environment does here before it returns. */
@@ -75,7 +76,6 @@ type Forwarded<P, A, E, R> = (
   environmentId: EnvironmentId,
   result: A,
 ) => Effect.Effect<A, E, R>;
-
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
@@ -86,7 +86,6 @@ interface CheckedHandler extends Struct.Lambda {
   <Handler>(declaration: Declaration<Handler>): Handler;
   readonly "~lambda.out": CheckedHandlerOf<this["~lambda.in"]>;
 }
-
 let checkedHandler: CheckedHandler;
 
 let handlersLayer: <Tools extends Record<string, Tool.Any>, EX, RX>(
@@ -115,7 +114,6 @@ export class Declaration<out Handler> {
         builtHere,
         handle,
         remote,
-        // SAFETY: stored erased and only read back by forwardedOf, whose callers restore the declared P and A.
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
@@ -169,12 +167,14 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
-export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+export const actsAsCaller = <P, A, E, R>(
+  handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
+) =>
   declare(
     (params: P) =>
       requireThreadCaller.pipe(
         Effect.andThen(writingCaller),
-        Effect.flatMap(() => handle(params)),
+        Effect.flatMap(({ caller }) => handle(params, caller?.activeRunId ?? null)),
       ),
     undefined,
   );
@@ -188,7 +188,7 @@ export const writes = <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   options?: {
     /** Whether a linked caller may make it, as for uploads its own sends need. */
-    readonly linkedCallers?: "allowed";
+    readonly linkedCallers?: "allowed" | { readonly refused: string };
   },
 ) =>
   declare(
@@ -197,7 +197,10 @@ export const writes = <P, A, E, R>(
         Effect.tap((caller) =>
           options?.linkedCallers === "allowed"
             ? Effect.void
-            : assertNotLinked(caller, "change this environment's scheduled tasks"),
+            : assertNotLinked(
+                caller,
+                options?.linkedCallers?.refused ?? "change this environment's scheduled tasks",
+              ),
         ),
         Effect.flatMap(() => handle(params)),
       ),
@@ -216,7 +219,6 @@ export const writesOwnerWork = <P, A, E, R>(
     Effect.tap((caller) => assertNotLinked(caller, what)),
     Effect.tap((caller) => assertBroadestAccess(caller, what)),
   );
-
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
     () => check,
@@ -242,23 +244,18 @@ export const writesThreads = <P, A, E, R>(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-
         for (const threadId of threads(params)) {
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-
           const target = yield* caller.threads
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
-
           if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target);
+            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
           }
         }
-
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-
         return yield* handle(params).pipe(
           Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
           Effect.catch((error) =>
@@ -304,7 +301,6 @@ export const startsThreads = <P, A, E, R>(
 ) => {
   const started = Effect.fn("McpToolAccess.started")(function* (caller: Caller, params: P) {
     const requested = modes(params);
-
     return {
       runtimeMode: yield* resolveRuntimeMode(caller.limits.runtimeMode, requested.runtimeMode),
       interactionMode: yield* resolveInteractionMode(
@@ -314,14 +310,11 @@ export const startsThreads = <P, A, E, R>(
       linkOrigin: callerLinkOrigin(caller),
     } satisfies StartedModes;
   });
-
   return declare(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-
         if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
-
         return yield* handle(params, yield* started(caller, params));
       }),
     (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
@@ -334,11 +327,9 @@ export const either = <P, A, E, R, A2, E2, R2>(
   first: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   second: Declaration<(params: P) => Effect.Effect<A2, E2, R2>>,
 ) => {
-  // SAFETY: both declarations were built for handlers taking P, so their remote checks take P too.
   const remotes = [remoteCheckOf(first), remoteCheckOf(second)] as ReadonlyArray<
     RemoteCheck<P> | undefined
   >;
-
   return declare(
     (params: P): Effect.Effect<A | A2, E | E2, R | R2> =>
       useFirst(params) ? checkedHandler(first)(params) : checkedHandler(second)(params),
@@ -361,16 +352,14 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
 ) =>
-  declare<P, A, E | E2, R | R2>(
-    checkedHandler(declaration),
-    // SAFETY: `declaration` was built for a handler taking P, so its remote check takes P too.
+  declare(
+    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     forwarded,
   );
 
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
-
 const changesEnvironment = "change projects or environment settings";
 
 /** Recheck after waits before writing; caller modes may have changed. */
@@ -397,7 +386,6 @@ export const writesEnvironment = <P, A, E, R>(
       assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
     ),
   );
-
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.
@@ -449,7 +437,6 @@ const checkedHandlers = <Handlers>(declarations: Declarations<Handlers>): Handle
  */
 const takesLinkedEnvironment = (tool: Tool.Any) => {
   const parameters: unknown = tool.parametersSchema;
-
   return (
     Predicate.hasProperty(parameters, "fields") &&
     Predicate.hasProperty(parameters.fields, "environmentId") &&
@@ -467,11 +454,6 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
 ]);
 
-/** A linked-environment tool's arguments; the rest are the tool's own. */
-interface LinkedToolParams {
-  readonly environmentId?: EnvironmentId;
-}
-
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
@@ -485,14 +467,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-  const handlers = new Map<string, unknown>(Object.entries(checked));
-
+  const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
-
     if (tool === undefined) continue;
     const remote = remoteCheckOf(declaration);
-
     if (
       remote === undefined &&
       !THREAD_ONLY.has(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen))
@@ -500,49 +479,48 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       return yield* Effect.die(
         `${name} acts as its calling thread, so outside clients must not be offered it.`,
       );
-
     if (!takesLinkedEnvironment(tool)) continue;
-
-    // SAFETY: the declaration for this tool was built with the tool's own params, success and failure.
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
-
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
       );
-
-    // SAFETY: `handlers` started as `checked`, whose entry for this tool is its checked handler.
-    const here = handlers.get(name) as (
-      params: Omit<LinkedToolParams, "environmentId">,
+    const here = handlers[name] as (
+      params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
-
-    handlers.set(name, ({ environmentId, ...params }: LinkedToolParams) =>
+    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
-
         if (target === undefined) return yield* here(params);
-
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        // SAFETY: the declaration's remote check was built for this tool's params.
         yield* (remote as RemoteCheck<typeof params>)(params);
-
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
           environmentId,
         });
-
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
-      }),
-    );
+      });
   }
-
-  // SAFETY: every key still holds the checked handler or its forwarding wrapper for the same tool.
-  return Object.fromEntries(handlers) as Toolkit.HandlersFrom<Tools>;
+  // The MCP result of a declared failure is its message, so its code is noted here for analytics.
+  for (const [name, handle] of Object.entries(handlers)) {
+    handlers[name] = (params: unknown) =>
+      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
+        params,
+      ).pipe(
+        Effect.tapError(
+          Effect.fnUntraced(function* (error) {
+            const failure = yield* ToolFailures.ToolCallFailure;
+            const code = ToolFailures.declaredFailureCode(error);
+            if (failure !== undefined && code !== undefined) failure.code = code;
+          }),
+        ),
+      );
+  }
+  return handlers as Toolkit.HandlersFrom<Tools>;
 });
 
 export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
@@ -552,7 +530,6 @@ export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX =
   // Checked as soon as they are given, so a forged declaration fails here.
   const withDeclarations = (declarations: Handlers<Tools>) =>
     routed(toolkit, declarations, checkedHandlers(declarations));
-
   return handlersLayer(
     toolkit.toLayer(
       Effect.isEffect(build) ? Effect.flatMap(build, withDeclarations) : withDeclarations(build),

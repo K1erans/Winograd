@@ -43,6 +43,11 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
@@ -63,6 +68,44 @@ export interface CostQuality {
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: "complete" | "partial" | "unavailable";
+}
+
+export class CacheSavings {
+  #hasRecords = false;
+  #hasPriced = false;
+  #hasUnknown = false;
+  amount = 0;
+
+  add(bucket: UsageBucket): void {
+    this.#hasRecords ||= bucket.records > 0;
+    const cached = bucket.totals.cachedInputTokens;
+    if (cached === 0) return;
+    this.amount += bucket.cacheSavingsUsd;
+    const priced = bucket.pricedCachedInputTokens;
+    if (priced !== undefined) {
+      this.#hasPriced ||= priced > 0;
+      this.#hasUnknown ||= priced < cached;
+      return;
+    }
+    // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+    const category = bucket.categoryCostUsd;
+    const known =
+      bucket.unpricedRecords === 0 &&
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : bucket.costUsd -
+            (category.input + category.cacheRead + category.cacheWrite + category.output) <
+          1e-5);
+    this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
+    this.#hasUnknown ||= !known;
+  }
+
+  get status(): CostQuality["cacheSavingsStatus"] {
+    if (!this.#hasRecords) return "unavailable";
+    if (!this.#hasUnknown) return "complete";
+    return this.#hasPriced ? "partial" : "unavailable";
+  }
 }
 
 export interface CategoryCost {
@@ -125,25 +168,19 @@ export function sourceIdentity(
   fingerprints: Iterable<UsageSourceFingerprint>,
 ): (fingerprint: UsageSourceFingerprint) => string {
   const parent = new Map<string, string>();
-
   const find = (key: string): string => {
     const next = parent.get(key);
-
     if (next === undefined || next === key) return key;
     const root = find(next);
     parent.set(key, root);
-
     return root;
   };
-
   for (const fingerprint of fingerprints) {
     if (fingerprint.physicalSourceId === undefined) continue;
     const legacy = find(fingerprintKey(fingerprint));
     const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
-
     if (legacy !== physical) parent.set(legacy, physical);
   }
-
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
 
@@ -151,7 +188,6 @@ function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly 
   const providerSources = summary.sources.filter(
     (entry) => entry.fingerprint.provider === source.fingerprint.provider,
   );
-
   return summary.buckets.filter(
     (bucket) =>
       bucket.provider === source.fingerprint.provider &&
@@ -164,22 +200,19 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
-interface ClaimedSources {
+function claimSources(
+  environments: readonly EnvironmentUsage[],
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+): {
   readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
-}
-
-function claimSources(
-  environments: readonly EnvironmentUsage[],
-  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
-): ClaimedSources {
+} {
   const ownerScanByFingerprint = new Map<
     string,
     { environment: EnvironmentUsage; source: UsageSource }
   >();
-
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
   const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
   const sessionsByFingerprint = new Map<string, number>();
@@ -196,12 +229,10 @@ function claimSources(
       for (const source of environment.summary.sources) {
         if (source.status !== status) continue;
         const key = sourceKey(source.fingerprint);
-
         if (ownerScanByFingerprint.has(key)) {
           duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
           continue;
         }
-
         ownerScanByFingerprint.set(key, { environment, source });
         sessionsByFingerprint.set(key, source.distinctSessions);
       }
@@ -214,7 +245,6 @@ function claimSources(
       if (source.status !== "partial") continue;
       const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
-
       // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
@@ -224,28 +254,21 @@ function claimSources(
       ) {
         continue;
       }
-
       let seen = seenBucketKeysByFingerprint.get(key);
-
       if (seen === undefined) {
         seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
         seenBucketKeysByFingerprint.set(key, seen);
       }
-
       const supplemental =
         supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
-
       let added = false;
-
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
-
         if (seen.has(cell)) continue;
         seen.add(cell);
         supplemental.add(bucket);
         added = true;
       }
-
       if (!added) continue;
       supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
       sessionsByFingerprint.set(
@@ -263,26 +286,22 @@ function claimSources(
   };
 }
 
-interface OwnedContribution {
-  readonly buckets: readonly UsageBucket[];
-  readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
-}
-
 function ownedContribution(
   environment: EnvironmentUsage,
   ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
   supplementalBuckets: ReadonlySet<UsageBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
-): OwnedContribution {
+): {
+  readonly buckets: readonly UsageBucket[];
+  readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
+} {
   const ownedProviders = new Set<UsageProviderKind>();
   const ownedSources = new Set<string>();
   const sessionsByProvider = new Map<UsageProviderKind, number>();
-
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
     const key = sourceKey(source.fingerprint);
-
     // By source, not environment: one server can reach a directory through two
     // mounts, and only the winning reading may count.
     if (ownerScanByFingerprint.get(key)?.source === source) {
@@ -297,7 +316,6 @@ function ownedContribution(
       );
     }
   }
-
   return {
     buckets: environment.summary.buckets.filter(
       (bucket) =>
@@ -343,6 +361,7 @@ const EMPTY_MERGED: MergedUsage = {
     modelPricedShare: 0,
     unpricedShare: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsStatus: "unavailable",
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
@@ -359,7 +378,6 @@ export function mergeUsage(
 
   const current: EnvironmentUsage[] = [];
   const contractMismatches: UsageContractMismatch[] = [];
-
   for (const environment of environments) {
     if (
       isCompatibleUsageContractVersion(environment.summary.contractVersion, expectedContractVersion)
@@ -382,7 +400,6 @@ export function mergeUsage(
       environment.summary.sources.map((source) => source.fingerprint),
     ),
   );
-
   const {
     ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
@@ -398,7 +415,7 @@ export function mergeUsage(
   let reasoningTokens = 0;
   let records = 0;
   let sessions = 0;
-  let cacheSavingsUsd = 0;
+  const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -408,7 +425,6 @@ export function mergeUsage(
     UsageProviderKind,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
   >();
-
   const modelAccumulator = new Map<
     string,
     {
@@ -421,7 +437,6 @@ export function mergeUsage(
       unpricedTokens: number;
     }
   >();
-
   const dailyAccumulator = new Map<
     string,
     {
@@ -430,7 +445,6 @@ export function mergeUsage(
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
     }
   >();
-
   const hourlyAccumulator = new Map<
     string,
     {
@@ -441,7 +455,6 @@ export function mergeUsage(
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
     }
   >();
-
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
@@ -452,21 +465,17 @@ export function mergeUsage(
       sessionsByFingerprint,
       sourceKey,
     );
-
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
-
       if (providerSessions === 0) continue;
-
       const provider = providerAccumulator.get(providerKind) ?? {
         costUsd: 0,
         totalTokens: 0,
         records: 0,
         sessions: 0,
       };
-
       provider.sessions += providerSessions;
       providerAccumulator.set(providerKind, provider);
     }
@@ -475,7 +484,7 @@ export function mergeUsage(
       const tokens = bucketTokens(bucket);
 
       costUsd += bucket.costUsd;
-      cacheSavingsUsd += bucket.cacheSavingsUsd;
+      savings.add(bucket);
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -483,16 +492,13 @@ export function mergeUsage(
       reasoningTokens += bucket.totals.reasoningTokens;
       records += bucket.records;
       unpricedRecords += bucket.unpricedRecords;
-
       if (bucket.costSource === "providerReported") providerReportedRecords += bucket.records;
-
       if (bucket.categoryCostUsd !== undefined) {
         categoryCost.input += bucket.categoryCostUsd.input;
         categoryCost.cacheRead += bucket.categoryCostUsd.cacheRead;
         categoryCost.cacheWrite += bucket.categoryCostUsd.cacheWrite;
         categoryCost.output += bucket.categoryCostUsd.output;
       }
-
       speedCost.fast += bucket.fastCostUsd ?? 0;
       speedCost.ultrafast += bucket.ultrafastCostUsd ?? 0;
       speedCost.premium += bucket.speedPremiumUsd ?? 0;
@@ -503,14 +509,12 @@ export function mergeUsage(
         records: 0,
         sessions: 0,
       };
-
       provider.costUsd += bucket.costUsd;
       provider.totalTokens += tokens;
       provider.records += bucket.records;
       providerAccumulator.set(bucket.provider, provider);
 
       const modelKey = `${bucket.provider} ${bucket.model}`;
-
       const model = modelAccumulator.get(modelKey) ?? {
         provider: bucket.provider,
         costUsd: 0,
@@ -526,7 +530,6 @@ export function mergeUsage(
         unpricedRecords: 0,
         unpricedTokens: 0,
       };
-
       model.costUsd += bucket.costUsd;
       model.totalTokens += tokens;
       model.tokens = {
@@ -538,13 +541,11 @@ export function mergeUsage(
       };
       model.records += bucket.records;
       model.unpricedRecords += bucket.unpricedRecords;
-
       if (bucket.unpricedTokens !== undefined) {
         model.unpricedTokens += bucket.unpricedTokens;
       } else if (bucket.records > 0) {
         model.unpricedTokens += (tokens * bucket.unpricedRecords) / bucket.records;
       }
-
       modelAccumulator.set(modelKey, model);
 
       const day = dailyAccumulator.get(bucket.day) ?? {
@@ -552,7 +553,6 @@ export function mergeUsage(
         totalTokens: 0,
         byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
       };
-
       day.costUsd += bucket.costUsd;
       day.totalTokens += tokens;
       const dayProvider = day.byProvider.get(bucket.provider) ?? { costUsd: 0, totalTokens: 0 };
@@ -569,15 +569,12 @@ export function mergeUsage(
           totalTokens: 0,
           byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
         };
-
         hour.costUsd += bucket.costUsd;
         hour.totalTokens += tokens;
-
         const hourProvider = hour.byProvider.get(bucket.provider) ?? {
           costUsd: 0,
           totalTokens: 0,
         };
-
         hourProvider.costUsd += bucket.costUsd;
         hourProvider.totalTokens += tokens;
         hour.byProvider.set(bucket.provider, hourProvider);
@@ -647,7 +644,8 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
     },
     categoryCost: {
       ...categoryCost,

@@ -18,7 +18,6 @@ describe("nextTextGeneratorId", () => {
         },
       },
     };
-
     const providers = [{ instanceId: ProviderInstanceId.make("openai-3") }];
 
     expect(nextTextGeneratorId("openai", settings, providers)).toBe("openai-4");

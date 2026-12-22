@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ArchivedShellSnapshot,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -10,7 +11,6 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { threadKey } from "./entities.ts";
 import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
-import { Predicate } from "effect";
 
 export interface ArchivedSnapshotEntry {
   readonly environmentId: EnvironmentId;
@@ -24,7 +24,7 @@ export interface ArchivedThreadSnapshotsState {
 }
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
-const environmentIdOrder: Order.Order<EnvironmentId> = Order.String;
+const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
 
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
@@ -38,7 +38,6 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
   if (key.length === 0) {
     return [];
   }
-
   return pipe(
     key.split(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
     Arr.map((environmentId) => EnvironmentId.make(environmentId)),
@@ -72,11 +71,9 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
         isLoading ||= result.waiting;
 
         const snapshot = AsyncResult.getOrElse(result, () => null);
-
         if (snapshot !== null) {
           snapshots.push({ environmentId, snapshot });
         }
-
         // A page that has not arrived still counts, so its tags apply to children elsewhere.
         environments.push({
           environmentId,
@@ -84,7 +81,7 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
           hiddenTags: get(options.hiddenThreadTagsAtom(environmentId)),
         });
 
-        if (error === null && Predicate.isTagged(result, "Failure")) {
+        if (error === null && result._tag === "Failure") {
           error = "Failed to load archived threads.";
         }
       }
@@ -92,24 +89,32 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       // One pass over every environment's page, so archived tasks follow parents archived elsewhere.
       // Any connected machine may hide an unloaded parent, so the global flag decides, not the scope.
       const hidingAnywhere = get(options.anyEnvironmentHidingAtom);
-
+      const live = new Set(get(options.liveThreadRefsAtom).map(threadKey));
       const hidden = hiddenThreadKeys(
         environments,
         get(options.hiddenThreadKeysAtom),
-        hidingAnywhere ? new Set(get(options.liveThreadRefsAtom).map(threadKey)) : undefined,
+        hidingAnywhere ? live : undefined,
         hidingAnywhere,
       );
-
-      if (hidden.size === 0) return { snapshots, error, isLoading };
-
+      // Unarchiving is not a shell removal, so this page is not refetched when another client
+      // unarchives a thread; the thread is live again and no longer belongs here.
+      const shown = (environmentId: EnvironmentId, thread: { readonly id: ThreadId }) => {
+        const key = threadKey({ environmentId, threadId: thread.id });
+        return !hidden.has(key) && !live.has(key);
+      };
+      if (
+        snapshots.every(({ environmentId, snapshot }) =>
+          snapshot.threads.every((thread) => shown(environmentId, thread)),
+        )
+      ) {
+        return { snapshots, error, isLoading };
+      }
       return {
         snapshots: snapshots.map(({ environmentId, snapshot }) => ({
           environmentId,
           snapshot: {
             ...snapshot,
-            threads: snapshot.threads.filter(
-              (thread) => !hidden.has(threadKey({ environmentId, threadId: thread.id })),
-            ),
+            threads: snapshot.threads.filter((thread) => shown(environmentId, thread)),
           },
         })),
         error,

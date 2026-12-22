@@ -11,31 +11,22 @@ import { steadyNavigationThreadShellsAtom } from "./threads";
 
 vi.mock("./atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
-
   return { appAtomRegistry: AtomRegistry.make() };
 });
-
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     steadyNavigationThreadShellsAtom: Atom.make([]).pipe(Atom.keepAlive),
   };
 });
-
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return { environmentServerConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive) };
 });
-
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };
 });
-
-// SAFETY: the mocked ./threads module above exports this atom as a keepAlive Atom.make([]), which is writable with the shell list.
 const shellsAtom = steadyNavigationThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[],
   readonly EnvironmentThreadShell[]
@@ -49,9 +40,7 @@ function fixture() {
       createdAt: `2026-06-01T0${2 - index}:00:00.000Z`,
     }),
   );
-
   appAtomRegistry.set(shellsAtom, rows);
-
   const pending = createPendingThreadOrder({
     section: "active",
     ordered: rows,
@@ -62,9 +51,7 @@ function fixture() {
       { id: "env:a", orderKey: "bb" },
     ],
   });
-
   const start = () => beginPendingThreadOrder(pending);
-
   const upsert = (id: string, key: string) => {
     const current = appAtomRegistry.get(shellsAtom);
     appAtomRegistry.set(
@@ -72,7 +59,6 @@ function fixture() {
       current.map((row) => (row.id === id ? { ...row, activeOrderKey: key } : row)),
     );
   };
-
   return { rows, start, upsert };
 }
 

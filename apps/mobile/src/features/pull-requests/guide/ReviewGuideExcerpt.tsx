@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -13,7 +13,6 @@ import { useNativeReviewDiffBridge } from "../../review/useNativeReviewDiffBridg
 import { useAppearanceCodeSurface } from "../../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { PullRequestMarkdown } from "../PullRequestMarkdown";
-import { Predicate } from "effect";
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -32,19 +31,19 @@ export function ReviewGuideExcerpt({
   const messages = useMessages();
   const { nativeReviewDiffStyle, codeWordBreak } = useAppearanceCodeSurface();
   const { themeAppearance } = useAppearancePreferences();
+  const locale = useLocale();
   const slice = excerptPatch(file, excerpt);
-
   const data = (() => {
-    const parsed = buildNativeReviewDiffData(
-      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
-    );
-
+    const parsed = buildNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
+      locale,
+      resolve: messages,
+    });
     return {
       ...parsed,
       rows: parsed.rows.filter((row) => row.kind !== "file" && row.kind !== "hunk"),
     };
   })();
-
   const bridge = useNativeReviewDiffBridge({
     threadKey: null,
     sectionId: `guide:${excerpt.path}:${excerpt.start}`,
@@ -55,14 +54,11 @@ export function ReviewGuideExcerpt({
     selectedRowIds: EMPTY_IDS,
     canHighlight: true,
   });
-
   const [measuredHeight, setMeasuredHeight] = useState<{ key: string; height: number } | null>(
     null,
   );
-
   const measurementKey = `${slice}:${codeWordBreak}:${nativeReviewDiffStyle.rowHeight}`;
   const [NativeDiff] = useState(() => resolveNativeReviewDiffView());
-
   return (
     <View className="gap-3">
       {excerpt.caption.trim() ? (
@@ -111,8 +107,7 @@ export function ReviewGuideExcerpt({
               onDebug={(event) => {
                 bridge.onDebug(event);
                 const { message, contentHeight } = event.nativeEvent;
-
-                if (message === "metrics" && Predicate.isNumber(contentHeight)) {
+                if (message === "metrics" && typeof contentHeight === "number") {
                   setMeasuredHeight((current) =>
                     current?.key === measurementKey && current.height === contentHeight
                       ? current
@@ -140,7 +135,6 @@ function excerptPatch(
   excerpt: PullRequestReviewGuideExcerpt,
 ): string {
   if (!file) return "";
-
   try {
     return rowsToPatch(
       excerpt.path,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the bootstrap envelope from an inherited file descriptor with fstatSync and a readline stream
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
@@ -35,7 +35,6 @@ export class BootstrapInputStreamOpenError extends Schema.TaggedError<BootstrapI
 ) {
   override get message(): string {
     const path = this.fdPath === undefined ? "" : ` via '${this.fdPath}'`;
-
     return `Failed to open bootstrap input stream for file descriptor ${this.fd}${path} on '${this.platform}'.`;
   }
 }
@@ -70,7 +69,6 @@ export const BootstrapError = Schema.Union([
   BootstrapEnvelopeReadError,
   BootstrapEnvelopeDecodeError,
 ]);
-
 export type BootstrapError = typeof BootstrapError.Type;
 
 export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function* <A, I>(
@@ -81,7 +79,6 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
   },
 ): Effect.fn.Return<Option.Option<A>, BootstrapError> {
   const fdReady = yield* isFdReady(fd);
-
   if (!fdReady) return Option.none();
 
   const stream = yield* makeBootstrapInputStream(fd);
@@ -108,10 +105,8 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
     const handleError = (error: Error) => {
       if (isUnavailableBootstrapFdError(error)) {
         resume(Effect.succeedNone);
-
         return;
       }
-
       resume(
         Effect.fail(
           new BootstrapEnvelopeReadError({
@@ -124,7 +119,6 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
 
     const handleLine = (line: string) => {
       const parsed = decodeJsonResult(schema)(line);
-
       if (Result.isSuccess(parsed)) {
         resume(Effect.succeedSome(parsed.success));
       } else {
@@ -177,7 +171,6 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
 ) {
   const platform = yield* HostProcess.Platform;
   const fdPath = resolveFdPath(fd, platform);
-
   return yield* Effect.try<NodeStream.Readable, BootstrapInputStreamOpenError>({
     try: () => {
       if (fdPath === undefined) {
@@ -185,10 +178,8 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
       }
 
       let streamFd: number | undefined;
-
       try {
         streamFd = NodeFS.openSync(fdPath, "r");
-
         return NodeFS.createReadStream("", {
           fd: streamFd,
           encoding: "utf8",
@@ -199,19 +190,18 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
           if (streamFd !== undefined) {
             NodeFS.closeSync(streamFd);
           }
-
           return makeDirectBootstrapStream(fd);
         }
-
         throw error;
       }
     },
     catch: (error) =>
-      new BootstrapInputStreamOpenError(
-        fdPath === undefined
-          ? { fd, platform, cause: error }
-          : { fd, platform, fdPath, cause: error },
-      ),
+      new BootstrapInputStreamOpenError({
+        fd,
+        platform,
+        ...(fdPath === undefined ? {} : { fdPath }),
+        cause: error,
+      }),
   });
 });
 
@@ -228,9 +218,7 @@ const makeDirectBootstrapStream = (fd: number): NodeStream.Readable => {
       readable: true,
       writable: false,
     });
-
     stream.setEncoding("utf8");
-
     return stream;
   }
 };
@@ -246,10 +234,8 @@ function resolveFdPath(fd: number, platform: NodeJS.Platform): string | undefine
   if (platform === "linux") {
     return `/proc/self/fd/${fd}`;
   }
-
   if (platform === "win32") {
     return undefined;
   }
-
   return `/dev/fd/${fd}`;
 }

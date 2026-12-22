@@ -5,7 +5,6 @@ let activeHandoffs = 0;
 export function beginForegroundHandoff(): () => void {
   activeHandoffs += 1;
   let ended = false;
-
   return () => {
     if (ended) return;
     ended = true;

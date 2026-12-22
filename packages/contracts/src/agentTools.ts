@@ -24,10 +24,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
  */
 const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
-
 /** T3's own server, which every session already gets. */
 const T3_MCP_SERVER_NAME = "t3-code";
-
 /** Reserved for T3's own servers: Codex also gets a direct-only `t3-code-direct`. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
   T3_MCP_SERVER_NAME,
@@ -41,7 +39,6 @@ export const McpServerName = TrimmedNonEmptyString.check(
     RESERVED_MCP_SERVER_NAMES.has(name) ? `"${name}" is reserved for Winograd.` : true,
   ),
 );
-
 export type McpServerName = typeof McpServerName.Type;
 
 /**
@@ -58,7 +55,6 @@ export const McpServerVariable = Schema.Struct({
     Schema.Struct({ server: TrimmedNonEmptyString, variable: TrimmedNonEmptyString }),
   ),
 });
-
 export type McpServerVariable = typeof McpServerVariable.Type;
 
 export const McpStdioTransport = Schema.Struct({
@@ -67,7 +63,6 @@ export const McpStdioTransport = Schema.Struct({
   args: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   env: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
-
 export type McpStdioTransport = typeof McpStdioTransport.Type;
 
 /**
@@ -96,7 +91,6 @@ export const McpServerOAuth = Schema.Struct({
     }),
   ),
 });
-
 export type McpServerOAuth = typeof McpServerOAuth.Type;
 
 export const McpHttpTransport = Schema.Struct({
@@ -105,18 +99,15 @@ export const McpHttpTransport = Schema.Struct({
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   oauth: Schema.optionalKey(McpServerOAuth),
 });
-
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 
 export const McpServerTransport = Schema.Union([McpStdioTransport, McpHttpTransport]);
-
 export type McpServerTransport = typeof McpServerTransport.Type;
 
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
 });
-
 export type McpServerConfig = typeof McpServerConfig.Type;
 
 /**
@@ -128,15 +119,12 @@ export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
 });
-
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
 export const McpServers = Schema.Record(McpServerName, McpServerConfig);
-
 export type McpServers = typeof McpServers.Type;
 
 export const McpServerProjectOverrides = Schema.Record(McpServerName, McpServerProjectOverride);
-
 export type McpServerProjectOverrides = typeof McpServerProjectOverrides.Type;
 
 /**
@@ -146,7 +134,6 @@ export type McpServerProjectOverrides = typeof McpServerProjectOverrides.Type;
  * the repo), and a provider only ever sees one of them.
  */
 export const DisabledSkills = ForwardCompatibleArray(TrimmedNonEmptyString);
-
 export type DisabledSkills = typeof DisabledSkills.Type;
 
 /**
@@ -155,7 +142,6 @@ export type DisabledSkills = typeof DisabledSkills.Type;
  * An absent name inherits.
  */
 export const DisabledSkillsProjectOverride = Schema.Record(TrimmedNonEmptyString, Schema.Boolean);
-
 export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride.Type;
 
 /**
@@ -168,7 +154,6 @@ export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
 });
-
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
 /** An MCP server as a provider session receives it: secrets materialized, enabled only. */
@@ -178,14 +163,14 @@ export interface ResolvedMcpServer {
 }
 
 /** Variables as a provider needs them; a redacted value that never materialized is dropped. */
-export function mcpServerVariableRecord(variables: ReadonlyArray<McpServerVariable>) {
+export function mcpServerVariableRecord(
+  variables: ReadonlyArray<McpServerVariable>,
+): Record<string, string> {
   const record: Record<string, string> = {};
-
   for (const variable of variables) {
     if (variable.valueRedacted === true && variable.value.length === 0) continue;
     record[variable.name] = variable.value;
   }
-
   return record;
 }
 
@@ -204,7 +189,6 @@ export const AgentToolsListInput = Schema.Struct({
   /** Without a thread: what a new thread in this project gets. */
   projectId: Schema.optional(ProjectId),
 });
-
 export type AgentToolsListInput = typeof AgentToolsListInput.Type;
 
 export const AgentToolsMcpServer = Schema.Struct({
@@ -217,7 +201,6 @@ export const AgentToolsMcpServer = Schema.Struct({
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
 });
-
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 
 export const AgentToolsSkill = Schema.Struct({
@@ -228,14 +211,12 @@ export const AgentToolsSkill = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   enabled: Schema.Boolean,
 });
-
 export type AgentToolsSkill = typeof AgentToolsSkill.Type;
 
 export const AgentToolsList = Schema.Struct({
   mcpServers: Schema.Array(AgentToolsMcpServer),
   skills: Schema.Array(AgentToolsSkill),
 });
-
 export type AgentToolsList = typeof AgentToolsList.Type;
 
 export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>()(
@@ -261,7 +242,6 @@ export const AgentMcpServerSource = Schema.Struct({
   /** Switched off in that agent's config. */
   disabled: Schema.optionalKey(Schema.Boolean),
 });
-
 export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
 
 /**
@@ -283,31 +263,38 @@ export const AgentMcpServer = Schema.Struct({
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
   icon: Schema.optionalKey(Schema.String),
 });
-
 export type AgentMcpServer = typeof AgentMcpServer.Type;
 
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
-
 export type AgentMcpServers = typeof AgentMcpServers.Type;
+
+const mcpServerNameBase = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .replace(/-+$/, "")
+    .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
+
+const numberedMcpServerName = (base: string, suffix: number) =>
+  `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
 
 /** A name T3 accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^[^a-z]+/, "")
-      .replace(/-+$/, "")
-      .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
-
+  const base = mcpServerNameBase(name);
   const free = (candidate: string) =>
     !taken.has(candidate) && !RESERVED_MCP_SERVER_NAMES.has(candidate);
-
   if (free(base)) return base;
-
   for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
-
+    const candidate = numberedMcpServerName(base, suffix);
     if (free(candidate)) return candidate;
   }
+}
+
+/** Whether `suggestMcpServerName` can pick `candidate` for a server an agent named `name`. */
+export function isSuggestedMcpServerName(name: string, candidate: string): boolean {
+  if (RESERVED_MCP_SERVER_NAMES.has(candidate)) return false;
+  const base = mcpServerNameBase(name);
+  const suffix = Number(/-(\d+)$/.exec(candidate)?.[1]);
+  return candidate === base || (suffix >= 2 && candidate === numberedMcpServerName(base, suffix));
 }

@@ -24,7 +24,6 @@ export function planAutoSettleSettingsSync(
     sidebarAutoSettleAfterDays: reference.settings.sidebarAutoSettleAfterDays,
     sidebarAutoSettleOnMerge: reference.settings.sidebarAutoSettleOnMerge,
   };
-
   const mismatches = targets.filter(
     (target) =>
       (target.environmentId !== reference.environmentId ||
@@ -33,6 +32,5 @@ export function planAutoSettleSettingsSync(
       (target.settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
         target.settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge),
   );
-
   return { patch, mismatches };
 }

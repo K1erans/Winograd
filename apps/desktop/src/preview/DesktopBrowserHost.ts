@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
   DesktopBrowserCommand,
@@ -16,12 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import {
-  createCdpRelayConnection,
-  type CdpParams,
-  type CdpRelayConnection,
-  type CdpValue,
-} from "./CdpRelay.ts";
+import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -29,39 +24,30 @@ import {
   routeMouseToFrame,
   sendPageCommand,
 } from "./GuestInput.ts";
-import { Predicate, Match } from "effect";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
-
 const AGENT_INPUT_COMMAND =
   /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
-
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
-
+/** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
+const LEAVE_METHODS = new Set(["Page.navigate", "Page.navigateToHistoryEntry", "Page.reload"]);
 const ANNOTATING_MESSAGE =
   "This page is being annotated in the desktop app. Input resumes when the annotation ends.";
-
 const FOCUS_IDLE = "5 seconds";
-
 /** How long a screenshot waits for the client to draw its guest at full detail. */
 const CAPTURE_DRAW_WAIT = "1 second";
-
 /** Most waits settle within a frame or two of this, so a quick one is never prodded. */
 const PAINT_NUDGE_FIRST_MS = 250;
-
 /** A long wait, such as a page awaiting a timer, is prodded less often as it goes on. */
 const PAINT_NUDGE_LONGEST_MS = 2_000;
-
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
 const PAINT_NUDGE_IN_FLIGHT = 2;
-
 /** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
@@ -83,9 +69,6 @@ export interface DesktopBrowserTabDebugger {
   readonly flattenScreenshot?: (pngBase64: string) => string;
 }
 
-const isCdpParams = (value: CdpValue | undefined): value is CdpParams =>
-  Predicate.isObject(value) && !Array.isArray(value);
-
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
 
 const trackFrameSession = (
@@ -94,33 +77,42 @@ const trackFrameSession = (
     readonly frameDetachListeners: Map<string, Set<() => void>>;
   },
   method: string,
-  params: CdpParams | undefined,
-) => {
+  params: unknown,
+): string | undefined => {
   if (method === "Target.attachedToTarget") {
-    // SAFETY: CDP's Target.attachedToTarget event carries these fields.
     const { sessionId, targetInfo } = params as {
       readonly sessionId?: string;
       readonly targetInfo?: { readonly targetId?: string; readonly type?: string };
     };
-
     if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
       tab.frameSessions.set(targetInfo.targetId, sessionId);
+      return sessionId;
     }
   } else if (method === "Target.detachedFromTarget") {
-    // SAFETY: CDP's Target.detachedFromTarget event carries the detached `sessionId`.
     const { sessionId } = params as { readonly sessionId?: string };
-
     for (const [frameId, frameSession] of tab.frameSessions) {
       if (frameSession === sessionId) tab.frameSessions.delete(frameId);
     }
-
-    if (sessionId === undefined) return;
+    if (sessionId === undefined) return undefined;
     const listeners = tab.frameDetachListeners.get(sessionId);
     tab.frameDetachListeners.delete(sessionId);
-
     for (const listener of listeners ?? []) listener();
   }
+  return undefined;
 };
+
+/**
+ * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
+ * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
+ * focus hold takes it again, so holding focus for these kept the display awake beside idle pages.
+ */
+const mayWaitOnFrame = (
+  frameSessions: ReadonlyMap<string, string>,
+  method: string,
+  sessionId: string | undefined,
+) =>
+  !method.startsWith("Target.") &&
+  (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
 
 const watchFrameDetach =
   (tab: {
@@ -130,17 +122,13 @@ const watchFrameDetach =
   (sessionId, listener) => {
     if (![...tab.frameSessions.values()].includes(sessionId)) {
       listener();
-
       return () => {};
     }
-
     const listeners = tab.frameDetachListeners.get(sessionId) ?? new Set();
     tab.frameDetachListeners.set(sessionId, listeners);
     listeners.add(listener);
-
     return () => {
       listeners.delete(listener);
-
       if (listeners.size === 0 && tab.frameDetachListeners.get(sessionId) === listeners) {
         tab.frameDetachListeners.delete(sessionId);
       }
@@ -153,6 +141,7 @@ interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
+  navigation: number;
   screenshotTurn: object | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
@@ -171,8 +160,14 @@ interface AttachedTab {
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   focusUses: number;
-  /** Each pending command, by the extra session waiting on it; the main connection's have none. */
-  readonly focusPending: Map<object, string | undefined>;
+  /**
+   * Each pending command, by the extra session waiting on it (the main connection's have none)
+   * and the target session it was sent to.
+   */
+  readonly focusPending: Map<
+    object,
+    { readonly owner: string | undefined; readonly sessionId: string | undefined }
+  >;
   /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
   readonly capturing: Set<object>;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
@@ -197,10 +192,24 @@ interface AttachedTab {
   readonly onMessage: (
     event: Electron.Event,
     method: string,
-    params: CdpParams | undefined,
+    params: unknown,
     sessionId: string,
   ) => void;
   readonly onNewDocument: () => void;
+  /**
+   * The server's last command that leaves the page. Electron answers a page's unsaved-changes
+   * guard before the server can, so a `blocked` one keeps the server's dialog open and is sent
+   * again, `approved`, when that dialog is accepted.
+   */
+  leave: {
+    readonly method: string;
+    readonly params: Record<string, unknown>;
+    state: "sent" | "blocked" | "approved";
+  } | null;
+  readonly onPreventUnload: (event: Electron.Event) => void;
+  readonly onNavigationStarted: (
+    event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+  ) => void;
   /** Stops waiting for the first page; set until the tab is announced. */
   stopWaiting: (() => void) | null;
 }
@@ -245,24 +254,20 @@ export class DesktopBrowserHost extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
-
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
     readonly phase: "move" | "click";
     readonly x: number;
     readonly y: number;
   }>(16);
-
   const painting = yield* PubSub.unbounded<{
     readonly key: DesktopBrowserTabKey;
     readonly active: boolean;
   }>();
-
   const viewerSizes = yield* PubSub.unbounded<{
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
-
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
@@ -288,25 +293,22 @@ export const make = Effect.gen(function* () {
    * far likelier, and one the server gave up on stays pending in Chromium, so each guest
    * gets one at a time. One whose relay or session has since gone is dropped unsent.
    */
-  const takeScreenshot = <A>(
+  const takeScreenshot = (
     tab: AttachedTab,
     relay: CdpRelayConnection,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
-    capture: (current: () => boolean, held: boolean) => Promise<A>,
+    capture: (current: () => boolean, held: boolean) => Promise<unknown>,
   ) =>
-    new Promise<A>((resolve, reject) => {
+    new Promise<unknown>((resolve, reject) => {
       const live = () => tab.relay === relay && ownerLive();
-
       const waiting = {
         start: () => {
           if (!live()) {
             reject(new Error("The preview connection that asked for this screenshot closed."));
             nextScreenshot(tab);
-
             return;
           }
-
           const turn = {};
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
@@ -318,7 +320,6 @@ export const make = Effect.gen(function* () {
         live,
         held: true,
       };
-
       if (tab.screenshotTurn === null) waiting.start();
       else {
         // The one ahead may be abandoned mid-capture; it needs frames to finish and free its turn.
@@ -328,6 +329,13 @@ export const make = Effect.gen(function* () {
       }
     });
 
+  // Cross-site frames run their own FocusController and need the emulation too. A frame can detach
+  // without answering, so its reply must not gate the relay; its session keeps the order anyway.
+  const emulateFrameFocus = (tab: AttachedTab, sessionId: string, enabled: boolean) =>
+    void tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+      .catch(() => undefined);
+
   /**
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
    * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
@@ -336,7 +344,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
-
+    for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
       .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
@@ -347,7 +355,6 @@ export const make = Effect.gen(function* () {
       .finally(() => {
         if (tab.focusChange === change) tab.focusChange = null;
       });
-
     tab.focusChange = change;
   };
 
@@ -371,23 +378,18 @@ export const make = Effect.gen(function* () {
     runFork(
       Effect.gen(function* () {
         let uses: number;
-
         do {
           uses = tab.focusUses;
           yield* Effect.sleep(FOCUS_IDLE);
         } while (uses !== tab.focusUses);
-
         tab.focusReleasing = false;
-
         // The last pending command to settle starts another idle wait.
         if (tab.focusPending.size > 0 || tab.screencasts.size > 0 || waitingHolds(tab)) {
           return;
         }
-
         // The agent pauses to think between steps; its tab stays focused until the turn ends.
         if (tab.agentUsed && agentTurns.has(tab.key.threadId)) return;
         tab.agentUsed = false;
-
         if (tabs.get(keyOf(tab.key)) === tab) setFocusEmulation(tab, false);
       }),
     );
@@ -405,7 +407,6 @@ export const make = Effect.gen(function* () {
         tab.capturing.size > 0 ||
         tab.frameStalled ||
         tab.waitingScreenshots.some((waiting) => waiting.live()));
-
     if (tab.painting === active) return;
     tab.painting = active;
     runFork(PubSub.publish(painting, { key: tab.key, active }));
@@ -413,14 +414,12 @@ export const make = Effect.gen(function* () {
 
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
-
   const startNudging = (tab: AttachedTab) => {
     tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
   };
 
   const endNudging = (tab: AttachedTab) => {
     tab.nudging = null;
-
     if (!tab.frameStalled) return;
     tab.frameStalled = false;
     syncPainting(tab);
@@ -435,37 +434,28 @@ export const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.suspend(() => {
           const { webContents } = tab.debuggee;
-
           for (const waits of tab.frameWaits) if (!waits()) tab.frameWaits.delete(waits);
-
           if (
             tab.frameWaits.size === 0 ||
             tabs.get(keyOf(tab.key)) !== tab ||
             webContents.isDestroyed()
           ) {
             endNudging(tab);
-
             return Effect.void;
           }
-
           // On Windows a hidden window's throttled guest draws nothing, and capturePage cannot wake it.
           if (!tab.frameStalled) {
             tab.frameStalled = true;
             syncPainting(tab);
           }
-
           const inFlight = nativeCaptures.get(webContents) ?? 0;
-
           if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
             nativeCaptures.set(webContents, inFlight + 1);
-
             const settled = () => {
               nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
             };
-
             webContents.capturePage().then(settled, settled);
           }
-
           return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
         }),
       ),
@@ -479,10 +469,8 @@ export const make = Effect.gen(function* () {
   ) => {
     tab.frameWaits.add(waits);
     startNudging(tab);
-
     return work().finally(() => {
       tab.frameWaits.delete(waits);
-
       if (tab.frameWaits.size > 0 || tab.nudging === null) return;
       runFork(Fiber.interrupt(tab.nudging));
       endNudging(tab);
@@ -490,13 +478,17 @@ export const make = Effect.gen(function* () {
   };
 
   /** A command may wait on the page's next frame, so the guest stays focused until it settles. */
-  const holdFocus = <A>(tab: AttachedTab, owner: string | undefined, work: () => Promise<A>) => {
+  const holdFocus = <A>(
+    tab: AttachedTab,
+    owner: string | undefined,
+    sessionId: string | undefined,
+    work: () => Promise<A>,
+  ) => {
     const pending = {};
-    tab.focusPending.set(pending, owner);
+    tab.focusPending.set(pending, { owner, sessionId });
     tab.focusUses += 1;
     setFocusEmulation(tab, true);
     releaseFocusWhenIdle(tab);
-
     // Dropping the hold, at a turn's end or a new document, stops the prods too.
     return nudgedUntilSettled(tab, () => tab.focusPending.has(pending), work).finally(() => {
       if (!tab.focusPending.delete(pending)) return;
@@ -515,14 +507,11 @@ export const make = Effect.gen(function* () {
       const id = keyOf(tab.key);
       const waiters = drawWaiters.get(id) ?? new Set();
       drawWaiters.set(id, waiters);
-
       const done = () => {
         waiters.delete(done);
-
         if (waiters.size === 0 && drawWaiters.get(id) === waiters) drawWaiters.delete(id);
         resolve();
       };
-
       waiters.add(done);
       runFork(Effect.sleep(CAPTURE_DRAW_WAIT).pipe(Effect.andThen(Effect.sync(done))));
     });
@@ -533,7 +522,6 @@ export const make = Effect.gen(function* () {
     tab.capturing.add(sent);
     syncPainting(tab);
     const sendNudged = () => nudgedUntilSettled(tab, () => tab.capturing.has(sent), send);
-
     // Sent at once when already drawn, so it keeps its place among the commands after it.
     return (drawnTabs.has(keyOf(tab.key)) ? sendNudged() : whenDrawn(tab).then(sendNudged)).finally(
       () => {
@@ -572,13 +560,19 @@ export const make = Effect.gen(function* () {
   /** A detached session, such as a closed viewer, waits on nothing it sent. */
   const dropSessionHolds = (tab: AttachedTab, owner: string) => {
     leaveScreencast(tab, owner);
-
     for (const [pending, holder] of tab.focusPending) {
-      if (holder === owner) tab.focusPending.delete(pending);
+      if (holder.owner === owner) tab.focusPending.delete(pending);
     }
-
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
+  };
+
+  /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
+  const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
+    for (const [pending, holder] of tab.focusPending) {
+      if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
+    }
+    releaseFocusWhenIdle(tab);
   };
 
   /**
@@ -588,11 +582,9 @@ export const make = Effect.gen(function* () {
    */
   const endAgentTurn = (threadId: string) => {
     agentTurns.delete(threadId);
-
     for (const tab of tabs.values()) {
       if (tab.key.threadId !== threadId) continue;
       tab.agentUsed = false;
-
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
@@ -604,46 +596,68 @@ export const make = Effect.gen(function* () {
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
-
     // Read when the pointer queue reaches the event: a guest the window shows routes its own input.
     const routeMouse: PointerRoute = (params) =>
       isShown(tab.key) ? Promise.resolve(null) : routeHidden(params);
-
     // The annotation overlay lives in the guest and takes any input sent there as the
     // person's at this window, so relayed input waits until they finish.
     const annotated = (method: string) =>
       method.startsWith("Input.") && tab.debuggee.annotating?.() === true;
-
     // JPEG has no alpha, so Chromium has already turned transparent pixels black there.
-    const flattenScreenshot = (result: CdpValue | undefined, params: CdpParams) => {
+    const flattenScreenshot = (result: unknown, params: Record<string, unknown>) => {
       const flatten = tab.debuggee.flattenScreenshot;
-
-      if (!flatten || (params["format"] ?? "png") !== "png" || !isCdpParams(result)) {
+      const data = (result as { readonly data?: unknown } | null)?.data;
+      if (!flatten || (params["format"] ?? "png") !== "png" || typeof data !== "string") {
         return result;
       }
-
-      const data = result["data"];
-
-      return Predicate.isString(data) ? { ...result, data: flatten(data) } : result;
+      return { ...(result as object), data: flatten(data) };
     };
-
     const send = async (
       method: string,
-      params: CdpParams,
+      params: Record<string, unknown>,
       sessionId?: string,
       received?: () => void,
+      owner?: string,
     ) => {
-      // Asked again at each dispatch: an annotation can start while the input waits its turn.
-      const refuseAnnotated = () => {
+      const navigation = tab.navigation;
+      // A press can wait for host composition while the document or the requesting session
+      // changes. Its release still belongs to the delivered press, so only presses check the page.
+      const press = params["type"] === "mousePressed" || params["type"] === "touchStart";
+      const checkInput = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
+        if (
+          method.startsWith("Input.") &&
+          (tab.relay !== relay ||
+            (press && tab.navigation !== navigation) ||
+            (owner !== undefined && detachedOwners.has(owner)))
+        ) {
+          throw new Error(
+            "The preview changed before it took this input. Check the page before retrying.",
+          );
+        }
       };
-
-      refuseAnnotated();
-
+      checkInput();
+      if (sessionId === undefined) {
+        const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
+        if (blocked && method === "Page.handleJavaScriptDialog") {
+          const accept = params["accept"] === true;
+          if (accept) blocked.state = "approved";
+          else tab.leave = null;
+          tab.relay?.event("Page.javascriptDialogClosed", { result: accept, userInput: "" }, "");
+          if (accept) {
+            void sendPageCommand(webContents, debuggee, blocked.method, blocked.params).catch(
+              () => {
+                if (tab.leave === blocked) tab.leave = null;
+              },
+            );
+          }
+          return {};
+        }
+        if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
+      }
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
-
             return result;
           })
         : sendPageCommand(
@@ -653,19 +667,15 @@ export const make = Effect.gen(function* () {
             params,
             sessionId,
             routeMouse,
-            refuseAnnotated,
+            checkInput,
             routeKeys,
           ));
-
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
-
       return result;
     };
-
     const detachedOwners = new Set<string>();
     /** Viewers and recordings stream; the agent's own sessions never do. */
     const streamingOwners = new Set<string>();
-
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
@@ -674,22 +684,17 @@ export const make = Effect.gen(function* () {
             sessionId === undefined && method === "Page.startScreencast"
               ? (tab.screencasts.get(owner) ?? { started: false, pending: 0 })
               : undefined;
-
           if (stream) {
             stream.pending += 1;
             tab.screencasts.set(owner, stream);
-
             if (owner !== undefined) streamingOwners.add(owner);
             syncPainting(tab);
           } else if (sessionId === undefined && method === "Page.stopScreencast") {
             tab.screencasts.delete(owner);
             syncPainting(tab);
-
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
-
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
             if (owner === undefined || !streamingOwners.has(owner)) {
@@ -699,72 +704,63 @@ export const make = Effect.gen(function* () {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
             }
           }
-
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
           const forward = (current?: () => boolean) => {
             const change = tab.focusChange;
             const stale = () => tab.relay !== relay || (current !== undefined && !current());
-
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId, received);
-
+                : send(method, params, sessionId, received, owner);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
                 : paintUntilAnswered(tab, sendUnlessStale);
-
             return change === null ? run() : change.then(run);
           };
-
-          return Match.value(method).pipe(
-            Match.when("Page.captureScreenshot", () =>
-              takeScreenshot(
+          return method === "Page.captureScreenshot"
+            ? takeScreenshot(
                 tab,
                 relay,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
-                  held ? holdFocus(tab, owner, () => forward(current)) : forward(current),
-              ).then((result) => flattenScreenshot(result, params)),
-            ),
-            Match.when("Page.startScreencast", () =>
-              holdFocus(tab, owner, forward).then(
-                (result) => {
-                  if (stream) {
-                    stream.pending -= 1;
-                    stream.started = true;
-
-                    // A detach's stop can overtake a start still waiting on focus; nobody owns it now.
-                    if (tab.screencasts.get(owner) !== stream && tab.screencasts.size === 0) {
-                      void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
+                  held
+                    ? holdFocus(tab, owner, sessionId, () => forward(current))
+                    : forward(current),
+              ).then((result) => flattenScreenshot(result, params))
+            : method === "Page.startScreencast"
+              ? holdFocus(tab, owner, sessionId, forward).then(
+                  (result) => {
+                    if (stream) {
+                      stream.pending -= 1;
+                      stream.started = true;
+                      // A detach's stop can overtake a start still waiting on focus; nobody owns it now.
+                      if (tab.screencasts.get(owner) !== stream && tab.screencasts.size === 0) {
+                        void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
+                      }
                     }
-                  }
-
-                  return result;
-                },
-                (cause: unknown) => {
-                  if (stream) stream.pending -= 1;
-
-                  // A viewer can outlive a refused start; its running or pending stream still holds it.
-                  if (
-                    stream &&
-                    !stream.started &&
-                    stream.pending === 0 &&
-                    tab.relay === relay &&
-                    tab.screencasts.get(owner) === stream
-                  ) {
-                    leaveScreencast(tab, owner);
-                  }
-
-                  releaseFocusWhenIdle(tab);
-                  syncPainting(tab);
-                  throw cause;
-                },
-              ),
-            ),
-            Match.orElse(() => holdFocus(tab, owner, forward)),
-          );
+                    return result;
+                  },
+                  (cause: unknown) => {
+                    if (stream) stream.pending -= 1;
+                    // A viewer can outlive a refused start; its running or pending stream still holds it.
+                    if (
+                      stream &&
+                      !stream.started &&
+                      stream.pending === 0 &&
+                      tab.relay === relay &&
+                      tab.screencasts.get(owner) === stream
+                    ) {
+                      leaveScreencast(tab, owner);
+                    }
+                    releaseFocusWhenIdle(tab);
+                    syncPainting(tab);
+                    throw cause;
+                  },
+                )
+              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+                ? holdFocus(tab, owner, sessionId, forward)
+                : forward();
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -803,18 +799,14 @@ export const make = Effect.gen(function* () {
             flatten: true,
           })
           .catch(() => {});
-
         if (tab.screencasts.size > 0) {
           void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
         }
-
         setFocusEmulation(tab, false);
         detach(tab.key);
       },
     );
-
     tab.relay = relay;
-
     return relay;
   };
 
@@ -827,29 +819,23 @@ export const make = Effect.gen(function* () {
     const tab = [...tabs.values()].find(
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
-
     const guid = tab?.pendingDownloadGuid;
-
     if (!tab?.downloadDirectory || !guid) return false;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
     tab.pendingDownloadGuid = null;
-
     if (copy) {
       tab.downloadCompletions.set(guid, null);
-
       const release = () => {
         const forward = tab.downloadCompletions.get(guid);
         tab.downloadCompletions.delete(guid);
         forward?.();
       };
-
       item.once("done", (_event, state) => {
         if (state !== "completed") return release();
         runFork(
           Effect.gen(function* () {
             const copying = yield* Effect.forkDetach(copy(item.getSavePath(), item.getFilename()));
             const copied = yield* Effect.timeoutOption(Fiber.await(copying), DOWNLOAD_COPY_TIMEOUT);
-
             if (Option.isNone(copied)) {
               yield* Effect.logWarning("preview download copy still pending after 30 seconds");
             }
@@ -857,14 +843,12 @@ export const make = Effect.gen(function* () {
         );
       });
     }
-
     return true;
   };
 
   const detach = (key: DesktopBrowserTabKey) => {
     const id = keyOf(key);
     const tab = tabs.get(id);
-
     if (!tab) return;
     tabs.delete(id);
     const announced = tab.stopWaiting === null;
@@ -873,29 +857,28 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
+    tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
+    tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
     // A route resolved after this would find no session and go to the page.
     tab.frameSessions.clear();
-
     for (const listener of listeners) listener();
     syncPainting(tab);
     setViewerSize(tab, null);
-
     if (announced) emit({ type: "detached", ...key });
   };
 
   const attach = (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => {
     const id = keyOf(key);
-
     if (tabs.get(id)?.debuggee.webContents === debuggee.webContents) return;
     detach(key);
-
     const tab: AttachedTab = {
       key,
       debuggee,
       relay: null,
+      navigation: 0,
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,
@@ -920,26 +903,56 @@ export const make = Effect.gen(function* () {
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
-          const guid = params?.["guid"];
-          tab.pendingDownloadGuid = Predicate.isString(guid) ? guid : null;
+          const guid = (params as { guid?: unknown } | undefined)?.guid;
+          tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
         }
-
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
-          const rawGuid = params?.["guid"];
-          const guid = Predicate.isString(rawGuid) ? rawGuid : undefined;
-          const state = params?.["state"];
+          const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
           const relay = tab.relay;
-
           // Playwright can delete the shared file as soon as it sees completion.
           if (state === "completed" && relay && guid && tab.downloadCompletions.has(guid)) {
             tab.downloadCompletions.set(guid, () => relay.event(method, params, sessionId));
-
             return;
           }
         }
-
-        trackFrameSession(tab, method, params);
+        if (method === "Page.javascriptDialogOpening") {
+          // Any other dialog replaces the guard's at the server.
+          if ((params as { type?: unknown } | undefined)?.type !== "beforeunload") tab.leave = null;
+          else if (tab.leave?.state === "approved") return;
+        }
+        if (method === "Page.javascriptDialogClosed") {
+          if (tab.leave?.state === "blocked") return;
+          if (tab.leave?.state === "approved") {
+            tab.leave = null;
+            return;
+          }
+        }
+        const attachedFrameSession = trackFrameSession(tab, method, params);
+        if (attachedFrameSession !== undefined && tab.focusEmulated) {
+          emulateFrameFocus(tab, attachedFrameSession, true);
+        }
+        if (method === "Target.detachedFromTarget") {
+          const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
+          if (typeof detached === "string") dropTargetHolds(tab, detached);
+        }
         tab.relay?.event(method, params, sessionId);
+      },
+      leave: null,
+      onPreventUnload: (event) => {
+        if (tab.leave?.state === "approved") event.preventDefault();
+        // A choice made at this window may already have let the page go.
+        else if (tab.leave?.state === "sent" && !event.defaultPrevented)
+          tab.leave.state = "blocked";
+      },
+      onNavigationStarted: (event) => {
+        if (!event.isMainFrame) return;
+        if (!event.isSameDocument) tab.navigation++;
+        if (tab.leave === null) return;
+        if (tab.leave.state === "blocked") {
+          if (event.isSameDocument) return;
+          tab.relay?.event("Page.javascriptDialogClosed", { result: true, userInput: "" }, "");
+        }
+        tab.leave = null;
       },
       // A screenshot pending when the page loads a new document, a reload included, can
       // stay unanswered. A crashed page lands here once it reloads, well after its renderer died.
@@ -947,33 +960,29 @@ export const make = Effect.gen(function* () {
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
         dropFocusHolds(tab);
-
+        // A press taken after the navigation started still aimed at the document it replaced.
+        tab.navigation++;
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,
     };
-
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
-
+    debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
+    debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
       emit({ type: "attached", ...key });
       const shown = shownTabs.get(id);
-
       if (shown !== undefined) emit({ type: "shown", ...key, shown });
     };
-
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
-
       return;
     }
-
     // Electron does not pause a guest for the debugger, so Playwright connecting during its first
     // commit builds its utility world in the discarded document and every wait on it hangs.
     const { webContents } = debuggee;
-
     // ERR_ABORTED is a newer navigation replacing this one, whose commit is still to come.
     const onFailLoad = (
       _event: Electron.Event,
@@ -984,20 +993,16 @@ export const make = Effect.gen(function* () {
     ) => {
       if (isMainFrame && code !== ERR_ABORTED) ready();
     };
-
     const ready = () => {
       if (tab.stopWaiting === null) return;
-
       // The manager's cleanup for a destroyed guest can still be queued behind another tab's attach.
       if (webContents.isDestroyed()) return detach(key);
       tab.stopWaiting();
       announce();
     };
-
     const timeout = runFork(
       Effect.sleep(FIRST_PAGE_TIMEOUT).pipe(Effect.andThen(Effect.sync(ready))),
     );
-
     tab.stopWaiting = () => {
       tab.stopWaiting = null;
       webContents.off("dom-ready", ready);
@@ -1005,7 +1010,6 @@ export const make = Effect.gen(function* () {
       webContents.off("did-fail-load", onFailLoad);
       runFork(Fiber.interrupt(timeout));
     };
-
     webContents.on("dom-ready", ready);
     webContents.on("did-stop-loading", ready);
     webContents.on("did-fail-load", onFailLoad);
@@ -1013,30 +1017,22 @@ export const make = Effect.gen(function* () {
 
   const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
     const id = keyOf(key);
-
     if (shown === undefined) {
       shownTabs.delete(id);
-
       return;
     }
-
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
-
     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
     const id = keyOf(key);
-
     if (!drawn) {
       drawnTabs.delete(id);
-
       return;
     }
-
     drawnTabs.add(id);
-
     for (const done of drawWaiters.get(id) ?? []) done();
     drawWaiters.delete(id);
   };
@@ -1048,68 +1044,51 @@ export const make = Effect.gen(function* () {
   const handleCommandLine = (line: string) =>
     Effect.sync(() => {
       const command = decodeCommand(line);
-
       if (Option.isNone(command)) return;
-
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
-
         return;
       }
-
       const tab = tabs.get(keyOf(command.value));
-
       if (!tab) return;
-
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
-
         return;
       }
-
       if (command.value.type === "release") {
         dropRelay(tab);
-
         return;
       }
-
       if (command.value.type === "viewerSize") {
         setViewerSize(tab, command.value.size);
-
         return;
       }
-
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-
     return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
-
     return Effect.forEach(
       [...tabs.values()],
       (tab) => {
         dropRelay(tab);
-
         // Announced once its first page is up.
         if (tab.stopWaiting !== null) return Effect.void;
         const shown = shownTabs.get(keyOf(tab.key));
-
         return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
           Effect.andThen(
             shown !== undefined
@@ -1131,7 +1110,6 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
         yield* announceAll;
-
         return Stream.fromSubscription(subscription);
       }),
     ).pipe(

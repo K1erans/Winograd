@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -6,18 +7,16 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { clearReviewCommentTarget } from "./reviewCommentSelection";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 const EMPTY_REVIEW_SECTION_FILE_IDS = Object.freeze<
   Readonly<Record<string, ReadonlyArray<string> | undefined>>
 >({});
-
 const EMPTY_REVIEW_SELECTED_SECTION_ID_ATOM = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:selected-section-id:null"),
 );
-
 const EMPTY_REVIEW_SECTION_FILE_IDS_ATOM = Atom.make(EMPTY_REVIEW_SECTION_FILE_IDS).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:section-file-ids:null"),
@@ -52,7 +51,6 @@ const reviewViewedFileIdsByThreadKeyAtom = Atom.family((threadKey: string) =>
 );
 
 export const MAX_CACHED_REVIEW_DIFFS = 8;
-
 // This bounds source string length, not the parsed or native heap size.
 export const MAX_CACHED_REVIEW_SOURCE_CHARACTERS = 4 * 1024 * 1024;
 
@@ -96,25 +94,21 @@ export function useReviewCacheForThread(input: {
   readonly threadId?: ThreadId;
 }): ReviewCacheForThread {
   const threadKey = buildThreadKey(input);
-
   const selectedSectionId = useAtomValue(
     threadKey
       ? reviewSelectedSectionIdByThreadKeyAtom(threadKey)
       : EMPTY_REVIEW_SELECTED_SECTION_ID_ATOM,
   );
-
   const expandedFileIdsBySection = useAtomValue(
     threadKey
       ? reviewExpandedFileIdsByThreadKeyAtom(threadKey)
       : EMPTY_REVIEW_SECTION_FILE_IDS_ATOM,
   );
-
   const revealedLargeFileIdsBySection = useAtomValue(
     threadKey
       ? reviewRevealedLargeFileIdsByThreadKeyAtom(threadKey)
       : EMPTY_REVIEW_SECTION_FILE_IDS_ATOM,
   );
-
   const viewedFileIdsBySection = useAtomValue(
     threadKey ? reviewViewedFileIdsByThreadKeyAtom(threadKey) : EMPTY_REVIEW_SECTION_FILE_IDS_ATOM,
   );
@@ -126,6 +120,15 @@ export function useReviewCacheForThread(input: {
     revealedLargeFileIdsBySection,
     viewedFileIdsBySection,
   };
+}
+
+/** Opens the thread's review on a section, as a file link's Open diff does before navigating. */
+export function setReviewSelectedSectionIdForThread(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  sectionId: string,
+): void {
+  const threadKey = buildThreadKey(ref);
+  if (threadKey) setReviewSelectedSectionId(threadKey, sectionId);
 }
 
 export function setReviewSelectedSectionId(threadKey: string, sectionId: string | null): void {
@@ -171,7 +174,6 @@ export function getReviewParsedDiffSourceCharacterCount(input: {
   const sourceCharacterCount = input.diff?.length ?? 0;
   const cache = appAtomRegistry.get(reviewParsedDiffCacheAtom);
   const cached = cache.entries.get(buildSectionCacheKey(input.threadKey, input.sectionId));
-
   return cached && cached.diff === (input.diff?.trim() ?? null)
     ? Math.max(sourceCharacterCount, cached.sourceCharacterCount)
     : sourceCharacterCount;
@@ -184,8 +186,7 @@ export function getCachedReviewParsedDiff(input: {
   readonly resolve?: MessageResolver;
   readonly locale: string;
 }): ReviewParsedDiff {
-  const resolve = input.resolve ?? m;
-
+  const resolve = input.resolve ?? mSource;
   if (!input.threadKey || !input.sectionId) {
     return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review", resolve);
   }
@@ -194,23 +195,18 @@ export function getCachedReviewParsedDiff(input: {
   const normalizedDiff = input.diff?.trim() ?? null;
   const cache = appAtomRegistry.get(reviewParsedDiffCacheAtom);
   const cached = cache.entries.get(cacheKey);
-
   if (cached && cached.diff === normalizedDiff && cached.locale === input.locale) {
     cache.entries.delete(cacheKey);
     cache.entries.set(cacheKey, cached);
-
     return cached.parsed;
   }
 
   const parsed = buildReviewParsedDiff(input.diff, input.sectionId, resolve);
-
   if (cached) {
     cache.entries.delete(cacheKey);
     cache.sourceCharacterCount -= cached.sourceCharacterCount;
   }
-
   const sourceCharacterCount = input.diff?.length ?? 0;
-
   if (sourceCharacterCount > MAX_CACHED_REVIEW_SOURCE_CHARACTERS) {
     return parsed;
   }
@@ -222,11 +218,9 @@ export function getCachedReviewParsedDiff(input: {
     ) {
       break;
     }
-
     cache.entries.delete(oldestKey);
     cache.sourceCharacterCount -= oldest.sourceCharacterCount;
   }
-
   cache.entries.set(cacheKey, {
     diff: normalizedDiff,
     locale: input.locale,
@@ -234,6 +228,5 @@ export function getCachedReviewParsedDiff(input: {
     sourceCharacterCount,
   });
   cache.sourceCharacterCount += sourceCharacterCount;
-
   return parsed;
 }

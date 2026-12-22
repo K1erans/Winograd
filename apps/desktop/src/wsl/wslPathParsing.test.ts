@@ -16,7 +16,6 @@ describe("parseWslDistroList", () => {
         "  Ubuntu-22.04     Running         1",
       ].join("\r\n"),
     );
-
     const distros = parseWslDistroList(output);
     expect(distros).toEqual([
       { name: "Ubuntu", isDefault: true, version: 2 },
@@ -30,6 +29,12 @@ describe("wslUncPathToLinuxPath", () => {
   it("maps WSL UNC paths back to Linux absolute paths", () => {
     expect(wslUncPathToLinuxPath("\\\\wsl.localhost\\Ubuntu-22.04\\home\\josh\\repo")).toBe(
       "/home/josh/repo",
+    );
+  });
+
+  it("keeps trailing whitespace that is part of the picked folder's name", () => {
+    expect(wslUncPathToLinuxPath("\\\\wsl.localhost\\Ubuntu\\home\\me\\demo ")).toBe(
+      "/home/me/demo ",
     );
   });
 

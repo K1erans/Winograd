@@ -55,14 +55,11 @@ export function PullRequestComposer({
   const clearComments = usePullRequestReviewStore((store) => store.clear);
   // Unsent summaries outlive the popover; select a boolean to avoid per-keystroke renders.
   const reviewKey = pullRequestReviewKey(reference);
-
   const summaryStarted = usePullRequestReviewStore(
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );
-
   const reviewStarted = pendingComments.length > 0 || summaryStarted;
   const [answeredOpenRequest, setAnsweredOpenRequest] = useState(openReviewRequest);
-
   if (openReviewRequest !== answeredOpenRequest) {
     setAnsweredOpenRequest(openReviewRequest);
     setRequestedMode("review");
@@ -70,11 +67,9 @@ export function PullRequestComposer({
   }
 
   const canComment = detail.capabilities.comment && detail.viewerPermissions.comment;
-
   const verdicts = detail.capabilities.review.verdicts.filter((verdict) =>
     detail.viewerPermissions.verdicts.includes(verdict),
   );
-
   if (!canComment && verdicts.length === 0) return null;
 
   const mode = canComment ? (verdicts.length === 0 ? "comment" : requestedMode) : "review";
@@ -166,7 +161,6 @@ export function PullRequestComposer({
               value={[mode]}
               onValueChange={(next) => {
                 const value = next[0];
-
                 if (value === "comment" || value === "review") setRequestedMode(value);
               }}
             >
@@ -230,8 +224,8 @@ export function PullRequestComposer({
               reference={reference}
               headSha={shownHeadSha}
               completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-              term={term}
               verdicts={verdicts}
+              approvalAdvisory={detail.viewerPermissions.approvalAdvisory === true}
               requestChangesSummaryRequired={sourceControlClients
                 .get(detail.provider)
                 .reviewSummaryRequired("request-changes")}

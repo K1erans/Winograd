@@ -6,7 +6,20 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const fixture = vi.hoisted(() => ({
   appState: "active",
   appStateListeners: new Set<() => void>(),
-  refreshed: new Array<string>(),
+  widgetInstalled: true,
+  widgetListeners: new Set<() => void>(),
+  refreshed: [] as string[],
+}));
+
+vi.mock("./subscriptionUsageWidgetPresence", () => ({
+  subscriptionUsageWidgetPresence: {
+    getSnapshot: () => fixture.widgetInstalled,
+    subscribe: (listener: () => void) => {
+      fixture.widgetListeners.add(listener);
+      return () => fixture.widgetListeners.delete(listener);
+    },
+    refresh: () => Promise.resolve(fixture.widgetInstalled),
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -16,7 +29,6 @@ vi.mock("react-native", () => ({
     },
     addEventListener: (_event: string, listener: () => void) => {
       fixture.appStateListeners.add(listener);
-
       return { remove: () => fixture.appStateListeners.delete(listener) };
     },
   },
@@ -25,19 +37,16 @@ vi.mock("react-native", () => ({
 
 vi.mock("../state/atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
-
   return { appAtomRegistry: AtomRegistry.make() };
 });
 
 vi.mock("../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return { environmentCatalog: { catalogValueAtom: Atom.make({ isReady: false }) } };
 });
 
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
-
   return {
     environmentPresentations: { presentationsAtom: Atom.make(new Map<string, unknown>()) },
   };
@@ -46,7 +55,6 @@ vi.mock("../state/presentation", async () => {
 vi.mock("../state/shell", async () => {
   const { Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
-
   return {
     environmentShell: {
       stateValueAtom: Atom.family((_id: string) =>
@@ -62,13 +70,12 @@ vi.mock("../state/server", () => ({
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: (
-    _registry: AtomRegistry.AtomRegistry,
-    _command: { readonly label: string },
+    _registry: unknown,
+    _command: unknown,
     input: { readonly environmentId: string; readonly input?: { readonly limitsOnly?: boolean } },
   ) => {
     expect(input.input).toEqual({ limitsOnly: true });
     fixture.refreshed.push(input.environmentId);
-
     return Promise.resolve();
   },
 }));
@@ -79,21 +86,19 @@ import { environmentPresentations } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { installSubscriptionUsageRefresh } from "./useSubscriptionUsage";
 
-const registry = appAtomRegistry;
+const registry = appAtomRegistry as AtomRegistry.AtomRegistry;
+const catalogAtom = environmentCatalog.catalogValueAtom as unknown as Atom.Writable<{
+  isReady: boolean;
+}>;
+const presentationsAtom = environmentPresentations.presentationsAtom as unknown as Atom.Writable<
+  Map<string, { connection: { phase: string } }>
+>;
 
-// SAFETY: the mocked catalog, presentation and shell modules above build these as writable atoms.
-const catalogAtom: Atom.Writable<{ isReady: boolean }> =
-  environmentCatalog.catalogValueAtom as never;
-
-// SAFETY: as above, the mocked presentation module's atom is writable.
-const presentationsAtom: Atom.Writable<Map<string, { connection: { phase: string } }>> =
-  environmentPresentations.presentationsAtom as never;
-
-// SAFETY: as above, the mocked shell module's atoms are writable.
-const shellAtom = (
-  environmentId: EnvironmentId,
-): Atom.Writable<{ status: string; error: Option.Option<string> }> =>
-  environmentShell.stateValueAtom(environmentId) as never;
+const shellAtom = (environmentId: EnvironmentId) =>
+  environmentShell.stateValueAtom(environmentId) as unknown as Atom.Writable<{
+    status: string;
+    error: Option.Option<string>;
+  }>;
 
 const connected = EnvironmentId.make("env-connected");
 const connecting = EnvironmentId.make("env-connecting");
@@ -101,8 +106,9 @@ const syncing = EnvironmentId.make("env-syncing");
 const failed = EnvironmentId.make("env-failed");
 
 describe("installSubscriptionUsageRefresh", () => {
-  it("refreshes connected environments once the catalog is ready and the app is active", () => {
+  it("refreshes connected environments once the catalog is ready and the app is active", async () => {
     fixture.appState = "background";
+    fixture.widgetInstalled = true;
     fixture.refreshed = [];
     registry.set(catalogAtom, { isReady: false });
     registry.set(
@@ -124,8 +130,8 @@ describe("installSubscriptionUsageRefresh", () => {
     expect(fixture.refreshed).toEqual([]);
 
     fixture.appState = "active";
-
     for (const listener of fixture.appStateListeners) listener();
+    await Promise.resolve();
     expect(fixture.refreshed).toEqual([connected, failed]);
 
     // The refresh waits for the thread list, so it never competes with it on a cold start.
@@ -134,5 +140,30 @@ describe("installSubscriptionUsageRefresh", () => {
 
     dispose();
     expect(fixture.appStateListeners.size).toBe(0);
+    expect(fixture.widgetListeners.size).toBe(0);
+  });
+
+  it("skips quota refreshes when no SubscriptionUsage widget is installed", async () => {
+    fixture.appState = "active";
+    fixture.widgetInstalled = false;
+    fixture.refreshed = [];
+    registry.set(catalogAtom, { isReady: true });
+    registry.set(presentationsAtom, new Map([[connected, { connection: { phase: "connected" } }]]));
+    registry.set(shellAtom(connected), { status: "live", error: Option.none() });
+
+    const dispose = installSubscriptionUsageRefresh();
+    await Promise.resolve();
+    expect(fixture.refreshed).toEqual([]);
+
+    fixture.appState = "background";
+    for (const listener of fixture.appStateListeners) listener();
+    fixture.appState = "active";
+    for (const listener of fixture.appStateListeners) listener();
+    await Promise.resolve();
+    expect(fixture.refreshed).toEqual([]);
+
+    dispose();
+    expect(fixture.appStateListeners.size).toBe(0);
+    expect(fixture.widgetListeners.size).toBe(0);
   });
 });

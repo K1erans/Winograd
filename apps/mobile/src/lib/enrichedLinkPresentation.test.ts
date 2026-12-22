@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ComposerContextId } from "@t3tools/contracts";
+import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets } from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
@@ -26,7 +25,6 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(path), path).toBe(true);
     }
-
     for (const text of [
       "npm run dev",
       "port:3000",
@@ -49,8 +47,8 @@ describe("Enriched link presentation", () => {
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {
-    const here = EnvironmentId.make("env-here");
-    const there = EnvironmentId.make("env-there");
+    const here = "env-here" as EnvironmentId;
+    const there = "env-there" as EnvironmentId;
     expect(
       threadChipTargets(
         here,
@@ -58,12 +56,11 @@ describe("Enriched link presentation", () => {
         [
           {
             version: 1,
-            // SAFETY: ComposerContextId is a branded string and "thr1" is a well-formed id.
             contextId: "thr1" as ComposerContextId,
             kind: "thread",
             label: "C",
             environmentId: there,
-            threadId: ThreadId.make("thread_c"),
+            threadId: "thread_c" as ThreadId,
             title: "C",
           },
         ],

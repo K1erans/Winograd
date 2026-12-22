@@ -7,7 +7,6 @@ import { flattenThemeColor } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
-import { Predicate } from "effect";
 
 interface NativeSecretInputRef {
   focus: () => Promise<void>;
@@ -36,8 +35,7 @@ const LINE_HEIGHT = 24;
 
 function nativeColor(value: string) {
   const color = processColor(value);
-
-  return Predicate.isNumber(color) ? color : 0;
+  return typeof color === "number" ? color : 0;
 }
 
 /**
@@ -49,7 +47,6 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
   const theme = useUniwindTheme();
   const surface = theme["--color-input"];
   const [revealed, setRevealed] = useState(false);
-
   return (
     <View
       className={cn(

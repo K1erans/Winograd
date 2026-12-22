@@ -22,7 +22,6 @@ import {
   isolateNotificationHandler,
   runHandler,
 } from "./_internal/shared.ts";
-import { Predicate } from "effect";
 
 export interface AcpAgentOptions {
   readonly logIncoming?: boolean;
@@ -42,14 +41,11 @@ export class AcpAgent extends Context.Service<
        * characters, always including the latest. Ends when the connection does.
        */
       readonly notifications: Stream.Stream<AcpProtocol.AcpIncomingNotification>;
-      readonly request: <Payload>(
+      readonly request: (
         method: string,
-        payload: Payload,
+        payload: unknown,
       ) => Effect.Effect<unknown, AcpError.AcpError>;
-      readonly notify: <Payload>(
-        method: string,
-        payload: Payload,
-      ) => Effect.Effect<void, AcpError.AcpError>;
+      readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
     };
     readonly client: {
       readonly requestPermission: (
@@ -76,13 +72,13 @@ export class AcpAgent extends Context.Service<
       readonly notifyMcp: (
         payload: AcpSchema.MessageMcpNotification,
       ) => Effect.Effect<void, AcpError.AcpError>;
-      readonly extRequest: <Payload>(
+      readonly extRequest: (
         method: string,
-        payload: Payload,
+        payload: unknown,
       ) => Effect.Effect<unknown, AcpError.AcpError>;
-      readonly extNotification: <Payload>(
+      readonly extNotification: (
         method: string,
-        payload: Payload,
+        payload: unknown,
       ) => Effect.Effect<void, AcpError.AcpError>;
     };
     readonly handleInitialize: (
@@ -144,15 +140,12 @@ export class AcpAgent extends Context.Service<
     readonly handleUnknownExtRequest: (
       handler: (
         method: string,
-        params: Schema.Json | undefined,
+        params: unknown,
         context: AcpProtocol.AcpRequestContext,
       ) => Effect.Effect<unknown, AcpError.AcpError>,
     ) => Effect.Effect<void>;
     readonly handleUnknownExtNotification: (
-      handler: (
-        method: string,
-        params: Schema.Json | undefined,
-      ) => Effect.Effect<void, AcpError.AcpError>,
+      handler: (method: string, params: unknown) => Effect.Effect<void, AcpError.AcpError>,
     ) => Effect.Effect<void>;
     readonly handleExtRequest: <A, I>(
       method: string,
@@ -200,16 +193,6 @@ interface AcpCoreAgentRequestHandlers {
   prompt?: AcpRequestHandler<AcpSchema.PromptRequest, AcpSchema.PromptResponse>;
 }
 
-interface MutableAgentProtocolOptions {
-  stdio: Stdio.Stdio;
-  serverRequestMethods: ReadonlySet<string>;
-  logIncoming?: boolean;
-  logOutgoing?: boolean;
-  logger?: (event: AcpProtocol.AcpProtocolLogEvent) => Effect.Effect<void, never>;
-  onNotification: NonNullable<AcpProtocol.AcpPatchedProtocolOptions["onNotification"]>;
-  onExtRequest: NonNullable<AcpProtocol.AcpPatchedProtocolOptions["onExtRequest"]>;
-}
-
 const decodeCancelNotification = Schema.decodeUnknownEffect(AcpSchema.CancelNotification);
 
 /** @public */
@@ -218,36 +201,34 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
   options: AcpAgentOptions = {},
 ): Effect.fn.Return<AcpAgent["Service"], never, Scope.Scope> {
   const coreHandlers: AcpCoreAgentRequestHandlers = {};
-
   const cancelHandlers: Array<
     (notification: AcpSchema.CancelNotification) => Effect.Effect<void, AcpError.AcpError>
   > = [];
-
-  const extRequestHandlers = new Map<string, AcpRequestHandler<Schema.Json | undefined, unknown>>();
-
+  const extRequestHandlers = new Map<string, AcpRequestHandler<unknown, unknown>>();
   const extNotificationHandlers = new Map<
     string,
-    (params: Schema.Json | undefined) => Effect.Effect<void, AcpError.AcpError>
+    (params: unknown) => Effect.Effect<void, AcpError.AcpError>
   >();
-
   let unknownExtRequestHandler:
     | ((
         method: string,
-        params: Schema.Json | undefined,
+        params: unknown,
         context: AcpProtocol.AcpRequestContext,
       ) => Effect.Effect<unknown, AcpError.AcpError>)
     | undefined;
-
   let unknownExtNotificationHandler:
-    | ((method: string, params: Schema.Json | undefined) => Effect.Effect<void, AcpError.AcpError>)
+    | ((method: string, params: unknown) => Effect.Effect<void, AcpError.AcpError>)
     | undefined;
 
-  const protocolOptions: MutableAgentProtocolOptions = {
+  const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
     stdio,
     serverRequestMethods: new Set(AcpRpcs.AgentRpcs.requests.keys()),
+    ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),
+    ...(options.logOutgoing !== undefined ? { logOutgoing: options.logOutgoing } : {}),
+    ...(options.logger ? { logger: options.logger } : {}),
     onNotification: (notification) => {
       if (
-        Predicate.isTagged(notification, "ExtNotification") &&
+        notification._tag === "ExtNotification" &&
         notification.method === AGENT_METHODS.session_cancel
       ) {
         return decodeCancelNotification(notification.params).pipe(
@@ -268,40 +249,28 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
         );
       }
 
-      if (!Predicate.isTagged(notification, "ExtNotification")) {
+      if (notification._tag !== "ExtNotification") {
         return Effect.void;
       }
 
       const handler = extNotificationHandlers.get(notification.method);
-
       if (handler) {
         return handler(notification.params);
       }
-
       return unknownExtNotificationHandler
         ? unknownExtNotificationHandler(notification.method, notification.params)
         : Effect.void;
     },
     onExtRequest: (method, params, context) => {
       const handler = extRequestHandlers.get(method);
-
       if (handler) {
         return handler(params, context);
       }
-
       return unknownExtRequestHandler
         ? unknownExtRequestHandler(method, params, context)
         : Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
     },
-  };
-
-  if (options.logIncoming !== undefined) protocolOptions.logIncoming = options.logIncoming;
-
-  if (options.logOutgoing !== undefined) protocolOptions.logOutgoing = options.logOutgoing;
-
-  if (options.logger !== undefined) protocolOptions.logger = options.logger;
-
-  const transport = yield* AcpProtocol.makeAcpPatchedProtocol(protocolOptions);
+  });
 
   const requestContext = (
     requestId: RpcMessage.RequestId,
@@ -424,7 +393,6 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
   );
 
   let nextRpcRequestId = AcpProtocol.RPC_REQUEST_ID_START;
-
   const rpc = yield* RpcClient.make(AcpRpcs.ClientRpcs, {
     generateRequestId: () => RpcMessage.RequestId(nextRpcRequestId++),
   }).pipe(Effect.provideService(RpcClient.Protocol, transport.clientProtocol));
@@ -459,91 +427,78 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
     handleInitialize: Effect.fn("AcpAgent.handleInitialize")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.initialize = handler;
-
         return Effect.void;
       });
     }),
     handleAuthenticate: Effect.fn("AcpAgent.handleAuthenticate")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.authenticate = handler;
-
         return Effect.void;
       });
     }),
     handleLogout: Effect.fn("AcpAgent.handleLogout")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.logout = handler;
-
         return Effect.void;
       });
     }),
     handleCreateSession: Effect.fn("AcpAgent.handleCreateSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.createSession = handler;
-
         return Effect.void;
       });
     }),
     handleLoadSession: Effect.fn("AcpAgent.handleLoadSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.loadSession = handler;
-
         return Effect.void;
       });
     }),
     handleListSessions: Effect.fn("AcpAgent.handleListSessions")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.listSessions = handler;
-
         return Effect.void;
       });
     }),
     handleForkSession: Effect.fn("AcpAgent.handleForkSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.forkSession = handler;
-
         return Effect.void;
       });
     }),
     handleResumeSession: Effect.fn("AcpAgent.handleResumeSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.resumeSession = handler;
-
         return Effect.void;
       });
     }),
     handleCloseSession: Effect.fn("AcpAgent.handleCloseSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.closeSession = handler;
-
         return Effect.void;
       });
     }),
     handleDeleteSession: Effect.fn("AcpAgent.handleDeleteSession")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.deleteSession = handler;
-
         return Effect.void;
       });
     }),
     handleListProviders: Effect.fn("AcpAgent.handleListProviders")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.listProviders = handler;
-
         return Effect.void;
       });
     }),
     handleSetProvider: Effect.fn("AcpAgent.handleSetProvider")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.setProvider = handler;
-
         return Effect.void;
       });
     }),
     handleDisableProvider: Effect.fn("AcpAgent.handleDisableProvider")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.disableProvider = handler;
-
         return Effect.void;
       });
     }),
@@ -551,7 +506,6 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
       function (handler) {
         return Effect.suspend(() => {
           coreHandlers.setSessionConfigOption = handler;
-
           return Effect.void;
         });
       },
@@ -559,21 +513,18 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
     handlePrompt: Effect.fn("AcpAgent.handlePrompt")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.prompt = handler;
-
         return Effect.void;
       });
     }),
     handleCancel: Effect.fn("AcpAgent.handleCancel")(function (handler) {
       return Effect.suspend(() => {
         cancelHandlers.push(handler);
-
         return Effect.void;
       });
     }),
     handleUnknownExtRequest: Effect.fn("AcpAgent.handleUnknownExtRequest")(function (handler) {
       return Effect.suspend(() => {
         unknownExtRequestHandler = handler;
-
         return Effect.void;
       });
     }),
@@ -581,7 +532,6 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
       function (handler) {
         return Effect.suspend(() => {
           unknownExtNotificationHandler = handler;
-
           return Effect.void;
         });
       },
@@ -589,7 +539,6 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
     handleExtRequest: Effect.fn("AcpAgent.handleExtRequest")(function (method, payload, handler) {
       return Effect.suspend(() => {
         extRequestHandlers.set(method, decodeExtRequestRegistration(method, payload, handler));
-
         return Effect.void;
       });
     }),
@@ -600,7 +549,6 @@ export const make = Effect.fn("effect-acp/AcpAgent.make")(function* (
             method,
             decodeExtNotificationRegistration(method, payload, handler),
           );
-
           return Effect.void;
         });
       },

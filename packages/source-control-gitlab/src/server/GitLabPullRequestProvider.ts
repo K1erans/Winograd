@@ -1,11 +1,9 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Match from "effect/Match";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
@@ -80,34 +78,20 @@ function gitLabViewerPermissions(input: {
   readonly viewerCanDeleteBranch?: boolean;
   readonly viewerCanEditLabels?: boolean | undefined;
 }): PullRequestViewerPermissions {
-  return input.viewerCanMerge
-    ? {
-        actions: CAPABILITIES.actions.filter((action) =>
-          action === "delete-branch"
-            ? input.viewerCanDeleteBranch === true
-            : !MERGE_ACTIONS.has(action) || input.viewerCanMerge,
-        ),
-        comment: true,
-        resolve: true,
-        verdicts: CAPABILITIES.review.verdicts,
-        requestReviewers: true,
-        maintainerEdits: input.viewerCanEditMaintainerEdits === true,
-        labels: input.viewerCanEditLabels === true,
-        updateMethods: CAPABILITIES.updateMethods,
-      }
-    : {
-        actions: CAPABILITIES.actions.filter((action) =>
-          action === "delete-branch"
-            ? input.viewerCanDeleteBranch === true
-            : !MERGE_ACTIONS.has(action) || input.viewerCanMerge,
-        ),
-        comment: true,
-        resolve: true,
-        verdicts: CAPABILITIES.review.verdicts,
-        requestReviewers: true,
-        maintainerEdits: input.viewerCanEditMaintainerEdits === true,
-        labels: input.viewerCanEditLabels === true,
-      };
+  return {
+    actions: CAPABILITIES.actions.filter((action) =>
+      action === "delete-branch"
+        ? input.viewerCanDeleteBranch === true
+        : !MERGE_ACTIONS.has(action) || input.viewerCanMerge,
+    ),
+    comment: true,
+    resolve: true,
+    verdicts: CAPABILITIES.review.verdicts,
+    requestReviewers: true,
+    maintainerEdits: input.viewerCanEditMaintainerEdits === true,
+    labels: input.viewerCanEditLabels === true,
+    ...(input.viewerCanMerge ? { updateMethods: CAPABILITIES.updateMethods } : {}),
+  };
 }
 
 /**
@@ -116,52 +100,30 @@ function gitLabViewerPermissions(input: {
  * a refresh or a finished turn drops it sooner through `forgetChangeRequestReads`.
  */
 const MERGE_REQUEST_DETAIL_TTL = Duration.minutes(1);
-
 /** A project's merge methods change in its settings, which nobody does between page views. */
 const PROJECT_MERGE_CAPABILITIES_TTL = Duration.minutes(15);
 const READ_CACHE_CAPACITY = 256;
-
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
 
-const decodeDetailCacheKey = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.Number, Schema.String])),
-);
-
-const decodeGraphqlListSupportCacheKey = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])),
-);
-
-const decodeProjectCapabilitiesCacheKey = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
-);
-
-type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-
-type MutableRunMergeRequestActionInput = Mutable<
-  Parameters<GitLabPullRequestCli.GitLabPullRequestCli["Service"]["runMergeRequestAction"]>[0]
->;
-
-type MutableUpdateMergeRequestInput = Mutable<
-  Parameters<GitLabPullRequestCli.GitLabPullRequestCli["Service"]["updateMergeRequest"]>[0]
->;
+const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
 function gitLabProviderFailure(
   error: GitLabPullRequestCli.GitLabPullRequestCliError,
 ): PullRequestProviderFailure {
-  return Match.value(error).pipe(
-    Match.tag("GitLabCliUnavailableError", () => ({ reason: "missing-tool" as const })),
-    Match.tag("GitLabCliAuthenticationError", () => ({ reason: "unauthenticated" as const })),
-    Match.tag("GitLabCliRateLimitError", () => ({ reason: "rate-limited" as const })),
-    Match.tag("GitLabMergeRequestNotFoundError", () => ({ reason: "not-found" as const })),
-    Match.orElse(() => ({ reason: "failed" as const })),
-  );
+  if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
+  if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
+  if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
+  if (
+    error._tag === "GitLabCliCommandError" &&
+    isVcsProcessExitError(error.cause) &&
+    error.cause.failureKind === "not-found"
+  ) {
+    return { reason: "not-found" };
+  }
+  return { reason: "failed" };
 }
-
-const isOptionalReadFailure = (cause: GitLabPullRequestCli.GitLabPullRequestCliError) =>
-  !Predicate.isTagged(cause, "GitLabCliUnavailableError") &&
-  !Predicate.isTagged(cause, "GitLabCliAuthenticationError") &&
-  !Predicate.isTagged(cause, "GitLabCliRateLimitError");
 
 // GitLab keeps a thread on the latest diff while its line survives, so older refs mean the code moved.
 const isOutdated = (
@@ -181,8 +143,7 @@ export const make = Effect.gen(function* () {
   // checkout's remote and config, so two checkouts may read the same project as different people.
   const mergeRequestDetails = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd, repository, number, host] = decodeDetailCacheKey(key);
-
+      const [cwd, repository, number, host] = JSON.parse(key) as [string, string, number, string];
       return cli.getMergeRequestDetail({ cwd, repository, number, host });
     },
     {
@@ -190,26 +151,28 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? MERGE_REQUEST_DETAIL_TTL : Duration.zero),
     },
   );
-
   const graphqlListSupport = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd, host] = decodeGraphqlListSupportCacheKey(key);
-
+      const [cwd, host] = JSON.parse(key) as [string, string | undefined];
       // A host whose version read fails keeps failing it; remember REST rather than ask each poll.
-      return cli
-        .supportsGraphqlList({ cwd, host: host ?? undefined })
-        .pipe(Effect.catchIf(isOptionalReadFailure, () => Effect.succeed(false)));
+      return cli.supportsGraphqlList({ cwd, host }).pipe(
+        Effect.catchIf(
+          (cause) =>
+            cause._tag !== "GitLabCliUnavailableError" &&
+            cause._tag !== "GitLabCliAuthenticationError" &&
+            cause._tag !== "GitLabCliRateLimitError",
+          () => Effect.succeed(false),
+        ),
+      );
     },
     {
       capacity: READ_CACHE_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? GRAPHQL_LIST_SUPPORT_TTL : Duration.zero),
     },
   );
-
   const projectMergeCapabilities = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd, repository, host] = decodeProjectCapabilitiesCacheKey(key);
-
+      const [cwd, repository, host] = JSON.parse(key) as [string, string, string];
       return cli.getProjectMergeCapabilities({ cwd, repository, host });
     },
     {
@@ -224,7 +187,6 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly number: number;
   }) => JSON.stringify([input.cwd, input.repository, input.number, input.host]);
-
   const mergeRequestDetail = (input: {
     readonly cwd: string;
     readonly host: string;
@@ -242,8 +204,12 @@ export const make = Effect.gen(function* () {
         Effect.forEach(
           Array.from(keys).filter((key) => {
             if (scope === undefined) return true;
-            const [, repository, number, host] = decodeDetailCacheKey(key);
-
+            const [, repository, number, host] = JSON.parse(key) as [
+              string,
+              string,
+              number,
+              string,
+            ];
             return (
               repository.toLowerCase() === scope.repository.toLowerCase() &&
               (scope.number === undefined || number === scope.number) &&
@@ -273,7 +239,6 @@ export const make = Effect.gen(function* () {
     ) =>
     (input: I): Effect.Effect<A, E> => {
       const invalidate = forgetChangeRequestReads(input);
-
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
@@ -295,7 +260,6 @@ export const make = Effect.gen(function* () {
     read.pipe(
       Effect.catch((error) => {
         const { reason } = gitLabProviderFailure(error);
-
         return reason === "rate-limited" ||
           reason === "unauthenticated" ||
           reason === "missing-tool"
@@ -404,7 +368,6 @@ export const make = Effect.gen(function* () {
 
     rerunChecks: (input) => {
       const invalidate = forgetChangeRequestReads({ repository: input.repository });
-
       return invalidate.pipe(
         Effect.andThen(cli.rerunChecks(input)),
         Effect.ensuring(invalidate),
@@ -450,24 +413,21 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       ).pipe(
         Effect.mapError(fail("getChangeRequest")),
-        Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => {
-          const baseDetail: ProviderChangeRequestDetail = {
-            ...mergeRequest,
-            mergeCapabilities,
-            viewerPermissions: gitLabViewerPermissions(mergeRequest),
-            // Missing divergence counts mean unknown, not up to date.
-            baseComparison:
-              mergeRequest.divergedCommits === undefined
-                ? "unknown"
-                : mergeRequest.divergedCommits > 0
-                  ? "behind"
-                  : "up-to-date",
-          };
-
-          return mergeRequest.divergedCommits === undefined
-            ? baseDetail
-            : { ...baseDetail, behindBy: mergeRequest.divergedCommits };
-        }),
+        Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => ({
+          ...mergeRequest,
+          mergeCapabilities,
+          viewerPermissions: gitLabViewerPermissions(mergeRequest),
+          // Missing divergence counts mean unknown, not up to date.
+          baseComparison:
+            mergeRequest.divergedCommits === undefined
+              ? "unknown"
+              : mergeRequest.divergedCommits > 0
+                ? "behind"
+                : "up-to-date",
+          ...(mergeRequest.divergedCommits === undefined
+            ? {}
+            : { behindBy: mergeRequest.divergedCommits }),
+        })),
       ),
 
     getChangeRequestWatchFingerprint: (input) =>
@@ -487,7 +447,7 @@ export const make = Effect.gen(function* () {
             truncated: true,
           }),
           recoverRead(cli.listReactions(input), {
-            reactions: [] satisfies ReadonlyArray<PullRequestReaction>,
+            reactions: [] as ReadonlyArray<PullRequestReaction>,
             reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
@@ -510,20 +470,15 @@ export const make = Effect.gen(function* () {
           ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
             const findingIds = new Set(discussions.overviewFindingIds);
-
             const edited = (id: string) => {
               const editedAt = awards.editedAtByNoteId.get(id);
-
               return editedAt === undefined ? {} : { editedAt };
             };
-
             const botLogins = new Set([...awards.botLogins].map((login) => login.toLowerCase()));
-
             const withBotFlag = (author: PullRequestActor | null) =>
               author !== null && botLogins.has(author.login.toLowerCase())
                 ? { ...author, isBot: true }
                 : author;
-
             const withNoteDetails = (comment: PullRequestThreadComment) => ({
               ...comment,
               ...edited(comment.id),
@@ -531,27 +486,16 @@ export const make = Effect.gen(function* () {
               url: noteUrl(comment.id),
               reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
             });
-
             return {
               reactions: awards.reactions,
-              comments: notes.comments.map((comment) =>
-                findingIds.has(comment.id)
-                  ? {
-                      ...comment,
-                      kind: "review-comment" as const,
-                      ...edited(comment.id),
-                      author: withBotFlag(comment.author),
-                      url: noteUrl(comment.id),
-                      reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
-                    }
-                  : {
-                      ...comment,
-                      ...edited(comment.id),
-                      author: withBotFlag(comment.author),
-                      url: noteUrl(comment.id),
-                      reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
-                    },
-              ),
+              comments: notes.comments.map((comment) => ({
+                ...comment,
+                ...(findingIds.has(comment.id) ? { kind: "review-comment" as const } : {}),
+                ...edited(comment.id),
+                author: withBotFlag(comment.author),
+                url: noteUrl(comment.id),
+                reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
+              })),
               commentCount: notes.comments.length,
               commentsTruncated: notes.truncated || discussions.truncated,
               reviewThreads: discussions.threads.flatMap((thread) =>
@@ -582,9 +526,10 @@ export const make = Effect.gen(function* () {
     // Straight from the host, never the shared read: this is what a write is refused or let
     // through on, and access granted or withdrawn within the minute must count.
     getViewerPermissions: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, downstreamChecks: false })
-        .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
+      cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+        Effect.mapError(fail("getViewerPermissions")),
+        Effect.map((detail) => ({ ...gitLabViewerPermissions(detail), headSha: detail.headSha })),
+      ),
 
     forgetChangeRequestReads,
 
@@ -678,42 +623,38 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
     ),
 
-    runAction: writing((input) => {
-      const request: MutableRunMergeRequestActionInput = {
-        cwd: input.cwd,
-        host: input.host,
-        repository: input.repository,
-        number: input.number,
-        action: input.action,
-      };
+    runAction: writing((input) =>
+      cli
+        .runMergeRequestAction({
+          cwd: input.cwd,
+          host: input.host,
+          repository: input.repository,
+          number: input.number,
+          action: input.action,
+          ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
+          ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
+        })
+        .pipe(Effect.mapError(fail("runAction"))),
+    ),
 
-      if (input.mergeMethod !== undefined) request.mergeMethod = input.mergeMethod;
-
-      if (input.removeAgentCreditsOnMerge === true) request.removeAgentCreditsOnMerge = true;
-
-      if (input.expectedHeadSha !== undefined) request.expectedHeadSha = input.expectedHeadSha;
-
-      return cli.runMergeRequestAction(request).pipe(Effect.mapError(fail("runAction")));
-    }),
-
-    updateChangeRequest: writing((input) => {
-      const request: MutableUpdateMergeRequestInput = {
-        cwd: input.cwd,
-        host: input.host,
-        repository: input.repository,
-        number: input.number,
-      };
-
-      if (input.title !== undefined) request.title = input.title;
-
-      if (input.body !== undefined) request.description = input.body;
-
-      if (input.maintainerCanModify !== undefined) {
-        request.allowCollaboration = input.maintainerCanModify;
-      }
-
-      return cli.updateMergeRequest(request).pipe(Effect.mapError(fail("updateChangeRequest")));
-    }),
+    updateChangeRequest: writing((input) =>
+      cli
+        .updateMergeRequest({
+          cwd: input.cwd,
+          host: input.host,
+          repository: input.repository,
+          number: input.number,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { description: input.body }),
+          ...(input.maintainerCanModify === undefined
+            ? {}
+            : { allowCollaboration: input.maintainerCanModify }),
+        })
+        .pipe(Effect.mapError(fail("updateChangeRequest"))),
+    ),
 
     comment: writing((input) =>
       cli.commentOnMergeRequest(input).pipe(Effect.mapError(fail("comment"))),
@@ -751,26 +692,15 @@ export const make = Effect.gen(function* () {
 
     setReaction: writing((input) =>
       cli
-        .setReaction(
-          input.subjectId === undefined
-            ? {
-                cwd: input.cwd,
-                host: input.host,
-                repository: input.repository,
-                number: input.number,
-                content: input.content,
-                reacted: input.reacted,
-              }
-            : {
-                cwd: input.cwd,
-                host: input.host,
-                repository: input.repository,
-                number: input.number,
-                noteId: input.subjectId,
-                content: input.content,
-                reacted: input.reacted,
-              },
-        )
+        .setReaction({
+          cwd: input.cwd,
+          host: input.host,
+          repository: input.repository,
+          number: input.number,
+          ...(input.subjectId === undefined ? {} : { noteId: input.subjectId }),
+          content: input.content,
+          reacted: input.reacted,
+        })
         .pipe(Effect.mapError(fail("setReaction"))),
     ),
 
@@ -796,6 +726,5 @@ function withListState<Item extends { readonly number: number }>(
   states: ReadonlyMap<number, GitLabMergeRequestListState>,
 ): Item & Partial<GitLabMergeRequestListState> {
   const state = states.get(item.number);
-
   return state === undefined ? item : { ...item, ...state };
 }

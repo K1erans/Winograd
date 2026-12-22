@@ -6,19 +6,13 @@ export const SHOWCASE_THREAD_ID = "remote-command-center";
 
 function sceneFromPathname(pathname: string): ShowcaseScene | null {
   const routePath = pathname.split(/[?#]/u, 1)[0] ?? pathname;
-
   if (routePath === "/settings" || routePath.endsWith("/settings/environments")) {
     return "environments";
   }
-
   if (routePath.endsWith("/terminal")) return "terminal";
-
   if (routePath.endsWith("/review")) return "review";
-
   if (routePath.startsWith("/threads/")) return "thread";
-
   if (routePath === "/") return "threads";
-
   return null;
 }
 
@@ -28,7 +22,6 @@ export function showcaseSceneOnScreen(
   pathname: string,
 ): ShowcaseScene | null {
   const routeScene = sceneFromPathname(pathname);
-
   return requestedScene === "agent-activity" && routeScene === "threads"
     ? "agent-activity"
     : routeScene;
@@ -65,7 +58,6 @@ export function isShowcaseThemeApplied(input: {
   readonly themeIds: MobileThemeIds;
 }): boolean {
   if (input.requestedTheme === null) return input.launchRequestRead;
-
   return (
     input.themeIds.light === input.requestedTheme && input.themeIds.dark === input.requestedTheme
   );
@@ -90,7 +82,6 @@ export interface ShowcaseReadinessInput {
  */
 export function showcaseReadinessKey(input: ShowcaseReadinessInput): string | null {
   const { scene } = input;
-
   if (
     scene === null ||
     scene !== input.requestedScene ||
@@ -106,6 +97,5 @@ export function showcaseReadinessKey(input: ShowcaseReadinessInput): string | nu
   ) {
     return null;
   }
-
   return [scene, input.themeId, input.renderReports].join("|");
 }

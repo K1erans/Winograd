@@ -20,7 +20,6 @@ describe("isTransportConnectionErrorMessage", () => {
     ]) {
       expect(isTransportConnectionErrorMessage(`${sentence} ${NETWORK_BLOCKING_HINT}`)).toBe(true);
     }
-
     expect(
       isTransportConnectionErrorMessage(
         "Your ChatGPT connection expired or was disconnected. Sign in again.",

@@ -4,7 +4,6 @@ import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 const memoryStorage = (initial: Record<string, string> = {}) => {
   const items = new Map(Object.entries(initial));
-
   return {
     items,
     getItem: (key: string) => items.get(key) ?? null,
@@ -51,7 +50,6 @@ describe("mergeLegacyLocalStorage", () => {
     const storage = memoryStorage({
       "t3code:composer-drafts:v1": drafts(9, "env:shared", "v2 text"),
     });
-
     const legacy = JSON.parse(drafts(9, "env:shared", "v1 text"));
     legacy.state.draftsByThreadKey["env:old"] = { prompt: "v1 only" };
     mergeLegacyLocalStorage(storage, { "t3code:composer-drafts:v1": JSON.stringify(legacy) });
@@ -65,5 +63,17 @@ describe("mergeLegacyLocalStorage", () => {
     const storage = memoryStorage({ "t3code:composer-drafts:v1": current });
     mergeLegacyLocalStorage(storage, { "t3code:composer-drafts:v1": drafts(9, "env:b", "v1") });
     assert.equal(storage.getItem("t3code:composer-drafts:v1"), current);
+  });
+
+  it("keeps up to 100 stashed prompts", () => {
+    const v2Ids = Array.from({ length: 60 }, (_, index) => `v2-${index}`);
+    const v1Ids = Array.from({ length: 45 }, (_, index) => `v1-${index}`);
+    const storage = memoryStorage({ "t3code:prompt-stash:v2": stash(...v2Ids) });
+    mergeLegacyLocalStorage(storage, { "t3code:prompt-stash:v2": stash(...v1Ids) });
+    const merged = JSON.parse(storage.getItem("t3code:prompt-stash:v2")!);
+    assert.deepEqual(
+      merged.state.entries.map((entry: { id: string }) => entry.id),
+      [...v2Ids, ...v1Ids.slice(0, 40)],
+    );
   });
 });

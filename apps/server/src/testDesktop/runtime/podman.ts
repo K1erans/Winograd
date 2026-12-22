@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // Only the host's rootless engine or its local Podman machine may receive guest data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

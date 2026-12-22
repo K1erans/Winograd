@@ -6,12 +6,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { DesktopPreviewFavicon, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { normalizeHostname } from "~/browser/browserTargetResolver";
-import { readThreadShell, useQuietThreadShell } from "~/state/entities";
+import { readThreadShell, useThreadWorkspace } from "~/state/entities";
 import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 
 import {
@@ -34,7 +33,6 @@ const MAX_PENDING_ORIGINS_PER_THREAD = 10;
 const MAX_PENDING_THREADS = 20;
 
 type PendingFavicon = DesktopPreviewFavicon;
-
 type PendingFaviconsByOrigin = Record<string, PendingFavicon>;
 
 export interface BrowserFaviconStoreState {
@@ -58,18 +56,14 @@ function addPendingFavicon(
   favicon: PendingFavicon,
 ): Record<string, PendingFaviconsByOrigin> {
   const originKey = pendingOriginKey(favicon.pageUrl);
-
   if (!originKey) return pendingByThreadKey;
   const current = pendingByThreadKey[threadKey] ?? {};
   const existing = current[originKey];
-
   if (existing && existing.capturedAt >= favicon.capturedAt) return pendingByThreadKey;
-
   const nextForThread = {
     ...current,
     [originKey]: favicon,
   };
-
   const boundedForThread = Object.fromEntries(
     Object.entries(nextForThread)
       .toSorted(([, left], [, right]) => right.capturedAt - left.capturedAt)
@@ -78,7 +72,6 @@ function addPendingFavicon(
 
   const withoutThread = { ...pendingByThreadKey };
   delete withoutThread[threadKey];
-
   return Object.fromEntries(
     [...Object.entries(withoutThread), [threadKey, boundedForThread]].slice(-MAX_PENDING_THREADS),
   );
@@ -88,18 +81,15 @@ function resolveBrowserFaviconStorage(): StateStorage {
   const fallback = createMemoryStorage();
   const shadowedNames = new Set<string>();
   let primary: Storage;
-
   try {
     if (typeof window === "undefined") return fallback;
     primary = window.localStorage;
   } catch {
     return fallback;
   }
-
   return {
     getItem: (name) => {
       if (shadowedNames.has(name)) return fallback.getItem(name);
-
       try {
         return primary.getItem(name);
       } catch {
@@ -108,7 +98,6 @@ function resolveBrowserFaviconStorage(): StateStorage {
     },
     setItem: (name, value) => {
       fallback.setItem(name, value);
-
       try {
         primary.setItem(name, value);
         shadowedNames.delete(name);
@@ -118,7 +107,6 @@ function resolveBrowserFaviconStorage(): StateStorage {
     },
     removeItem: (name) => {
       fallback.removeItem(name);
-
       try {
         primary.removeItem(name);
         shadowedNames.delete(name);
@@ -137,42 +125,28 @@ export const useBrowserFaviconStore = create<BrowserFaviconStoreState>()(
       recordFavicon: (key, dataUrl, capturedAt, aliases = []) =>
         set((state) => {
           if (!isStorableFaviconDataUrl(dataUrl)) return state;
-
           if (!isValidFaviconCapturedAt(capturedAt)) return state;
           const existing = state.byKey[key];
-
           const aliasCandidates =
             capturedAt > (existing?.capturedAt ?? -1)
               ? [...aliases, ...(existing?.aliases ?? [])]
               : [...(existing?.aliases ?? []), ...aliases];
-
           const nextAliases = [...new Set(aliasCandidates)].slice(
             0,
             BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY,
           );
-
           const aliasesUnchanged =
             nextAliases.length === (existing?.aliases?.length ?? 0) &&
             nextAliases.every((alias, index) => alias === existing?.aliases?.[index]);
-
           if (existing && capturedAt <= existing.capturedAt && aliasesUnchanged) return state;
-
           return {
             byKey: evictExcessFavicons({
               ...state.byKey,
-              [key]:
-                nextAliases.length > 0
-                  ? {
-                      dataUrl:
-                        capturedAt > (existing?.capturedAt ?? -1) ? dataUrl : existing!.dataUrl,
-                      capturedAt: Math.max(capturedAt, existing?.capturedAt ?? -1),
-                      aliases: nextAliases,
-                    }
-                  : {
-                      dataUrl:
-                        capturedAt > (existing?.capturedAt ?? -1) ? dataUrl : existing!.dataUrl,
-                      capturedAt: Math.max(capturedAt, existing?.capturedAt ?? -1),
-                    },
+              [key]: {
+                dataUrl: capturedAt > (existing?.capturedAt ?? -1) ? dataUrl : existing!.dataUrl,
+                capturedAt: Math.max(capturedAt, existing?.capturedAt ?? -1),
+                ...(nextAliases.length > 0 ? { aliases: nextAliases } : {}),
+              },
             }),
           };
         }),
@@ -182,39 +156,37 @@ export const useBrowserFaviconStore = create<BrowserFaviconStoreState>()(
       version: 1,
       storage: createJSONStorage(resolveBrowserFaviconStorage),
       partialize: (state) => ({ byKey: state.byKey }),
-      // SAFETY: createJSONStorage hands migrate the JSON.parse output of the stored state.
-      migrate: (persistedState) =>
-        migratePersistedBrowserFaviconState(persistedState as Schema.Json),
-      merge: (persistedState, currentState) => ({
-        ...currentState,
-        // SAFETY: persist merges the stored or migrated state, which is JSON-shaped either way.
-        ...readPersistedBrowserFaviconState(persistedState as Schema.Json | undefined),
-      }),
+      migrate: migratePersistedBrowserFaviconState,
+      merge: mergeBrowserFaviconState,
     },
   ),
 );
 
+function mergeBrowserFaviconState(
+  persistedState: unknown,
+  currentState: BrowserFaviconStoreState,
+): BrowserFaviconStoreState {
+  return {
+    ...currentState,
+    ...readPersistedBrowserFaviconState(persistedState),
+  };
+}
+
 /** Server threads name their project in the shell; drafts in the composer draft store. */
 function useFaviconProjectRefForThread(threadRef: ScopedThreadRef): ScopedProjectRef | null {
-  const shell = useQuietThreadShell(threadRef);
-
+  const workspace = useThreadWorkspace(threadRef);
   const draftProjectRef = useComposerDraftStore((state) => {
     const draft = state.getDraftSessionByRef(threadRef);
-
     return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;
   });
-
-  if (shell?.projectId) return scopeProjectRef(threadRef.environmentId, shell.projectId);
-
+  if (workspace?.projectId) return scopeProjectRef(threadRef.environmentId, workspace.projectId);
   return draftProjectRef === null ? null : parseScopedProjectKey(draftProjectRef);
 }
 
 function readThreadProjectRef(threadRef: ScopedThreadRef): ScopedProjectRef | null {
   const projectId = readThreadShell(threadRef)?.projectId;
-
   if (projectId) return scopeProjectRef(threadRef.environmentId, projectId);
   const draft = useComposerDraftStore.getState().getDraftSessionByRef(threadRef);
-
   return draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null;
 }
 
@@ -226,17 +198,14 @@ function recordFaviconForProject(
   if (!isStorableFaviconDataUrl(favicon.dataUrl) || !isValidFaviconCapturedAt(favicon.capturedAt)) {
     return false;
   }
-
   const location = faviconStorageLocation(
     scopedProjectKey(projectRef),
     favicon.pageUrl,
     environmentHostname,
   );
-
   if (!location) return false;
   const state = useBrowserFaviconStore.getState();
   const existing = state.byKey[location.key];
-
   if (
     existing &&
     existing.capturedAt >= favicon.capturedAt &&
@@ -244,7 +213,6 @@ function recordFaviconForProject(
   )
     return true;
   state.recordFavicon(location.key, favicon.dataUrl, favicon.capturedAt, location.aliases);
-
   return true;
 }
 
@@ -266,16 +234,13 @@ export function recordFaviconForThread(
   const projectRef = readThreadProjectRef(threadRef);
   const connection = readPreparedConnection(threadRef.environmentId);
   const environmentHostname = connection ? new URL(connection.httpBaseUrl).hostname : undefined;
-
   if (projectRef) flushPendingFaviconsForThread(threadRef, projectRef, environmentHostname);
-
   const hostname =
     environmentHostname !== undefined
       ? environmentHostname
       : canCanonicalizeFaviconWithoutEnvironment(favicon.pageUrl)
         ? null
         : undefined;
-
   if (
     projectRef &&
     hostname !== undefined &&
@@ -283,15 +248,12 @@ export function recordFaviconForThread(
   ) {
     return true;
   }
-
   const threadKey = scopedThreadKey(threadRef);
   const state = useBrowserFaviconStore.getState();
   const pendingByThreadKey = addPendingFavicon(state.pendingByThreadKey, threadKey, favicon);
-
   if (pendingByThreadKey !== state.pendingByThreadKey) {
     useBrowserFaviconStore.setState({ pendingByThreadKey });
   }
-
   return false;
 }
 
@@ -302,9 +264,7 @@ function flushPendingFaviconsForThread(
 ): boolean {
   const threadKey = scopedThreadKey(threadRef);
   const pending = useBrowserFaviconStore.getState().pendingByThreadKey[threadKey];
-
   if (!pending) return true;
-
   const remaining = Object.fromEntries(
     Object.entries(pending).filter(([, favicon]) => {
       const hostname =
@@ -313,33 +273,25 @@ function flushPendingFaviconsForThread(
           : canCanonicalizeFaviconWithoutEnvironment(favicon.pageUrl)
             ? null
             : undefined;
-
       return hostname === undefined || !recordFaviconForProject(projectRef, favicon, hostname);
     }),
   );
-
   useBrowserFaviconStore.setState((state) => {
     const pendingByThreadKey = { ...state.pendingByThreadKey };
-
     if (Object.keys(remaining).length === 0) delete pendingByThreadKey[threadKey];
     else pendingByThreadKey[threadKey] = remaining;
-
     return { pendingByThreadKey };
   });
-
   return Object.keys(remaining).length === 0;
 }
 
 export function useFaviconForThreadUrl(threadRef: ScopedThreadRef, url: string): string | null {
   const projectRef = useFaviconProjectRefForThread(threadRef);
   const preparedConnection = usePreparedConnection(threadRef.environmentId);
-
   const environmentHostname = Option.isSome(preparedConnection)
     ? new URL(preparedConnection.value.httpBaseUrl).hostname
     : null;
-
   const threadKey = scopedThreadKey(threadRef);
-
   return useBrowserFaviconStore((state) =>
     lookupFaviconForThread(state, threadKey, projectRef, url, environmentHostname),
   );
@@ -359,9 +311,7 @@ function lookupFaviconForThread(
   const stored = lookupFaviconEntry(state.byKey, projectRef, url, environmentHostname);
   const originKey = pendingOriginKey(url);
   const pending = originKey ? state.pendingByThreadKey[threadKey]?.[originKey] : undefined;
-
   if (pending && (!stored || pending.capturedAt > stored.capturedAt)) return pending.dataUrl;
-
   return stored?.dataUrl ?? null;
 }
 
@@ -374,17 +324,13 @@ function lookupFaviconEntry(
   const key = projectRef
     ? faviconKey(scopedProjectKey(projectRef), url, environmentHostname)
     : null;
-
   if (!key) return null;
   const direct = byKey[key];
-
   if (direct) return direct;
-
   try {
     const requestedHost = normalizeHostname(new URL(url).hostname);
     const localKey = faviconKey(scopedProjectKey(projectRef!), url, requestedHost);
     const localEntry = localKey ? byKey[localKey] : null;
-
     return localEntry?.aliases?.includes(requestedHost) ? localEntry : null;
   } catch {
     return null;

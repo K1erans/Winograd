@@ -13,11 +13,9 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { Predicate } from "effect";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const { gitHubApiUrls } = GitHubRequestPolicy;
-
 type GitHubApiError = GitHubRequestPolicy.GitHubApiError;
 
 export interface GitHubRestResponse {
@@ -55,6 +53,7 @@ export class GitHubRest extends Context.Service<
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
+    readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
   }
 >()("@t3tools/source-control-github/server/GitHubRest") {}
 
@@ -83,7 +82,7 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
     onNone: () => undefined,
     onSome: (decoded) => {
       const details = (decoded.errors ?? []).flatMap((error) =>
-        Predicate.isString(error)
+        typeof error === "string"
           ? [error]
           : error.message !== undefined
             ? [error.message]
@@ -91,9 +90,7 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
               ? [`${error.field} ${error.code}`]
               : [],
       );
-
       const messages = [...(decoded.message === undefined ? [] : [decoded.message]), ...details];
-
       return messages.length > 0 ? messages : undefined;
     },
   });
@@ -106,20 +103,14 @@ function classify(input: {
 }): GitHubRequestPolicy.GitHubAnswer<GitHubRestResponse> {
   const { status, headers, body } = input.answer;
   const meta = { status, headers };
-
-  if (GitHubRequestPolicy.isRateLimited({ status, headers, body })) {
-    return GitHubRequestPolicy.GitHubAnswer.RateLimited(meta);
-  }
-
-  if (status === 401) return GitHubRequestPolicy.GitHubAnswer.Unauthorized(meta);
-
-  if (status === 404) return GitHubRequestPolicy.GitHubAnswer.NotFound(meta);
-
+  const limit = GitHubRequestPolicy.rateLimitTag({ status, headers, body });
+  if (limit) return { _tag: limit, ...meta };
+  if (status === 401) return { _tag: "Unauthorized", ...meta };
+  if (status === 404) return { _tag: "NotFound", ...meta };
   if ((status >= 200 && status < 300) || (status === 304 && input.acceptNotModified)) {
-    return GitHubRequestPolicy.GitHubAnswer.Ok({ value: input.answer, ...meta });
+    return { _tag: "Ok", value: input.answer, ...meta };
   }
-
-  return GitHubRequestPolicy.GitHubAnswer.Failed({ messages: restErrorMessages(body), ...meta });
+  return { _tag: "Failed", messages: restErrorMessages(body), ...meta };
 }
 
 /** @public */
@@ -145,7 +136,6 @@ export const make = Effect.gen(function* () {
       "http.request.method": input.request.method,
       "url.path": new URL(input.request.url).pathname,
     });
-
     return yield* policy.request(
       {
         host,
@@ -158,17 +148,14 @@ export const make = Effect.gen(function* () {
       (headers) =>
         Effect.gen(function* () {
           const client = input.discardSuccessBody ? scopedClient : httpClient;
-
           const response: HttpClientResponse.HttpClientResponse = yield* client
             .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
               // Client spans expose SHAs and branches through url.full/url.query.
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             );
-
           const { status, headers: responseHeaders } = response;
           const emptyBody = { text: "", truncated: false, invalidUtf8: false };
-
           const collected =
             input.discardSuccessBody && status >= 200 && status < 300
               ? emptyBody
@@ -176,11 +163,11 @@ export const make = Effect.gen(function* () {
                   stream: response.stream,
                   maxBytes: input.maxResponseBytes,
                 }).pipe(
-                  Effect.catchReason("HttpClientError", "EmptyBodyError", () =>
-                    Effect.succeed(emptyBody),
+                  Effect.catchIf(
+                    (error) => error.reason._tag === "EmptyBodyError",
+                    () => Effect.succeed(emptyBody),
                   ),
                 );
-
           const answer = {
             status,
             headers: responseHeaders,
@@ -188,7 +175,6 @@ export const make = Effect.gen(function* () {
             truncated: collected.truncated,
             invalidUtf8: collected.invalidUtf8,
           };
-
           return classify({ answer, acceptNotModified: input.acceptNotModified });
         }).pipe(
           Effect.scoped,
@@ -206,21 +192,17 @@ export const make = Effect.gen(function* () {
 
   const rest: GitHubRest["Service"]["rest"] = (input) => {
     const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
-
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );
-
     const withEtag =
       input.ifNoneMatch === undefined
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
-
     const request =
       input.body === undefined
         ? withEtag
         : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-
     return SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((interactive) =>
         send({
@@ -241,6 +223,7 @@ export const make = Effect.gen(function* () {
     rest,
     credential: policy.credential,
     appCredential: policy.appCredential,
+    withRepositoryAccount: policy.withRepositoryAccount,
   });
 });
 

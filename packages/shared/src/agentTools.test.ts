@@ -19,7 +19,6 @@ const linear: McpServerConfig = {
   enabled: true,
   transport: { type: "http", url: "https://mcp.linear.app/mcp", headers: [] },
 };
-
 const supabase: McpServerConfig = {
   enabled: true,
   transport: {
@@ -32,13 +31,10 @@ const supabase: McpServerConfig = {
 
 describe("project tools overrides", () => {
   it("merges servers per name so environment servers still reach the project", () => {
-    // SAFETY: `supabase.transport` is declared above as the stdio variant, so spreading it with new
-    // `args` is a valid stdio transport; only the annotation widened it to the http | stdio union.
     const projectSupabase: McpServerConfig = {
       enabled: true,
       transport: { ...supabase.transport, args: ["--project-ref", "project-db"] } as never,
     };
-
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
       mcpServers: { linear, supabase, sentry: linear },
@@ -118,7 +114,6 @@ describe("thread tool overrides", () => {
 describe("mcpServers patches", () => {
   it("replaces one server at a time and removes it with null", () => {
     const current = { ...DEFAULT_SERVER_SETTINGS, mcpServers: { linear, supabase } };
-
     const switched: McpServerConfig = {
       enabled: true,
       transport: { type: "http", url: "https://example.com/mcp", headers: [] },

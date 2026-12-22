@@ -21,7 +21,6 @@ export function useHardwareBack(active: boolean, onBack: () => boolean) {
   useEffect(() => {
     if (!active || !focused) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => handleBack());
-
     return () => subscription.remove();
   }, [active, focused]);
 }

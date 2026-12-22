@@ -1,6 +1,6 @@
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   isAtomCommandInterrupted,
@@ -18,8 +18,6 @@ import { dismissProjectFileCopy, useProjectFileCopy } from "../../lib/addProject
 import { type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Predicate } from "effect";
-
 /**
  * A project still being cloned or copied into place: the composer banner with its cancel,
  * retry, and remove actions, and the reason sending waits until it is done.
@@ -28,38 +26,31 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
   const gt = useGT();
   const messages = useMessages();
   const activeProjectClone = useProjectClone(activeProjectRef);
-
   const cancelProjectClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });
-
   const retryProjectClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
     reportFailure: false,
   });
-
   const removeClonedProject = useRemoveClonedProject();
-
   const runProjectCloneAction = async (
     title: string,
     action: () => Promise<AtomCommandResult<unknown, unknown>>,
   ): Promise<void> => {
     const result = await action();
-
-    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title,
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
         }),
       );
     }
   };
-
   const runProjectCloneActionStable = useStableCallback(runProjectCloneAction);
   const activeProjectFileCopy = useProjectFileCopy(activeProjectRef);
-
   const projectCloneSendBlockReason =
     activeProjectClone?.phase === "running"
       ? gt`Cloning repository`
@@ -68,8 +59,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         : activeProjectFileCopy?.phase === "copying"
           ? gt`Copying files`
           : null;
-
-  const projectCloneBannerItem = ((): ComposerBannerStackItem | null => {
+  const projectCloneBannerItem = (() => {
     if (activeProjectFileCopy?.phase === "failed" && activeProjectRef) {
       return {
         id: `project-file-copy:${activeProjectRef.projectId}`,
@@ -80,14 +70,11 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         onDismiss: () => dismissProjectFileCopy(activeProjectRef),
       };
     }
-
     if (!activeProjectClone || !activeProjectRef || activeProjectClone.phase === "done") {
       return null;
     }
-
     const name = projectCloneDisplayName(activeProjectClone);
     const { environmentId, projectId } = activeProjectRef;
-
     if (activeProjectClone.phase === "running") {
       return {
         id: `project-clone:${projectId}`,
@@ -100,7 +87,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
             size="xs"
             variant="ghost"
             onClick={() =>
-              void runProjectCloneActionStable(m(msg("Failed to cancel clone")), () =>
+              void runProjectCloneActionStable(messages(msg("Failed to cancel clone")), () =>
                 cancelProjectClone({ environmentId, input: { projectId } }),
               )
             }
@@ -110,9 +97,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         ),
       };
     }
-
     const cancelled = activeProjectClone.phase === "cancelled";
-
     return {
       id: `project-clone:${projectId}`,
       variant: cancelled ? "warning" : "error",
@@ -132,7 +117,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
             size="xs"
             variant="ghost"
             onClick={() =>
-              void runProjectCloneActionStable(m(msg("Failed to retry clone")), () =>
+              void runProjectCloneActionStable(messages(msg("Failed to retry clone")), () =>
                 retryProjectClone({ environmentId, input: { projectId } }),
               )
             }
@@ -142,8 +127,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         </>
       ),
     };
-  })();
-
+  })() as ComposerBannerStackItem | null;
   return {
     projectCloneBannerItem,
     projectCloneSendBlockReason,

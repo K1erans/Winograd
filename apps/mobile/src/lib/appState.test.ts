@@ -10,7 +10,6 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: {
     addEventListener: (_event: string, listener: (enabled: boolean) => void) => {
       native.listeners.add(listener);
-
       return { remove: () => native.listeners.delete(listener) };
     },
     isReduceMotionEnabled: () => Promise.resolve(native.enabled),

@@ -12,8 +12,6 @@ import {
   type ProviderInstanceMutation,
   type ServerSettings,
 } from "@t3tools/contracts";
-import * as Predicate from "effect/Predicate";
-import type * as Types from "effect/Types";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -26,16 +24,14 @@ export interface ClaudeAccountDraft {
   readonly configDir: string;
 }
 
-function configRecord(instance: ProviderInstanceConfig | undefined) {
+function configRecord(instance: ProviderInstanceConfig | undefined): Record<string, unknown> {
   const config = instance?.config;
-
-  return Predicate.isObjectOrArray(config) ? Object.fromEntries(Object.entries(config)) : {};
+  return config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
 }
 
 export function claudeConfigDir(instance: ProviderInstanceConfig | undefined): string {
   const homePath = configRecord(instance).homePath;
-
-  return Predicate.isString(homePath) ? homePath : "";
+  return typeof homePath === "string" ? homePath : "";
 }
 
 /** Adds a Claude instance (`instanceId` null) or edits one, keeping every field the form doesn't show. */
@@ -51,9 +47,7 @@ export function planClaudeAccountSave(
   const name = input.draft.name.trim();
   const configDir = input.draft.configDir.trim();
   const adding = input.instanceId === null;
-
   if (adding && name.length === 0) return { error: resolve(msg("Enter a name for this account.")) };
-
   if (adding && configDir.length === 0) {
     return {
       error: resolve(
@@ -61,7 +55,6 @@ export function planClaudeAccountSave(
       ),
     };
   }
-
   const instanceId =
     input.instanceId ??
     ProviderInstanceId.make(
@@ -71,29 +64,23 @@ export function planClaudeAccountSave(
         new Set([DEFAULT_CLAUDE_INSTANCE_ID, ...Object.keys(input.providerInstances)]),
       ),
     );
-
   if (input.policy && isManagedSettingPath(input.policy, `providerInstances.${instanceId}`)) {
     return {
       error: resolve(msg`Managed by ${{ organization: input.policy.organization }}.`),
     };
   }
-
   const current: ProviderInstanceConfig = Object.hasOwn(input.providerInstances, instanceId)
     ? input.providerInstances[instanceId]!
     : { driver: CLAUDE_DRIVER };
-
   const { displayName: _displayName, config: _config, ...rest } = current;
   const { homePath: _homePath, ...config } = configRecord(current);
   const nextConfig = configDir ? { ...config, homePath: configDir } : config;
-
-  const instance: Types.Mutable<ProviderInstanceConfig> = { ...rest };
-
-  if (adding) instance.enabled = true;
-
-  if (name) instance.displayName = name;
-
-  if (Object.keys(nextConfig).length > 0) instance.config = nextConfig;
-
+  const instance: ProviderInstanceConfig = {
+    ...rest,
+    ...(adding ? { enabled: true } : {}),
+    ...(name ? { displayName: name } : {}),
+    ...(Object.keys(nextConfig).length > 0 ? { config: nextConfig } : {}),
+  };
   return {
     mutation: { operation: adding ? "create" : "upsert", instanceId, instance },
   };

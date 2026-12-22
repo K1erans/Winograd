@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { markdownWithTextDirection } from "./markdownDocument";
-
 const RLM = "‏";
 
 describe("markdownWithTextDirection", () => {
@@ -27,5 +26,16 @@ describe("markdownWithTextDirection", () => {
     expect(markdownWithTextDirection(markdown)).toBe(
       `\`\`\`\nconst a = 'مرحبا';\n\`\`\`\n\n- [ ] ${RLM}npm تشغيل الأوامر من المجلد الرئيسي`,
     );
+  });
+
+  it("keeps inline math out of the count only when math renders", () => {
+    const list = "- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$";
+    expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$", true)).toBe(
+      "المتغيرات $a$، $b$، $c$",
+    );
+    expect(markdownWithTextDirection(list, true)).toBe(list);
+    const quote = "> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$";
+    expect(markdownWithTextDirection(quote, true)).toBe(quote.replace("ال", "\u200eال"));
+    expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$")).toBe("‎المتغيرات $a$، $b$، $c$");
   });
 });

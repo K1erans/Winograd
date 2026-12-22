@@ -19,7 +19,6 @@ it("accepts generated images identified by fileId without inline result", () => 
     savedPath: "/tmp/generated.png",
     revisedPrompt: null,
   } as const;
-
   for (const schema of [
     CodexSchema.ServerNotification__ThreadItem,
     CodexSchema.V2ItemStartedNotification__ThreadItem,
@@ -40,7 +39,6 @@ it("keeps partial answers in notifications and persisted thread histories", () =
     text: "A stable answer before more tool work.",
     phase: "partial_answer",
   } as const;
-
   for (const schema of [
     CodexSchema.ServerNotification__ThreadItem,
     CodexSchema.V2ItemStartedNotification__ThreadItem,
@@ -52,7 +50,6 @@ it("keeps partial answers in notifications and persisted thread histories", () =
   ]) {
     assert.deepEqual(Schema.decodeSync(schema)(item), item);
   }
-
   const response = {
     approvalPolicy: "never",
     approvalsReviewer: "user",
@@ -76,7 +73,6 @@ it("keeps partial answers in notifications and persisted thread histories", () =
       turns: [{ id: "turn-1", status: "completed", items: [item] }],
     },
   };
-
   assert.equal(isThreadForkResponse(response), true);
   assert.equal(isThreadResumeResponse(response), true);
   assert.equal(isThreadReadResponse({ thread: response.thread }), true);
@@ -108,7 +104,6 @@ it("accepts Codex misalignment policy errors for thread responses", () => {
     ],
     updatedAt: 0,
   };
-
   const resumeLikeResponse = {
     approvalPolicy: "never",
     approvalsReviewer: "user",
@@ -118,7 +113,6 @@ it("accepts Codex misalignment policy errors for thread responses", () => {
     sandbox: { type: "dangerFullAccess" },
     thread: failedThread,
   };
-
   assert.equal(isThreadReadResponse({ thread: failedThread }), true);
   assert.equal(isThreadResumeResponse(resumeLikeResponse), true);
   assert.equal(isThreadForkResponse(resumeLikeResponse), true);

@@ -13,22 +13,21 @@ import {
   type FleetEnvironmentInput,
   fleetEnvironmentNodeId,
   fleetStacks,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-
 // One linked machine on the map, so a search can reach a node that is not this browser.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: () => ({
     isReady: true,
-    networkStatus: "online" as const,
     environments: [
       {
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
         displayUrl: "http://localhost:12345",
         relayManaged: false,
+        pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
             environmentId: EnvironmentId.make("desk"),
@@ -49,7 +48,6 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
-
 const hubLinks: ReadonlyArray<PeerLinkSummary> = Array.from({ length: 10 }, (_, index) => ({
   environmentId: EnvironmentId.make(`vm-${index + 1}`),
   label: `vm-${index + 1}`,
@@ -61,7 +59,6 @@ const hubLinks: ReadonlyArray<PeerLinkSummary> = Array.from({ length: 10 }, (_, 
   lastError: null,
   status: "reachable",
 }));
-
 const hub: FleetEnvironmentInput = {
   environmentId: EnvironmentId.make("hub"),
   label: "hub",
@@ -80,7 +77,6 @@ const hub: FleetEnvironmentInput = {
 describe("EnvironmentsMap", () => {
   it("adds a machine known only through a link as that machine, at its address", async () => {
     const vm = EnvironmentId.make("vm-1");
-
     const graph = buildFleetGraph({
       clientLabel: "This browser",
       environments: [
@@ -95,9 +91,7 @@ describe("EnvironmentsMap", () => {
       connectMachines: [],
       now: linkedAt,
     });
-
     const onAddEnvironment = vi.fn();
-
     await using _screen = await render(
       <FleetDetails
         graph={graph}

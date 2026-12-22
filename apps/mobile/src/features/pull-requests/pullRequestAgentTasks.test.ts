@@ -10,13 +10,11 @@ describe("PR agent tasks", () => {
       title: "Existing work",
       archivedAt: null,
     };
-
     const archived = {
       ...thread,
       id: ThreadId.make("thread-two"),
       archivedAt: IsoDateTime.make("2026-10-09T10:00:00.000Z"),
     };
-
     const settled = { ...thread, settled: true };
     const actions = pullRequestAgentThreadActions([settled, archived], "ask", true);
     expect(actions.map((action) => action.title)).toEqual([
