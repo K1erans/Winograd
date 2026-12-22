@@ -640,13 +640,14 @@
   "20de429f218cecde": [["name"], " está sobrecarregado"],
   "cc68f10e6c5a1150": "Os agentes ficam esperando enquanto o sistema libera memória, então podem parar de responder. Parar o maior agente ajuda os demais.",
   "86bfd4007360f1b2": "Os agentes falham quando o disco enche. Remova os worktrees de que você não precisa mais.",
-  "54088d2b7b56b87b": [
-    "Restam ",
-    ["free"],
-    " onde o T3 Code guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
-  ],
   "a2ef71d438eccb33": "Algumas tarefas aguardam uma CPU livre.",
   "17fa2f20e4ca5c3f": "Algumas tarefas aguardam a conclusão de leituras ou gravações em disco.",
+  "e345847edf917b74": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do Winograd.",
+  "c522b98cad8728b5": [
+    "Os agentes locais e suas ferramentas usam cerca de ",
+    ["usage"],
+    ". O macOS pode incluir essa memória no total do Winograd."
+  ],
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
   "c1063e828b48acfd": "Não foi possível forçar a parada do agente",
   "64fc680292b5ee66": "Forçar a parada do agente?",
@@ -986,7 +987,6 @@
   "e899c19bd86a5f78": "Não foi possível criar a pasta das threads sem projeto.",
   "985e9f1dac7c604e": "Pesquisar projetos",
   "6a34c0d17c259cc9": "Nenhum projeto",
-  "b9a1a613925b45ad": "Iniciar uma tarefa sem projeto",
   "784b49560c5d717d": "Ainda não há projetos",
   "331454758e2521c6": "Adicionar novo projeto",
   "63c57b7d07576ea9": "Começar sem projeto",
@@ -3692,7 +3692,6 @@
   "08ace06c89b1257e": "Concluir login",
   "702686f194689cec": "Não perguntar novamente",
   "688280f8a1e75025": "Desativar",
-  "6a8ce5846e51d3bd": ["Desativar ", ["server"], " para os agentes no T3 Code"],
   "2f534072153fe558": "Desativado",
   "a10f79215faceff5": [["preview"], ", desativado"],
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
@@ -4558,11 +4557,6 @@
   "ece7c59acc26a52f": "Resolvendo deltas",
   "72ff7998c0bc5796": "Fazendo checkout dos arquivos",
   "f999afca00c8768e": "Travado",
-  "1c0b60942485e277": [["organization"], " gerencia as atualizações do T3 Code."],
-  "3790963245580be2": [
-    ["organization"],
-    " gerencia as atualizações do T3 Code. Só é possível instalar versões estáveis."
-  ],
   "78f24f0bffc911e5": [["organization"], " limita as threads a Supervisionado."],
   "3d01047596ba4f86": [["organization"], " limita as threads a Aceitar edições automaticamente."],
   "82c17aed007413e9": [["organization"], " limita as threads a Auto."],
@@ -4593,12 +4587,12 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
-  "b13dfb8a465528df": [
+  "446c03d7583fcb4e": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
     ". No ",
     ["openCode"],
-    ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ", as alterações entram em vigor na próxima vez que o Winograd iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -4607,7 +4601,6 @@
   "173fdc5b4643db9d": "Não instalado nesta máquina.",
   "844111bf06abda7b": "Precisa de acesso ao Keychain para ler os cookies.",
   "5200d1e06ba2b6af": "Não há chave de criptografia no seu Keychain. Entre nesse navegador uma vez e tente novamente.",
-  "5ca851d41763ed6e": "Dê ao T3 Code Acesso Total ao Disco em Ajustes do Sistema → Privacidade e Segurança e tente novamente.",
   "0014fd338f658c7e": "Feche o navegador primeiro para que o banco de dados de cookies possa ser lido.",
   "a9c9b92f663fa340": "Não é possível importar deste navegador nesta plataforma.",
   "d8429a8868b599d8": "Não foi possível acessar o keyring do sistema. Verifique se o keyring da área de trabalho está em execução e desbloqueado e tente novamente.",
@@ -4753,12 +4746,6 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
-  "127f416f5b8ac336": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do T3 Code.",
-  "0720c6a62e83b5b4": [
-    "Os agentes locais e suas ferramentas usam cerca de ",
-    ["usage"],
-    ". O macOS pode incluir essa memória no total do T3 Code."
-  ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
   "1dde5015333c008e": "reabriu esta issue",
@@ -7222,13 +7209,13 @@
   "ebdbdde697bb064d": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
   "8fe865d8891b046f": "O Gateway MCP está desativado. Ative-o em Labs para usar logins aqui.",
   "62f675cebd956a18": "Desativado",
-  "e2ee6e4a9f2bcaaa": "Desativado nas configurações. O T3 Code ainda mantém o login.",
+  "1753954dad9737e7": "Desativado nas configurações. O Winograd ainda mantém o login.",
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
+  "dc15e4fd8e2d2aa2": "Roda nesta máquina. O Winograd ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
-  "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "6f17a0e734ccb2e0": "HTTP sem criptografia para outra máquina; o Winograd não envia login para ele. O Winograd ainda mantém o login.",
   "500ee9f256ddaf2f": "Certificado não confiável",
-  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
+  "2a48d3d24c665a85": "O Winograd não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do Winograd.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
@@ -7238,7 +7225,7 @@
   "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
   "ad480c858a398334": "É executado nesta máquina.",
-  "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
+  "c0617653629203f3": "HTTP sem criptografia para outra máquina; o Winograd não envia login para ele.",
   "87f474254f5564fe": "Desativado nas configurações.",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
   "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
@@ -7303,23 +7290,15 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Este cliente exige um servidor mais recente. Atualize o T3 Code em ",
-    ["host"],
-    " para se conectar."
-  ],
   "061db4286660c980": "Este dispositivo está offline",
   "7ada273df5553bca": "Este dispositivo ainda está carregando o login do T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
-  "48914c27b7c236c1": [["host"], " usa uma versão antiga do T3 Code"],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "a74cb03733de05dd": "O T3 Connect retornou um erro",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
   "57dea97fc7fb406f": ["O T3 Connect não está ativado em ", ["host"]],
   "ec84381209552a7a": ["O túnel de ", ["host"], " está offline"],
-  "ff7dd3aab2eb7853": ["O túnel funciona, mas o T3 Code em ", ["host"], " não respondeu"],
-  "d5e292bd317ce0f5": ["O T3 Code em ", ["host"], " enviou uma resposta inesperada"],
   "1eaee247ae41504e": ["O endereço do túnel de ", ["host"], " não foi resolvido"],
   "e10f24b8aaffb6cc": ["A conexão segura com o túnel de ", ["host"], " falhou"],
   "89afd6fd3f7e1da0": ["O túnel de ", ["host"], " recusou a conexão"],
@@ -7329,16 +7308,6 @@
   "c987a6d0235cc6c4": "Este dispositivo não consegue acessar o T3 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo não consegue acessar o túnel de ", ["host"]],
   "5ec39810fe974f5c": ["O T3 Connect não conseguiu acessar o túnel de ", ["host"]],
-  "51ae508ed80acee6": ["O T3 Code em ", ["host"], " não aceitou este dispositivo"],
-  "0bdc021cb93821d7": ["O T3 Code em ", ["host"], " não respondeu"],
-  "bb54c41bcdcd711b": [
-    "Em ",
-    ["host"],
-    ", verifique Configurações > Compartilhamento e acesso ou execute `t3 connect status`."
-  ],
-  "b3fb340aca1c3cf1": "Conecte este dispositivo à internet. O T3 Code se reconecta sozinho.",
-  "6c121f1343c70355": "Aguarde um momento. O T3 Code tenta novamente sozinho.",
-  "50aa3d832d08ed63": "Se continuar aguardando, recarregue ou reinicie o T3 Code neste dispositivo.",
   "d8acbd125d2486c5": [
     "Em um dispositivo já conectado a ",
     ["host"],
@@ -7351,14 +7320,6 @@
     ["host"],
     ", abra Configurações > Compartilhamento e acesso e aprove este dispositivo."
   ],
-  "f3e316ff9ac84c8f": [
-    "Ou execute `t3 auth connect-device approve ",
-    ["code"],
-    "` em ",
-    ["host"],
-    "."
-  ],
-  "2cdb53a074eaf3e2": ["Atualize o T3 Code em ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Ative data e hora automáticas neste dispositivo e em ",
     ["host"],
@@ -7370,18 +7331,13 @@
     ["host"],
     ", abra Configurações > Compartilhamento e acesso e ative o T3 Connect."
   ],
-  "5aa542d96a0586e4": "Aguarde um minuto. O T3 Code tenta novamente sozinho.",
-  "da20a85d67fc4a71": "Aguarde alguns minutos. O T3 Code tenta novamente sozinho.",
   "e3f82d69d5f4af68": "Se continuar falhando, copie o diagnóstico e relate o problema.",
-  "22c061bbf746d551": ["Verifique se ", ["host"], " está ativo e com o T3 Code em execução."],
   "39eb7a38b5f05efa": [
     "Uma VPN ou um exit node do Tailscale em ",
     ["host"],
     " pode bloquear o túnel (porta 7844). Desative-o ou libere o túnel."
   ],
-  "3819e28f9f4791d8": ["Abra ou reinicie o T3 Code em ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Verifique se ", ["host"], " está ativo e online."],
-  "66be29976146fa46": "Reinicie o T3 Code neste dispositivo.",
   "a06bdd94d9a766d7": [
     "Se continuar falhando, remova ",
     ["host"],
@@ -7399,10 +7355,8 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Verifique se o T3 Code está em execução em ", ["host"], "."],
   "908211dc25baaa25": "Tente novamente. Se continuar falhando, copie o diagnóstico.",
   "febd60fc49e52e52": ["Túnel de ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code em ", ["host"]],
   "19525502f7f9d83d": "Causa",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Tentativas",
@@ -7416,13 +7370,6 @@
   "1a0b465bc6ae14a6": [["host"], " não respondeu em nenhuma rota salva."],
   "f5ab5f07f6647836": ["O perfil de conexão ", ["connectionId"], " não está disponível."],
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
-  "14c3786a3f156c23": [
-    "Este endereço agora executa outra instalação do T3 Code (",
-    ["actual"],
-    ", não ",
-    ["expected"],
-    "). Remova esta conexão e adicione-a novamente."
-  ],
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -7444,7 +7391,6 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["O T3 Code em ", ["host"], " estava ocupado demais para responder."],
   "8abbb805af80b2a5": "Os detalhes de pareamento são inválidos.",
   "f0d1a3ad1f6a872f": [
     "Esse endereço leva a ",
@@ -7454,12 +7400,6 @@
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "b621c5f18bf15dbe": [
-    "Atualize o T3 Code em ",
-    ["host"],
-    " manualmente; ele não consegue se atualizar sozinho."
-  ],
-  "eb5348123c451d7e": [["host"], " não voltou em uma versão compatível do T3 Code."],
   "967e098b5f1cd486": "Disponível",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Aguardando aprovação no host",
@@ -7601,7 +7541,6 @@
   "95690dfe04bff138": ["O relay encontrou um erro interno (", ["reason"], ")."],
   "451052f59781a678": "O relay atingiu o tempo limite antes de concluir a solicitação (HTTP 504). Tente novamente em alguns minutos. Se continuar falhando, copie o ID de rastreamento ao relatar o problema.",
   "cd1b7f7fe4209f60": ["O relay retornou um HTTP ", ["status"], " inesperado."],
-  "9aaa21da01497d8d": "Ficou offline por um tempo, então o túnel do T3 Connect foi removido. Inicie o T3 Code naquele computador e atualize-o para a versão mais recente para reconectar.",
   "2047a3b7ca77f365": "Não foi possível carregar a chave de prova DPoP do relay.",
   "9516251633488486": "A troca do token de acesso DPoP do relay atingiu o tempo limite.",
   "1860144bdea16f13": "A listagem de ambientes do relay atingiu o tempo limite.",
@@ -8000,12 +7939,9 @@
   "94e485621988ab44": ["Caminho: ", ["path"]],
   "ff56417bdb195448": ["Ambiente: ", ["environment"]],
   "d4c2ae84e841347e": ["Isto remove ", ["count"], " entradas de projeto agrupadas."],
-  "883dcb0264d65bf1": "Essas threads e as threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
-  "f8991a490732b907": "As threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
-  "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
   "d08ccb18ce9f350f": "A conexão HTTP do ambiente não está pronta.",
@@ -8067,7 +8003,7 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
-  "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
+  "d118e8498e732c7e": "Ferramentas do Winograd",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
@@ -8249,7 +8185,6 @@
   "86fd5e56fce46f08": "Hook configurado",
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
-  "ec72bcb7a2beb08b": "O acesso total ignora as aprovações, mas o agente ainda para em algumas verificações de segurança próprias que nenhuma configuração ignora, como uma exclusão cujo caminho ele não consegue verificar. O T3 Code não consegue desativá-las, então confira a solicitação e aprove se for o que você espera.",
   "1c7d050a23500052": [
     [
       "count",
@@ -10251,8 +10186,6 @@
   "1f04bb13e0cc55da": "Ferramenta",
   "58f82f7100dc158f": ["Você parou após ", ["duration"]],
   "78c7ab410041fdc3": "Você parou esta resposta",
-  "5adf4a9b90f2f182": ["Trabalhou por ", ["duration"]],
-  "29b81a372276b911": "Trabalhou",
   "dcfb78b72269e855": ["Continuou por ", ["duration"]],
   "01d648b9b0fedad7": "Continuou",
   "5ede12d8455e7071": "Trabalho anterior",
@@ -10370,15 +10303,7 @@
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (ao concluir)"],
-  "1d532ae8b2574e59": [
-    "Este prompt tem mais de ",
-    ["maxLength"],
-    " caracteres, então o T3 Code não o abriu."
-  ],
-  "6c259b0d84925fb1": "Este prompt tinha apenas caracteres ocultos e pode ser malicioso. O T3 Code não o abriu.",
-  "5ce2e1997e265e92": "Este link aponta para um pull request que o T3 Code não consegue ler.",
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
-  "a1c2c8fb58478ef7": "Este link aponta para um repositório que o T3 Code não consegue ler.",
   "f6dd82054d2c8b75": [
     "Depois que você parar, ",
     ["environment"],
@@ -10461,6 +10386,7 @@
   "f2e60853b738f9df": "Listar simuladores e emuladores",
   "e302d19ce54a659b": "Abrir um dispositivo no painel Dispositivo",
   "23556f5bd5185c9e": "Fazer uma captura de tela do dispositivo",
+  "c0444cdde893b2fd": "Solicitar acesso à área de trabalho do dispositivo",
   "0cc9f1ce3cd262ed": "Fechar um dispositivo",
   "db33e42cde6e999b": "Executar uma tarefa agendada",
   "98523561eba124b7": "Gerenciar mensagens na fila",
@@ -10666,7 +10592,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Controle móvel dos seus ambientes de programação ativos",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
   "fef8fba3d31d6e90": ["Tentar enviar ", ["name"], " novamente"],
   "c487d01b5d9e8bf4": ["Enviando ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
@@ -11357,7 +11282,6 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Ajuda a equipe do T3 Code a corrigir problemas de conexão. Os traces incluem tempos, tipos de erro, um ID desta sessão do app e a versão do app, nunca suas conversas, prompts ou código. Você pode mudar isso em Configurações > Sobre o T3 Code > Diagnóstico.",
   "303f9e0e53a6ce33": ["Ações de ", ["environment"]],
   "380ac33a4ff9f22e": "Carregando ambientes",
   "5db99c0d6e154509": "As conexões deste dispositivo são gerenciadas em Configurações.",
@@ -11408,11 +11332,6 @@
   "ce40c21be0818962": "Copia o ID do trace",
   "c084c4ddc415080e": ["Copiar ID do trace ", ["traceId"]],
   "5cfe84c84ebab779": ["Conectar a ", ["environment"]],
-  "063bcb497a48e505": [
-    "Crie um código de pareamento em ",
-    ["environment"],
-    ", em Configurações → Compartilhamento e acesso ou com `t3 auth pairing create`, e insira-o aqui."
-  ],
   "7faad0b047fe4aa9": "Escanear QR code",
   "5aecefdf7630f733": "Toque para escanear",
   "230a7de3117292db": "Ou use o relay gerenciado",
@@ -11520,14 +11439,8 @@
   "7464b878a45eda77": "Os registros de falhas na inicialização só são mantidos nas builds da loja e do TestFlight.",
   "b769ecfb64585798": "Relatórios de falhas",
   "dc7bb245682702c3": "Enviar relatórios de falhas",
-  "e98d7b1583b5057c": [
-    "Quando o app se conecta a um computador pelo ",
-    ["product"],
-    ", ele envia à equipe do T3 Code quanto tempo cada etapa levou, o tipo de erro, um ID desta sessão do app e a versão do app. Os traces nunca incluem suas conversas, prompts ou código."
-  ],
   "93eb8ae0bf209025": "Lendo log de falhas…",
   "4429ccae147b2b2f": "Cole o relatório em uma issue do GitHub. Ele contém a versão do app, a mensagem de erro do JavaScript e a pilha de componentes. As mensagens de erro podem citar valores do app, então revise antes de compartilhar.",
-  "58df920ec2681250": "Quando o app falha ou encontra um erro, ele envia a mensagem de erro, o stack trace, a versão do app e o modelo e a versão do sistema do dispositivo à equipe do T3 Code. Cada inicialização também envia os tempos de inicialização. Os relatórios levam um ID aleatório desta instalação.",
   "1dd993097b000338": "Não foi possível exibir o diff",
   "9f5803fbf9c4c9f2": "Tente carregar a visualização do diff novamente.",
   "6303d25312581389": "Tentar o diff novamente",
@@ -12432,10 +12345,14 @@
   "c47dc3908b63dd1e": "Quebrar em duas linhas",
   "e829707b333ba513": ["Mostrar ", ["item"], " como"],
   "7eb7d22f232d5a47": ["Ocultar ", ["item"]],
+  "47aa4957c78245d6": "O Winograd encerra a sessão, a menos que outra configuração a utilize.",
+  "aea5f603105154e1": "Os agentes deixam de recebê-lo do Winograd.",
   "3945df5ce3096fc9": ["Sair de ", ["server"]],
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
-  "2354a8fa6832f30f": ["Reativar ", ["server"], " para os agentes no T3 Code"],
-  "961326a902d7b9df": ["Remover ", ["server"], " do T3 Code"],
+  "60b27c69f7d2d95b": ["Reativar ", ["server"], " para os agentes no Winograd"],
+  "ec1c1094add37bc4": ["Remover ", ["server"], " do Winograd"],
+  "358e38982796a81b": "Servidores das configurações próprias dos seus agentes. Adicione um ao Winograd pela web ou pelo desktop.",
+  "a3f0ff7d9209b286": "Adicionado",
   "51193c00b6c7443c": "Este ambiente",
   "8fad9df87dfc16db": "Pesquisar modelos ou idiomas",
   "840f960ceb691cbb": "Fechar modelos de transcrição",
@@ -12466,6 +12383,7 @@
   "1c86fec6cd534e04": ["Mover ", ["item"], " para depois"],
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " para ", ["line"]],
   "2c1b72057929c0eb": ["Remover ", ["item"]],
+  "1e984a2daf84068a": "O Winograd gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o Winograd identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
   "c8c52fccfab3ed12": "Dias inativos",
   "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
@@ -12786,6 +12704,7 @@
     }
   ],
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
+  "83a7c9246397e320": ["Desativar ", ["server"], " para os agentes no Winograd"],
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
   "5a0125dd9241cdec": "Carregando…",
@@ -12869,8 +12788,6 @@
   "c8167d85aa7c6334": "Não foi possível trocar de projeto",
   "37f13f7bf80e0cb6": "Não foi possível atualizar a reserva do conteúdo compartilhado.",
   "65981672e5826f72": "Não foi possível carregar os rascunhos salvos. Tente novamente.",
-  "cf13d3cec58613fb": "Nenhum projeto",
-  "f2114d3e53c54952": "Iniciar uma tarefa sem projeto",
   "7299e21472c048ce": "Nenhum projeto correspondente",
   "d99c1065f27bc4be": "Tente outro nome de projeto ou caminho de workspace.",
   "3554fbab5a8480ce": "Aprovação necessária",
@@ -12987,7 +12904,6 @@
   "3dc87739c7bec663": "Não foi possível editar a mensagem",
   "2d70e3b344c65591": "Não foi possível exibir a conversa",
   "3931dd33281646aa": "Iniciando a tarefa…",
-  "1e4799a24780496c": "Copiar link do prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pendente",
   "c2cd1abeed1da46d": "Compactação do contexto",
@@ -13381,7 +13297,6 @@
   ],
   "1f8486f9b5a75976": "Não foi possível salvar o acesso ao uso",
   "411d9136c9e0dae3": "Mostrar o uso dos agentes?",
-  "b8621dc367f22530": "O T3 Code lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
   "16d1331d666983ae": "Você pode mudar isso para cada agente em Configurações → Provedores, na web ou no desktop.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
@@ -13541,7 +13456,6 @@
   "7b24d6356be51736": "Iniciar ditado",
   "6cd19936ba9f9f89": "Tentar o ditado novamente",
   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
-  "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
   "15cf3d003cde7ed7": [
     {
@@ -13844,9 +13758,9 @@
   "d026e4c5624bd14c": ["Fixar ", ["title"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
   "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
-  "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "cb4db079ae98c533": ["O Winograd em ", ["host"], " não recebeu o login deste dispositivo"],
   "96b19540d3b0d48b": "O T3 Connect rejeitou a prova de login deste dispositivo",
-  "133b5b6c6db541b9": ["O T3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
+  "fda2e633286a23a0": ["O Winograd em ", ["host"], " rejeitou a prova de login deste dispositivo"],
   "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "f121312ffb55e385": [
     "A sessão deste dispositivo em ",
@@ -13899,8 +13813,8 @@
     ["host"],
     " que conceda as permissões necessárias."
   ],
-  "a424fe10a4cfed9d": [
-    "O T3 Code em ",
+  "a94ca7d8a90825df": [
+    "O Winograd em ",
     ["host"],
     " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
@@ -14107,7 +14021,7 @@
   "06159fe223ae0433": "Pular blocos de código",
   "95be9183d2878d55": "Parar prévia",
   "92d17671e6a4dff8": "Reproduzir prévia",
-  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "685533120ab0b88d": "Este é o Winograd. A resposta do seu agente está pronta para ser lida em voz alta.",
   "8ed56457c94b3078": "É executado no ambiente selecionado, então as respostas são lidas sem sair dele.",
   "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
   "f3df412f1662e110": [["percent"], "% baixado"],
@@ -14350,7 +14264,6 @@
   "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "a00650204a67f954": "Só é possível parear diretamente um endereço encontrado pelo T3 Connect.",
   "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
-  "19ec7f443ee94399": "Atualize o T3 Code neste ambiente para parear diretamente.",
   "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
   "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
   "515cd49a93147b17": "Este dispositivo não conseguiu assinar a solicitação de pareamento.",
@@ -14358,6 +14271,7 @@
   "ef47854ab3206640": "Pareando…",
   "38d7dab5d4d934bd": "Parear diretamente",
   "4d46008614db6682": "Conecte-se a este ambiente pelo T3 Connect antes de parear diretamente.",
+  "65f669815d690955": "Atualize o Winograd neste ambiente para parear diretamente.",
   "392aee0f679754d8": "Você saiu do T3 Connect durante o pareamento.",
   "7277ba8fdbec9bf4": "pareado diretamente",
   "e5b172ccc7d67441": "Pareado diretamente",
@@ -14492,8 +14406,8 @@
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "e1fa62fe9387b3f3": [["target"], " não está online no Winograd."],
+  "7f8d59061de2601f": "Inicie o Winograd lá e reconecte para vincular sem um código de pareamento.",
   "652e3e4292197762": "Só quando uma thread precisar de você",
   "c484a6192b725afd": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
   "733b1f24386eec96": "Não foi possível atualizar as notificações",
