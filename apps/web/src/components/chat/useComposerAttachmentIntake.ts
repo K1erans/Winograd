@@ -6,7 +6,6 @@ import {
   type ChatFileAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
 import {
@@ -34,9 +33,8 @@ import {
   composerFileAttachmentMimeType,
   composerFilesHaveSameBytes,
   composerImageSourceKey,
-  readComposerImageBytes,
   normalizeComposerImageFileMimeType,
-  rememberComposerImageSource,
+  prepareComposerImageFile,
 } from "./composerAttachmentFiles";
 import {
   fileAttachmentTooLargeMessage,
@@ -49,12 +47,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
-import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
-import {
-  inheritComposerImageThumbnail,
-  MAX_COMPRESSIBLE_SOURCE_BYTES,
-  prepareImageForAttachment,
-} from "../../lib/imageCompression";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
@@ -510,23 +503,12 @@ export function useComposerAttachmentIntake(input: {
         )
       )
         continue;
-      // A rejection must still reach the cleanup below: a leaked
-      // placeholder would block sending from this draft for good.
-      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-        resize: readResizeImageAttachments(),
-      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+      // Never rejects: a leaked placeholder would block sending from this draft for good.
+      const result = await prepareComposerImageFile(file, m);
       if (!result.ok) {
-        compressionErrors.set(
-          id,
-          result.reason === "unreadable"
-            ? m(msg`'${{ name: file.name }}' could not be read as an image.`)
-            : m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`),
-        );
+        compressionErrors.set(id, result.error);
         continue;
       }
-      await inheritComposerImageThumbnail(file, result.file);
-      await readComposerImageBytes(result.file);
-      rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }
     pendingInsertion?.dispose();

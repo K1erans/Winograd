@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
+  type ComposerImageAttachment,
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
   type DraftId,
@@ -146,8 +147,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** Attached along with `prompt`, under the same rule. */
+      images?: ReadonlyArray<ComposerImageAttachment>;
       pinEnvironment?: boolean;
-      /** Sends `prompt` once the draft opens; skipped when the draft kept its own text. */
+      /** Sends `prompt` and `images` once the draft opens; skipped when the draft kept its own text. */
       sendPrompt?: boolean;
       /** The user already picked a checkout, so auto balancing must not move the draft. */
       manualEnvironment?: boolean;
@@ -167,6 +170,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
 
     const {
+      addImages,
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
@@ -201,6 +205,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
 
       setPrompt(draftId, options.prompt);
+
+      if (options.images?.length) addImages(draftId, [...options.images]);
 
       if (options.sendPrompt) appAtomRegistry.set(draftSendOnOpenAtom(draftId), options.prompt);
     };

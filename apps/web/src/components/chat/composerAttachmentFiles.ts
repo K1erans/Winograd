@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
@@ -15,8 +16,13 @@ import {
 import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import type { MessageResolver } from "../../i18n/messages";
-import { isHeicImageFile } from "../../lib/imageCompression";
+import {
+  inheritComposerImageThumbnail,
+  isHeicImageFile,
+  prepareImageForAttachment,
+} from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -155,8 +161,33 @@ export function composerImageSourceKey(file: File): string {
   );
 }
 
-export function rememberComposerImageSource(source: File, prepared: File): void {
+function rememberComposerImageSource(source: File, prepared: File): void {
   if (prepared !== source) composerImageSourceKeys.set(prepared, composerImageSourceKey(source));
+}
+
+/** Fits an accepted image to the message limits; `error` says why it cannot be attached. */
+export async function prepareComposerImageFile(
+  file: File,
+  m: MessageResolver,
+): Promise<
+  { readonly ok: true; readonly file: File } | { readonly ok: false; readonly error: string }
+> {
+  const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+    resize: readResizeImageAttachments(),
+  }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+  if (!result.ok) {
+    return {
+      ok: false,
+      error:
+        result.reason === "unreadable"
+          ? m(msg`'${{ name: file.name }}' could not be read as an image.`)
+          : m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`),
+    };
+  }
+  await inheritComposerImageThumbnail(file, result.file);
+  await readComposerImageBytes(result.file);
+  rememberComposerImageSource(file, result.file);
+  return { ok: true, file: result.file };
 }
 
 function isDngFile(file: Pick<File, "name" | "type">): boolean {

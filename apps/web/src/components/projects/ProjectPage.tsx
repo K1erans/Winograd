@@ -6,7 +6,6 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
-  ArrowUpIcon,
   FolderPlusIcon,
   NotebookPenIcon,
   PencilIcon,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -37,6 +37,7 @@ import { familyThreads, type ProjectFamily, projectFamily } from "./projectFamil
 import { InstructionsScope, ProjectBreadcrumbs, SubProjectCards } from "./ProjectFamilySections";
 import { ProjectInstructionsDialog, projectInstructionsOf } from "./ProjectInstructionsDialog";
 import { projectWorkspaces, projectTreeStats, projectCountKey } from "./projectsPage.logic";
+import { ProjectNewThreadForm } from "./ProjectNewThreadForm";
 import { ProjectWorkspaceMenu } from "./ProjectWorkspaceMenu";
 import { ProjectThreadList } from "./ProjectThreadList";
 
@@ -135,7 +136,6 @@ function ProjectPageContent(props: {
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const handleNewThread = useNewThreadHandler();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const [prompt, setPrompt] = useState("");
   const [editingInstructions, setEditingInstructions] = useState(false);
   const instructions = projectInstructionsOf(settings, projectId);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
@@ -155,13 +155,14 @@ function ProjectPageContent(props: {
     return text ? [{ ancestor, text }] : [];
   });
 
-  const startThread = () =>
-    void handleNewThread(
+  const startThread = async (prompt: string, images: ReadonlyArray<ComposerImageAttachment>) => {
+    await handleNewThread(
       scopeProjectRef(environmentId, projectId),
-      prompt.trim()
-        ? { prompt, sendPrompt: true, manualEnvironment: combined }
+      prompt.trim() || images.length > 0
+        ? { prompt, images, sendPrompt: true, manualEnvironment: combined }
         : { manualEnvironment: combined },
     );
+  };
 
   return (
     <ProjectDropTarget project={project} projects={props.projects} enabled={canNest}>
@@ -202,32 +203,7 @@ function ProjectPageContent(props: {
       ) : null}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
-          <form
-            className="flex flex-col gap-2 rounded-xl border bg-card p-3 focus-within:border-ring"
-            onSubmit={(event) => {
-              event.preventDefault();
-              startThread();
-            }}
-          >
-            <textarea
-              aria-label={gt`New thread in ${{ project: title }}`}
-              placeholder={gt`New thread in ${{ project: title }}`}
-              className="min-h-16 w-full resize-none bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
-                event.preventDefault();
-                startThread();
-              }}
-            />
-            <div className="flex justify-end">
-              <Button type="submit" size="icon-sm" aria-label={gt`Start thread`}>
-                <ArrowUpIcon />
-              </Button>
-            </div>
-          </form>
+          <ProjectNewThreadForm title={title} onStart={startThread} />
 
           <SubProjectCards
             subProjects={families.flatMap((entry) => entry.children)}
