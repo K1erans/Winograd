@@ -82,6 +82,11 @@ describe("check:changed", () => {
       }),
   );
 
+  it("runs the server tests for a server change", () => {
+    const { outputs } = decide(["apps/server/src/bin.ts"], readWorkspace(), false);
+    assert.isTrue(outputs.test_server);
+  });
+
   it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;

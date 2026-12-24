@@ -30,6 +30,7 @@ function runStep(stdout, exitCode = 0) {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
+          CLOUDFLARE_API_TOKEN: "fixture-token",
           RUNNER_TEMP: runnerTemp,
           FIXTURE_STDOUT: stdout,
           FIXTURE_EXIT: String(exitCode),
