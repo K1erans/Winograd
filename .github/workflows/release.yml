@@ -277,11 +277,20 @@ jobs:
   # Keep tests on their own runners, using the same package split and server
   # shards as CI (test, test_web, test_server in ci.yml). Keep the two in sync.
   test:
-    name: Release tests
+    name: Release tests ${{ matrix.part }}
     needs: [preflight]
     if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # The mobile suite takes as long as every other package together, so it gets its own runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: mobile
+            filters: --filter @t3tools/mobile
+          - part: packages
+            filters: --filter !wino --filter !@t3tools/monorepo --filter !@t3tools/web --filter !@t3tools/mobile
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -308,7 +317,11 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!wino' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
+        env:
+          FILTERS: ${{ matrix.filters }}
+        run: |
+          read -ra filters <<< "$FILTERS"
+          vp run --parallel --concurrency-limit 4 "${filters[@]}" test
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
