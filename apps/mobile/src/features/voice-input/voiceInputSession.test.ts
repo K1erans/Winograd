@@ -85,9 +85,6 @@ describe("global voice input", () => {
         },
         releaseRecording: () => releaseAudioSession(recording),
       });
-      if (outcome === "activation failure") {
-        audio.setActive.mockRejectedValueOnce(new Error("Audio activation failed"));
-      }
       await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
       expect(audio.setMode).toHaveBeenCalledWith(
         expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),

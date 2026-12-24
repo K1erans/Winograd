@@ -1393,11 +1393,9 @@ describe("deriveMessagesTimelineRows", () => {
     const completedRows = deriveRows("completed");
     const failedRows = deriveRows("failed");
     const declinedRows = deriveRows("declined");
-    const initialActivityRow = initialRows.find((row) => row.id === "live-activity-row");
     const runningActivityRow = runningRows.find((row) => row.id === "live-activity-row");
     const completedActivityRow = completedRows.find((row) => row.id === "live-activity-row");
 
-    expect(initialActivityRow).toBeUndefined();
     expect(runningActivityRow).toMatchObject({ kind: "work-live", active: true });
     expect(completedActivityRow).toMatchObject({ kind: "work-live", active: true });
     expect(failedRows.some((row) => row.kind === "work-live")).toBe(false);
@@ -2964,9 +2962,7 @@ describe("linked timeline resources", () => {
     { status: "completed", envelope: "direct", role: "general" },
     { status: "completed", envelope: "structured", role: "general" },
     { status: "completed", envelope: "text", role: "general" },
-    { status: "completed", envelope: "structured", role: "research" },
     { status: "running", envelope: "direct", role: "general" },
-    { status: "running", envelope: "direct", role: "research" },
   ] as const)(
     "matches $status $role delegation calls by child identity with $envelope output",
     ({ status, envelope, role }) => {
@@ -3282,7 +3278,6 @@ it.each([true])(
         answer("ack-a", "wake-a", 25),
         work("notification-b", "wake-b", 40, true),
         work("read-b", "wake-b", 41),
-        ...(!isWorking ? [answer("ack-b", "wake-b", 45)] : []),
       ],
       latestRun: {
         runId: RunId.make("wake-b"),

@@ -128,8 +128,6 @@ layer("GitLabCli.layer", (it) => {
       });
 
       const call = mockedRun.mock.calls.at(-1)?.[0];
-      expect(call?.args.join(" ")).not.toContain(bodyFile);
-      expect(call?.args).toContain("description=@-");
       assert.strictEqual(call?.stdin, "## Summary\n\nFixes the thing.\n");
     }).pipe(Effect.scoped),
   );

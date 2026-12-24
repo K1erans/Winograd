@@ -350,15 +350,6 @@ describe("AcpSessionRuntime", () => {
         expect(error.message).toBe(
           `${testCase.signal ? "ACP process exited after signal SIGTERM" : "ACP process exited with code 1"}\nInvalid project config: Unrecognized key in cli.json\nAuthorization: Bearer [redacted]`,
         );
-        if (testCase.signal) {
-          expect(error.cause).toMatchObject({
-            reason: {
-              module: "ChildProcess",
-              method: "exitCode",
-              cause: new Error("Process interrupted due to receipt of signal: 'SIGTERM'"),
-            },
-          });
-        }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

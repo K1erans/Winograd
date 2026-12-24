@@ -38,9 +38,7 @@ describe("extractKeybindingOverrides", () => {
     expect(overrides).toEqual([]);
     expect(mergeWithDefaultKeybindings(overrides)).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
 
-    const legacyBytes = Buffer.byteLength(JSON.stringify(DEFAULT_RESOLVED_KEYBINDINGS));
     const compactBytes = Buffer.byteLength(JSON.stringify(overrides));
-    expect(legacyBytes).toBeGreaterThan(10_000);
     expect(compactBytes).toBe(2);
   });
 

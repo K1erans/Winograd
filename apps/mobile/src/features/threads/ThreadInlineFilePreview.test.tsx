@@ -62,7 +62,14 @@ vi.mock("../../lib/videoAudioSession", () => ({
   useMediaAudioSessionHold: () => {},
 }));
 
-vi.mock("../../state/assets", () => ({ useRefreshAssetUrl: () => async () => null }));
+vi.mock("../../lib/localAttachmentPreview", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const none = Atom.make(null);
+
+  return { localAttachmentPreviewAtom: () => none };
+});
+
+vi.mock("../../state/assets", () => ({ useRefreshAssetUrlSuccess: () => async () => null }));
 
 vi.mock("./ThreadMarkdownVideo", () => ({
   ThreadMediaVisibleContext: createContext(true),

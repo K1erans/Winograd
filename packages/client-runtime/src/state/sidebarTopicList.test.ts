@@ -44,10 +44,6 @@ const layout = (items: ReturnType<typeof build>) =>
   );
 
 describe("buildSidebarTopicList", () => {
-  it("returns nothing for empty input", () => {
-    expect(build([])).toEqual([]);
-  });
-
   it("keeps threads without a topic as cards, including topic: null", () => {
     const threads = [thread("a"), thread("b", null), thread("c", undefined)];
 

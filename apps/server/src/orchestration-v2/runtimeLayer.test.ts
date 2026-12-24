@@ -586,23 +586,23 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }),
   );
 
-  it.effect.each(["thread"] as const)(
-    "deleting a %s removes its thread-bound automations through the effect worker",
-    (deletion) =>
+  it.effect(
+    "deleting a thread removes its thread-bound automations through the effect worker",
+    () =>
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const tasks = yield* ScheduledTaskService.ScheduledTaskService;
-        const projectId = ProjectId.make(`automation-delete-project:${deletion}`);
-        const threadId = ThreadId.make(`automation-delete-thread:${deletion}`);
-        const otherThreadId = ThreadId.make(`automation-surviving-thread:${deletion}`);
+        const projectId = ProjectId.make("automation-delete-project:thread");
+        const threadId = ThreadId.make("automation-delete-thread:thread");
+        const otherThreadId = ThreadId.make("automation-surviving-thread:thread");
         const otherProjectId = ProjectId.make("automation-other-project");
         yield* projects.create({
-          commandId: CommandId.make(`automation-create-project:${deletion}`),
+          commandId: CommandId.make("automation-create-project:thread"),
           projectId,
           title: "Automation lifecycle",
-          workspaceRoot: `/work/automation-lifecycle/${deletion}`,
+          workspaceRoot: "/work/automation-lifecycle/thread",
         });
 
         for (const id of [threadId, otherThreadId]) {
@@ -626,7 +626,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           tasks.upsert({
             // As schedule_task sends it, so clearing the thread unbinds the task.
             threadMode: target === null ? "new_thread" : "continue",
-            id: ScheduledTaskId.make(`automation:${deletion}:${name}`),
+            id: ScheduledTaskId.make(`automation:thread:${name}`),
             title: name,
             prompt: "Check orchestration progress",
             enabled: !webhook,
@@ -663,7 +663,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
 
         yield* orchestrator.dispatch({
           type: "thread.archive",
-          commandId: CommandId.make(`automation-archive:${deletion}`),
+          commandId: CommandId.make("automation-archive:thread"),
           threadId,
         });
         yield* worker.drain();
@@ -672,19 +672,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           bound.id,
         );
 
-        if (deletion === "thread") {
-          yield* orchestrator.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`automation-delete:${deletion}`),
-            threadId,
-          });
-        } else {
-          yield* projects.delete({
-            commandId: CommandId.make(`automation-delete:${deletion}`),
-            projectId,
-            force: true,
-          });
-        }
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("automation-delete:thread"),
+          threadId,
+        });
 
         yield* worker.drain();
         const remainingIds = (yield* tasks.list()).tasks.map((task) => task.id);

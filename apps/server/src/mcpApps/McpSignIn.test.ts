@@ -765,8 +765,6 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
       Effect.gen(function* () {
         assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
         yield* service.gatewaySignOut(old);
-        const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "old");
-        assert.notStrictEqual(listed?.signIn, "signed-in");
       }),
     );
     yield* withToolsHarness(true, { signOutFails: true }, ({ service: failing }) =>

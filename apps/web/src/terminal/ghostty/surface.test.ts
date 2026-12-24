@@ -1253,24 +1253,6 @@ describe("GhosttyTerminalSurface visibility", () => {
       harness.pointer("pointerup", 5, 0);
       expect(onLinkActivate).not.toHaveBeenCalled();
 
-      if (scenario === "replaced") {
-        surface.write("\r\x1b[2Ksrc/other.ts");
-        harness.flushFrame();
-      }
-
-      if (scenario === "superseded") harness.pointer("pointerdown", 5, 1);
-
-      if (scenario === "hidden") {
-        surface.setVisible(false);
-        surface.setVisible(true);
-      }
-
-      if (scenario === "keyboard-selected")
-        key(surface, "a", "KeyA", { ctrlKey: true, shiftKey: true });
-
-      if (scenario === "selection-cleared") surface.clearSelection();
-
-      if (scenario === "output-cleaned") surface.clearSelection({ source: "output" });
       resolveValidation(exists);
       await validation;
       expect(onLinkActivate).toHaveBeenCalledTimes(

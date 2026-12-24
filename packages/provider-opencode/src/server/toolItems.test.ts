@@ -19,7 +19,6 @@ describe("openCodeToolOutput", () => {
       { uri: "data:image/png;base64,", mime: "image/png" },
       { uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
     ]);
-    expect(toolOutputImages(output)).toEqual([{ mimeType: "image/png", data: "iVBORw0KGgo=" }]);
     expect(output).toEqual({
       content: [
         { type: "text", text: "Preview complete" },

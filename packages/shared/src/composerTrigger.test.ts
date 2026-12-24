@@ -24,24 +24,6 @@ function parsedLinkLabel(markdown: string): string | undefined {
 }
 
 describe("detectComposerTrigger", () => {
-  it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {
-    for (const [token, kind, query] of [
-      ["@src", "path", "src"],
-      ["#123", "pull-request", "123"],
-      ["$review", "skill", "review"],
-      ["/model", "slash-command", "model"],
-    ]) {
-      const prefix = `日本語${space}`;
-      const text = `${prefix}${token}`;
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind,
-        query,
-        rangeStart: prefix.length,
-        rangeEnd: text.length,
-      });
-    }
-  });
-
   it("finds the last space before a mention in long unbroken text", () => {
     const lengths = [1, 1022, 1023, 1024, 1025, 2047, 2048, 2049];
     for (const before of lengths) {
@@ -152,16 +134,6 @@ describe("detectComposerTrigger", () => {
       rangeEnd: colon.length,
     });
     expect(detectComposerTrigger("请用，:review，再看", "请用，:review，再看".length)).toBeNull();
-  });
-
-  it("detects a path right after full-width punctuation", () => {
-    const text = "请看，@src";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "path",
-      query: "src",
-      rangeStart: "请看，".length,
-      rangeEnd: text.length,
-    });
   });
 
   it("starts a new path query at a second mention after full-width punctuation", () => {

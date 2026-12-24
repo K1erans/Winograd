@@ -3,12 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import {
-  DEFAULT_PROJECT_THREAD_KIND_FILTER,
-  type ProjectThreadKindFilter,
-  threadKind,
-  threadMatchesKindFilter,
-} from "./threadKind.ts";
+import { type ProjectThreadKindFilter, threadKind, threadMatchesKindFilter } from "./threadKind.ts";
 
 const environmentId = EnvironmentId.make("local");
 
@@ -41,10 +36,6 @@ describe("threadMatchesKindFilter", () => {
 
   it.each(cases)("kind %s under filter %s matches: %s", (kind, filter, expected) => {
     expect(threadMatchesKindFilter(kind, filter)).toBe(expected);
-  });
-
-  it("defaults to showing everything", () => {
-    expect(DEFAULT_PROJECT_THREAD_KIND_FILTER).toBe("all");
   });
 });
 

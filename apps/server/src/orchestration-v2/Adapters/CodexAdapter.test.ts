@@ -1379,7 +1379,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "manual-resume",
       });
-      const now = yield* DateTime.now;
       const base = AdapterHarness.turnMessage("Hello");
       yield* harness.session.resumeTurn!({
         appThread: thread.appThread,
@@ -1401,7 +1400,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepEqual(params.input, []);
       assert.notProperty(params, "turnTrigger");
       assert.equal(harness.terminals()[0]?.status, "completed");
-      void now;
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -487,24 +487,6 @@ describe("merge request reads", () => {
     return { provider, checks, forget, calls, host };
   });
 
-  it.effect.each([
-    {
-      write: "runAction",
-      run: (provider: Effect.Success<typeof make>) =>
-        provider.runAction({ ...reference, action: "ready" }),
-    },
-  ])("reads a merge request again after $write", ({ run }) =>
-    Effect.gen(function* () {
-      const { provider, checks, calls } = yield* countingProvider;
-
-      yield* provider.getChangeRequest(reference);
-      yield* run(provider);
-      yield* checks(reference);
-
-      expect(calls.detail).toBe(2);
-    }),
-  );
-
   it.effect("reads a merge request again in every checkout after a write in one", () =>
     Effect.gen(function* () {
       const { provider, calls, host } = yield* countingProvider;

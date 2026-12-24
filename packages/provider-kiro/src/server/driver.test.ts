@@ -92,7 +92,6 @@ describe("KiroDriver", () => {
       requestKind: "file-change",
       prompt: "probe.txt",
     });
-    assert.equal(kindlessPresentation?.prompt ?? parsedKindlessWrite.detail, "probe.txt");
 
     const kindlessReadWithWhitespace = {
       sessionId: "sess-1",

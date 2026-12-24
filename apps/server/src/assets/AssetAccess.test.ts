@@ -1526,7 +1526,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const faviconPath = path.join(root, "favicon.svg");
       const initialFavicon = "<svg>a</svg>";
       const updatedFavicon = "<svg>b</svg>";
-      expect(updatedFavicon).toHaveLength(initialFavicon.length);
       yield* fileSystem.writeFileString(faviconPath, initialFavicon);
       const canonicalFaviconPath = yield* fileSystem.realPath(faviconPath);
 

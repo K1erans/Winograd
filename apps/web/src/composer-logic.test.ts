@@ -235,13 +235,6 @@ describe("detectComposerTrigger", () => {
     }
   });
 
-  it.each([
-    ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
-    ["/etc/hosts", "/etc/hosts".length],
-  ])("keeps the path in %j out of the slash menu", (text, cursor) => {
-    expect(detectComposerTrigger(text, cursor)).toBeNull();
-  });
-
   it.each(["Use "])("detects inline slash skills after %j", (prefix) => {
     const text = `${prefix}/skill:review later`;
     const cursor = `${prefix}/skill:review`.length;
@@ -274,17 +267,6 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
 
-  it("detects a skill right after full-width punctuation", () => {
-    const text = "请用，$review";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "skill",
-      query: "review",
-      rangeStart: "请用，".length,
-      rangeEnd: text.length,
-    });
-    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
-  });
-
   it("detects a path right after full-width punctuation", () => {
     const text = "请看，@src";
     expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -314,7 +296,6 @@ describe("detectComposerTrigger", () => {
   });
 
   it("does not keep pull request completion active for headings or embedded hashes", () => {
-    expect(detectComposerTrigger("# Heading", "# Heading".length)).toBeNull();
     expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
   });
 

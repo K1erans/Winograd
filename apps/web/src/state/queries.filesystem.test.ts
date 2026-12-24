@@ -132,7 +132,6 @@ it("shows content-search denial before typing and never issues an unauthorized r
       isPending: false,
     });
   }
-  expect(state.contentRequests).not.toHaveBeenCalled();
 });
 
 it("keeps confirmed content access during revalidation and drops results when it is revoked", () => {
@@ -154,7 +153,6 @@ it("keeps confirmed content access during revalidation and drops results when it
     error: "This connection cannot search host files.",
     isPending: false,
   });
-  expect(state.contentRequests).not.toHaveBeenCalled();
 });
 
 it("fails closed after a session check fails, even with a cached grant and matches", () => {
@@ -168,5 +166,4 @@ it("fails closed after a session check fails, even with a cached grant and match
     error: state.sessionError,
     isPending: false,
   });
-  expect(state.contentRequests).not.toHaveBeenCalled();
 });

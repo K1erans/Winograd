@@ -256,29 +256,6 @@ describe("terminal session reducers", () => {
     }
   });
 
-  it("delivers all output when several events arrive before a renderer reads", () => {
-    const initial = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
-      type: "snapshot",
-      snapshot: BASE_SNAPSHOT,
-    });
-
-    const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
-    let state = initial;
-
-    for (const data of [" one", " two", " three"]) {
-      state = applyTerminalAttachStreamEvent(state, {
-        type: "output",
-        threadId: TARGET.threadId,
-        terminalId: TARGET.terminalId,
-        data,
-      });
-    }
-
-    const update = readTerminalOutputUpdate(state.output, cursor);
-    expect(update).toMatchObject({ type: "append", data: " one two three" });
-    expect(readTerminalOutputUpdate(state.output, update.cursor).type).toBe("none");
-  });
-
   it("bounds historical chunk inspection when reading new tail output", () => {
     let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "snapshot",

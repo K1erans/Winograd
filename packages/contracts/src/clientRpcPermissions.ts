@@ -196,7 +196,7 @@ export function clientRpcRequiredScopes<Input>(
 }
 
 /** Shared client/server authorization map for Local Mirror HTTP and WebSocket sync operations. */
-export const LOCAL_MIRROR_REQUIRED_SCOPES = {
+const LOCAL_MIRROR_REQUIRED_SCOPES = {
   pack: AuthFilesystemReadScope,
   worktreeDelta: AuthFilesystemReadScope,
   manifest: AuthFilesystemReadScope,

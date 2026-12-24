@@ -274,7 +274,7 @@ describe("resolveInitialServerAuthGateState", () => {
     },
   );
 
-  it.each([false])("keeps rejected replacement pairing open when cached=%s", async (cached) => {
+  it("keeps rejected replacement pairing open", async () => {
     const existingSession = {
       ...authenticatedSession(LOOPBACK_AUTH),
       scopes: ["orchestration:read"] as const,
@@ -301,9 +301,6 @@ describe("resolveInitialServerAuthGateState", () => {
       takePairingTokenFromUrl,
     } = await import("./environments/primary");
     const { fetchSessionState } = await import("./environments/primary/auth");
-    if (cached) {
-      await resolveInitialServerAuthGateState();
-    }
     testWindow.location = new URL("http://localhost/pair#token=invalid-replacement");
     const history = createBrowserHistory({
       window: {

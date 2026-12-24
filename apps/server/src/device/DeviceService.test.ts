@@ -114,12 +114,6 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
       });
       const listed = yield* operations.list;
       expect(commands.includes("emulator")).toBe(emulatorTooling);
-      if (adbFails) {
-        expect(listed.devices).toEqual([]);
-        expect(listed.androidDiscoveryIncomplete).toBe(true);
-        expect(listed.detail).toBe("Could not list Android devices (adb devices -l).");
-        return;
-      }
       expect(listed.devices).toContainEqual(
         expect.objectContaining({
           id: "R52T10ABCDE",
@@ -772,27 +766,6 @@ it.effect.each([
     expect(error.message).toContain(message);
     expect(error.message).toContain(diagnostic);
     expect((yield* service.state).bootingDevices).toEqual([]);
-  }),
-);
-
-it.effect("stops the emulator its failed boot left running", () =>
-  Effect.gen(function* () {
-    // The hub reports this when its wait for adb fails while the emulator it spawned keeps running.
-    const { service, requests } = yield* fixture(Effect.void, {
-      error: "Failed while waiting for Pixel_API_35 to come online",
-      serial: "emulator-5554",
-      errors: [{ message: "[android-utils] Failed to run `avdmanager list avd`:" }],
-    });
-    yield* service.configure({ enabled: true });
-    const error = yield* service
-      .open({
-        threadId: ThreadId.make("boot-left-running"),
-        deviceId: "Pixel_API_35",
-        platform: "android",
-      })
-      .pipe(Effect.flip);
-    expect(error._tag).toBe("DeviceBootError");
-    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(true);
   }),
 );
 

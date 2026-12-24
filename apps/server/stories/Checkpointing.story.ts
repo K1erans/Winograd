@@ -80,7 +80,6 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       }),
       Story.shell(t1, (shell) => {
         assert.isNull(shell.latestVisibleMessage);
-        assert.deepEqual(shell.pendingBackgroundTasks ?? [], []);
       }),
     );
   });

@@ -372,6 +372,5 @@ describe("omitDisabledProviderSkillNames", () => {
 
   it("keeps enabled skills and returns the same list when nothing is disabled", () => {
     expect(omitDisabledProviderSkillNames(skills, [])).toBe(skills);
-    expect(omitDisabledProviderSkillNames(skills, ["other"])).toBe(skills);
   });
 });

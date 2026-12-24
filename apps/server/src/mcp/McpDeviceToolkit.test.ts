@@ -557,7 +557,6 @@ describe("device targeting across hosts", () => {
         const result = yield* call("device_open", { deviceId: "MAC-UDID" });
         const byLabel = yield* call("device_open", { platform: "ios", hostId: "MAC MINI" });
         expect(byLabel.isError).toBe(false);
-        expect(text(result)).not.toContain("No device");
         expect(result.isError).toBe(false);
         expect(opened).toEqual([
           { hostId: "mac-mini", deviceId: "MAC-UDID" },

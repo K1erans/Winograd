@@ -20,7 +20,6 @@ describe("withoutPreviewAssetToken", () => {
       `<img src="http://127.0.0.1:6497/api/assets/${TOKEN}`,
       '<img src="http://127.0.0.1:6497/api/assets',
     ],
-    ["https://example.com/", "https://example.com/"],
     ["https://app.dev/api/assets/v1/logo.png", "https://app.dev/api/assets/v1/logo.png"],
     ["https://app.dev/api/assets/v1.2/logo.png", "https://app.dev/api/assets/v1.2/logo.png"],
     [

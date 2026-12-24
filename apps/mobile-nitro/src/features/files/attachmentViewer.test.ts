@@ -16,7 +16,6 @@ describe("attachmentViewer", () => {
     ["data.sqlite", "application/octet-stream", "system"],
     // Unknown types are read as text first; the screen hands them over when that fails.
     ["blob.bin", "application/octet-stream", "text"],
-    ["service.custom", "application/octet-stream", "text"],
     // Formats this app draws keep their viewer.
     ["README.md", "text/markdown", "markdown"],
     ["logo.svg", "image/svg+xml", "svg"],

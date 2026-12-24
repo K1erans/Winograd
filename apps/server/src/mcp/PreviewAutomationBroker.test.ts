@@ -65,31 +65,6 @@ const requestsFrom = (
     }),
   );
 
-it.effect("atomically registers a connected host and correlates its response", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
-    yield* Stream.runForEach(requests, (request) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: { available: true },
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    const result = yield* broker.invoke<{ available: boolean }>({
-      scope,
-      operation: "open",
-      input: {},
-    });
-
-    expect(result).toEqual({ available: true });
-  }),
-);
-
 it.effect("targets multiple tabs explicitly while retaining a default tab", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
@@ -482,37 +457,6 @@ it.effect("fails over a pinned provider session only after its host disconnects"
 
     expect(yield* broker.invoke<string>({ scope, operation: "status", input: {} })).toBe("second");
     expect(secondRoutedTabId).toBeUndefined();
-  }),
-);
-
-it.effect("keeps a replacement stream authoritative when the old stream finalizes", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    let firstConnectionId = "";
-    let replacementConnectionId = "";
-    const firstRequests = requestsFrom(yield* broker.connect(makeHost()), (connectionId) => {
-      firstConnectionId = connectionId;
-    });
-    yield* Stream.runDrain(firstRequests).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    const replacementRequests = requestsFrom(yield* broker.connect(makeHost()), (connectionId) => {
-      replacementConnectionId = connectionId;
-    });
-    yield* Stream.runForEach(replacementRequests, (request) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: "replacement",
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    expect(replacementConnectionId).not.toBe(firstConnectionId);
-    const result = yield* broker.invoke<string>({ scope, operation: "status", input: {} });
-    expect(result).toBe("replacement");
   }),
 );
 

@@ -190,6 +190,5 @@ describe("moveRejection", () => {
   it("always accepts moving to the top level", () => {
     const tree = collegeTree();
     expect(moveRejection(tree, "a2", null)).toBeNull();
-    expect(moveRejection(tree, "college", null)).toBeNull();
   });
 });

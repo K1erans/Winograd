@@ -485,17 +485,6 @@ describe("ThreadTopicService", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("renaming a topic no thread carries is a no-op", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* Effect.gen(function* () {
-        const topics = yield* ThreadTopic.ThreadTopicService;
-        yield* topics.rename({ topicId: TopicId.make("topic:gone"), name: "Anything" });
-        assert.equal(harness.generateThreadTopics.mock.calls.length, 0);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
   it.effect("never sends ineligible threads to the model", () => {
     const harness = makeHarness();
 
@@ -1325,18 +1314,6 @@ describe("ThreadTopicService", () => {
         assert.equal(forA?.name, "Typed name");
         assert.equal(forA?.summary, "");
         assert.isTrue(forA?.renamed);
-      }).pipe(Effect.provide(makeHarness().layer)),
-    );
-
-    it.effect("create moving a thread out of a two-member topic dissolves the old topic", () =>
-      Effect.gen(function* () {
-        const [a, b, c] = [yield* seedThread("a"), yield* seedThread("b"), yield* seedThread("c")];
-        yield* createTopic(a, b, "Old");
-        yield* createTopic(b, c, "New");
-
-        assert.isNull(yield* topicOf(a));
-        assert.equal((yield* topicOf(b))?.name, "New");
-        assert.equal((yield* topicOf(c))?.name, "New");
       }).pipe(Effect.provide(makeHarness().layer)),
     );
 

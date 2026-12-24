@@ -160,67 +160,43 @@ it.effect("keeps the reply when Pi answers after a failed attempt", () =>
 );
 
 it.effect.each([
-  { model: "demo/demo-model", thinking: "off", expected: "off", version: "0.84.3" },
-  { model: "demo/demo-model", thinking: undefined, expected: undefined, version: "0.84.3" },
-])(
-  "handles thinking=$thinking for $model on Pi $version",
-  ({ model, thinking, expected, version }) =>
-    Effect.gen(function* () {
-      const pi = yield* makeFakePi(
-        JSON.stringify({ subject: "Update README", body: "" }),
-        undefined,
-        [],
-        undefined,
-        version,
-      );
-      const textGeneration = yield* makePiTextGeneration(
-        { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-        {},
-        (_driver, detected) =>
-          Effect.succeed(
-            detected === "0.84.2"
-              ? {
-                  status: "broken" as const,
-                  message: null,
-                  recommendedVersion: null,
-                  recommendedRange: ">=1.0.0",
-                }
-              : undefined,
-          ),
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+  { thinking: "off", expected: "off" },
+  { thinking: undefined, expected: undefined },
+])("handles thinking=$thinking for demo/demo-model on Pi 0.84.3", ({ thinking, expected }) =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(JSON.stringify({ subject: "Update README", body: "" }));
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
 
-      const generation = textGeneration.generateCommitMessage({
-        cwd: process.cwd(),
-        branch: "main",
-        stagedSummary: "M README.md",
-        stagedPatch: "diff --git a/README.md b/README.md",
-        modelSelection: createModelSelection(
-          ProviderInstanceId.make("pi"),
-          model,
-          thinking === undefined ? [] : [{ id: "thinking", value: thinking }],
-        ),
-      });
-      if (version === "0.84.2") {
-        const error = yield* generation.pipe(Effect.flip);
-        assert.include(error.detail, "Pi 0.84.2 does not work");
-        assert.deepEqual(pi.received, []);
-        return;
-      }
-      const result = yield* generation;
+    const generation = textGeneration.generateCommitMessage({
+      cwd: process.cwd(),
+      branch: "main",
+      stagedSummary: "M README.md",
+      stagedPatch: "diff --git a/README.md b/README.md",
+      modelSelection: createModelSelection(
+        ProviderInstanceId.make("pi"),
+        "demo/demo-model",
+        thinking === undefined ? [] : [{ id: "thinking", value: thinking }],
+      ),
+    });
+    const result = yield* generation;
 
-      assert.equal(result.subject, "Update README");
-      assert.deepEqual(
-        pi.received.map((record) => record["type"]),
-        [
-          ...(model === "default" ? [] : ["get_available_models", "set_model"]),
-          ...(expected === undefined ? [] : ["set_thinking_level"]),
-          "prompt",
-          "get_last_assistant_text",
-        ],
-      );
-      assert.equal(
-        pi.received.find((record) => record["type"] === "set_thinking_level")?.["level"],
-        expected,
-      );
-    }),
+    assert.equal(result.subject, "Update README");
+    assert.deepEqual(
+      pi.received.map((record) => record["type"]),
+      [
+        "get_available_models",
+        "set_model",
+        ...(expected === undefined ? [] : ["set_thinking_level"]),
+        "prompt",
+        "get_last_assistant_text",
+      ],
+    );
+    assert.equal(
+      pi.received.find((record) => record["type"] === "set_thinking_level")?.["level"],
+      expected,
+    );
+  }),
 );

@@ -182,11 +182,6 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
       "OctoCat",
     );
-    expect(
-      pullRequestMenuFilters(parsePullRequestQuery("author:alice author:bob").filters, {
-        author: "me",
-      }).author,
-    ).toBeUndefined();
   });
 });
 

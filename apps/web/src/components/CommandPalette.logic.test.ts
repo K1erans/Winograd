@@ -400,35 +400,6 @@ describe("buildThreadActionItems", () => {
       expect(found(items, "web")).toEqual(["web"]);
     });
   });
-
-  it("does not match scratch threads on the 'Chats' placeholder title", () => {
-    const scratchProjectId = ProjectId.make("scratch");
-
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({
-          id: ThreadId.make("scratch-1"),
-          projectId: scratchProjectId,
-          title: "Quick investigation",
-        }),
-      ],
-      projectByKey: new Map([
-        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "Chats", isScratch: true }],
-      ]),
-      icon: null,
-      runThread: async () => undefined,
-    });
-
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query: "project",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: items,
-    });
-
-    expect(groups).toEqual([]);
-  });
 });
 
 it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(

@@ -78,8 +78,6 @@ describe("preview guest input", () => {
       const debuggee = {
         sendCommand: async () => {
           document.activeElement = outcome === "other-field" ? otherField : preview;
-          if (outcome === "removed") composer.isConnected = false;
-          if (outcome === "failure") throw new Error("Pointer failed");
           return {};
         },
       };
@@ -128,7 +126,6 @@ describe("preview guest input", () => {
       const debuggee = {
         sendCommand: async (_method: string, params: Record<string, unknown>) => {
           events.push(params["type"]);
-          if (failPress && params["type"] === press) throw new Error("Press failed");
           return {};
         },
       };

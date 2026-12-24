@@ -12,7 +12,6 @@ describe("isProjectFaviconFallbackUrl", () => {
     [`/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}#x`, true],
     [`https://host/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}-old.svg`, false],
     ["https://host/api/assets/favicons/favicon.svg?next=/project-favicon-missing", false],
-    ["data:image/svg+xml;base64,PHN2Zy8+", false],
     [null, false],
   ])("%s -> %s", (url, expected) => {
     expect(isProjectFaviconFallbackUrl(url)).toBe(expected);

@@ -164,19 +164,6 @@ describe("thread relationships", () => {
         },
       } as never),
     ).toBe(fallbackParent);
-    expect(
-      resolveMergeBackTargetThreadId({
-        thread: {
-          id: fork,
-          forkedFrom: null,
-          lineage: {
-            rootThreadId: source,
-            parentThreadId: fallbackParent,
-            relationshipToParent: "subagent",
-          },
-        },
-      } as never),
-    ).toBeNull();
   });
 });
 

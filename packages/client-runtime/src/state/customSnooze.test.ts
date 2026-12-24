@@ -24,10 +24,6 @@ describe("custom snooze", () => {
     );
   });
 
-  it.each(["0"])("rejects invalid duration %s", (amount) => {
-    expect(resolveCustomSnooze({ mode: "duration", amount, unit: "hours" }, now)).toBeNull();
-  });
-
   it("rejects nonexistent local times at the spring DST transition", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     expect(

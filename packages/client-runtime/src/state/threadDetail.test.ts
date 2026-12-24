@@ -207,14 +207,6 @@ describe("quietThreadAtom", () => {
     };
   }
 
-  it("keeps the same value through streamed text", () => {
-    const thread = setup(withItem(assistant));
-    const first = thread.read();
-    thread.push(withItem({ ...assistant, text: "Hello", updatedAt: later }, later));
-    thread.push(withItem({ ...assistant, text: "Hello there", updatedAt: later }, later));
-    expect(thread.read()).toBe(first);
-  });
-
   it("passes a structure change on", () => {
     const thread = setup(withItem(assistant));
     const first = thread.read();

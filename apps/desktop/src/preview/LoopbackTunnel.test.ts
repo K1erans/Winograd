@@ -589,13 +589,11 @@ const listenRefusingEndpoint = (headers: Record<string, string>) =>
     closeServer,
   );
 
-it.effect.each([{ case: "the environment reports nothing on the probe port", refused: true }])(
-  "decides a forward's machine only on proof: $case",
-  ({ refused }) =>
+it.effect(
+  "decides a forward's machine only on proof: the environment reports nothing on the probe port",
+  () =>
     Effect.gen(function* () {
-      const endpoint = yield* listenRefusingEndpoint(
-        refused ? { "x-t3-tunnel-port-refused": "1" } : {},
-      );
+      const endpoint = yield* listenRefusingEndpoint({ "x-t3-tunnel-port-refused": "1" });
       const remotePort = yield* unusedPort;
       const tunnel = yield* makeTunnel(
         `ws://127.0.0.1:${addressPort(endpoint)}/api/preview/tunnel`,
@@ -603,13 +601,6 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
       const result = yield* tunnel
         .forward({ environmentId: EnvironmentId.make("remote"), remotePort })
         .pipe(Effect.result);
-      if (refused) {
-        expect(Result.isSuccess(result)).toBe(true);
-      } else {
-        expect(Result.isFailure(result) && result.failure._tag).toBe(
-          "LoopbackTunnelUnavailableError",
-        );
-        expect(yield* refusesConnections(remotePort)).toBe(true);
-      }
+      expect(Result.isSuccess(result)).toBe(true);
     }),
 );

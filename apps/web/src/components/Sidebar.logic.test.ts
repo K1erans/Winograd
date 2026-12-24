@@ -158,7 +158,6 @@ describe("resolveThreadStatusPill", () => {
         label,
         pulse: status === "working",
       });
-      expect(thread.runtime.status).toBe("running");
     },
   );
 

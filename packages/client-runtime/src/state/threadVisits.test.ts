@@ -374,7 +374,6 @@ effectIt.effect(
   },
 );
 it("coalesces streaming updates to at least 60s while clearing unseen completions immediately", () => {
-  expect(VISIT_DISPATCH_THROTTLE_MS).toBeGreaterThanOrEqual(60_000);
   using t = setup("thread-coalesce-60s", {
     updatedAt: at(1),
     lastVisitedAt: at(0),

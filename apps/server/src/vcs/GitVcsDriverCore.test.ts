@@ -2844,7 +2844,7 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
 );
 
 // regression: #18537 the fetch before creating a worktree outgrew the 30s default
-it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes", (fetch) =>
+it.effect("bounds a healthy remote fetch at five minutes", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const finished = yield* Deferred.make<void>();
@@ -2869,18 +2869,10 @@ it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes",
       .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
     yield* Deferred.await(started);
     yield* TestClock.adjust("31 seconds");
-    if (fetch === "healthy") yield* Deferred.succeed(finished, undefined);
-    else {
-      yield* TestClock.adjust("268 seconds");
-      assert.isUndefined(fetching.pollUnsafe());
-      yield* TestClock.adjust("1 second");
-    }
+    yield* Deferred.succeed(finished, undefined);
 
     const result = yield* Fiber.join(fetching);
-    assert.equal(
-      Result.isFailure(result) ? result.failure.detail : "fetched",
-      fetch === "healthy" ? "fetched" : "Git command timed out.",
-    );
+    assert.equal(Result.isFailure(result) ? result.failure.detail : "fetched", "fetched");
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(

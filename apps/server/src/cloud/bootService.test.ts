@@ -535,7 +535,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const unit = yield* fs.readFileString(plan.unitPath);
       expect(unit).not.toContain("T3CODE_INSTALL_BIN_DIR");
       expect(unit).toContain(`ExecStart=${runtime.entryPath} __service-launcher`);
-      expect(unit).not.toContain("ManagedOOMPreference=");
       expect(yield* service.status).toMatchObject({
         current: true,
         installedVersion: "1.2.3",

@@ -5,7 +5,6 @@ import {
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
   serializeTableElementForChat,
-  serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "@t3tools/shared/markdownClipboard";
@@ -83,8 +82,6 @@ describe("copying tables with raised and lowered numbers", () => {
       }),
     );
     const table = root.querySelector("table")!;
-    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
-    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
     expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
     expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
   });

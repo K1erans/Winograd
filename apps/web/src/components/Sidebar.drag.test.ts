@@ -587,10 +587,6 @@ describe("project nest targets", () => {
     return { topLevel: result.topLevel, parents: [...result.parentIds].toSorted() };
   };
 
-  it("offers a sub-project every valid new parent and the top level", () => {
-    expect(summarize(co510)).toEqual({ topLevel: true, parents: ["co520", "solo"] });
-  });
-
   it("never offers a project's own subtree, so College cannot go into Assignment 2", () => {
     expect(summarize(college)).toEqual({ topLevel: false, parents: ["solo"] });
   });

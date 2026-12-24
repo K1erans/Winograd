@@ -124,9 +124,6 @@ describe("rightPanelStore", () => {
     store.open(refA, "files");
     store.openDevice(refA, target);
     if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-    if (mode === "all") store.closeAllSurfaces(refA);
-    if (mode === "others") store.closeOtherSurfaces(refA, "files");
-    if (mode === "right") store.closeSurfacesToRight(refA, "files");
     const persisted = JSON.parse(
       JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
     );
@@ -438,17 +435,6 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel.surfaces.map((surface) => surface.id)).toEqual(["thread:child", "diff"]);
     expect(panel.activeSurfaceId).toBe("thread:child");
-  });
-
-  // regression: #56014 a starting subagent switched an active side chat to the Subagents tab
-  it("keeps an active side chat in front when subagents are offered proactively", () => {
-    const store = useRightPanelStore.getState();
-    store.openThread(refA, ThreadId.make("side"));
-    const revisionAtTurnStart = store.getUserActionRevision(refA);
-    store.openProactive(refA, { kind: "subagents", key: "c1" }, revisionAtTurnStart);
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "thread:side",
-    );
   });
 
   it("adds the subagents tab behind an active side chat, and in front of one that shows no composer", () => {

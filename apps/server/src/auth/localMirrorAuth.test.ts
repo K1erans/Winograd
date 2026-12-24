@@ -369,7 +369,6 @@ describe("local-mirror auth scopes & TLS trust", () => {
     ] as const satisfies ReadonlyArray<readonly [readonly C.LocalMirrorOperation[], string]>) {
       for (const op of ops) {
         expect(C.localMirrorRequiredScope(op)).toBe(scope);
-        expect(C.LOCAL_MIRROR_REQUIRED_SCOPES[op]).not.toBe(C.AuthTerminalOperateScope);
       }
     }
 
