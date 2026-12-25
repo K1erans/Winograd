@@ -226,6 +226,20 @@ function decide(files, packages, full) {
   };
 }
 
+// A renamed package would otherwise match nothing, and its tests would be skipped silently.
+function assertNamesExist(packages) {
+  const names = new Set(packages.map((pkg) => pkg.name));
+
+  const missing = [
+    ...EXTRA_OWNERS.flatMap(([, owners]) => owners),
+    ...Object.entries({ ...TEST_ONLY_DEPS, ...BUILD_ONLY_DEPS }).flat(2),
+  ].filter((name) => !names.has(name));
+
+  if (missing.length > 0) {
+    throw new Error(`ci-changes.cjs names missing packages: ${[...new Set(missing)].join(", ")}`);
+  }
+}
+
 function main() {
   const args = process.argv.slice(2);
   const pathsIndex = args.indexOf("--paths");
@@ -238,7 +252,9 @@ function main() {
           .split("\0")
           .filter(Boolean);
 
-  const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
+  const packages = readWorkspace();
+  assertNamesExist(packages);
+  const { affected, outputs } = decide(files, packages, args.includes("--full"));
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
 
