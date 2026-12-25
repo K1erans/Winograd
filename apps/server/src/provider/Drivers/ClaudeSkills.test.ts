@@ -560,6 +560,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       const programFiles = path.join(tempDir, "Program Files");
       const programData = path.join(tempDir, "ProgramData");
+      yield* writeSkill(
+        path.join(programData, "ClaudeCode", ".claude", "skills"),
+        "legacy-only",
+        "# Legacy skills must not be discovered",
+      );
       yield* fs.writeFileString(
         path.join(programData, "ClaudeCode", "managed-settings.json"),
         '{"skillOverrides":{"deploy":"off"}}',

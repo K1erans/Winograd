@@ -824,8 +824,10 @@ it.live.each([{ linked: false }])(
   ({ linked }) =>
     withState((state) =>
       Effect.gen(function* () {
-        const { fileSystem, path, tmp, run, worktreeCount } = yield* fixture;
+        const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+        const origin = yield* repository(linked ? "origin" : "mono");
         const mono = path.join(tmp, "mono");
+        if (linked) yield* run(origin, "worktree", "add", "-q", "-b", "dev", mono);
         yield* fileSystem.writeFileString(
           path.join(mono, "t3.json"),
           JSON.stringify({
