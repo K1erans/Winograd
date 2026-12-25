@@ -4802,58 +4802,66 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {embedded ? null : (
-          <header
-            ref={threadPanelPopoverAnchorRef}
-            data-chat-header
-            className={cn(
-              "relative [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              isElectron
-                ? cn(
-                    "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
-                    reserveTitleBarControlInset &&
-                      !inlineRightPanelOwnsTitleBar &&
-                      "wco:pr-(--workspace-native-controls-inset)",
-                  )
-                : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              // Start the tab rail past the frame's 24px corner radius so the first tab's concave foot meets it cleanly.
-              "md:[[data-sidebar-state=expanded]_&]:pl-6",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          >
-            {isElectron && rightPanelControlsAtRoot ? (
-              <span
-                aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
-              />
-            ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            <ChatHeader
-              activeThreadEnvironmentId={activeThread.environmentId}
-              activeThreadId={activeThread.id}
-              isServerThread={isServerThread}
-              activeThreadTitle={activeThread.title}
-              activeThreadLinkOrigin={
-                activeThreadShell?.linkOrigin == null
-                  ? null
-                  : (delegatedFromLabel ?? activeThreadShell.linkOrigin.label)
-              }
-              activeProject={activeProject ?? null}
-              parentThreadLink={headerParentThreadLink}
-              onOpenThread={onOpenRelatedThreadStable}
-              rightPanelOpen={inlineRightPanelOwnsTitleBar}
-              // A pop-out is pinned to its thread, so its project is a label there.
-              {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
-              {...(activeDraftLogicalProjectKey
-                ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
-                : {})}
-              {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-            />
-          </header>
-        )}
-
-        <ChatContentFrame embedded={embedded}>
+        <ChatContentFrame
+          embedded={embedded}
+          header={
+            embedded ? null : (
+              <header
+                ref={threadPanelPopoverAnchorRef}
+                data-chat-header
+                className={cn(
+                  "relative border-b border-border/70 bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+                  isElectron
+                    ? cn(
+                        "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
+                        reserveTitleBarControlInset &&
+                          !inlineRightPanelOwnsTitleBar &&
+                          "wco:pr-(--workspace-native-controls-inset)",
+                      )
+                    : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
+                  // When the rounded sheet sits inset below the top edge, shrink the header by the
+                  // same 6px so its bottom divider still aligns with the inline right panel bar.
+                  "md:[[data-sidebar-state=expanded]_&]:h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:min-h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:pl-4",
+                  COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+                )}
+              >
+                {isElectron && rightPanelControlsAtRoot ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                  />
+                ) : null}
+                {!rightPanelControlsAtRoot && !rightPanelControlsInPanel
+                  ? panelLayoutControls
+                  : null}
+                {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+                <ChatHeader
+                  activeThreadEnvironmentId={activeThread.environmentId}
+                  activeThreadId={activeThread.id}
+                  isServerThread={isServerThread}
+                  activeThreadTitle={activeThread.title}
+                  activeThreadLinkOrigin={
+                    activeThreadShell?.linkOrigin == null
+                      ? null
+                      : (delegatedFromLabel ?? activeThreadShell.linkOrigin.label)
+                  }
+                  activeProject={activeProject ?? null}
+                  parentThreadLink={headerParentThreadLink}
+                  onOpenThread={onOpenRelatedThreadStable}
+                  rightPanelOpen={inlineRightPanelOwnsTitleBar}
+                  // A pop-out is pinned to its thread, so its project is a label there.
+                  {...(poppedOut
+                    ? {}
+                    : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
+                  {...(activeDraftLogicalProjectKey
+                    ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
+                    : {})}
+                  {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+                />
+              </header>
+            )
+          }
+        >
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -5684,7 +5692,15 @@ function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
   return null;
 }
 
-function ChatContentFrame({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+function ChatContentFrame({
+  embedded,
+  header,
+  children,
+}: {
+  embedded: boolean;
+  header?: ReactNode;
+  children: ReactNode;
+}) {
   return embedded ? (
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
       {children}
@@ -5692,6 +5708,11 @@ function ChatContentFrame({ embedded, children }: { embedded: boolean; children:
   ) : (
     // The chat canvas fills this frame and paints the background itself, so the frame stays
     // transparent: theme CSS that clears `[data-chat-canvas]` then shows what sits behind the app.
-    <WorkspaceFrame className="flex-row bg-transparent">{children}</WorkspaceFrame>
+    // The thread tab header lives inside the frame so the tabs share the canvas surface with no
+    // color jump or colliding top-left corner.
+    <WorkspaceFrame className="border-t-0 bg-transparent md:[[data-sidebar-state=expanded]_&]:mt-1.5 md:[[data-sidebar-state=expanded]_&]:rounded-tl-2xl md:[[data-sidebar-state=expanded]_&]:border-t">
+      {header}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-row">{children}</div>
+    </WorkspaceFrame>
   );
 }

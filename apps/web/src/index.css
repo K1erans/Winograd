@@ -259,23 +259,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       var(--chat-composer-attached-seam, rgb(0 0 0 / 18%)) var(--chat-composer-attachment-overlap),
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
-  /* Opaque equivalent of foreground/25 over background so joined thread-tab feet
-     meet the workspace frame border without double-darkening at the overlap seam. */
+  /* Opaque equivalent of foreground/25 over background for the workspace frame border. */
   --color-frame-border: color-mix(in srgb, var(--foreground) 25%, var(--background));
-  --background-image-thread-tab-foot-left: radial-gradient(
-    circle at 0 0,
-    transparent 7.75px,
-    color-mix(in srgb, var(--foreground) 25%, var(--background)) 8.25px,
-    color-mix(in srgb, var(--foreground) 25%, var(--background)) 8.75px,
-    var(--background) 9.25px
-  );
-  --background-image-thread-tab-foot-right: radial-gradient(
-    circle at 100% 0,
-    transparent 7.75px,
-    color-mix(in srgb, var(--foreground) 25%, var(--background)) 8.25px,
-    color-mix(in srgb, var(--foreground) 25%, var(--background)) 8.75px,
-    var(--background) 9.25px
-  );
   --color-zinc-25: oklch(99.2% 0 0);
   --animate-skeleton: skeleton 2.4s infinite;
   /* Duty-cycled indicator animations: long holds with stepped ramps, so the
@@ -1697,12 +1682,11 @@ html[data-theme-token-probe] *::after {
   top: calc(100% + 0.35rem);
 }
 
-/* Workspace actions use a small, separate chrome hierarchy. Keeping these
-   roles explicit prevents the thread toolbar from falling back to the default
-   dark-mode whites while preserving the same theme file across clients. */
+/* The thread header lives inside the workspace frame so its tabs share the
+   canvas surface rather than switching to the separate toolbar chrome color. */
 html[data-theme-id] [data-chat-header] {
-  background-color: var(--toolbar-background);
-  color: var(--contrast-toolbar-foreground);
+  background-color: var(--background);
+  color: var(--foreground);
 }
 
 html[data-theme-id] [data-chat-header] [data-slot="button"],
