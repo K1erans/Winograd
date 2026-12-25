@@ -285,11 +285,12 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # The mobile suite takes as long as every other package together, so it gets its own runner.
+    # The two largest suites get their own runners. In a shared job, client-runtime
+    # started late and ran alone for about 40s after everything else finished.
     strategy:
       fail-fast: false
       matrix:
-        part: [mobile, packages]
+        part: [mobile, client-runtime, packages]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -365,15 +366,15 @@ jobs:
         run: |
           set -o pipefail
           filters=()
-          if [[ "$PART" == mobile ]]; then
-            if [[ -z "$TEST_PACKAGES" || " $TEST_PACKAGES " == *" @t3tools/mobile "* ]]; then
-              filters=(--filter @t3tools/mobile)
+          if [[ "$PART" != packages ]]; then
+            if [[ -z "$TEST_PACKAGES" || " $TEST_PACKAGES " == *" @t3tools/$PART "* ]]; then
+              filters=(--filter "@t3tools/$PART")
             fi
           elif [[ -z "$TEST_PACKAGES" ]]; then
-            filters=(--filter '!wino' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
+            filters=(--filter '!wino' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile' --filter '!@t3tools/client-runtime')
           else
             for package in $TEST_PACKAGES; do
-              [[ "$package" == @t3tools/mobile ]] || filters+=(--filter "$package")
+              [[ "$package" == @t3tools/mobile || "$package" == @t3tools/client-runtime ]] || filters+=(--filter "$package")
             done
           fi
           if (( ${#filters[@]} == 0 )); then

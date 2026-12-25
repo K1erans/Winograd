@@ -282,15 +282,17 @@ jobs:
     if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && !(inputs.skip_tests && inputs.channel != 'stable') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    # The mobile suite takes as long as every other package together, so it gets its own runner.
+    # The two largest suites get their own runners.
     strategy:
       fail-fast: false
       matrix:
         include:
           - part: mobile
             filters: --filter @t3tools/mobile
+          - part: client-runtime
+            filters: --filter @t3tools/client-runtime
           - part: packages
-            filters: --filter !wino --filter !@t3tools/monorepo --filter !@t3tools/web --filter !@t3tools/mobile
+            filters: --filter !wino --filter !@t3tools/monorepo --filter !@t3tools/web --filter !@t3tools/mobile --filter !@t3tools/client-runtime
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
