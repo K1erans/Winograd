@@ -11,7 +11,7 @@ export function WorkspaceFrame({ className, ...props }: ComponentProps<"div">) {
     <div
       data-workspace-frame=""
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-foreground/25 bg-background md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-frame-border bg-background md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l",
         className,
       )}
       {...props}

@@ -2179,7 +2179,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "relative flex min-h-0 flex-1 flex-col",
-          props.mode === "inline" && "overflow-hidden border-t border-foreground/25 bg-background",
+          props.mode === "inline" && "overflow-hidden border-t border-frame-border bg-background",
           props.mode === "inline" &&
             (props.maximized
               ? "md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l"

@@ -278,7 +278,7 @@ export const ChatHeader = memo(function ChatHeader({
         label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
       >
         <h2
-          className={cn(THREAD_TAB_TITLE_CLASS_NAME, "font-medium")}
+          className={cn(THREAD_TAB_TITLE_CLASS_NAME, "flex-initial font-medium")}
           dir={textDirection(activeThreadTitle)}
         >
           {activeThreadTitle}
@@ -301,8 +301,8 @@ export const ChatHeader = memo(function ChatHeader({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 self-stretch sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        "flex min-w-0 flex-1 items-center gap-2 self-stretch",
+        rightPanelOpen ? "pr-9 sm:pr-7" : "pr-28 sm:pr-23",
       )}
     >
       <ThreadTabStrip
@@ -347,6 +347,7 @@ export const ChatHeader = memo(function ChatHeader({
         </SharedTooltipTrigger>
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
     </div>
   );
 });

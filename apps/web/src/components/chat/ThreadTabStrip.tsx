@@ -35,16 +35,38 @@ interface TabEntry {
 const DRAFT_TAB_KEY = "draft";
 
 const TAB_CLASS_NAME =
-  "group/thread-tab relative flex min-w-24 max-w-56 flex-1 items-center gap-2 rounded-md ps-2.5 pe-7";
+  "group/thread-tab relative flex min-w-36 flex-1 items-center gap-2 rounded-md ps-2.5 pe-7";
 
-// The shown tab runs down over the frame's top border so the two read as one surface.
+// The shown tab pours into the frame's top border via concave feet so the two read as one surface.
 const ACTIVE_TAB_CLASS_NAME =
-  "z-10 mt-1.5 -mb-px min-w-40 self-stretch rounded-b-none rounded-t-xl border border-b-0 border-foreground/25 bg-background pb-1.5 text-foreground";
+  "z-10 mt-1.5 -mb-px min-w-40 self-stretch rounded-b-none rounded-t-xl border border-b-0 border-frame-border bg-background pb-1.5 text-foreground before:pointer-events-none before:absolute before:bottom-0 before:-left-[9px] before:size-[9px] before:bg-thread-tab-foot-left after:pointer-events-none after:absolute after:bottom-0 after:-right-[9px] after:size-[9px] after:bg-thread-tab-foot-right";
+
+const INACTIVE_TAB_CLASS_NAME =
+  "mb-1.5 h-8 text-muted-foreground hover:bg-accent/60 hover:text-foreground before:pointer-events-none before:absolute before:top-2 before:-start-[2.5px] before:h-4 before:w-px before:bg-border before:transition-opacity first:before:hidden [[aria-selected=true]+&]:before:hidden hover:before:opacity-0 [&:hover+&]:before:opacity-0";
+
+const TAB_SCROLL_SLACK_PX = 16;
 
 export const THREAD_TAB_TITLE_CLASS_NAME = "min-w-0 flex-1 truncate text-left text-sm";
 
-// Keeps the shown tab in view as tabs open and the header resizes. Scrolls only the tab list;
-// scrollIntoView would also scroll the clipped chat column.
+function updateTabListFade(list: HTMLElement) {
+  const canScrollLeft = list.scrollLeft > 1;
+  const canScrollRight = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+
+  const fade =
+    canScrollLeft && canScrollRight
+      ? "both"
+      : canScrollLeft
+        ? "left"
+        : canScrollRight
+          ? "right"
+          : null;
+
+  if (fade === null) delete list.dataset.fade;
+  else list.dataset.fade = fade;
+}
+
+// Keeps the shown tab and its concave feet in view as tabs open and the header resizes. Scrolls
+// only the tab list; scrollIntoView would also scroll the clipped chat column.
 function keepTabInView(tab: HTMLElement | null) {
   const list = tab?.parentElement;
 
@@ -54,8 +76,13 @@ function keepTabInView(tab: HTMLElement | null) {
     const tabBox = tab.getBoundingClientRect();
     const listBox = list.getBoundingClientRect();
 
-    if (tabBox.left < listBox.left) list.scrollLeft -= listBox.left - tabBox.left;
-    else if (tabBox.right > listBox.right) list.scrollLeft += tabBox.right - listBox.right;
+    if (tabBox.left - TAB_SCROLL_SLACK_PX < listBox.left) {
+      list.scrollLeft -= listBox.left - (tabBox.left - TAB_SCROLL_SLACK_PX);
+    } else if (tabBox.right + TAB_SCROLL_SLACK_PX > listBox.right) {
+      list.scrollLeft += tabBox.right + TAB_SCROLL_SLACK_PX - listBox.right;
+    }
+
+    updateTabListFade(list);
   });
 }
 
@@ -163,19 +190,29 @@ export function ThreadTabStrip(props: {
     closeTab(key);
   };
 
+  const tabCount = tabs.length;
+
+  const observeTabListFade = (list: HTMLDivElement | null) => {
+    if (!list) return;
+    void tabCount;
+    updateTabListFade(list);
+
+    return observeResize(list, () => updateTabListFade(list));
+  };
+
   return (
-    <div
-      data-testid="thread-tab-strip"
-      className="flex min-w-0 flex-1 items-center gap-1 self-stretch"
-    >
+    <div data-testid="thread-tab-strip" className="flex min-w-0 flex-1 items-end self-stretch">
       <div
+        ref={observeTabListFade}
         role="tablist"
         aria-label={gt`Open threads`}
         onWheel={scrollTabsWithWheel}
-        // The padding keeps the shown tab's overlap onto the frame border inside the scroll clip.
-        className="-mb-px flex min-w-0 flex-1 items-end gap-1 self-stretch overflow-x-auto pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onScroll={(event) => updateTabListFade(event.currentTarget)}
+        // Horizontal padding keeps the shown tab's concave feet inside the scroll clip; vertical
+        // padding keeps its overlap onto the frame border inside it.
+        className="-mb-px flex min-w-0 flex-1 items-end gap-1 self-stretch overflow-x-auto px-2 pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-[fade=both]:[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-24px),transparent)] data-[fade=left]:[mask-image:linear-gradient(to_right,transparent,#000_24px)] data-[fade=right]:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]"
       >
-        {tabs.map((tab, index) => {
+        {tabs.map((tab) => {
           const selected = tab.key === active.key;
 
           const favicon = tab.project ? (
@@ -189,14 +226,11 @@ export function ThreadTabStrip(props: {
               data-thread-tab={tab.key}
               role={selected ? "tab" : undefined}
               aria-selected={selected ? true : undefined}
-              data-joins-frame-corner={selected && index === 0 ? "" : undefined}
               onAuxClick={closeOnMiddleClick(tab.key)}
               onContextMenu={selected ? props.onActiveContextMenu : undefined}
               className={cn(
                 TAB_CLASS_NAME,
-                selected
-                  ? ACTIVE_TAB_CLASS_NAME
-                  : "mb-1.5 h-8 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                selected ? ACTIVE_TAB_CLASS_NAME : INACTIVE_TAB_CLASS_NAME,
               )}
             >
               {selected ? (
@@ -226,8 +260,10 @@ export function ThreadTabStrip(props: {
                 aria-label={gt`Close ${{ title: tab.title }}`}
                 onClick={() => closeTab(tab.key)}
                 className={cn(
-                  "absolute end-1.5 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
-                  selected ? "opacity-100" : "opacity-0 group-hover/thread-tab:opacity-100",
+                  "absolute end-1.5 top-1.5 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
+                  selected
+                    ? "opacity-100 hover:bg-accent"
+                    : "opacity-0 group-hover/thread-tab:opacity-100 hover:bg-background/60",
                 )}
               >
                 <XIcon aria-hidden className="size-3.5" />
@@ -244,7 +280,7 @@ export function ThreadTabStrip(props: {
               type="button"
               aria-label={gt`New thread`}
               onClick={props.onNewThread}
-              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="mb-1.5 grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >

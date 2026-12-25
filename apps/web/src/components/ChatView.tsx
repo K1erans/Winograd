@@ -4816,8 +4816,8 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              // The first tab sits on the frame's left edge while the sidebar is open.
-              "md:[[data-sidebar-state=expanded]_&]:pl-0",
+              // Start the tab rail past the frame's 24px corner radius so the first tab's concave foot meets it cleanly.
+              "md:[[data-sidebar-state=expanded]_&]:pl-6",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
@@ -5692,8 +5692,6 @@ function ChatContentFrame({ embedded, children }: { embedded: boolean; children:
   ) : (
     // The chat canvas fills this frame and paints the background itself, so the frame stays
     // transparent: theme CSS that clears `[data-chat-canvas]` then shows what sits behind the app.
-    <WorkspaceFrame className="flex-row bg-transparent [[data-chat-column]:has([data-joins-frame-corner])_&]:rounded-tl-none!">
-      {children}
-    </WorkspaceFrame>
+    <WorkspaceFrame className="flex-row bg-transparent">{children}</WorkspaceFrame>
   );
 }
