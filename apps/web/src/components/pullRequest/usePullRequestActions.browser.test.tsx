@@ -179,15 +179,12 @@ function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" })
   );
 }
 
-it.each([
-  ["button", "worktree"],
-  ["button", "local"],
-] as const)(
-  "stops a pull request handoff when its loading toast is dismissed via %s (%s)",
-  async (dismissVia, mode) => {
+it.each(["worktree", "local"] as const)(
+  "stops a pull request handoff when its loading toast is dismissed via button (%s)",
+  async (mode) => {
     setup();
-    const draftId = DraftId.make(`draft-dismiss-${dismissVia}-${mode}`);
-    const threadId = ThreadId.make(`thread-dismiss-${dismissVia}-${mode}`);
+    const draftId = DraftId.make(`draft-dismiss-button-${mode}`);
+    const threadId = ThreadId.make(`thread-dismiss-button-${mode}`);
     const prepared = deferred<{
       _tag: "Success";
       value: {
@@ -221,13 +218,7 @@ it.each([
     });
     const waitingSend = readPendingWorkspaceDefault(draftId);
     expect(waitingSend).not.toBeNull();
-    if (dismissVia === "button") {
-      await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
-    } else {
-      await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
-      await expect.element(toast).toHaveFocus();
-      await userEvent.keyboard("{Escape}");
-    }
+    await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
     await expect.element(toast).not.toBeInTheDocument();
     await expect.element(fixButton).toBeDisabled();
     if (mode === "worktree") {

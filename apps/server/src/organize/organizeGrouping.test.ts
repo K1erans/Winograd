@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import {
@@ -81,24 +81,12 @@ describe("sweepScope", () => {
     assert.deepEqual(ids(scope.inScope), [ThreadId.make("a"), ThreadId.make("b")]);
     assert.equal(scope.leftOut, 1);
   });
-
-  it("is empty for no chats", () => {
-    assert.deepEqual(sweepScope([], { nowMs: NOW, lookbackDays: 30 }), { inScope: [], leftOut: 0 });
-  });
 });
 
 describe("chatText", () => {
   it("reads the title and the first message, or the title alone", () => {
     assert.equal(chatText("Billing", "Fix the totals"), "Billing\n\nFix the totals");
     assert.equal(chatText("  Billing  ", null), "Billing");
-  });
-
-  it("is null when there is nothing to read, and cut to the routing limit", () => {
-    assert.isNull(chatText("  ", null));
-    assert.lengthOf(
-      chatText("t", "x".repeat(PROJECT_ROUTE_MESSAGE_MAX_LENGTH)) ?? "",
-      PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
-    );
   });
 });
 

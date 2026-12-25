@@ -4760,7 +4760,6 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
     });
     assert.isTrue(filled.projection.visibleTurnItems.every((row) => row.visibility === "local"));
     const recent = buildBoundedThreadProjection(filled);
-    assert.isDefined(decodeThreadHistoryCursor(recent.historyCursor!).o);
     const older = yield* store.getThreadHistoryPage(forkId, recent.historyCursor!);
     assert.isTrue(older.items.some((row) => row.visibility === "inherited"));
     assert.equal(

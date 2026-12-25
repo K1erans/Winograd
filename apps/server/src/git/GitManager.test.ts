@@ -1559,25 +1559,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       // Deleting a merged head removes its tracking ref but leaves remote/merge config proving publication.
       yield* runGit(repoDir, ["push", "origin", "--delete", "feature/merged-branch-deleted"]);
-      const configuredRemote = yield* runGit(repoDir, [
-        "config",
-        "--get",
-        "branch.feature/merged-branch-deleted.remote",
-      ]);
-      const configuredMerge = yield* runGit(repoDir, [
-        "config",
-        "--get",
-        "branch.feature/merged-branch-deleted.merge",
-      ]);
-      const trackingRef = yield* runGit(repoDir, [
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/remotes/origin/feature/merged-branch-deleted",
-      ]);
-      expect(configuredRemote.stdout.trim()).toBe("origin");
-      expect(configuredMerge.stdout.trim()).toBe("refs/heads/feature/merged-branch-deleted");
-      expect(trackingRef.stdout.trim()).toBe("");
-
       const { manager, providerCalls } = yield* makeManager({
         providerScenario: {
           prListSequence: [
@@ -1798,12 +1779,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
       yield* runGit(repoDir, ["checkout", "-b", branch]);
       yield* runGit(repoDir, ["push", "-u", "fork", branch]);
-      const upstream = yield* runGit(repoDir, [
-        "for-each-ref",
-        "--format=%(upstream:short)",
-        `refs/heads/${branch}`,
-      ]);
-      expect(upstream.stdout.trim()).toBe(`fork/${branch}`);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",

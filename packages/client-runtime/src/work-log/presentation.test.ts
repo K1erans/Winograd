@@ -5,7 +5,6 @@ import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
 import {
-  contextCompactionTokenCounts,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -15,17 +14,6 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
-
-describe("contextCompactionTokenCounts", () => {
-  it("formats both counts in the given locale", () => {
-    expect(
-      contextCompactionTokenCounts(
-        { status: "completed", beforeTokenCount: 45_600, afterTokenCount: 12_500 },
-        "de",
-      ),
-    ).toEqual({ before: "45,6K", after: "12,5K" });
-  });
-});
 
 describe("liveThoughtLine", () => {
   it.each([

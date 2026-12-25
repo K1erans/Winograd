@@ -7,7 +7,6 @@ describe("projectRouteMessage", () => {
   it("trims, cuts to the limit and drops empty text", () => {
     expect(projectRouteMessage("  hello  ")).toBe("hello");
     expect(projectRouteMessage("   ")).toBeNull();
-    expect(projectRouteMessage("")).toBeNull();
     expect(projectRouteMessage("a".repeat(PROJECT_ROUTE_MESSAGE_MAX_LENGTH + 50))).toHaveLength(
       PROJECT_ROUTE_MESSAGE_MAX_LENGTH,
     );

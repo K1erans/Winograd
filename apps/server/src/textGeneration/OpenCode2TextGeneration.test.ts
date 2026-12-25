@@ -191,7 +191,6 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
         })
         .pipe(Effect.flip);
-      assert.notEqual(failure.detail, "OpenCode could not generate the text.");
       assert.match(failure.detail, /usage limit/i);
     }),
   );

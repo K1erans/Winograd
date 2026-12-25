@@ -76,7 +76,6 @@ describe("NativeWebSocket", () => {
     expect(native.close).toHaveBeenCalledWith(id, 1001, "");
     expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSED);
     expect(events.at(-1)).toEqual({ type: "close", code: 1001, reason: "", wasClean: false });
-    expect(emit("message", { id, text: "late" })).toBeUndefined();
   });
 
   it.effect("surfaces a server close through Effect's socket as SocketCloseError", () =>

@@ -72,7 +72,10 @@ vi.mock("../../state/assets", () => ({
 
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { subscribe: () => () => {} } }));
 
-vi.mock("../../state/entities", () => ({ useThreadShell: () => null }));
+vi.mock("../../state/entities", () => ({
+  useEnvironmentPreviewTunnelOff: () => false,
+  useThreadShell: () => null,
+}));
 
 vi.mock("../../state/mcpApps", () => ({
   mcpAppEnvironment: { toolInfoQuery: () => ({}) },
@@ -88,9 +91,13 @@ vi.mock("../../state/thread-outbox", () => ({ enqueueThreadOutboxMessage: async 
 
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => async () => ({}) }));
 
+vi.mock("../browser/useOpenLocalPreview", () => ({ useOpenLocalPreview: () => () => {} }));
+
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({}),
 }));
+
+vi.mock("./useOpenLinkedThread", () => ({ useOpenLinkedThread: () => () => {} }));
 
 import { ThreadMcpApp } from "./McpAppWebView";
 

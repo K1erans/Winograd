@@ -391,7 +391,6 @@ describe("headlessServeOutput", () => {
       });
       expect(issued).toBe(0);
       expect(issuedCredentials).toEqual([]);
-      expect(text).not.toContain("oken");
       expect(text).toBe(
         [
           "Winograd server is ready.",

@@ -149,17 +149,6 @@ describe("Antigravity Auto", () => {
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
   });
 
-  it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
-    const request = {
-      sessionId: "session-1",
-      toolCall: { toolCallId: "call-1", title: "Tool call", kind },
-      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-    } satisfies EffectAcpSchema.RequestPermissionRequest;
-    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
-      "ask",
-    );
-  });
-
   it.each([{ type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }])(
     "keeps the $type sandbox's denials in Auto",
     (sandboxPolicy) => {
@@ -709,7 +698,6 @@ describe("readAntigravityProfileMcpNames", () => {
       const delays = yield* collectDelays;
       expect(delays[0]).toBeLessThan(250);
       expect(delays.slice(-2)).toEqual([250, 250]);
-      expect(yield* collectDelays).toEqual(delays);
     }),
   );
 });

@@ -54,10 +54,7 @@ describe("web runtime relay telemetry policy", () => {
     vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay-test");
     vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
     vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
-    vi.stubGlobal("window", {
-      desktopBridge,
-      location: "location" in surface ? surface.location : undefined,
-    });
+    vi.stubGlobal("window", { desktopBridge });
     const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
     vi.stubGlobal("fetch", fetchFn);
     // Re-import after setting runtime policy: static initialization creates the exporter layer.

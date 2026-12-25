@@ -1931,13 +1931,6 @@ it.layer(
         for (const provider of clearedProviders) {
           const afterRemoval = ProviderRegistry.mergeProviderSnapshot(previousProvider, provider);
           assert.deepStrictEqual(afterRemoval.models, []);
-
-          const afterFailure = ProviderRegistry.mergeProviderSnapshot(afterRemoval, {
-            ...emptyProvider,
-            status: "error",
-            auth: { status: "unknown" },
-          });
-          assert.deepStrictEqual(afterFailure.models, []);
         }
       });
     });

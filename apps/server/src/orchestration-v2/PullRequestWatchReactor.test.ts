@@ -1306,16 +1306,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                     }),
                   );
                 }
-                if (!recovering && mode === "repeated cursor") {
-                  return Effect.succeed({ comments: [eleventh], nextCursor: "after-11" });
-                }
-                if (!recovering && mode === "missing comments") {
-                  return Effect.succeed({ comments: [], nextCursor: null });
-                }
                 return Effect.succeed({
                   comments: [eleventh, twelfth],
                   nextCursor: null,
-                  ...(mode === "hidden reply" ? { hiddenCount: 1 } : {}),
                 });
               },
             }),

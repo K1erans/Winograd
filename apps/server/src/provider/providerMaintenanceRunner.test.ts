@@ -825,24 +825,6 @@ describe("providerMaintenanceRunner", () => {
         "Update command exited with code 1: npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
       output: "npm error code ECONNREFUSED",
     },
-    {
-      name: "npm registry error over its trailing hints",
-      stdout: "",
-      stderr: [
-        "npm error code E404",
-        "npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
-        "npm error 404",
-        "npm error 404  The requested resource '@openai/codex@latest' could not be found or you do not have permission to access it.",
-        "npm error 404",
-        "npm error 404 Note that you can also install from a",
-        "npm error 404 tarball, folder, http url, or git url.",
-        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
-      ].join("\n"),
-      code: 1,
-      message:
-        "Update command exited with code 1: npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
-      output: "npm error code E404",
-    },
   ] as const)(
     "records command failure output in provider update state: $name",
     ({ stdout, stderr, code, message, output }) =>

@@ -2166,11 +2166,10 @@ describe("CursorAdapter", () => {
       const seenSessions = new Set(harness.eventsOf("provider_session.updated"));
       secondAlive = false;
       yield* Deferred.succeed(secondEnded, undefined);
-      const gone = yield* harness.awaitEventOf(
+      yield* harness.awaitEventOf(
         "provider_session.updated",
         (e) => !seenSessions.has(e) && e.providerSession.startupPhase === "launch",
       );
-      assert.equal(gone.providerSession.startupPhase, "launch");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 });

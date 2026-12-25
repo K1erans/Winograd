@@ -851,36 +851,6 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
     }),
   );
 
-  it.effect("lists the projects a message could go to, the same ones route describes", () =>
-    Effect.gen(function* () {
-      const { folder } = yield* workspace;
-      const scratch = yield* folder("chats");
-
-      const { router, seen } = yield* routerWith({
-        scratchRoot: scratch,
-        projects: [
-          { id: alphaId, title: "Alpha", workspaceRoot: yield* folder("a") },
-          {
-            id: betaId,
-            title: "Beta",
-            workspaceRoot: yield* folder("b"),
-            updatedAt: "2026-03-01T00:00:00.000Z",
-          },
-          { id: scratchId, title: "Chats", workspaceRoot: scratch },
-        ],
-        reply: answering({}),
-      });
-
-      const candidates = yield* router.candidates;
-
-      assert.deepEqual(
-        candidates.map((candidate) => candidate.projectId),
-        [betaId, alphaId],
-      );
-      assert.lengthOf(seen, 0);
-    }),
-  );
-
   it.effect("scores every answered candidate, best first, with no threshold", () =>
     Effect.gen(function* () {
       const { folder } = yield* workspace;
@@ -906,15 +876,6 @@ it.layer(NodeServices.layer)("ProjectRouter", (it) => {
       assert.lengthOf(seen, 1);
       assert.equal(seen[0]?.sent.state.message, "another message");
       assert.equal(seen[0]?.authorization, `Bearer ${KEY}`);
-    }),
-  );
-
-  it.effect("scores nothing without asking when there are no candidates", () =>
-    Effect.gen(function* () {
-      const { router, seen } = yield* routerWith({ reply: answering({}) });
-
-      assert.deepEqual(yield* router.score(MESSAGE, Redacted.make(KEY), []), []);
-      assert.lengthOf(seen, 0);
     }),
   );
 

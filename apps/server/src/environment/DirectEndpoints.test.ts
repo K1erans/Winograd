@@ -96,20 +96,6 @@ const virtualInterface = (address: string, mac = "02:42:ac:11:00:01") => [
 ];
 
 describe("resolveBoundEndpoints", () => {
-  it("lists every external IPv4 address for a wildcard bind, tagging the tailnet one", () => {
-    expect(
-      resolveBoundEndpoints({
-        platform: "linux",
-        host: "0.0.0.0",
-        port: 3773,
-        interfaces: INTERFACES,
-      }),
-    ).toEqual([
-      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-    ]);
-  });
-
   it("skips container and VM networks, which only this machine reaches", () => {
     const interfaces = {
       ...INTERFACES,

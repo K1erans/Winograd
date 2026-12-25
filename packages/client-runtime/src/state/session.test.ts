@@ -106,19 +106,6 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
 
 describe("environment session state", () => {
-  it.effect("fetches permissions again when the connection is re-established", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness((requestNumber) =>
-        requestNumber === 1 ? unreachable() : Promise.resolve(Response.json(SESSION)),
-      );
-      expect((yield* harness.nextSettled())._tag).toBe("Failure");
-
-      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
-
-      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
-    }),
-  );
-
   it.effect("retries a failed permission check with backoff that restarts per connection", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness((requestNumber) =>

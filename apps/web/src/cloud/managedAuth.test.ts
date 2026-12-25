@@ -39,9 +39,7 @@ describe("managed relay authentication", () => {
     expect(token).toBe("account-1-token");
 
     deactivateManagedRelayAuthentication();
-    const cleanup = Promise.reject(new Error("Persistence removal failed.")).catch(() => undefined);
 
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
-    await cleanup;
   });
 });

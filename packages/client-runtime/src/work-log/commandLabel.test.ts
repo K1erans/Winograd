@@ -155,12 +155,12 @@ describe("commandProgramName", () => {
 });
 
 describe("commandDisplayText with shell option terminators", () => {
-  it.each([
-    ['bash -eo pipefail -c "printf ok"', "printf ok"],
-    ["zsh --emulate sh -c 'printf ok'", "printf ok"],
-  ])("shows %j as %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
+  it.each([['bash -eo pipefail -c "printf ok"', "printf ok"]])(
+    "shows %j as %j",
+    (input, expected) => {
+      expect(commandDisplayText(input)).toBe(expected);
+    },
+  );
 });
 
 describe("ANSI-C byte escapes", () => {

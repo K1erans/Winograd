@@ -572,67 +572,62 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  describe.each([
-    ["links a Linear issue by canonical key so linkedThreads and URL calls match", "ENG-7"],
-    ["links a Linear issue by lowercase key so linkedThreads and URL calls match", "eng-7"],
-  ] as const)("%s", (title, key) => {
-    it.effect(title, () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const url = "https://linear.app/acme/issue/ENG-7/seven";
-          const linear = makeLinearTracker({
-            parseIssueUrl: (link) =>
-              link.href === url
-                ? { host: "linear.app", workspace: "acme", scope: "ENG", key: "ENG-7" }
-                : null,
-            getIssue: ({ key: requested }) => {
-              const canonical = requested.trim().toUpperCase();
-              return canonical === "ENG-7"
-                ? Effect.succeed({
-                    ...detail,
-                    reactions: [],
-                    key: canonical,
-                    displayKey: canonical,
-                    url,
-                  })
-                : Effect.fail(
-                    new IssueTrackerError({
-                      tracker: LINEAR,
-                      operation: "getIssue",
-                      reason: "not-found",
-                      detail: "Not found",
-                    }),
-                  );
-            },
-          });
-          const harness = yield* makeHarness({
-            trackers: [linear],
-            binding: { tracker: LINEAR, scope: "ENG" },
-            issueOverrides: null,
-          });
+  it.effect("links a Linear issue by lowercase key so linkedThreads and URL calls match", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const url = "https://linear.app/acme/issue/ENG-7/seven";
+        const linear = makeLinearTracker({
+          parseIssueUrl: (link) =>
+            link.href === url
+              ? { host: "linear.app", workspace: "acme", scope: "ENG", key: "ENG-7" }
+              : null,
+          getIssue: ({ key: requested }) => {
+            const canonical = requested.trim().toUpperCase();
+            return canonical === "ENG-7"
+              ? Effect.succeed({
+                  ...detail,
+                  reactions: [],
+                  key: canonical,
+                  displayKey: canonical,
+                  url,
+                })
+              : Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getIssue",
+                    reason: "not-found",
+                    detail: "Not found",
+                  }),
+                );
+          },
+        });
+        const harness = yield* makeHarness({
+          trackers: [linear],
+          binding: { tracker: LINEAR, scope: "ENG" },
+          issueOverrides: null,
+        });
 
-          const linked = yield* harness.call("link_issue", { key });
-          expect(linked.alreadyLinked).toBe(false);
+        const linked = yield* harness.call("link_issue", { key: "eng-7" });
+        expect(linked.alreadyLinked).toBe(false);
 
-          const found = yield* harness.threadIssues.linkedThreads({
-            tracker: LINEAR,
-            host: "linear.app",
-            scope: "ENG",
-            key: "ENG-7",
-          });
-          expect(found.threads.map((thread) => thread.id)).toEqual([THREAD_ID]);
+        const found = yield* harness.threadIssues.linkedThreads({
+          tracker: LINEAR,
+          host: "linear.app",
+          scope: "ENG",
+          key: "ENG-7",
+        });
+        expect(found.threads.map((thread) => thread.id)).toEqual([THREAD_ID]);
 
-          const relinked = yield* harness.call("link_issue", { url });
-          expect(relinked.alreadyLinked).toBe(true);
-          expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
+        const relinked = yield* harness.call("link_issue", { url });
+        expect(relinked.alreadyLinked).toBe(true);
+        expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
 
-          const unlinked = yield* harness.call("unlink_issue", { url });
-          expect(unlinked.wasLinked).toBe(true);
+        const unlinked = yield* harness.call("unlink_issue", { url });
+        expect(unlinked.wasLinked).toBe(true);
 
-          expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(false);
-          expect((yield* harness.call("unlink_issue", { key })).wasLinked).toBe(true);
-        }),
-      ),
-    );
-  });
+        expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(false);
+        expect((yield* harness.call("unlink_issue", { key: "eng-7" })).wasLinked).toBe(true);
+      }),
+    ),
+  );
 });

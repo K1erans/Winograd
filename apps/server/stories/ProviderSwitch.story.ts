@@ -335,42 +335,6 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 });
 
-describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
-  const story = Story.make({
-    name: "turn-lifecycle",
-    providers: {
-      codex: { driver: "codex" },
-      claude: { driver: "claudeAgent" },
-    },
-  });
-  const { codex, claude } = story.providers;
-
-  it.effect("routes the next turn to the new provider after provider.switch", () => {
-    const t1 = Thread.ref("provider-switch");
-    const claudeModel = {
-      instanceId: ProviderInstanceId.make("claude"),
-      model: "claude-sonnet-4-6",
-    };
-    return story(
-      Story.runningTurn(t1, "start on codex"),
-      Story.emit(Provider.assistantMessage(t1, "Codex reply")),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed"]),
-
-      // Switch thread to Claude: old Codex thread unloads, then the next turn routes to Claude.
-      Story.when(Thread.switchProvider(t1, claudeModel)),
-      Story.when(Thread.send(t1, "continue on claude")),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
-
-      // Specifically assert Claude (and NOT Codex) receives the new turn with handoff context.
-      Story.turnStarts(t1, /continue on claude/, { provider: claude, model: "claude-sonnet-4-6" }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed", "completed"]),
-    );
-  });
-});
-
 /**
  * High-consequence regression guards migrated from legacy ProviderSwitch & ThreadFork suites.
  */

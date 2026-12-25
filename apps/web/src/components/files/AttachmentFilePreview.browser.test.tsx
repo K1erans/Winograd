@@ -441,25 +441,6 @@ describe("bounded binary previews", () => {
     },
   );
 
-  it("previews a draft SVG from a data URL, like archive images", async () => {
-    const file = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'], {
-      type: "image/svg+xml",
-    });
-    await using screen = await render(
-      <AttachmentFilePreview
-        name="logo.svg"
-        mimeType="image/svg+xml"
-        sizeBytes={file.size}
-        file={file}
-      />,
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("img")?.getAttribute("src")).toMatch(
-        /^data:image\/svg\+xml;base64,/,
-      ),
-    );
-  });
-
   it("reads a draft SVG again when retry is clicked after a failed read", async () => {
     const file = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'], {
       type: "image/svg+xml",

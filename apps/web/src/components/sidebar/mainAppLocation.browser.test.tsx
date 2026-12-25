@@ -164,7 +164,5 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
-    router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
   });
 });

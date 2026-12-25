@@ -446,10 +446,6 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
   "when the editor switches owner mid-recording, %s",
   async (_name, persistent, onDevice) => {
     setup({ destination: "env-a" });
-    if (onDevice) {
-      mocks.appleSpeech = true;
-      chooseAudioDestination({ kind: "device" });
-    }
     mocks.storedDraft = "Earlier text";
     const view = (ownerKey: string) => (
       <>

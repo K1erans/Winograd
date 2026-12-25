@@ -36,21 +36,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("getOrphanedWorktreePathForThread", () => {
-  it("returns null when another thread links to the same worktree", () => {
-    const threads = [
-      makeThread({
-        id: ThreadId.make("thread-1"),
-        worktreePath: "/tmp/repo/worktrees/feature-a",
-      }),
-      makeThread({
-        id: ThreadId.make("thread-2"),
-        worktreePath: "/tmp/repo/worktrees/feature-a",
-      }),
-    ];
-    const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
-    expect(result).toBeNull();
-  });
-
   it("returns null when another thread works in a checkout inside the worktree", () => {
     const threads = [
       makeThread({

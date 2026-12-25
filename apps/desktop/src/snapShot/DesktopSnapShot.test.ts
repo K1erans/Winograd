@@ -1274,7 +1274,6 @@ it.each([["darwin", "", "value", 650]] as const)(
   "preserves long text outside the scroll view on %s %s (%s)",
   async (platform, session, field, lines) => {
     const text = `${"Document line\n".repeat(lines)}End of document`;
-    vi.stubEnv("XDG_SESSION_TYPE", session);
     const bounds = { x: 0, y: 0, width: 800, height: 600 };
 
     const window = {

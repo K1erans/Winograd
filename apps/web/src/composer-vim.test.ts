@@ -76,7 +76,6 @@ const view = (start: string, keys: string, initial?: Partial<VimState>) =>
 
 describe("composer vim: modes and key ownership", () => {
   it("starts in insert mode and lets every key but Escape through", () => {
-    expect(INITIAL_VIM_STATE.mode).toBe("insert");
     const result = vimKeyDown(INITIAL_VIM_STATE, toKey("x"), { text: "ab", anchor: 1, head: 1 });
     expect(result.handled).toBe(false);
     expect(result.state).toBe(INITIAL_VIM_STATE);

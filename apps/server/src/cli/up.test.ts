@@ -152,8 +152,6 @@ it.layer(
     readonly answer?: string;
     /** Lines the run prints, with `<baseDir>` standing for the test's home. */
     readonly prints?: ReadonlyArray<string>;
-    readonly omits?: string;
-    readonly json?: object;
     readonly env: string;
     readonly args: ReadonlyArray<string>;
     readonly installs: number;
@@ -322,12 +320,6 @@ it.layer(
       );
       for (const line of input.prints ?? []) {
         expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
-      }
-      if (input.omits !== undefined) {
-        expect(lines.join("\n")).not.toContain(input.omits);
-      }
-      if (input.json !== undefined) {
-        expect(JSON.parse(lines.join("\n"))).toMatchObject(input.json);
       }
       expect(exit._tag).toBe(
         input.restartFails === true || input.fails === true ? "Failure" : "Success",

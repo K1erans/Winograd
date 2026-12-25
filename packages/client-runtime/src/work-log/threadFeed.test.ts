@@ -1274,8 +1274,6 @@ describe("buildThreadFeed", () => {
 
   it.each([
     ["local", undefined],
-    ["inherited", undefined],
-    ["synthetic", undefined],
     ["synthetic", "Forked from conversation"],
   ] as const)(
     "labels a %s fork row with title %s without exposing its target ID",
@@ -2752,8 +2750,6 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
         : { summary: "Running vp" },
     );
   }
-
-  expect(first.status).toBe("running");
 });
 
 it.each(

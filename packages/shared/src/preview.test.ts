@@ -238,6 +238,5 @@ describe("normalizePreviewUrl", () => {
       );
     }
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
-    expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
   });
 });

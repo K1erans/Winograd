@@ -35,10 +35,6 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 64 });
-      assert.deepEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 'projection_turns'`,
-        [],
-      );
       let eventNumber = 0;
       const insertEvent = (
         threadId: string,

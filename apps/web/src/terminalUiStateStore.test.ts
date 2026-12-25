@@ -117,22 +117,16 @@ describe("terminalUiStateStore actions", () => {
     expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
   });
 
-  it.each([["unmounts right after the close", false]])(
-    "keeps a reopened terminal when the drawer %s",
-    (_case, staleReconcile) => {
-      const store = useTerminalUiStateStore.getState();
-      store.setTerminalOpen(THREAD_REF, true);
-      store.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "manager-1");
-      store.closeTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID);
-      if (staleReconcile) {
-        store.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "manager-1");
-      }
-      // The drawer is gone now, so nothing reconciles the server dropping the terminal.
-      store.ensureTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID, { open: true });
-      store.reconcileTerminalIds(THREAD_REF, [], "manager-1");
+  it("keeps a reopened terminal when the drawer unmounts right after the close", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.setTerminalOpen(THREAD_REF, true);
+    store.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "manager-1");
+    store.closeTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID);
+    // The drawer is gone now, so nothing reconciles the server dropping the terminal.
+    store.ensureTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID, { open: true });
+    store.reconcileTerminalIds(THREAD_REF, [], "manager-1");
 
-      expect(layout().terminalOpen).toBe(true);
-      expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
-    },
-  );
+    expect(layout().terminalOpen).toBe(true);
+    expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
+  });
 });

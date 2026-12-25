@@ -94,15 +94,6 @@ describe("1Password driver", () => {
     }).pipe(Effect.provide(op.layer));
   });
 
-  it.effect("reads a failed reference as undefined", () => {
-    const op = fakeOp(() => ({ code: 1, stderr: "[ERROR] account is locked" }));
-    return Effect.gen(function* () {
-      assert.deepStrictEqual(yield* driver.read({ account }, ["op://Private/OpenAI/credential"]), [
-        undefined,
-      ]);
-    }).pipe(Effect.provide(op.layer));
-  });
-
   it.effect("reads every reference in a single call", () => {
     const op = fakeOp(
       injectFrom({

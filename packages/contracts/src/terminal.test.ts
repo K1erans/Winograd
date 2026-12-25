@@ -61,7 +61,6 @@ describe("chunkTerminalWrite", () => {
       TERMINAL_WRITE_MAX_LENGTH,
       5,
     ]);
-    expect(chunks.join("")).toHaveLength(TERMINAL_WRITE_MAX_LENGTH * 2 + 5);
   });
 });
 

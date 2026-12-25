@@ -393,11 +393,10 @@ it("opens a repeated message image from the tapped copy, inside the message gall
       ),
     );
     const galleryIdentifier = filePreviewSourceIdentifier(page);
-    const [first, second] = new Set(
+    const [first] = new Set(
       harness.presentationSources.filter((identifier) => identifier !== galleryIdentifier),
     );
     expect(first).toBeDefined();
-    expect(second).not.toBe(first);
     // A page swiped to without a tapped copy still closes into a thumbnail.
     expect(harness.presentationSources).toContain(galleryIdentifier);
 

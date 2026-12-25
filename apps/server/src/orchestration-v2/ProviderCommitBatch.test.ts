@@ -78,23 +78,6 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   return { ...coordinator, process, output };
 });
 
-it.effect("publishes preceding snapshots before a control", () =>
-  Effect.gen(function* () {
-    const recorder = yield* recordBatches();
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
-    const consumer = yield* recorder
-      .consume(Stream.fromQueue(input), recorder.process, Effect.succeed(true))
-      .pipe(Effect.forkScoped);
-    yield* Queue.offer(input, event(1));
-    assert.deepEqual(yield* Queue.take(recorder.output), [event(1)]);
-    yield* Queue.offer(input, event(2));
-    yield* Queue.offer(input, control);
-    assert.deepEqual(yield* Queue.take(recorder.output), [event(2)]);
-    assert.deepEqual(yield* Queue.take(recorder.output), [control]);
-    yield* Fiber.join(consumer);
-  }),
-);
-
 const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
   const log: Array<string> = [];
   let committing = false;

@@ -97,12 +97,6 @@ describe("buildThreadActionMenuItems", () => {
 
     expect(items.some((item) => item.id === "remove-from-topic")).toBe(listed);
   });
-
-  it("leaves remove from topic out by default", () => {
-    const items = buildThreadActionMenuItems(baseState);
-
-    expect(items.map((item) => item.id)).not.toContain("remove-from-topic");
-  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {

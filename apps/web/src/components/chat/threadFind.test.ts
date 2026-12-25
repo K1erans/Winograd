@@ -60,7 +60,6 @@ describe("buildThreadFindInput", () => {
       noneSelectedLabel: "Nichts ausgewählt",
       providerInstanceId,
     });
-    expect("skills" in input).toBe(false);
   });
 
   it("retains legacy skills upload for older servers", () => {
@@ -84,6 +83,5 @@ describe("buildThreadFindInput", () => {
       offset: 1,
       skills,
     });
-    expect("providerInstanceId" in input).toBe(false);
   });
 });

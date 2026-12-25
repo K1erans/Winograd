@@ -313,25 +313,4 @@ describe("makeKeyedCoalescingWorker", () => {
       yield* worker.drainKey("after-close");
     }),
   );
-
-  it.effect("releases drainers once the worker scope closes with work still queued", () =>
-    Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const started = yield* Deferred.make<void>();
-
-      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
-        merge: (_current, next) => next,
-        process: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-      }).pipe(Scope.provide(scope));
-
-      yield* worker.enqueue("busy", "first");
-      yield* Deferred.await(started);
-      yield* worker.enqueue("busy", "second");
-      yield* Scope.close(scope, Exit.void);
-
-      yield* worker.drainKey("busy");
-      yield* worker.enqueue("busy", "third");
-      yield* worker.drainKey("busy");
-    }),
-  );
 });

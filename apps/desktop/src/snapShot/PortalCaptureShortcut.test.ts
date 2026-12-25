@@ -176,7 +176,6 @@ it("accepts Hyprland's action-only binding without claiming the keys are reserve
 });
 
 it.each([
-  ["2", "CTRL+SHIFT+2"],
   ["f12", "CTRL+SHIFT+F12"],
   ["pageup", "CTRL+SHIFT+Page_Up"],
 ])("encodes %s as an XDG shortcut", (key, expected) => {

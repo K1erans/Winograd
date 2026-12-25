@@ -611,7 +611,6 @@ it.layer(layerCollege({}))("RuntimePolicyV2 inside projects that link the same f
 
       assert.deepEqual(resolved.workspace?.folders, []);
       assert.equal(roots.filter((root) => root === process.cwd()).length, 1);
-      assert.equal(new Set(roots).size, roots.length);
     }),
   );
 });

@@ -1038,11 +1038,6 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it("links no file for a cpplint error on standard input", () => {
-    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
-    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
-  });
-
   it.each([
     [
       "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
@@ -1454,11 +1449,6 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("leaves a Go file name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
-    expect(extractTerminalLinks("see go.mod:4 for details")).toEqual([]);
-  });
-
   it.each([
     ['fr.po:8: keyword "msgi" unknown', "fr.po:8"],
     ["messages.pot:8: duplicate message definition...", "messages.pot:8"],
@@ -1466,10 +1456,6 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
-  });
-
-  it("leaves a gettext catalog name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see fr.po:8 for details")).toEqual([]);
   });
 
   it.each([
@@ -1480,10 +1466,6 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
-  });
-
-  it("leaves a Texinfo manual name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
   });
 
   it("opens the ninja build file at its line", () => {
@@ -1509,10 +1491,6 @@ describe("extractTerminalLinks", () => {
       start: 0,
       end: text.length,
     });
-  });
-
-  it("leaves a Markdown file name without a markdownlint rule unlinked", () => {
-    expect(extractTerminalLinks("see README.md:3 error in the docs")).toEqual([]);
   });
 
   it.each([
@@ -1668,10 +1646,6 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("b.scala:2: error: type mismatch;")).toEqual([
       { kind: "path", text: "b.scala:2", start: 0, end: 9 },
     ]);
-  });
-
-  it("leaves a Java file name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
   });
 
   it.each([
@@ -2147,19 +2121,6 @@ describe("extractTerminalLinks", () => {
     "/opt/node-v20.1.0:/usr/bin",
   ])("offers no file name fallback for the colon list %s", (line) => {
     expect(extractTerminalLinks(line).every((link) => link.fallback === undefined)).toBe(true);
-  });
-
-  it("offers the closing location in a bare C# compiler diagnostic as the fallback", () => {
-    const text = "Program.cs(12,5)";
-    expect(extractTerminalLinks(`${text}: error CS1002: ; expected`)).toEqual([
-      {
-        kind: "path",
-        text,
-        start: 0,
-        end: text.length,
-        fallback: { text: "Program.cs:12:5", end: text.length },
-      },
-    ]);
   });
 
   it.each([

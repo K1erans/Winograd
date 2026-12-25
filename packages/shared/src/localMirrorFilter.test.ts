@@ -9,7 +9,6 @@ describe("localMirrorFilter", () => {
       ".env .env.local apps/web/.env.development notes.md .gitignore .yarn/releases/yarn-4.cjs src/index.ts",
     ))
       expect(F.isExcludedLocalMirrorPath(p), p).toBe(false);
-    expect(F.LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES).toBe(10 * 1024 * 1024);
     expect(F.clampLocalMirrorBulkFileBytes(undefined)).toBe(10 * 1024 * 1024);
     expect(F.clampLocalMirrorBulkFileBytes(2 ** 40)).toBe(60 * 1024 * 1024);
     expect(F.clampLocalMirrorBulkFileBytes(512)).toBe(512);

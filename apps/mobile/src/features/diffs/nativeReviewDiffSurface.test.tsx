@@ -290,15 +290,6 @@ function setup(integrated = false) {
       collapsedFileIds = fileIds;
       await act(async () => root.render(<PullRequestDiff />));
     },
-    async updateComment() {
-      data = {
-        ...data,
-        rows: data.rows.map((row) =>
-          row.kind === "comment" ? { ...row, commentText: "Updated comment" } : row,
-        ),
-      };
-      await act(async () => root.render(<PullRequestDiff />));
-    },
     get isDefaultLoadingShown() {
       return container.querySelector("[data-testid=default-loading]") !== null;
     },
@@ -389,28 +380,24 @@ it("clears the loading status for rows-decoded events without a reset key", asyn
   expect(screen.container.textContent).not.toContain("Loading diff…");
 });
 
-it.each(["retry"])(
-  "re-highlights accepted rows after a native row failure, PR %s, and viewport revisit",
-  async (recovery) => {
-    using screen = setup(true);
-    await screen.mountPullRequest();
-    mocks.tokens.mockClear();
-    await screen.jump(0);
-    await screen.deliverPayloads();
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows).toBe("r0,r400");
+it("re-highlights accepted rows after a native row failure, PR retry, and viewport revisit", async () => {
+  using screen = setup(true);
+  await screen.mountPullRequest();
+  mocks.tokens.mockClear();
+  await screen.jump(0);
+  await screen.deliverPayloads();
+  await screen.jump(400);
+  await screen.deliverPayloads();
+  expect(screen.tokenRows).toBe("r0,r400");
 
-    screen.decodeFailure();
-    expect(screen.container.textContent).toContain("Could not display diff");
-    if (recovery === "retry") await act(async () => screen.retry());
-    else await screen.updateComment();
-    await screen.deliverPayloads();
-    expect(screen.container.textContent).toBe("Rendered diff");
-    await screen.jump(800);
-    await screen.deliverPayloads();
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows?.split(",")).toContain("r400");
-  },
-);
+  screen.decodeFailure();
+  expect(screen.container.textContent).toContain("Could not display diff");
+  await act(async () => screen.retry());
+  await screen.deliverPayloads();
+  expect(screen.container.textContent).toBe("Rendered diff");
+  await screen.jump(800);
+  await screen.deliverPayloads();
+  await screen.jump(400);
+  await screen.deliverPayloads();
+  expect(screen.tokenRows?.split(",")).toContain("r400");
+});

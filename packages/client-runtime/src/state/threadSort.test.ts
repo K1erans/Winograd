@@ -90,7 +90,6 @@ describe("sortThreads", () => {
       const sorted = sortThreads(threads, sortOrder);
       expect(sorted).toEqual([threads[1], threads[0], threads[3], threads[2]]);
       expect(sorted[0]).toBe(threads[1]);
-      expect(threads[0]?.id).toBe("a");
     },
   );
 

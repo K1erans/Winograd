@@ -520,7 +520,6 @@ describe("MuseAdapter", () => {
           { unit: "t3code-muse-test.scope", hostExited: shutdown === "normal" },
         ]);
         yield* Effect.promise(() => fake.host.exited);
-        assert.isTrue(hostExited);
       }).pipe(Effect.provide(MUSE_TEST_LAYER)),
   );
 

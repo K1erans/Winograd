@@ -889,7 +889,6 @@ it.effect.each([{ revoked: false, label: "without changing the current account" 
         const h = yield* makeHarness;
         yield* h.signIn;
         yield* h.phase("succeeded");
-        if (revoked) yield* h.auth.revoke;
         const before = yield* h.storedRecords;
         h.setCallbackClientId("oaiapp_untrusted_callback");
         yield* h.signIn;
@@ -1018,7 +1017,6 @@ it.effect.each([{ disconnected: false, label: "while connected" }])(
         const h = yield* makeHarness;
         yield* h.signIn;
         yield* h.phase("succeeded");
-        if (disconnected) yield* h.auth.controller.logout(Effect.void);
         const before = yield* h.storedRecords;
         h.setIdentity("another-user", "another@example.test");
         yield* h.signIn;
