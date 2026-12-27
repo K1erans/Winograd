@@ -1544,7 +1544,7 @@ export const layer = Layer.effect(
                             taskId,
                             startedAtIso,
                             target.messageId,
-                            null,
+                            "Could not verify the run outcome.",
                           ).pipe(Effect.ignore),
                         ),
                       ),
