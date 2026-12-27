@@ -2281,3 +2281,312 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "a deleted thread in one project does not cancel outcome watches for the other projects",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectA = ProjectId.make("project:del-watch-a");
+      const projectB = ProjectId.make("project:del-watch-b");
+      const threadA = ThreadId.make("thread:del-watch-a");
+      const threadB = ThreadId.make("thread:del-watch-b");
+      const runA = RunId.make("run:del-watch-a");
+      const runB = RunId.make("run:del-watch-b");
+      const rootNodeB = NodeId.make("node:del-watch-b");
+      const watchingB = yield* Deferred.make<void>();
+      const seedLaunched = yield* Ref.make<
+        (projectId: ProjectId, threadId: ThreadId, messageId: MessageId) => Effect.Effect<void>
+      >(() => Effect.void);
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) => {
+            const threadId = input.projectId === projectA ? threadA : threadB;
+            const messageId = input.initialMessage?.messageId;
+            return Ref.get(seedLaunched).pipe(
+              Effect.flatMap((seed) =>
+                messageId === undefined ? Effect.void : seed(input.projectId, threadId, messageId),
+              ),
+              Effect.as(makeStubLaunchResult(threadId, input)),
+            );
+          },
+        }),
+        decorateThreadManagement: (real) => ({
+          ...real,
+          waitForThread: (input) =>
+            input.threadId === threadA
+              ? Effect.fail(
+                  new ThreadManagementService.ThreadManagementThreadNotFoundError({
+                    projectId: input.projectId,
+                    threadId: input.threadId,
+                  }),
+                )
+              : Deferred.succeed(watchingB, undefined).pipe(
+                  Effect.andThen(real.waitForThread(input)),
+                ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* Ref.set(seedLaunched, (projectId, threadId, messageId) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const runId = projectId === projectA ? runA : runB;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make(`seed:del:thread:${threadId}:${messageId}`),
+                  type: "thread.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: makeThread(threadId, now, { projectId }),
+                },
+                {
+                  id: EventId.make(`seed:del:message:${threadId}:${messageId}`),
+                  type: "message.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: messageId,
+                    threadId,
+                    runId,
+                    nodeId: null,
+                    role: "user",
+                    text: "Check repos",
+                    streaming: false,
+                    attachments: [],
+                    createdBy: "user",
+                    creationSource: "web",
+                    scheduledTaskId: ScheduledTaskId.make("task:mp-del-watch"),
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`seed:del:run:${threadId}:${messageId}`),
+                  type: "run.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: makeRun(threadId, runId, now, {
+                    ordinal: 1,
+                    status: "running",
+                    userMessageId: messageId,
+                    ...(projectId === projectB ? { rootNodeId: rootNodeB } : {}),
+                  }),
+                },
+              ],
+            });
+          }).pipe(Effect.orDie),
+        );
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:mp-del-watch"),
+          title: "Isolated watches",
+          prompt: "Check repos",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: projectA,
+          projectIds: [projectA, projectB],
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        yield* service.runNow({ id: task.id });
+        yield* Deferred.await(watchingB);
+
+        const finishAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:del:b-error"),
+              type: "turn-item.updated",
+              threadId: threadB,
+              occurredAt: finishAt,
+              payload: {
+                id: TurnItemId.make("turn-item:del:b-error"),
+                threadId: threadB,
+                runId: runB,
+                nodeId: rootNodeB,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: null,
+                startedAt: finishAt,
+                completedAt: finishAt,
+                updatedAt: finishAt,
+                type: "error",
+                failure: {
+                  class: "provider_error",
+                  message: "Project B failed after A deleted",
+                  code: null,
+                  retryable: false,
+                },
+              },
+            },
+            {
+              id: EventId.make("seed:del:b-failed"),
+              type: "run.updated",
+              threadId: threadB,
+              occurredAt: finishAt,
+              payload: makeRun(threadB, runB, finishAt, {
+                ordinal: 1,
+                status: "failed",
+                completedAt: finishAt,
+                rootNodeId: rootNodeB,
+              }),
+            },
+          ],
+        });
+        const finalTask = Option.getOrUndefined(
+          yield* service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter(
+              (candidate) =>
+                candidate?.lastRunStatus === "failed" && candidate.lastRunInProgress !== true,
+            ),
+            Stream.runHead,
+          ),
+        );
+        assert.equal(finalTask?.lastRunStatus, "failed");
+        assert.equal(finalTask?.lastRunError, "Project B failed after A deleted");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "webhook recovery resumes remaining projects without re-launching already-accepted projects",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectA = ProjectId.make("project:wh-a");
+      const projectB = ProjectId.make("project:wh-b");
+      const taskId = ScheduledTaskId.make("task:wh-partial-resume");
+      const deliveryId = "delivery:partial-1";
+      const launched = yield* Ref.make<
+        Array<{ readonly projectId: ProjectId; readonly commandId: string }>
+      >([]);
+      const coalescingWork = yield* Ref.make<Effect.Effect<void> | null>(null);
+      const dispatchDone = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "ScheduledTaskService.dispatchPendingWebhook") {
+              Deferred.doneUnsafe(dispatchDone, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: {
+          register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+            name === "webhook-coalescing"
+              ? Effect.context<R>().pipe(
+                  Effect.flatMap((context) =>
+                    Ref.set(
+                      coalescingWork,
+                      work.pipe(Effect.orDie, Effect.provideContext(context)),
+                    ),
+                  ),
+                )
+              : Effect.void,
+        },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) =>
+            Ref.update(launched, (all) => [
+              ...all,
+              { projectId: input.projectId, commandId: input.commandId },
+            ]).pipe(
+              Effect.as(makeStubLaunchResult(ThreadId.make(`thread:${input.projectId}`), input)),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: taskId,
+          title: "Webhook sweep",
+          prompt: "Check webhook",
+          enabled: true,
+          schedule: { type: "webhook" },
+          projectId: projectA,
+          projectIds: [projectA, projectB],
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const now = "2026-11-01T07:00:00.000Z";
+        yield* sql`INSERT INTO scheduled_task_webhook_deliveries ${sql.insert({
+          delivery_id: deliveryId,
+          task_id: taskId,
+          received_at: now,
+          outcome: "accepted",
+          signature_verified: 0,
+          method: "POST",
+          headers_json: "{}",
+          query: "",
+          body: "{}",
+          body_bytes: 2,
+          body_truncated: 0,
+          rendered_prompt: "Check webhook",
+          missing_fields_json: "[]",
+          error: null,
+        })}`;
+        yield* sql`INSERT INTO scheduled_task_webhook_pending ${sql.insert({
+          delivery_id: deliveryId,
+          task_id: taskId,
+          coalesce_key: "key:partial-1",
+          due_at: 0,
+          state: "running",
+          task_json: JSON.stringify(task),
+          request_json: JSON.stringify({
+            method: "POST",
+            path: "/api/hooks/test",
+            query: "",
+            headers: {},
+            bodyText: "{}",
+          }),
+          delivery_ids_json: JSON.stringify([deliveryId]),
+        })}`;
+        yield* sql`INSERT INTO orchestration_command_receipts ${sql.insert({
+          command_id: `scheduled-task:${taskId}:webhook:${deliveryId}:project:${projectA}`,
+          aggregate_kind: "thread",
+          aggregate_id: "thread:wh-a",
+          accepted_at: now,
+          result_sequence: 1,
+          status: "accepted",
+          error: null,
+        })}`;
+
+        const work = yield* Ref.get(coalescingWork);
+        assert.isNotNull(work);
+        yield* work!;
+        yield* Deferred.await(dispatchDone);
+        const after = yield* service.find(taskId);
+        assert.equal(after?.lastRunStatus, "succeeded");
+        const calls = yield* Ref.get(launched);
+        assert.deepEqual(calls, [
+          {
+            projectId: projectB,
+            commandId: `scheduled-task:${taskId}:webhook:${deliveryId}:project:${projectB}`,
+          },
+        ]);
+        const remainingPending =
+          yield* sql`SELECT delivery_id FROM scheduled_task_webhook_pending WHERE delivery_id = ${deliveryId}`;
+        assert.lengthOf(remainingPending, 0);
+      }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

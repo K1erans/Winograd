@@ -1436,6 +1436,13 @@ export const layer = Layer.effect(
           return { kind: "failed" as const, error };
         }
       },
+      (effect) =>
+        effect.pipe(
+          Effect.catchTags({
+            ThreadManagementThreadNotFoundError: () =>
+              Effect.succeed({ kind: "completed" as const }),
+          }),
+        ),
     );
 
     const settleMultiProjectTarget = Effect.fn("ScheduledTaskService.settleMultiProjectTarget")(
@@ -1523,6 +1530,24 @@ export const layer = Layer.effect(
                           target.messageId,
                           outcome.kind === "failed" ? outcome.error : null,
                         ),
+                  ),
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    (cause) =>
+                      Effect.logWarning("Could not record scheduled run outcome for target", {
+                        taskId,
+                        threadId: target.threadId,
+                        cause,
+                      }).pipe(
+                        Effect.andThen(
+                          settleMultiProjectTarget(
+                            taskId,
+                            startedAtIso,
+                            target.messageId,
+                            null,
+                          ).pipe(Effect.ignore),
+                        ),
+                      ),
                   ),
                 ),
               { concurrency: "unbounded", discard: true },
@@ -1867,6 +1892,21 @@ export const layer = Layer.effect(
             const projectMessageId = MessageId.make(
               `scheduled-task-message:${fireKey}:project:${projectId}`,
             );
+            const [existingReceipt] =
+              webhook !== undefined
+                ? yield* sql<{ aggregate_id: ThreadId }>`
+                    SELECT aggregate_id FROM orchestration_command_receipts
+                    WHERE command_id = ${projectCommandId} AND status = 'accepted'
+                  `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
+                : [];
+            if (existingReceipt !== undefined) {
+              if (webhook !== undefined) yield* Ref.set(webhook.dispatched, true);
+              launched.push({
+                threadId: existingReceipt.aggregate_id,
+                messageId: projectMessageId,
+              });
+              continue;
+            }
             const projectDispatch = yield* Effect.exit(
               resolveWorkspaceStrategy(projectId, active.workspaceStrategy).pipe(
                 Effect.flatMap((workspaceStrategy) =>
@@ -2060,7 +2100,7 @@ export const layer = Layer.effect(
             if (pending.length === 0) written = yield* completion;
             else {
               const counted =
-                yield* sql`UPDATE scheduled_task_webhook_pending SET state = ${runSucceeded ? "completed" : "failed"}
+                yield* sql`UPDATE scheduled_task_webhook_pending SET state = ${runSucceeded || pendingOutcomes.length > 0 ? "completed" : "failed"}
                 WHERE delivery_id = ${webhook.deliveryId} AND state NOT IN ('completed', 'failed') RETURNING delivery_id`;
               if (counted.length > 0) written = yield* completion;
             }
@@ -3187,12 +3227,22 @@ export const layer = Layer.effect(
       const dispatched = yield* Ref.make(false);
       return yield* runTask(task, "webhook", { deliveryId, prompt, dispatched }).pipe(
         Effect.flatMap(({ dispatchFailed }) =>
-          dispatchFailed
-            ? runOutcome("failed").pipe(
-                Effect.andThen(markDeliveryFailed(deliveryId, "The run failed to start.")),
-                Effect.andThen(releaseFailedDelivery(deliveryId)),
-              )
-            : runOutcome("started"),
+          !dispatchFailed
+            ? runOutcome("started")
+            : Ref.get(dispatched).pipe(
+                Effect.flatMap((started) =>
+                  started
+                    ? runOutcome("failed").pipe(
+                        Effect.andThen(
+                          markDeliveryFailed(deliveryId, "Some projects failed to start."),
+                        ),
+                      )
+                    : runOutcome("failed").pipe(
+                        Effect.andThen(markDeliveryFailed(deliveryId, "The run failed to start.")),
+                        Effect.andThen(releaseFailedDelivery(deliveryId)),
+                      ),
+                ),
+              ),
         ),
         Effect.catchTags({
           WebhookDeliverySkipped: (skipped) =>
@@ -3727,7 +3777,31 @@ export const layer = Layer.effect(
                   )
                     AND status = 'accepted'
                 `.pipe(NodeSqliteClient.readOnly);
-                if (receipts.length > 0) {
+                const snapshot = yield* decodePendingTask(entry.task_json).pipe(Effect.option);
+                const expectedProjects = Option.isSome(snapshot)
+                  ? scheduledTaskProjectIds(snapshot.value)
+                  : [];
+                const acceptedIds = new Set(receipts.map((receipt) => receipt.command_id));
+                const allExpectedDispatched =
+                  expectedProjects.length <= 1
+                    ? receipts.length > 0
+                    : expectedProjects.every((pid) => acceptedIds.has(`${projectPrefix}${pid}`));
+                const canResumeRemaining =
+                  receipts.length > 0 && !allExpectedDispatched
+                    ? yield* findTask(taskId).pipe(
+                        Effect.map(
+                          (live) =>
+                            live !== null &&
+                            Option.isSome(snapshot) &&
+                            live.createdAt === snapshot.value.createdAt &&
+                            live.enabled &&
+                            live.schedule.type === "webhook" &&
+                            scheduledTaskProjectIds(live).length > 1,
+                        ),
+                        Effect.orElseSucceed(() => false),
+                      )
+                    : false;
+                if (receipts.length > 0 && !canResumeRemaining) {
                   const recoveredOutcomes: PendingOutcomeEntry[] = receipts.map((receipt) => ({
                     threadId: receipt.aggregate_id,
                     messageId: receipt.command_id.startsWith(projectPrefix)
