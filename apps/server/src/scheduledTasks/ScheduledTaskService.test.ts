@@ -5,6 +5,7 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -22,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1921,6 +1923,361 @@ it.effect(
         });
         assert.equal(afterShrink.projectId, projectB);
         assert.isUndefined(afterShrink.projectIds);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "multi-project runs track all launched outcomes so later failures surface and one-time tasks wait for every project",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const projectA = ProjectId.make("project:outcome-a");
+      const projectB = ProjectId.make("project:outcome-b");
+      const threadA = ThreadId.make("thread:outcome-a");
+      const threadB = ThreadId.make("thread:outcome-b");
+      const runA = RunId.make("run:outcome-a");
+      const runB = RunId.make("run:outcome-b");
+      const rootNodeB = NodeId.make("node:outcome-b");
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      } as const;
+      const seedLaunched = yield* Ref.make<
+        (projectId: ProjectId, threadId: ThreadId, messageId: MessageId) => Effect.Effect<void>
+      >(() => Effect.void);
+      const watchStarted = yield* Ref.make(0);
+      const bothWatching = yield* Deferred.make<void>();
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) => {
+            const threadId = input.projectId === projectA ? threadA : threadB;
+            const messageId = input.initialMessage?.messageId;
+            return Ref.get(seedLaunched).pipe(
+              Effect.flatMap((seed) =>
+                messageId === undefined ? Effect.void : seed(input.projectId, threadId, messageId),
+              ),
+              Effect.as(makeStubLaunchResult(threadId, input)),
+            );
+          },
+        }),
+        decorateThreadManagement: (real) => ({
+          ...real,
+          waitForThread: (input) =>
+            Ref.updateAndGet(watchStarted, (count) => count + 1).pipe(
+              Effect.tap((count) =>
+                count >= 2 ? Deferred.succeed(bothWatching, undefined) : Effect.void,
+              ),
+              Effect.andThen(real.waitForThread(input)),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* Ref.set(seedLaunched, (projectId, threadId, messageId) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const runId = projectId === projectA ? runA : runB;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make(`seed:mp:thread:${threadId}:${messageId}`),
+                  type: "thread.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: makeThread(threadId, now, { projectId }),
+                },
+                {
+                  id: EventId.make(`seed:mp:message:${threadId}:${messageId}`),
+                  type: "message.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: messageId,
+                    threadId,
+                    runId,
+                    nodeId: null,
+                    role: "user",
+                    text: "Check issues",
+                    streaming: false,
+                    attachments: [],
+                    createdBy: "user",
+                    creationSource: "web",
+                    scheduledTaskId: ScheduledTaskId.make("task:mp-outcome"),
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`seed:mp:run:${threadId}:${messageId}`),
+                  type: "run.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: makeRun(threadId, runId, now, {
+                    ordinal: 1,
+                    status: "running",
+                    userMessageId: messageId,
+                    ...(projectId === projectB ? { rootNodeId: rootNodeB } : {}),
+                  }),
+                },
+              ],
+            });
+          }).pipe(Effect.orDie),
+        );
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:mp-outcome"),
+          title: "Multi-project once",
+          prompt: "Check issues",
+          enabled: true,
+          schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+          projectId: projectA,
+          projectIds: [projectA, projectB],
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        yield* TestClock.adjust("2 minutes");
+        yield* service.runNow({ id: task.id });
+        yield* Deferred.await(bothWatching);
+
+        // Project A completes while project B is still running: task must stay in progress and not be deleted.
+        const finishAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:mp:a-complete"),
+              type: "run.updated",
+              threadId: threadA,
+              occurredAt: finishAt,
+              payload: makeRun(threadA, runA, finishAt, {
+                ordinal: 1,
+                status: "completed",
+                completedAt: finishAt,
+              }),
+            },
+          ],
+        });
+        const afterA = Option.getOrUndefined(
+          yield* service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter((candidate) => candidate !== undefined),
+            Stream.runHead,
+          ),
+        );
+        assert.isDefined(afterA);
+        assert.isTrue(afterA?.lastRunInProgress);
+
+        // Project B fails: task must record the failure and clear in-progress without deleting the once task.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:mp:b-error"),
+              type: "turn-item.updated",
+              threadId: threadB,
+              occurredAt: finishAt,
+              payload: {
+                id: TurnItemId.make("turn-item:mp:b-error"),
+                threadId: threadB,
+                runId: runB,
+                nodeId: rootNodeB,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: null,
+                startedAt: finishAt,
+                completedAt: finishAt,
+                updatedAt: finishAt,
+                type: "error",
+                failure: {
+                  class: "provider_error",
+                  message: "Project B build failed",
+                  code: null,
+                  retryable: false,
+                },
+              },
+            },
+            {
+              id: EventId.make("seed:mp:b-failed"),
+              type: "run.updated",
+              threadId: threadB,
+              occurredAt: finishAt,
+              payload: makeRun(threadB, runB, finishAt, {
+                ordinal: 1,
+                status: "failed",
+                completedAt: finishAt,
+                rootNodeId: rootNodeB,
+              }),
+            },
+          ],
+        });
+        const finalTask = Option.getOrUndefined(
+          yield* service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter(
+              (candidate) =>
+                candidate?.lastRunStatus === "failed" && candidate.lastRunInProgress !== true,
+            ),
+            Stream.runHead,
+          ),
+        );
+        assert.equal(finalTask?.lastRunStatus, "failed");
+        assert.equal(finalTask?.lastRunError, "Project B build failed");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "startup recovery recognizes accepted per-project receipts so interrupted multi-project runs do not repeat",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runAt = "2026-11-01T07:00:00.000Z";
+      const startedAtMs = Date.parse(runAt);
+      const taskId = ScheduledTaskId.make("task:mp-restart");
+      const projectA = ProjectId.make("project:restart-a");
+      const projectB = ProjectId.make("project:restart-b");
+
+      yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+        task_id: taskId,
+        title: "Restart recovery",
+        prompt: "Check repos",
+        enabled: 1,
+        schedule_json: JSON.stringify({ type: "once", runAt }),
+        project_id: projectA,
+        project_ids_json: JSON.stringify([projectA, projectB]),
+        thread_id: null,
+        workspace_strategy_json: '{"type":"root"}',
+        model_selection_json: '{"instanceId":"codex","model":"gpt-5.4"}',
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_by: "user",
+        creation_source: "web",
+        created_at: runAt,
+        updated_at: runAt,
+        next_run_at: runAt,
+        last_run_at: runAt,
+        last_run_status: "running",
+        last_run_error: null,
+        run_count: 0,
+      })}`;
+      yield* sql`INSERT INTO orchestration_command_receipts ${sql.insert({
+        command_id: `scheduled-task:${taskId}:${startedAtMs}:scheduled:project:${projectA}`,
+        aggregate_kind: "thread",
+        aggregate_id: "thread:restart-a",
+        accepted_at: runAt,
+        result_sequence: 1,
+        status: "accepted",
+        error: null,
+      })}`;
+
+      yield* TestClock.setTime(startedAtMs + 1_000);
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const recovered = yield* service.find(taskId);
+        assert.isNotNull(recovered);
+        assert.equal(recovered?.lastRunStatus, "failed");
+        assert.equal(recovered?.lastRunError, "Run was interrupted by a server restart.");
+        assert.isNull(recovered?.nextRunAt);
+        assert.equal(recovered?.runCount, 1);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "multi-project run reports gate errors even when another project passes its gate and launches",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectA = ProjectId.make("project:gate-a");
+      const projectB = ProjectId.make("project:gate-missing-folder");
+      const launched = yield* Ref.make<Array<ProjectId>>([]);
+      const dueWork = yield* Ref.make<Effect.Effect<void> | null>(null);
+      yield* sql`INSERT INTO projection_projects ${sql.insert({
+        project_id: projectA,
+        title: "Alpha",
+        workspace_root: "/tmp/gate-alpha",
+        default_model_selection_json: null,
+        scripts_json: "[]",
+        created_at: "2026-11-01T00:00:00.000Z",
+        updated_at: "2026-11-01T00:00:00.000Z",
+        deleted_at: null,
+      })}`;
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: {
+          register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+            name === "scheduled-tasks"
+              ? Effect.context<R>().pipe(
+                  Effect.flatMap((context) =>
+                    Ref.set(dueWork, work.pipe(Effect.orDie, Effect.provideContext(context))),
+                  ),
+                )
+              : Effect.void,
+        },
+        processRunner: {
+          run: () =>
+            Effect.succeed({
+              code: ChildProcessSpawner.ExitCode(0),
+              stdout: "",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+              timedOut: false,
+            }),
+        },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) =>
+            Ref.update(launched, (all) => [...all, input.projectId]).pipe(
+              Effect.as(makeStubLaunchResult(ThreadId.make(`thread:${input.projectId}`), input)),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:mp-gate-error"),
+          title: "Gated sweep",
+          prompt: "Check repos",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          gateScript: "true",
+          projectId: projectA,
+          projectIds: [projectA, projectB],
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        yield* TestClock.adjust("61 seconds");
+        const work = yield* Ref.get(dueWork);
+        assert.isNotNull(work);
+        yield* work!;
+        const after = Option.getOrUndefined(
+          yield* service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter((candidate) => candidate?.lastRunStatus === "failed"),
+            Stream.runHead,
+          ),
+        );
+        assert.deepEqual(yield* Ref.get(launched), [projectA]);
+        assert.equal(after?.lastRunStatus, "failed");
+        assert.equal(after?.lastRunError, "Could not find the project folder for the gate script.");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

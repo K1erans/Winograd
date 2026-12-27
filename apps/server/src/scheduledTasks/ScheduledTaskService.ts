@@ -105,10 +105,17 @@ export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
 const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
-const directRunCommandIds = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime) =>
-  ["scheduled", "manual"].map(
-    (trigger) => `scheduled-task:${directRunFireKey(taskId, startedAt, trigger)}`,
-  );
+const directRunCommandIds = (
+  taskId: ScheduledTaskId,
+  startedAt: DateTime.DateTime,
+  projectIds: ReadonlyArray<ProjectId> = [],
+) =>
+  ["scheduled", "manual"].flatMap((trigger) => {
+    const base = `scheduled-task:${directRunFireKey(taskId, startedAt, trigger)}`;
+    return projectIds.length > 1
+      ? [base, ...projectIds.map((projectId) => `${base}:project:${projectId}`)]
+      : [base];
+  });
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
@@ -232,6 +239,14 @@ const decodeModelSelectionJson = Schema.decodeUnknownEffect(
 const decodeProjectIdsJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
 );
+const PendingOutcomeEntry = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+});
+type PendingOutcomeEntry = typeof PendingOutcomeEntry.Type;
+const PendingOutcomesJson = Schema.fromJsonString(Schema.Array(PendingOutcomeEntry));
+const decodePendingOutcomesJson = Schema.decodeUnknownOption(PendingOutcomesJson);
+const encodePendingOutcomesJson = Schema.encodeSync(PendingOutcomesJson);
 
 function resolveUpsertProjectIds(
   input: Pick<ScheduledTaskUpsertInput, "projectId" | "projectIds">,
@@ -945,7 +960,8 @@ export const layer = Layer.effect(
             last_run_error = NULL,
             last_run_queued = 0,
             pending_outcome_thread_id = NULL,
-            pending_outcome_message_id = NULL
+            pending_outcome_message_id = NULL,
+            pending_outcomes_json = NULL
         WHERE task_id = ${id}
         RETURNING task_id
       `.pipe(
@@ -967,12 +983,15 @@ export const layer = Layer.effect(
       readonly queued: boolean;
       readonly startedAtIso: string;
       readonly disable: boolean;
-      readonly pendingOutcome: {
-        readonly threadId: ThreadId;
-        readonly messageId: MessageId;
-      } | null;
-    }) =>
-      sql`
+      readonly pendingOutcomes: ReadonlyArray<PendingOutcomeEntry>;
+      readonly multiProject: boolean;
+    }) => {
+      const firstOutcome = input.pendingOutcomes[0] ?? null;
+      const multiOutcomesJson =
+        input.multiProject && input.pendingOutcomes.length > 0
+          ? encodePendingOutcomesJson(input.pendingOutcomes)
+          : null;
+      return sql`
         UPDATE scheduled_tasks
         SET updated_at = ${input.completedAtIso},
             ${input.disable ? sql`enabled = 0,` : sql``}
@@ -980,8 +999,9 @@ export const layer = Layer.effect(
             last_run_status = ${input.status},
             last_run_error = ${input.error},
             last_run_queued = ${input.queued ? 1 : 0},
-            pending_outcome_thread_id = ${input.pendingOutcome?.threadId ?? null},
-            pending_outcome_message_id = ${input.pendingOutcome?.messageId ?? null},
+            pending_outcome_thread_id = ${firstOutcome?.threadId ?? null},
+            pending_outcome_message_id = ${firstOutcome?.messageId ?? null},
+            pending_outcomes_json = ${multiOutcomesJson},
             run_count = run_count + 1
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
@@ -993,6 +1013,7 @@ export const layer = Layer.effect(
           taskError("Could not record schedule task run.", { taskId: input.id, cause }),
         ),
       );
+    };
 
     // Recover a first binding before releasing an unedited launch. The queued snapshot
     // predates the mode chosen at dispatch, and a later edit may have unbound the thread.
@@ -1028,7 +1049,11 @@ export const layer = Layer.effect(
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
         const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
-        const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
+        const runCommandIds = directRunCommandIds(
+          task.id,
+          DateTime.makeUnsafe(startedAtIso),
+          scheduledTaskProjectIds(source),
+        );
         yield* sql`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
@@ -1148,7 +1173,8 @@ export const layer = Layer.effect(
     ) {
       const finished = sql`
         UPDATE scheduled_tasks
-        SET pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
+        SET pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL,
+            pending_outcomes_json = NULL
         WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
         RETURNING task_id
       `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
@@ -1332,19 +1358,183 @@ export const layer = Layer.effect(
       }
     });
 
-    const watchRunOutcome = (
+    const waitForLaunchedTarget = Effect.fn("ScheduledTaskService.waitForLaunchedTarget")(
+      function* (taskId: ScheduledTaskId, startedAtIso: string, target: PendingOutcomeEntry) {
+        const { threadId, messageId } = target;
+        const shell = yield* threadManagement.getThreadShell(threadId);
+        if (shell === null) return { kind: "completed" as const };
+        const thread = { projectId: shell.projectId, threadId };
+        const readMessageRunId = threadManagement
+          .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })
+          .pipe(
+            Effect.map(
+              ({ messages }) => messages.find((message) => message.id === messageId)?.runId,
+            ),
+          );
+        while (true) {
+          const [stillThisRun] = yield* sql`
+            SELECT 1 AS present FROM scheduled_tasks
+            WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+              AND pending_outcomes_json IS NOT NULL
+          `;
+          if (stillThisRun === undefined) return { kind: "superseded" as const };
+          const afterSequence = yield* threadManagement.getThreadEventSequence(threadId);
+          const runId = yield* readMessageRunId;
+          if (runId == null) return { kind: "completed" as const };
+          const {
+            runs: [current],
+          } = yield* threadManagement.getProjectThreadRecords(thread, ["runs"], {
+            runIds: [runId],
+          });
+          if (current === undefined) return { kind: "completed" as const };
+          const movedToNewRun = Stream.merge(
+            threadManagement.streamStoredEventsFrom({
+              threadId,
+              afterSequence,
+              eventType: "run.created",
+            }),
+            threadManagement.streamStoredEventsFrom({
+              threadId,
+              afterSequence,
+              eventType: "run.updated",
+            }),
+          ).pipe(
+            Stream.filter(
+              ({ event }) =>
+                (event.type === "run.created" || event.type === "run.updated") &&
+                event.payload.userMessageId === messageId &&
+                event.payload.id !== runId,
+            ),
+            Stream.runHead,
+            Effect.as(null),
+          );
+          const queued = current.status === "queued";
+          const run = yield* Effect.raceFirst(
+            threadManagement
+              .waitForThread({
+                ...thread,
+                runId,
+                timeoutMs: RUN_OUTCOME_WAIT_MS,
+                untilStarted: queued,
+              })
+              .pipe(Effect.map(({ run }) => run)),
+            movedToNewRun,
+          );
+          if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
+            continue;
+          }
+          if ((yield* readMessageRunId) !== runId) continue;
+          if (run.status === "completed") return { kind: "completed" as const };
+          const { turnItems } = yield* threadManagement.getProjectThreadRecords(
+            thread,
+            ["turnItems"],
+            { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
+          );
+          const error =
+            latestRootProviderFailure(run, turnItems)?.message ??
+            UNSUCCESSFUL_RUN_ERRORS[run.status];
+          return { kind: "failed" as const, error };
+        }
+      },
+    );
+
+    const settleMultiProjectTarget = Effect.fn("ScheduledTaskService.settleMultiProjectTarget")(
+      function* (
+        taskId: ScheduledTaskId,
+        startedAtIso: string,
+        messageId: MessageId,
+        failureError: string | null,
+      ) {
+        const changed = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [row] = yield* sql<{
+              readonly last_run_status: string;
+              readonly last_run_error: string | null;
+              readonly pending_outcomes_json: string | null;
+            }>`
+              SELECT last_run_status, last_run_error, pending_outcomes_json
+              FROM scheduled_tasks
+              WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+                AND pending_outcomes_json IS NOT NULL
+            `;
+            if (row === undefined || row.pending_outcomes_json === null) return false;
+            const decoded = decodePendingOutcomesJson(row.pending_outcomes_json);
+            const current = Option.isSome(decoded) ? decoded.value : [];
+            const remaining = current.filter((entry) => entry.messageId !== messageId);
+            const nextStatus = failureError !== null ? "failed" : row.last_run_status;
+            const nextError =
+              failureError === null
+                ? row.last_run_error
+                : row.last_run_error === null || row.last_run_error === failureError
+                  ? failureError
+                  : row.last_run_error.includes(failureError)
+                    ? row.last_run_error
+                    : `${row.last_run_error}; ${failureError}`;
+            const nextFirst = remaining[0] ?? null;
+            const nextJson = remaining.length > 0 ? encodePendingOutcomesJson(remaining) : null;
+            yield* sql`
+              UPDATE scheduled_tasks
+              SET last_run_status = ${nextStatus},
+                  last_run_error = ${nextError},
+                  last_run_queued = 0,
+                  pending_outcome_thread_id = ${nextFirst?.threadId ?? null},
+                  pending_outcome_message_id = ${nextFirst?.messageId ?? null},
+                  pending_outcomes_json = ${nextJson}
+              WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            `;
+            if (remaining.length === 0 && nextStatus === "succeeded") {
+              yield* sql`
+                DELETE FROM scheduled_tasks
+                WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+                  AND pending_outcome_message_id IS NULL
+                  AND pending_outcomes_json IS NULL
+                  AND last_run_status = 'succeeded' AND next_run_at IS NULL
+                  AND json_extract(schedule_json, '$.type') = 'once'
+                  AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
+              `;
+            }
+            return true;
+          }),
+        );
+        if (changed) yield* notifyChanged;
+      },
+    );
+
+    const watchRunOutcomes = (
       taskId: ScheduledTaskId,
       startedAtIso: string,
-      threadId: ThreadId,
-      messageId: MessageId,
-    ) =>
-      recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+      targets: ReadonlyArray<PendingOutcomeEntry>,
+      multiProject = targets.length > 1,
+    ) => {
+      if (targets.length === 0) return Effect.void;
+      const program =
+        !multiProject && targets.length === 1
+          ? recordRunOutcome(taskId, startedAtIso, targets[0]!.threadId, targets[0]!.messageId)
+          : Effect.forEach(
+              targets,
+              (target) =>
+                waitForLaunchedTarget(taskId, startedAtIso, target).pipe(
+                  Effect.flatMap((outcome) =>
+                    outcome.kind === "superseded"
+                      ? Effect.void
+                      : settleMultiProjectTarget(
+                          taskId,
+                          startedAtIso,
+                          target.messageId,
+                          outcome.kind === "failed" ? outcome.error : null,
+                        ),
+                  ),
+                ),
+              { concurrency: "unbounded", discard: true },
+            );
+      return program.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
         ),
         FiberMap.run(outcomeWatches, taskId),
         Effect.asVoid,
       );
+    };
 
     // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.
     const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
@@ -1533,6 +1723,7 @@ export const layer = Layer.effect(
         const targetProjectIds = scheduledTaskProjectIds(active);
         const isMultiProject = targetProjectIds.length > 1;
         let dispatchProjectIds = targetProjectIds;
+        const gateErrors: string[] = [];
         // Run now and webhook deliveries are explicit requests, so only timed runs check first.
         if (trigger === "scheduled" && active.gateScript !== undefined) {
           if (!isMultiProject) {
@@ -1549,18 +1740,17 @@ export const layer = Layer.effect(
             }
           } else {
             const passing: ProjectId[] = [];
-            let firstGateError: string | undefined;
             for (const projectId of targetProjectIds) {
               const gate = yield* checkGate(active, active.gateScript, projectId);
               if (gate === "passed") passing.push(projectId);
-              else if (gate !== "skipped" && firstGateError === undefined) firstGateError = gate;
+              else if (gate !== "skipped") gateErrors.push(gate);
             }
             if (passing.length === 0) {
               yield* rescheduleMissedRun(
                 active,
                 DateTime.max(startedAt, yield* localNow),
                 "gate script did not pass",
-                firstGateError,
+                gateErrors.length > 0 ? [...new Set(gateErrors)].join("; ") : undefined,
               );
               return { task: active, threadId: null, dispatchFailed: false };
             }
@@ -1663,14 +1853,13 @@ export const layer = Layer.effect(
         let runSucceeded: boolean;
         let lastRunError: string | null;
         let threadId: ThreadId | null;
-        let outcomeMessageId: MessageId = messageId;
+        let pendingOutcomes: ReadonlyArray<PendingOutcomeEntry> = [];
         let lastRunQueued = false;
         let moved = false;
 
         if (isMultiProject) {
-          const launched: Array<{ readonly threadId: ThreadId; readonly messageId: MessageId }> =
-            [];
-          const failures: string[] = [];
+          const launched: PendingOutcomeEntry[] = [];
+          const failures: string[] = [...gateErrors];
           for (const projectId of dispatchProjectIds) {
             const projectCommandId = CommandId.make(
               `scheduled-task:${fireKey}:project:${projectId}`,
@@ -1723,7 +1912,7 @@ export const layer = Layer.effect(
             yield* Ref.set(webhook.dispatched, true);
           lastRunError = failures.length > 0 ? [...new Set(failures)].join("; ") : null;
           threadId = launched[0]?.threadId ?? null;
-          outcomeMessageId = launched[0]?.messageId ?? messageId;
+          pendingOutcomes = launched;
         } else {
           // Capture defects and interrupts too so dispatch failures still reach markCompleted.
           const dispatch =
@@ -1791,12 +1980,14 @@ export const layer = Layer.effect(
             if (webhook !== undefined) yield* Ref.set(webhook.dispatched, true);
             lastRunError = null;
             threadId = result.value.threadId;
+            pendingOutcomes = [{ threadId: result.value.threadId, messageId }];
             lastRunQueued = result.value.queued;
             moved = false;
           } else {
             runSucceeded = false;
             lastRunError = dispatchErrorMessage(result.cause);
             threadId = null;
+            pendingOutcomes = [];
             lastRunQueued = false;
             moved = threadMovedAway(result.cause);
           }
@@ -1842,7 +2033,7 @@ export const layer = Layer.effect(
             lastRunStatus,
             lastRunError,
             lastRunQueued,
-            lastRunInProgress: threadId !== null,
+            lastRunInProgress: pendingOutcomes.length > 0,
             runCount: scheduleSource.runCount + 1,
           };
           if (current === null) return { recorded: completed, written: false };
@@ -1858,7 +2049,8 @@ export const layer = Layer.effect(
             queued: lastRunQueued,
             startedAtIso,
             disable: movedOff,
-            pendingOutcome: threadId === null ? null : { threadId, messageId: outcomeMessageId },
+            pendingOutcomes,
+            multiProject: isMultiProject,
           });
           let written = false;
           if (webhook === undefined) written = yield* completion;
@@ -1891,8 +2083,8 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
-        if (written && threadId !== null) {
-          yield* watchRunOutcome(active.id, startedAtIso, threadId, outcomeMessageId);
+        if (written && pendingOutcomes.length > 0) {
+          yield* watchRunOutcomes(active.id, startedAtIso, pendingOutcomes, isMultiProject);
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -2098,16 +2290,31 @@ export const layer = Layer.effect(
                       ? scheduledNext
                       : Option.none();
               const runCommandIds = Option.isSome(startedAt)
-                ? directRunCommandIds(task.id, startedAt.value)
+                ? directRunCommandIds(task.id, startedAt.value, scheduledTaskProjectIds(task))
                 : [];
+              const scheduledPrefix = Option.isSome(startedAt)
+                ? `scheduled-task:${directRunFireKey(task.id, startedAt.value, "scheduled")}`
+                : null;
+              const manualPrefix = Option.isSome(startedAt)
+                ? `scheduled-task:${directRunFireKey(task.id, startedAt.value, "manual")}`
+                : null;
+              const scheduledProjectPrefix =
+                scheduledPrefix === null ? null : `${scheduledPrefix}:project:`;
+              const manualProjectPrefix = manualPrefix === null ? null : `${manualPrefix}:project:`;
               // An edit during dispatch can move the interval slot into the future. Its receipt
               // still determines cadence even though that slot cannot be retried.
               const accepted =
                 (Option.isSome(retryAt) || hasIntervalSlot) &&
-                Option.isSome(startedAt) &&
+                scheduledProjectPrefix !== null &&
+                manualProjectPrefix !== null &&
                 (yield* sql<{ readonly command_id: string }>`
                   SELECT command_id FROM orchestration_command_receipts
-                  WHERE status = 'accepted' AND command_id IN ${sql.in(runCommandIds)}
+                  WHERE status = 'accepted'
+                    AND (
+                      command_id IN ${sql.in(runCommandIds)}
+                      OR (command_id >= ${scheduledProjectPrefix} AND command_id < ${`${scheduledProjectPrefix}\uffff`})
+                      OR (command_id >= ${manualProjectPrefix} AND command_id < ${`${manualProjectPrefix}\uffff`})
+                    )
                 `.pipe(
                   NodeSqliteClient.readOnly,
                   Effect.map((rows) => rows.map((row) => row.command_id)),
@@ -2116,7 +2323,11 @@ export const layer = Layer.effect(
               const retry = Option.isSome(retryAt) && accepted !== false && accepted.length === 0;
               // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
               const keepCadence =
-                accepted !== false && accepted.some((id) => id.endsWith(":scheduled"));
+                accepted !== false &&
+                scheduledPrefix !== null &&
+                accepted.some(
+                  (id) => id === scheduledPrefix || id.startsWith(`${scheduledPrefix}:project:`),
+                );
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
@@ -2163,23 +2374,36 @@ export const layer = Layer.effect(
     yield* sql<{
       task_id: ScheduledTaskId;
       last_run_at: string;
-      pending_outcome_thread_id: ThreadId;
-      pending_outcome_message_id: MessageId;
+      pending_outcome_thread_id: ThreadId | null;
+      pending_outcome_message_id: MessageId | null;
+      pending_outcomes_json: string | null;
     }>`
-      SELECT task_id, last_run_at, pending_outcome_thread_id, pending_outcome_message_id
+      SELECT task_id, last_run_at, pending_outcome_thread_id, pending_outcome_message_id, pending_outcomes_json
       FROM scheduled_tasks
-      WHERE pending_outcome_message_id IS NOT NULL AND last_run_at IS NOT NULL
+      WHERE (pending_outcome_message_id IS NOT NULL OR pending_outcomes_json IS NOT NULL)
+        AND last_run_at IS NOT NULL
     `.pipe(
       Effect.flatMap((rows) =>
         Effect.forEach(
           rows,
-          (row) =>
-            watchRunOutcome(
-              row.task_id,
-              row.last_run_at,
-              row.pending_outcome_thread_id,
-              row.pending_outcome_message_id,
-            ),
+          (row) => {
+            const multi =
+              row.pending_outcomes_json === null
+                ? Option.none()
+                : decodePendingOutcomesJson(row.pending_outcomes_json);
+            const isMulti = Option.isSome(multi) && multi.value.length > 0;
+            const targets: ReadonlyArray<PendingOutcomeEntry> = isMulti
+              ? multi.value
+              : row.pending_outcome_thread_id !== null && row.pending_outcome_message_id !== null
+                ? [
+                    {
+                      threadId: row.pending_outcome_thread_id,
+                      messageId: row.pending_outcome_message_id,
+                    },
+                  ]
+                : [];
+            return watchRunOutcomes(row.task_id, row.last_run_at, targets, isMulti);
+          },
           { discard: true },
         ),
       ),
@@ -3490,13 +3714,35 @@ export const layer = Layer.effect(
               // Finish its bookkeeping before parsing or dispatching the pending request again.
               if (entry.state === "running") {
                 const fireKey = `${taskId}:webhook:${entry.delivery_id}`;
-                const [receipt] = yield* sql<{ aggregate_id: ThreadId }>`
-                  SELECT aggregate_id FROM orchestration_command_receipts
-                  WHERE command_id = ${`scheduled-task:${fireKey}`} AND status = 'accepted'
+                const singleCommandId = `scheduled-task:${fireKey}`;
+                const projectPrefix = `${singleCommandId}:project:`;
+                const receipts = yield* sql<{
+                  readonly command_id: string;
+                  readonly aggregate_id: ThreadId;
+                }>`
+                  SELECT command_id, aggregate_id FROM orchestration_command_receipts
+                  WHERE (
+                    command_id = ${singleCommandId}
+                    OR (command_id >= ${projectPrefix} AND command_id < ${`${projectPrefix}\uffff`})
+                  )
+                    AND status = 'accepted'
                 `.pipe(NodeSqliteClient.readOnly);
-                if (receipt !== undefined) {
-                  const threadId = receipt.aggregate_id;
-                  const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
+                if (receipts.length > 0) {
+                  const recoveredOutcomes: PendingOutcomeEntry[] = receipts.map((receipt) => ({
+                    threadId: receipt.aggregate_id,
+                    messageId: receipt.command_id.startsWith(projectPrefix)
+                      ? MessageId.make(
+                          `scheduled-task-message:${fireKey}:project:${receipt.command_id.slice(projectPrefix.length)}`,
+                        )
+                      : MessageId.make(`scheduled-task-message:${fireKey}`),
+                  }));
+                  const firstOutcome = recoveredOutcomes[0]!;
+                  const isMulti =
+                    receipts.some((receipt) => receipt.command_id.startsWith(projectPrefix)) ||
+                    recoveredOutcomes.length > 1;
+                  const multiOutcomesJson = isMulti
+                    ? encodePendingOutcomesJson(recoveredOutcomes)
+                    : null;
                   const [recorded] = yield* sql.withTransaction(
                     Effect.gen(function* () {
                       // Count each running window once, even when a newer run owns the outcome.
@@ -3512,8 +3758,10 @@ export const layer = Layer.effect(
                       WHERE delivery_id = ${entry.delivery_id}`;
                       const latest = yield* sql<{ last_run_at: string }>`
                         UPDATE scheduled_tasks SET last_run_status = 'succeeded', last_run_error = NULL,
-                          thread_id = ${recoveredWebhookThread}, pending_outcome_thread_id = ${threadId},
-                          pending_outcome_message_id = ${messageId}
+                          thread_id = ${recoveredWebhookThread},
+                          pending_outcome_thread_id = ${firstOutcome.threadId},
+                          pending_outcome_message_id = ${firstOutcome.messageId},
+                          pending_outcomes_json = ${multiOutcomesJson}
                         WHERE task_id = ${taskId} AND last_run_webhook_delivery_id = ${entry.delivery_id}
                         RETURNING last_run_at
                       `;
@@ -3523,7 +3771,12 @@ export const layer = Layer.effect(
                   );
                   yield* notifyChanged;
                   if (recorded !== undefined) {
-                    yield* watchRunOutcome(taskId, recorded.last_run_at, threadId, messageId);
+                    yield* watchRunOutcomes(
+                      taskId,
+                      recorded.last_run_at,
+                      recoveredOutcomes,
+                      isMulti,
+                    );
                   }
                   continue;
                 }

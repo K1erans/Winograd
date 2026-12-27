@@ -667,6 +667,7 @@ function ScheduledTaskEditor(props: {
     const nextDraft = {
       ...draft,
       projectId: nextProject?.id ?? null,
+      projectIds: nextProject ? [nextProject.id] : [],
       threadId: null,
       modelSelection: nextModel,
       modelSelectionIsExplicit: false,

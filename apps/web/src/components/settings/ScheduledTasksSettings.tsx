@@ -1904,16 +1904,18 @@ function ScheduledTaskEditorForm({
     };
   });
 
-  // Pinned first. Any selected or saved project stays listed after it is archived.
+  // Pinned first. Any selected or saved project on this environment stays listed even if archived or outside the current project scope.
   const savedProjectIds = task ? new Set(scheduledTaskProjectIds(task)) : null;
   const selectedProjectSet = new Set(draft.projectIds);
-  const projects = scopedProjects
+  const projects = allProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
-        selectedProjectSet.has(project.id) ||
-        project.id === draft.projectId ||
-        savedProjectIds?.has(project.id) === true,
+        project.environmentId === environmentId &&
+        ((matchesScheduledTaskScope(scope, environmentId, project.id) &&
+          project.archivedAt == null) ||
+          selectedProjectSet.has(project.id) ||
+          project.id === draft.projectId ||
+          savedProjectIds?.has(project.id) === true),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
 
