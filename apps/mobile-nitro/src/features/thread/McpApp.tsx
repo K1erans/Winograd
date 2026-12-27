@@ -120,7 +120,7 @@ function CenteredNote(props: { readonly text: string; readonly bordered?: boolea
  * apps/mobile's ThreadMcpApp. A WebView reloads when moved, so the inline app is torn down
  * before it opens full screen and recreated on return.
  */
-export function McpAppFrame(props: {
+function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;

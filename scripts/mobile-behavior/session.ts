@@ -43,7 +43,7 @@ export function reachableHost(): string {
 export type Build = "dev" | "release";
 
 /** Metro with the behavior probe compiled in, stopped with its process group when the scope ends. */
-export const startMetro = Effect.fn("session.startMetro")(function* (input: {
+const startMetro = Effect.fn("session.startMetro")(function* (input: {
   readonly host: string;
   readonly out: string;
   /** The checkout whose app Metro serves; defaults to this one. */

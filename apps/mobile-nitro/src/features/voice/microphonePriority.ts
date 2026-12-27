@@ -32,10 +32,6 @@ const DEVICE_KINDS: ReadonlySet<MicrophoneKind> = new Set(["wired", "bluetooth"]
 
 const rank = (kind: MicrophoneKind) => MICROPHONE_KINDS.indexOf(kind);
 
-export function isMicrophoneKind(value: unknown): value is MicrophoneKind {
-  return (MICROPHONE_KINDS as ReadonlyArray<unknown>).includes(value);
-}
-
 export function isMicrophoneDevice(entry: MicrophoneEntry): entry is MicrophoneDevice {
   return "uid" in entry;
 }

@@ -107,7 +107,7 @@ const deletionNoticeHtml = (replyTo: string) => `<!doctype html>
   </body>
 </html>`;
 
-export const deletionNotice = (input: {
+const deletionNotice = (input: {
   readonly from: string;
   readonly replyTo: string;
   readonly to: string;

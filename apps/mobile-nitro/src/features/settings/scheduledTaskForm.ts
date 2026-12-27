@@ -170,7 +170,7 @@ function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
   return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
 }
 
-export function repeatLabel(
+function repeatLabel(
   weekdays: ReadonlyArray<number>,
   resolve: MessageResolver,
   locale: string,
@@ -192,7 +192,7 @@ export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): Rea
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-export function formatTime(value: string): string {
+function formatTime(value: string): string {
   const [hours, minutes] = value.split(":").map(Number);
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
   return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
@@ -278,7 +278,7 @@ const INTERVAL_UNITS = [
   ],
 ] as const;
 
-export function formatScheduledTaskInterval(everyMs: number, resolve: MessageResolver): string {
+function formatScheduledTaskInterval(everyMs: number, resolve: MessageResolver): string {
   let remaining = everyMs;
   const parts: string[] = [];
   for (const [size, every, amount] of INTERVAL_UNITS) {

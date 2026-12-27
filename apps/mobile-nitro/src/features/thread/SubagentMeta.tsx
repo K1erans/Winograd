@@ -193,7 +193,7 @@ export function buildSubagentProviderLookup(
   return { byInstanceId };
 }
 
-export function resolveSubagentProviderFromLookup(
+function resolveSubagentProviderFromLookup(
   lookup: SubagentProviderLookup,
   subagent: Pick<MetaSubagent, "providerInstanceId" | "remoteChild" | "driver">,
 ) {

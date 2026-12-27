@@ -27,19 +27,19 @@ import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigati
 
 // apps/mobile's lib/appearancePreferences.ts & lib/terminalPreferences.ts.
 export const DEFAULT_BASE_FONT_SIZE = 16;
-export const DEFAULT_BODY_LINE_HEIGHT = 23;
+const DEFAULT_BODY_LINE_HEIGHT = 23;
 export const MIN_BASE_FONT_SIZE = 11;
 export const MAX_BASE_FONT_SIZE = 22;
 export const BASE_FONT_SIZE_STEP = 1;
 
 export const DEFAULT_CODE_FONT_SIZE = 12;
-export const DEFAULT_CODE_LINE_NUMBER_FONT_SIZE = 11;
-export const DEFAULT_CODE_ROW_HEIGHT = 20;
+const DEFAULT_CODE_LINE_NUMBER_FONT_SIZE = 11;
+const DEFAULT_CODE_ROW_HEIGHT = 20;
 export const MIN_CODE_FONT_SIZE = 8;
 export const MAX_CODE_FONT_SIZE = 18;
 export const CODE_FONT_SIZE_STEP = 1;
 
-export const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
+const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
 export const TERMINAL_FONT_SIZE_STEP = 0.5;
 export const MIN_TERMINAL_FONT_SIZE = 6;
 export const MAX_TERMINAL_FONT_SIZE = 14;
@@ -49,7 +49,7 @@ export function normalizeBaseFontSize(value: number | null | undefined): number 
   return Math.min(MAX_BASE_FONT_SIZE, Math.max(MIN_BASE_FONT_SIZE, Math.round(value)));
 }
 
-export function normalizeCodeFontSize(value: number | null | undefined): number {
+function normalizeCodeFontSize(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_CODE_FONT_SIZE;
   return Math.min(MAX_CODE_FONT_SIZE, Math.max(MIN_CODE_FONT_SIZE, Math.round(value)));
 }
@@ -60,12 +60,12 @@ export function normalizeTerminalFontSize(value: number): number {
   return Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, snapped));
 }
 
-export function deriveCodeFontSize(baseFontSize: number): number {
+function deriveCodeFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
   return normalizeCodeFontSize(Math.round(DEFAULT_CODE_FONT_SIZE * scale));
 }
 
-export function deriveTerminalFontSize(baseFontSize: number): number {
+function deriveTerminalFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
   return normalizeTerminalFontSize(Math.round(DEFAULT_TERMINAL_FONT_SIZE * scale * 2) / 2);
 }

@@ -21,7 +21,7 @@ export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, stri
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
 
-export function isNavigationTab(value: unknown): value is NavigationTab {
+function isNavigationTab(value: unknown): value is NavigationTab {
   return NAVIGATION_TAB_ORDER.some((tab) => tab === value);
 }
 

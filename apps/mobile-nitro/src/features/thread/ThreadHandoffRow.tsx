@@ -81,7 +81,7 @@ export function ContextDividerLabel(props: {
 }
 
 /** Shared horizontal rule divider with optional icon, label, and detail row. */
-export function ThreadContextDivider(props: {
+function ThreadContextDivider(props: {
   readonly label: string;
   readonly icon?: string;
   readonly failed?: boolean;
@@ -224,7 +224,7 @@ export function ThreadHandoffRow(props: {
   );
 }
 
-export function ThreadHandoffDivider(props: {
+function ThreadHandoffDivider(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly label: string;

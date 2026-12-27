@@ -200,7 +200,7 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
 }
 
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
+function formatMessageTime(iso: string): string {
   return formatMessageTimestamp(iso);
 }
 
@@ -430,7 +430,7 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
 }
 
 /** apps/mobile's CopyTextButton: copies with a haptic and shows a checkmark for a moment. */
-export const CopyButton = memo(function CopyButton(props: {
+const CopyButton = memo(function CopyButton(props: {
   readonly text: string;
   readonly size?: number;
 }) {

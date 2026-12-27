@@ -165,6 +165,8 @@
       // The bootstrap and Vite+ hook are loaded by shell/package configuration.
       "entry": [
         "alchemy.run.ts!",
+        // Alchemy generates an entry that imports the worker runtime by default.
+        "src/worker.ts!",
         "scripts/install.ts",
         "scripts/install-ci.ts",
         "src/runHook.ts",

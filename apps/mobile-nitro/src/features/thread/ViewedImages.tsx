@@ -71,7 +71,7 @@ export function displaySize(width: number, source: ImageDimensions | undefined) 
   return { width: Math.round(source.width * scale), height: Math.round(source.height * scale) };
 }
 
-export function ViewedImage(props: {
+function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
   readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
   readonly width: number;

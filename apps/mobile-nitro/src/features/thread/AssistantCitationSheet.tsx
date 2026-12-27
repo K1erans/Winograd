@@ -37,7 +37,7 @@ import {
   selectedCitationPassage,
 } from "./assistantCitationHelpers.ts";
 
-export { assistantCitationDraftWithinLimit, extractQuotablePassages };
+export { assistantCitationDraftWithinLimit };
 
 const CONTEXT_CHARS = 80;
 

@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
-export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 const normalize = (value: unknown): unknown => {

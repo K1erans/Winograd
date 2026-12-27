@@ -20,15 +20,12 @@ import {
 
 export { pullRequestListKey };
 
-export const PR_LIST_PAGE_SIZE = 30;
+const PR_LIST_PAGE_SIZE = 30;
 const PR_LIST_MAX_LIMIT = 500;
 
 export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
   readonly environmentId: EnvironmentId;
 };
-
-export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry) =>
-  `${entry.environmentId}:${pullRequestListKey(entry)}`;
 
 export const pullRequestStatKey = (
   row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
@@ -139,7 +136,7 @@ export function withShownPullRequestStats(
   return changed ? next : entries;
 }
 
-export function mergePullRequestListEntries(
+function mergePullRequestListEntries(
   previous: ReadonlyArray<PullRequestListEntry>,
   incoming: ReadonlyArray<PullRequestListEntry>,
 ): ReadonlyArray<PullRequestListEntry> {

@@ -8,7 +8,7 @@ import { environmentThreadDetails } from "../../state/threads.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { shouldTickStreamHaptic, type StreamingMessageMark } from "./threadStreamHaptics.logic.ts";
 
-export { shouldTickStreamHaptic, type StreamingMessageMark };
+export { type StreamingMessageMark };
 
 function latestStreamingAssistantMessage(
   thread: EnvironmentThread | null,

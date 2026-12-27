@@ -56,8 +56,6 @@ const HOST_PROOF_CLOCK_TOLERANCE_SECONDS = 60;
 export const HOST_REQUEST_CREATE_RATE_LIMIT = { limit: 20, periodSeconds: 60 } as const;
 const ACTIVE = ["pending", "approved"] as const satisfies ReadonlyArray<RelayHostRequestStatus>;
 
-export { hostRequestAddressDigest };
-
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
 export type HostRequestRow = typeof relayHostRequests.$inferSelect;
@@ -134,10 +132,6 @@ export class HostRequestRateLimiter extends Context.Service<
   HostRequestRateLimiter,
   { readonly allowCreate: (key: string) => Effect.Effect<boolean> }
 >()("t3code-relay/environments/HostRequests/HostRequestRateLimiter") {}
-
-export const layerAllowAllRateLimiter = Layer.succeed(HostRequestRateLimiter, {
-  allowCreate: Effect.fn("HostRequestRateLimiter.allowCreate")(() => Effect.succeed(true)),
-});
 
 export type HostRequestCreateResult =
   | { readonly _tag: "created" | "reused"; readonly row: HostRequestRow }
@@ -431,7 +425,7 @@ function effectiveStatus(row: HostRequestRow, now: string): RelayHostRequestStat
   return active && row.expiresAt <= now ? "expired" : row.status;
 }
 
-export function toClientRecord(row: HostRequestRow, now: string): RelayHostRequest {
+function toClientRecord(row: HostRequestRow, now: string): RelayHostRequest {
   return {
     requestId: row.requestId,
     status: effectiveStatus(row, now),

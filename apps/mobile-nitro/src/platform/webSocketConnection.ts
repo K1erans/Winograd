@@ -34,7 +34,7 @@ export interface ConnectionOptions {
 }
 
 /** WHATWG-shaped socket over Nitro's listener-based WebSocket, for Effect's `Socket`. */
-export class Connection implements Socket.WebSocketLike {
+class Connection implements Socket.WebSocketLike {
   readyState: number = CONNECTING;
 
   readonly #native: NativeSocket;

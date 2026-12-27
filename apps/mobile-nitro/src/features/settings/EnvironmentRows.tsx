@@ -60,10 +60,7 @@ export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   "mac-studio": "macstudio",
 };
 
-export function StatusDot(props: {
-  readonly phase: EnvironmentConnectionPhase;
-  readonly size?: number;
-}) {
+function StatusDot(props: { readonly phase: EnvironmentConnectionPhase; readonly size?: number }) {
   const theme = useTheme();
   const size = props.size ?? 8;
   return (
@@ -85,7 +82,7 @@ export function reconnectEnvironment(environmentId: EnvironmentId): void {
     : runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, environmentId));
 }
 
-export function setEnvironmentEnabled(environmentId: EnvironmentId, enabled: boolean): void {
+function setEnvironmentEnabled(environmentId: EnvironmentId, enabled: boolean): void {
   void runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, { environmentId, enabled });
 }
 
@@ -100,7 +97,7 @@ const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration,
 };
 
 /** apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether it removed. */
-export async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {
+async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {
   const presentation = appAtomRegistry.get(
     environmentPresentations.presentationAtom(environmentId),
   );

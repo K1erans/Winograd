@@ -78,7 +78,7 @@ const jsonResponse = (body: unknown, status = 200, headers?: Record<string, stri
     headers: { "content-type": "application/json", ...headers },
   });
 
-export const decodeJsonOrText = (text: string): unknown => {
+const decodeJsonOrText = (text: string): unknown => {
   if (text.length === 0) return "";
   try {
     return JSON.parse(text);
