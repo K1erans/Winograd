@@ -104,7 +104,9 @@ export const installUpdate = DesktopIpc.makeIpcMethod({
     const updates = yield* DesktopUpdates.DesktopUpdates;
     const expectedVersion = typeof input === "object" ? input.expectedVersion : input;
     const allowRedownload = typeof input === "object" ? input.allowRedownload : undefined;
-    if (expectedVersion === undefined) return yield* updates.install;
+    if (expectedVersion === undefined && allowRedownload === undefined) {
+      return yield* updates.install;
+    }
     const { accepted, completed, state } = yield* updates.installPrepared(
       expectedVersion,
       allowRedownload === undefined ? undefined : { allowRedownload },

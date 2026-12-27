@@ -20,7 +20,8 @@ In the desktop app, turn on **Settings → About → Install updates automatical
 - Each desktop controls its own automatic restart. To restart a different desktop from here, use **Update everything** manually.
 - Connected background servers check for active work again after downloading and refuse the restart if work started in the meantime. Older servers without this check need one manual update first.
 - Before this app restarts, a 60-second countdown offers **Later**. Using the app while the update runs also skips the restart and tries again later.
-- A version that failed to apply is not retried automatically; retry it from the **Update** button.
+- A desktop app version that failed to apply is not retried automatically; retry it from the **Update** button.
+- A background server that stays behind is retried automatically, with a longer delay after each attempt.
 - Provider CLI automatic updates are configured separately per environment in **Settings → Providers → Advanced**.
 
 ## Switch between Stable and Nightly

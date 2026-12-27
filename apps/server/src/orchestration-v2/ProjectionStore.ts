@@ -14193,21 +14193,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map(decodeShellSnapshot),
       );
 
-    // The index includes possible background work and watched PRs. Decode only those candidates
-    // to apply the same restart veto as the client, including unlisted subagents.
+    // The index includes possible background work and watched PRs. Also check non-queued
+    // active runs directly so silent runs (such as idle compaction) veto restarts too.
     const hasLiveThreadWork = Effect.gen(function* () {
-      const rows = yield* sql
+      const result = yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            const activeRunRows = yield* sql<{ readonly active: number }>`
+              SELECT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_recovery_idx
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND status IN ('preparing', 'starting', 'running', 'waiting')
+              ) AS active
+            `;
+            if (activeRunRows[0]?.active === 1) return { hasActiveRun: true as const };
+
             const threadIds = (yield* listActiveShellIndex())
               .filter((thread) => thread.mayBeLive)
               .map((thread) => thread.id);
-            if (threadIds.length === 0) return null;
-            return yield* readShellSnapshotRows({ location: "active", threadIds });
+            if (threadIds.length === 0) return { hasActiveRun: false as const, rows: null };
+            return {
+              hasActiveRun: false as const,
+              rows: yield* readShellSnapshotRows({ location: "active", threadIds }),
+            };
           }),
         )
         .pipe(Effect.mapError(shellSnapshotReadError));
-      return rows !== null && (yield* decodeShellSnapshot(rows)).threads.some(isLiveSubagentShell);
+      if (result.hasActiveRun) return true;
+      return (
+        result.rows !== null &&
+        (yield* decodeShellSnapshot(result.rows)).threads.some(isLiveSubagentShell)
+      );
     }).pipe(NodeSqliteClient.readOnly, Effect.withSpan("ProjectionStore.hasLiveThreadWork"));
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(

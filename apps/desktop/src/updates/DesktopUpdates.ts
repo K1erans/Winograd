@@ -244,7 +244,7 @@ export class DesktopUpdates extends Context.Service<
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
-      expectedVersion: string,
+      expectedVersion?: string,
       options?: { readonly allowRedownload?: boolean },
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
@@ -1117,7 +1117,10 @@ export const make = Effect.gen(function* () {
   });
 
   let preparingInstall: { error: Option.Option<unknown> } | undefined;
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (
+    expectedVersion?: string,
+    options?: { readonly allowRedownload?: boolean },
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -1136,7 +1139,9 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              // Automatic installs (`allowRedownload: false`) must not wait out a background
+              // check because user input can arrive during the wait.
+              return options?.allowRedownload !== false && activeAction.value === "check"
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1327,7 +1332,10 @@ export const make = Effect.gen(function* () {
         };
       }
     }
-    const result = yield* installDownloadedUpdate(expectedVersion ?? retainedVersion ?? undefined);
+    const result = yield* installDownloadedUpdate(
+      expectedVersion ?? retainedVersion ?? undefined,
+      options,
+    );
     return {
       accepted: result.accepted,
       completed: result.completed,
