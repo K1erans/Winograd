@@ -9,7 +9,6 @@ export {
   closeInspectorVisibility,
   EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
-  FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
   openInspectorVisibility,

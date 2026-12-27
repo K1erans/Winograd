@@ -13,7 +13,7 @@ export interface Check {
 const percentile = (sorted: ReadonlyArray<number>, p: number) =>
   sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!;
 
-export function median(values: ReadonlyArray<number>): number {
+function median(values: ReadonlyArray<number>): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
@@ -52,7 +52,7 @@ export function frameStats(
 }
 
 /** Fastest real fling step: about 8000 pt/s at 60 Hz. A bigger one-frame move is a jump. */
-export const TELEPORT_PX = 400;
+const TELEPORT_PX = 400;
 
 /**
  * How visible rows moved between JS frames. A row's screen y is its list position minus the

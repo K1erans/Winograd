@@ -6,7 +6,7 @@ import {
   type StartupCrashRecord,
 } from "./crashLog.logic.ts";
 
-export { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
+export { type StartupCrashRecord } from "./crashLog.logic.ts";
 
 const CRASH_LOG_FILE = "startup-crashes.json";
 

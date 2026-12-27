@@ -129,7 +129,7 @@ export const CHECK_PRIORITY = {
   success: 6,
 } as const satisfies Record<PullRequestCheck["status"], number>;
 
-export const isFailingCheck = (check: PullRequestCheck) =>
+const isFailingCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
@@ -187,8 +187,7 @@ export function pullRequestChecksSummary(
 }
 
 // GitHub and Forgejo send uppercase review states; Bitbucket and GitCafe send lowercase.
-export const normalizedReviewState = (state: string | null) =>
-  state?.toUpperCase().replaceAll("-", "_");
+const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
 
 export type ReviewEntry = PullRequestComment & { readonly outdated: boolean };
 

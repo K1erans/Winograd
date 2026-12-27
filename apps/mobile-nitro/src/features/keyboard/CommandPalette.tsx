@@ -1059,7 +1059,7 @@ export function openCommandPalette(): void {
   );
 }
 
-export function dismissCommandPalette(): void {
+function dismissCommandPalette(): void {
   if (!appAtomRegistry.get(commandPaletteOpenAtom)) return;
   uikit().dismissSheet();
 }

@@ -38,7 +38,7 @@ export type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
 const NO_THREADS = Atom.make(AsyncResult.initial<PullRequestLinkedThreadsResult, never>(false));
 
 /** apps/mobile's pullRequestAgentActions. */
-export function pullRequestAgentActions(
+function pullRequestAgentActions(
   pr: PullRequestDetail,
   canWatch: boolean,
   resolve: MessageResolver,

@@ -112,7 +112,7 @@ export function useRefreshLimits(
   return { now, refreshing, failedLabels, refresh };
 }
 
-export function accountName(account: LimitAccount, resolve: MessageResolver): string {
+function accountName(account: LimitAccount, resolve: MessageResolver): string {
   if (account.displayName) return account.displayName;
   if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
   return (

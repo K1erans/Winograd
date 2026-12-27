@@ -109,7 +109,3 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
   }
   openNewChatWithDraft();
 }
-
-export function useStartTriage() {
-  return startTriage;
-}

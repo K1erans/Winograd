@@ -74,7 +74,7 @@ function findMarkdownReferenceDefinitions(markdown: string): string[] {
   return definitions;
 }
 
-export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
+const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
 
 const ForgeChangeRequestContext = createContext<{
   readonly provider: string;

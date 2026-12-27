@@ -766,10 +766,6 @@ export function getComposerDraftSnapshot(draftKey: string): ComposerDraft {
   return normalizeDraft(appAtomRegistry.get(composerDraftsAtom)[draftKey]);
 }
 
-export function isComposerDraftEmpty(draft: ComposerDraft): boolean {
-  return isEmptyDraft(draft);
-}
-
 function isEmptyDraft(draft: ComposerDraft): boolean {
   return (
     draft.text.length === 0 &&
@@ -795,7 +791,7 @@ function withComposerDraft(
   return { ...current, [draftKey]: draft };
 }
 
-export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
+export { isNewTaskDraftKey } from "./new-task-draft-key";
 
 function newDraftId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -1880,7 +1876,7 @@ export function clearComposerDraftContentState(
   };
 }
 
-export function restoreComposerDraftSnapshotState(
+function restoreComposerDraftSnapshotState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
   snapshot: ComposerDraft,
@@ -2013,7 +2009,7 @@ export async function mergeComposerDraftContent(
   return { skippedAttachmentCount };
 }
 
-export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
+function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
   return (
     a.text === b.text &&
     a.attachments === b.attachments &&

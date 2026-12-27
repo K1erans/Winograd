@@ -68,7 +68,7 @@ function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   return "stopped";
 }
 
-export function subagentStatusLabel(
+function subagentStatusLabel(
   status: OrchestrationV2Subagent["status"],
   resolve: MessageResolver,
 ): string {

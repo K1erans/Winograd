@@ -163,7 +163,7 @@ export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
   }
 }
 
-export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
+function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
   const session = ++detailsSessions;
   appAtomRegistry.set(detailsAtom, { ...props, session });
   if (detailsSheet === undefined) {

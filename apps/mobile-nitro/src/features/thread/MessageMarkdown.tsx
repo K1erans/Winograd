@@ -492,7 +492,7 @@ function openMessageLink(
  * Opens a link in a thread's markdown as its messages do: files in the viewer, PRs in the app.
  * `directory` is where relative file links start, for a markdown file's own links.
  */
-export function useThreadLinkPress(
+function useThreadLinkPress(
   threadRef: ScopedThreadRef,
   directory: string | null = null,
   reply?: MessageReply,

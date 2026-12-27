@@ -80,7 +80,7 @@ export function retainPullRequestDiffPage(
   return [...pages.slice(0, index), { cursor, result }];
 }
 
-export function combinePullRequestDiffPages(
+function combinePullRequestDiffPages(
   pages: readonly PullRequestDiffPage[],
   cache: WeakMap<PullRequestDiffResult, ReviewParsedDiff>,
   scope: string,

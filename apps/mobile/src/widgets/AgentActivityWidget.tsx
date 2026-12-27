@@ -20,7 +20,7 @@ import type {
 // Home-screen and Lock Screen counterpart of the AgentActivity Live Activity.
 // It shares the Live Activity's name, but expo-widgets stores widget and Live
 // Activity layouts under different keys, so each needs its own registration.
-export function AgentActivityWidget(
+function AgentActivityWidget(
   publishedProps: Partial<AgentActivityProps> | undefined,
   environment: WidgetEnvironment,
 ) {

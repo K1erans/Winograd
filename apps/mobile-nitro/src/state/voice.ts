@@ -180,7 +180,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection) {
   );
 }
 
-export function runSpeech<A, E>(
+function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,
   signal?: AbortSignal,
   canSend: () => boolean = () => true,

@@ -36,7 +36,7 @@ export function isImageAttachment(attachment: ChatAttachment): boolean {
   return attachment.type === "image" || imageMimeType(attachment) !== null;
 }
 
-export function isVideoAttachment(attachment: ChatAttachment): boolean {
+function isVideoAttachment(attachment: ChatAttachment): boolean {
   return attachment.type === "file" && videoMimeType(attachment) !== null;
 }
 
