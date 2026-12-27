@@ -3658,6 +3658,16 @@ export const layer = Layer.effect(
             );
             queueReserved = true;
           });
+          // Hold the update gate before acknowledging so automatic handoff cannot reject an
+          // already-accepted immediate delivery before its forked run dispatches.
+          const releaseUpdateGate = yield* updateGate.acquirePermit;
+          if (Option.isNone(releaseUpdateGate)) {
+            return yield* taskError(
+              "The server is restarting. Try sending again after it reconnects.",
+            );
+          }
+          const releaseGate = releaseUpdateGate.value;
+          const releaseImmediate = Effect.all([release, releaseGate], { discard: true });
           const admitted = yield* admit(
             Effect.gen(function* () {
               const outcome = yield* acceptImmediateWebhookDedupe(
@@ -3678,9 +3688,9 @@ export const layer = Layer.effect(
                 });
               return outcome;
             }),
-          ).pipe(Effect.onError(() => release));
+          ).pipe(Effect.onError(() => releaseImmediate));
           if (typeof admitted !== "string") {
-            yield* release;
+            yield* releaseImmediate;
             if (admitted.log) yield* log("rate_limited");
             yield* observe(admitted.outcome);
             return yield* releaseClaim({
@@ -3689,7 +3699,7 @@ export const layer = Layer.effect(
             } as const);
           }
           if (admitted === "duplicate") {
-            yield* release;
+            yield* releaseImmediate;
             yield* observe("duplicate");
             return yield* releaseClaim({
               _tag: "accepted",
@@ -3698,14 +3708,15 @@ export const layer = Layer.effect(
             } as const);
           }
           yield* observe("accepted");
-          const permit = yield* webhookPermit(task.id);
+          const permit = yield* webhookPermit(task.id).pipe(Effect.onError(() => releaseImmediate));
           yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
             permit.withPermits(1),
-            Effect.ensuring(release),
+            Effect.ensuring(releaseImmediate),
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
             // whose spans carry workspace paths.
             withLocalTracing,
             Effect.forkIn(serviceScope),
+            Effect.onError(() => releaseImmediate),
           );
           // Dispatch owns the accepted delivery now; retries must keep its claim.
           claimAcquired = false;

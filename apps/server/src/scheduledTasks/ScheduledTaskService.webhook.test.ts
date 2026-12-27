@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -23,6 +24,7 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
@@ -88,6 +90,7 @@ const withService = <A, E>(
     readonly launches: Queue.Queue<LaunchInput>;
     readonly sql: SqlClient.SqlClient;
     readonly secretsByRef: Map<string, string>;
+    readonly updateGate: ServerUpdateGate.ServerUpdateGate["Service"];
   }) => Effect.Effect<A, E, never>,
   options: {
     readonly failLaunches?: { remaining: number };
@@ -151,8 +154,9 @@ const withService = <A, E>(
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const sql = yield* SqlClient.SqlClient;
-      return yield* body({ service, launches, sql, secretsByRef });
-    }).pipe(Effect.provide(Layer.fresh(serviceLayer)));
+      const updateGate = yield* ServerUpdateGate.ServerUpdateGate;
+      return yield* body({ service, launches, sql, secretsByRef, updateGate });
+    }).pipe(Effect.provide(Layer.fresh(Layer.merge(serviceLayer, ServerUpdateGate.layer))));
   });
 
 it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
@@ -848,6 +852,29 @@ it.effect("checks filters after the signature and max age, and runs only matchin
         [true, "Filter 1 (headers.x-github-event) did not match."],
         [true, "Filter 2 (body.action) did not match."],
       ]);
+    }),
+  ),
+);
+
+it.effect("refuses immediate webhook deliveries during an automatic update handoff", () =>
+  withService(({ service, launches, updateGate }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      const delivery = requestFor(task, {
+        relayDeliveryId: "relay-during-handoff",
+      });
+
+      const handedOff = yield* updateGate.handoff(Effect.succeed("launcher-id"));
+      assert.isTrue(Option.isSome(handedOff));
+
+      const error = yield* service.triggerWebhook(delivery).pipe(Effect.flip);
+      assert.include(error.message, "restarting");
+      assert.equal(yield* Queue.size(launches), 0);
+      const { deliveries } = yield* service.listWebhookDeliveries({
+        id: task.id,
+        acceptAnyOutcome: true,
+      });
+      assert.lengthOf(deliveries, 0);
     }),
   ),
 );
