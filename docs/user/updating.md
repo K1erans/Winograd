@@ -12,6 +12,18 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 - Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 
+## Install updates automatically
+
+In the desktop app, turn on **Settings → About → Install updates automatically** to let Winograd install app and background-server updates when idle. It is off by default.
+
+- App and server updates wait until active threads on affected machines finish and Winograd has had no input for 10 minutes (including the Browser panel and other Winograd windows).
+- Each desktop controls its own automatic restart. To restart a different desktop from here, use **Update everything** manually.
+- Connected background servers check for active work again after downloading and refuse the restart if work started in the meantime. Older servers without this check need one manual update first.
+- Before this app restarts, a 60-second countdown offers **Later**. Using the app while the update runs also skips the restart and tries again later.
+- A desktop app version that failed to apply is not retried automatically; retry it from the **Update** button.
+- A background server that stays behind is retried automatically, with a longer delay after each attempt.
+- Provider CLI automatic updates are configured separately per environment in **Settings → Providers → Advanced**.
+
 ## Switch between Stable and Nightly
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.

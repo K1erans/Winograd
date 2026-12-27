@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -20,8 +21,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ServerUpdateGate from "./ServerUpdateGate.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
@@ -35,6 +39,7 @@ interface HarnessOptions {
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
   readonly beforeDownload?: Effect.Effect<void>;
+  readonly hasLiveThreadWork?: Effect.Effect<boolean>;
   readonly httpClient?: HttpClient.HttpClient;
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
@@ -178,8 +183,27 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
+  const gate = yield* ServerUpdateGate.ServerUpdateGate.pipe(
+    Effect.provide(ServerUpdateGate.layer),
+  );
+  const projections = yield* ProjectionStore.ProjectionStoreV2.pipe(
+    Effect.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(NodeCrypto.layerDigest),
+      ),
+    ),
+  );
+
   const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+    Effect.provideService(ServerUpdateGate.ServerUpdateGate, gate),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+      ...projections,
+      ...(options.hasLiveThreadWork === undefined
+        ? {}
+        : { hasLiveThreadWork: options.hasLiveThreadWork }),
+    }),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
       DesktopAppUpdate.DesktopAppUpdate,
@@ -202,7 +226,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
   );
 
-  return { selfUpdate, order, urls, baseDir, preflightProtocols };
+  return { selfUpdate, order, urls, baseDir, preflightProtocols, gate };
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
@@ -356,6 +380,11 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         },
       });
 
+      const refused = yield* selfUpdate
+        .update({ targetVersion: "1.1.0", requireIdle: true })
+        .pipe(Effect.flip);
+      expect(refused.reason).toContain("cannot check activity");
+
       const result = yield* selfUpdate.update({ targetVersion: "1.1.0" }, (stage) =>
         Effect.sync(() => void stages.push(stage)),
       );
@@ -399,6 +428,56 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual(["download", "extract", "preflight"]);
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
+    }),
+  );
+
+  it.effect(
+    "vetoes automatic activation when work starts during download and accepts an idle retry",
+    () =>
+      Effect.gen(function* () {
+        let busy = false;
+        const { selfUpdate, order } = yield* makeHarness({
+          beforeDownload: Effect.sync(() => {
+            busy = true;
+          }),
+          hasLiveThreadWork: Effect.sync(() => busy),
+        });
+        const input = { targetVersion: "1.1.0", requireIdle: true };
+        const error = yield* selfUpdate.update(input).pipe(Effect.flip);
+        expect(error.reason).toContain("still active");
+        expect(order).toEqual(["download", "extract", "preflight"]);
+        busy = false;
+        expect((yield* selfUpdate.update(input)).updateId).toBe("launcher-id");
+        expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
+      }),
+  );
+
+  it.effect("holds off new runs through launcher handoff and releases them on rejection", () =>
+    Effect.gen(function* () {
+      let refused = true;
+      const { selfUpdate, gate } = yield* makeHarness({
+        hasLiveThreadWork: Effect.succeed(false),
+        requestUpdate: () =>
+          refused
+            ? Effect.fail(
+                new ServiceLauncherClient.ServiceLauncherRejectedError({
+                  targetVersion: "1.1.0",
+                  reason: "low disk space",
+                }),
+              )
+            : Effect.succeed("launcher-id"),
+      });
+      const input = { targetVersion: "1.1.0", requireIdle: true };
+      const active = yield* gate.admit(selfUpdate.update(input).pipe(Effect.flip));
+      expect(active).toMatchObject({
+        _tag: "Some",
+        value: { reason: expect.stringContaining("installer") },
+      });
+      expect((yield* selfUpdate.update(input).pipe(Effect.flip)).reason).toBe("low disk space");
+      expect((yield* gate.admit(Effect.void))._tag).toBe("Some");
+      refused = false;
+      expect((yield* selfUpdate.update(input)).updateId).toBe("launcher-id");
+      expect((yield* gate.admit(Effect.die("unexpected run")))._tag).toBe("None");
     }),
   );
 

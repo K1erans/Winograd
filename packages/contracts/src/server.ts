@@ -1873,6 +1873,8 @@ export const ServerSelfUpdateInput = Schema.Struct({
   /** The target release's highest migration; the host refuses to leave Nightly without it. */
   targetDatabaseMigration: Schema.optionalKey(Schema.Int),
   stageOnly: Schema.optionalKey(Schema.Boolean),
+  /** Require a fresh server-side activity check before handing off to the launcher. */
+  requireIdle: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ServerSelfUpdateInput = typeof ServerSelfUpdateInput.Type;

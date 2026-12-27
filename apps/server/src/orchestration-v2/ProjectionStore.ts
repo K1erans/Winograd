@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
+  isLiveSubagentShell,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -936,6 +937,7 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly hasLiveThreadWork: Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -14191,6 +14193,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map(decodeShellSnapshot),
       );
 
+    // The index includes possible background work and watched PRs. Also check non-queued
+    // active runs directly so silent runs (such as idle compaction) veto restarts too.
+    const hasLiveThreadWork = Effect.gen(function* () {
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const activeRunRows = yield* sql<{ readonly active: number }>`
+              SELECT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_recovery_idx
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND status IN ('preparing', 'starting', 'running', 'waiting')
+              ) AS active
+            `;
+            if (activeRunRows[0]?.active === 1) return { hasActiveRun: true as const };
+
+            const threadIds = (yield* listActiveShellIndex())
+              .filter((thread) => thread.mayBeLive)
+              .map((thread) => thread.id);
+            if (threadIds.length === 0) return { hasActiveRun: false as const, rows: null };
+            return {
+              hasActiveRun: false as const,
+              rows: yield* readShellSnapshotRows({ location: "active", threadIds }),
+            };
+          }),
+        )
+        .pipe(Effect.mapError(shellSnapshotReadError));
+      if (result.hasActiveRun) return true;
+      return (
+        result.rows !== null &&
+        (yield* decodeShellSnapshot(result.rows)).threads.some(isLiveSubagentShell)
+      );
+    }).pipe(NodeSqliteClient.readOnly, Effect.withSpan("ProjectionStore.hasLiveThreadWork"));
+
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
     )(function* ({ threadId, settled, excludeSubagents = false }) {
@@ -14935,6 +14971,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      hasLiveThreadWork,
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

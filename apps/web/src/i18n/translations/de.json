@@ -18841,6 +18841,8 @@
   "f6e315143348a1ff": "Stellt diese App und jeden verbundenen Rechner um, dessen Datenbank die Ziel-Version unterstützt.",
   "22ebda96e6e5d30b": "Update-Kanal",
   "8e331bd08e2e005e": "Stellt den Release-Kanal der gehosteten App um.",
+  "f15db006554159e9": "Automatische Updates auf Standard zurücksetzen",
+  "5fa67eefd179b603": "Updates automatisch installieren",
   "36c7621ada1896ee": "Navigationseinträge",
   "660d62a2c17be79f": "Design",
   "0acdabe0cc54abe7": "System folgen",
@@ -21025,6 +21027,7 @@
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
+  "6d09549defac73ff": "automatische updates aktualisierung hintergrund inaktiv neustart auto update",
   "57e546f4a6e5972e": "t3-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
@@ -21524,6 +21527,20 @@
   "3d9a2f6b9c114039": "Anbieter",
   "f4baf8deafbb227d": "Übersprungen",
   "f938bb483eb3d189": "startet zuletzt neu",
+  "8a3f92a49adc23d7": "Preview-Builds werden nur auf Anfrage aktualisiert.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Warte, bis ", ["count"], " Thread fertig ist."],
+        "other": ["Warte, bis ", ["count"], " Threads fertig sind."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "App und Server werden aktualisiert, sobald Winograd 10 Minuten lang nicht verwendet wurde.",
+  "31e3b7abcb455c15": ["Neuer Versuch um ", ["time"], "."],
+  "2b2405a5112d0443": "Diese App und verbundene Server werden aktualisiert, sobald betroffene Threads abgeschlossen sind und Winograd 10 Minuten lang inaktiv war.",
   "4a537961b4c9ed6d": "nicht verbunden",
   "b65827a0bb2842d9": "erfordert manuelles Update",
   "034c3b83bc55849a": ["im Kanal ", ["channel"]],

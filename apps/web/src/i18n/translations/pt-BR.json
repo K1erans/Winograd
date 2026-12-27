@@ -18816,6 +18816,8 @@
   "f6e315143348a1ff": "Muda este app e todas as máquinas conectadas cujo banco de dados a versão de destino suporta.",
   "22ebda96e6e5d30b": "Canal de atualização",
   "8e331bd08e2e005e": "Muda o canal de versão do app hospedado.",
+  "f15db006554159e9": "Redefinir atualizações automáticas para o padrão",
+  "5fa67eefd179b603": "Instalar atualizações automaticamente",
   "36c7621ada1896ee": "Itens de navegação",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Seguir o sistema",
@@ -20985,6 +20987,7 @@
   "d503b7b5c884e329": "títulos gerados de threads prompt estilo personalizado nomenclatura renomear gerar novamente",
   "4a586e2689f2d497": "sobre verificar atualizações baixar instalar atualizar versão",
   "44d8a71d6a8af6ff": "canal de versões estável latest nightly pré-lançamento",
+  "6d09549defac73ff": "atualização automática atualizações automáticas segundo plano inativo reiniciar auto update",
   "57e546f4a6e5972e": "Comando t3",
   "53950e7deed2d40e": "cli terminal shell path instalar linha de comando",
   "91b2507cf21becbe": "App móvel",
@@ -21478,6 +21481,21 @@
   "3d9a2f6b9c114039": "Provedores",
   "f4baf8deafbb227d": "Ignorado",
   "f938bb483eb3d189": "reinicia por último",
+  "8a3f92a49adc23d7": "Builds preview só são atualizados quando você pede.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "many": ["Aguardando ", ["count"], " threads terminarem."],
+        "one": ["Aguardando ", ["count"], " thread terminar."],
+        "other": ["Aguardando ", ["count"], " threads terminarem."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "As atualizações do aplicativo e dos servidores aguardam 10 minutos de inatividade no Winograd.",
+  "31e3b7abcb455c15": ["Nova tentativa às ", ["time"], "."],
+  "2b2405a5112d0443": "Este aplicativo e os servidores conectados são atualizados quando os tópicos afetados terminam e o Winograd fica inativo por 10 minutos.",
   "4a537961b4c9ed6d": "não conectado",
   "b65827a0bb2842d9": "precisa de atualização manual",
   "034c3b83bc55849a": ["no canal ", ["channel"]],

@@ -139,6 +139,9 @@ import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer } from "../ServerUpdateAction";
 import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
+import { useAutoUpdateStatus } from "../sidebar/AutoUpdateCoordinator";
+import { autoUpdateOffReason, describeAutoUpdateStatus } from "../sidebar/autoUpdate.logic";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
@@ -198,6 +201,9 @@ function AboutVersionSection() {
 
   // A second run would replace the first run's progress and local download.
   const updateRun = useUpdateEverythingRun();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const autoUpdateStatus = useAutoUpdateStatus();
   const checkProviderUpdates = useCheckProviderUpdates();
 
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
@@ -215,6 +221,11 @@ function AboutVersionSection() {
       : undefined;
 
   const selectedHostedAppChannel = hasDesktopBridge ? null : HOSTED_APP_CHANNEL;
+
+  const autoUpdateOff = autoUpdateOffReason(
+    { appVersion: APP_VERSION, state: updateState, managedDenial: updatesDenial },
+    messages,
+  );
 
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
@@ -475,6 +486,52 @@ function AboutVersionSection() {
           }
         />
       ) : null}
+      {hasDesktopBridge ? (
+        <SettingsRow
+          {...setting("auto-update")}
+          devicePreference
+          managed={updatesDenial}
+          description={
+            autoUpdateOff ??
+            describeAutoUpdateStatus(
+              autoUpdateStatus,
+              (at) =>
+                formatUpcomingTimestamp(
+                  new Date(at).toISOString(),
+                  settings.timestampFormat,
+                  undefined,
+                  undefined,
+                  messages,
+                ),
+              messages,
+            )
+          }
+          resetAction={
+            settings.installUpdatesAutomatically !==
+            DEFAULT_UNIFIED_SETTINGS.installUpdatesAutomatically ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic updates to default`}
+                onClick={() =>
+                  updateSettings({
+                    installUpdatesAutomatically:
+                      DEFAULT_UNIFIED_SETTINGS.installUpdatesAutomatically,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.installUpdatesAutomatically}
+              disabled={autoUpdateOff !== null && !settings.installUpdatesAutomatically}
+              onCheckedChange={(checked) =>
+                updateSettings({ installUpdatesAutomatically: Boolean(checked) })
+              }
+              aria-label={gt`Install updates automatically`}
+            />
+          }
+        />
+      ) : null}
       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
@@ -678,6 +735,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Delete confirmation`]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
+    ...(settings.installUpdatesAutomatically !==
+    DEFAULT_UNIFIED_SETTINGS.installUpdatesAutomatically
+      ? [gt`Install updates automatically`]
+      : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
@@ -815,6 +876,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
+      installUpdatesAutomatically: DEFAULT_UNIFIED_SETTINGS.installUpdatesAutomatically,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,

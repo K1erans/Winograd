@@ -1,6 +1,7 @@
-import { getMessages, useMessages } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
@@ -20,6 +21,7 @@ import {
 } from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
+import { canAutomaticallyUpdateServer } from "./autoUpdate.logic";
 import {
   type ChannelSwitchRelease,
   closeFinishedUpdateRun,
@@ -36,6 +38,7 @@ import {
 } from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
+  isUpdateEverythingRunInFlight,
   saveUpdateEverythingResult,
   setUpdateEverythingRun,
   settleUpdateRunMachine,
@@ -59,7 +62,25 @@ export function isHostedByThisApp(
 
 export type ReportLocalUpdateError = (title: string, description: string) => void;
 
+export interface UpdateEverythingRunOptions {
+  readonly only?: "restarts";
+  readonly serverIds?: ReadonlySet<EnvironmentId>;
+  readonly downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+  readonly resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+  readonly installLocal?: (
+    reportError: ReportLocalUpdateError,
+    version: string,
+  ) => Promise<boolean>;
+  readonly restartDelayMs?: number;
+  readonly canRestart?: () => Promise<boolean>;
+  readonly holdServerRestart?: (environmentId: EnvironmentId) => Promise<string | null>;
+}
+
 const noRegistryLookupAtom = Atom.make(AsyncResult.initial<null>());
+const noProviders = {
+  machines: [] as ReturnType<typeof useProviderUpdates>["machines"],
+  updateAll: async () => [],
+};
 
 /**
  * `channelSwitch` makes the run move the fleet to that release's track instead of updating it.
@@ -70,8 +91,13 @@ export function useUpdateEverything(
   localUpdateVersion: string | null,
   channelSwitch?: ChannelSwitchRelease,
   lookUpNewest = false,
+  options?: { readonly automatic?: boolean },
 ) {
+  const automatic = options?.automatic === true;
   const { environments } = useEnvironments();
+  const presentationById = new Map(
+    environments.map((environment) => [environment.environmentId, environment]),
+  );
   const resolve = useMessages();
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
@@ -102,15 +128,22 @@ export function useUpdateEverything(
     localUpdateVersion ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
-  const { targets: servers, skipped } = channelSwitch
+  const { targets: collectedServers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
     : collectServerUpdateTargets(machines, targetVersion, resolve);
+  const availableServers = automatic
+    ? collectedServers.filter((server) =>
+        canAutomaticallyUpdateServer(
+          presentationById.get(server.environmentId)?.serverConfig?.environment,
+        ),
+      )
+    : collectedServers;
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
-  const moving = servers.filter((server) => server.trackOnly !== true);
+  const moving = availableServers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
-  // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
+  // A track switch moves app and servers only; automatic updates leave provider CLIs to the server.
+  const availableProviders = channelSwitch || automatic ? noProviders : providerUpdates;
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
@@ -122,25 +155,35 @@ export function useUpdateEverything(
       localMachines: machines.filter((machine) => machine.hostedByThisApp),
       servers: moving,
       skipped,
-      providerMachines: providers.machines,
+      providerMachines: availableProviders.machines,
     },
     resolve,
   );
 
   return {
-    hasUpdates: servers.length > 0 || providers.machines.length > 0,
+    hasUpdates: availableServers.length > 0 || availableProviders.machines.length > 0,
     machines,
+    presentationById,
+    servers: availableServers,
     ...view,
     restarts,
     run: async ({
+      only,
+      serverIds,
       downloadLocal,
       resolveInstallVersion,
       installLocal,
-    }: {
-      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
-      resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
-      installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
-    }) => {
+      restartDelayMs = UPDATE_RESTART_DELAY_MS,
+      canRestart,
+      holdServerRestart,
+    }: UpdateEverythingRunOptions) => {
+      // A second run would replace this one's progress and register a second restart countdown.
+      if (isUpdateEverythingRunInFlight()) return;
+      const servers =
+        serverIds === undefined
+          ? availableServers
+          : availableServers.filter((server) => serverIds.has(server.environmentId));
+      const providers = only === "restarts" ? noProviders : availableProviders;
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);
@@ -186,10 +229,11 @@ export function useUpdateEverything(
       const providerMachineIdSet = new Set(providerMachineIds);
       const stageableServers = servers.filter(
         (server) =>
-          providerMachineIdSet.has(server.environmentId) &&
+          (automatic || providerMachineIdSet.has(server.environmentId)) &&
           machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
             ?.environment.capabilities.serverUpdateStaging === true,
       );
+      const stagedResults = new Map<EnvironmentId, boolean>();
       const providerResults = new Map<
         UpdateRunMachine["environmentId"],
         { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
@@ -233,7 +277,13 @@ export function useUpdateEverything(
                       server.environmentId,
                       stageServerUpdate({
                         environmentId: server.environmentId,
-                        input: { targetVersion: server.targetVersion, stageOnly: true },
+                        input: {
+                          targetVersion: server.targetVersion,
+                          stageOnly: true,
+                          ...(automatic ? { requireIdle: true as const } : {}),
+                        },
+                      }).then((result) => {
+                        stagedResults.set(server.environmentId, result._tag === "Success");
                       }),
                     ]),
                   ),
@@ -253,7 +303,16 @@ export function useUpdateEverything(
                   ),
                 },
             );
-            const serverOutcome = await updateServer(server, { quiet: true });
+            const held =
+              automatic && stagedResults.get(server.environmentId) !== true
+                ? resolve(msg("Could not start the update"))
+                : holdServerRestart
+                  ? await holdServerRestart(server.environmentId)
+                  : null;
+            const serverOutcome: ServerUpdateOutcome =
+              held === null
+                ? await updateServer(server, { quiet: true, requireIdle: automatic })
+                : { status: "failed", message: held };
             const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
             settleUpdateRunMachine(
               server.environmentId,
@@ -283,7 +342,8 @@ export function useUpdateEverything(
         if (
           outcome.localVersion !== null &&
           installLocal &&
-          (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS))
+          (await waitForUpdateRestart(restartDelayMs)) &&
+          (!canRestart || (await canRestart()))
         ) {
           setUpdateEverythingRun((run) => run && { ...run, phase: "installing", restartAt: null });
           const version = resolveInstallVersion

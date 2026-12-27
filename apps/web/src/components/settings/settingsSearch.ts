@@ -1212,6 +1212,13 @@ const SETTINGS_SEARCH_ITEMS = [
     releaseChannelOnly: true,
   },
   {
+    id: "auto-update",
+    title: msg("Install updates automatically"),
+    to: "/settings/about",
+    searchTerms: [msg("auto update automatic background idle restart")],
+    desktopOnly: true,
+  },
+  {
     id: "cli-command",
     title: msg("t3 command"),
     to: "/settings/about",

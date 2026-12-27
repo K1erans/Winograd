@@ -33,6 +33,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -598,6 +599,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
+    const updateGate = yield* ServerUpdateGate.ServerUpdateGate;
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -2244,27 +2246,32 @@ export const layer = Layer.effect(
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
-            Effect.suspend(() => {
-              // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
-              return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled", undefined, slot);
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+            updateGate
+              .admit(
+                Effect.suspend(() => {
+                  // A missed slot does not skip a later one the server is back in time for.
+                  const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
+                    ? currentFixedTimeSlot(task.schedule, now)
+                    : dueAt;
+                  return slot === null
+                    ? rescheduleMissedRun(
+                        task,
+                        now,
+                        "missed",
+                        "Missed a scheduled run because the server was not running at that time.",
+                      )
+                    : runTask(task, "scheduled", undefined, slot);
+                }),
+              )
+              .pipe(
+                Effect.asVoid,
+                Effect.catch((cause) =>
+                  Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+                ),
+                // Not awaited: a dispatch that never returns would hold the scheduler's
+                // permit and stop every other task. activeRuns keeps a task to one run.
+                Effect.forkIn(serviceScope, { startImmediately: true }),
               ),
-              // Not awaited: a dispatch that never returns would hold the scheduler's
-              // permit and stop every other task. activeRuns keeps a task to one run.
-              Effect.forkIn(serviceScope, { startImmediately: true }),
-            ),
           { discard: true },
         );
       },
@@ -3651,6 +3658,16 @@ export const layer = Layer.effect(
             );
             queueReserved = true;
           });
+          // Hold the update gate before acknowledging so automatic handoff cannot reject an
+          // already-accepted immediate delivery before its forked run dispatches.
+          const releaseUpdateGate = yield* updateGate.acquirePermit;
+          if (Option.isNone(releaseUpdateGate)) {
+            return yield* taskError(
+              "The server is restarting. Try sending again after it reconnects.",
+            );
+          }
+          const releaseGate = releaseUpdateGate.value;
+          const releaseImmediate = Effect.all([release, releaseGate], { discard: true });
           const admitted = yield* admit(
             Effect.gen(function* () {
               const outcome = yield* acceptImmediateWebhookDedupe(
@@ -3671,9 +3688,9 @@ export const layer = Layer.effect(
                 });
               return outcome;
             }),
-          ).pipe(Effect.onError(() => release));
+          ).pipe(Effect.onError(() => releaseImmediate));
           if (typeof admitted !== "string") {
-            yield* release;
+            yield* releaseImmediate;
             if (admitted.log) yield* log("rate_limited");
             yield* observe(admitted.outcome);
             return yield* releaseClaim({
@@ -3682,7 +3699,7 @@ export const layer = Layer.effect(
             } as const);
           }
           if (admitted === "duplicate") {
-            yield* release;
+            yield* releaseImmediate;
             yield* observe("duplicate");
             return yield* releaseClaim({
               _tag: "accepted",
@@ -3691,14 +3708,15 @@ export const layer = Layer.effect(
             } as const);
           }
           yield* observe("accepted");
-          const permit = yield* webhookPermit(task.id);
+          const permit = yield* webhookPermit(task.id).pipe(Effect.onError(() => releaseImmediate));
           yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
             permit.withPermits(1),
-            Effect.ensuring(release),
+            Effect.ensuring(releaseImmediate),
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
             // whose spans carry workspace paths.
             withLocalTracing,
             Effect.forkIn(serviceScope),
+            Effect.onError(() => releaseImmediate),
           );
           // Dispatch owns the accepted delivery now; retries must keep its claim.
           claimAcquired = false;
@@ -3906,7 +3924,9 @@ export const layer = Layer.effect(
             (reserved) =>
               reserved
                 ? webhookPermit(taskId).pipe(
-                    Effect.flatMap((permit) => dispatch.pipe(permit.withPermits(1))),
+                    Effect.flatMap((permit) =>
+                      updateGate.admit(dispatch.pipe(permit.withPermits(1))).pipe(Effect.asVoid),
+                    ),
                     Effect.catch((cause) =>
                       Effect.logWarning("Pending webhook dispatch failed", { cause }),
                     ),
@@ -3947,4 +3967,4 @@ export const layer = Layer.effect(
       triggerWebhook,
     });
   }),
-);
+).pipe(Layer.provide(ServerUpdateGate.layer));
