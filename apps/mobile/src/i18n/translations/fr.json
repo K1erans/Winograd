@@ -2662,6 +2662,7 @@
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "Aucun projet disponible.",
   "d29e9f753448b92b": "Récupère la branche de base et démarre le worktree depuis son remote.",
   "1d682d16a7fd7437": "Ce projet n’est plus disponible.",
   "715e17fded39a77a": "No branches found",
@@ -2713,6 +2714,7 @@
   "c762ca23f1fbabe1": "Une fois",
   "6fc1033f8bf7f4ed": "Intervalle",
   "34eb59d0956c8bd9": "Sur webhook",
+  "26dae1c3ea0d29f4": "Chaque exécution démarre un nouveau fil dans chaque projet sélectionné.",
   "2103f4975328c00d": "Chaque exécution démarre un nouveau fil.",
   "afe23b12c7029da3": "Les exécutions poursuivent une même conversation. La première exécution démarre le fil. Supprimer le fil supprime aussi cette tâche.",
   "7727e51950850a6e": "Les exécutions poursuivent une même conversation. Supprimer le fil supprime aussi cette tâche.",
@@ -3011,6 +3013,7 @@
   "57f61620a52a9a16": "connecteur",
   "6eefc4a4a2fea182": "Code",
   "ecba5df38e97ffdd": "Projets",
+  "d702420539f4aeaf": "Choisir des projets",
   "820956969bef9b61": "projet",
   "e893a8622cbc024f": "vue d’ensemble",
   "92163b55f329fb76": "checkouts",
@@ -5002,6 +5005,17 @@
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
   "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],
   "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projet"],
+        "other": [["count"], " projets"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "est égal à",
   "128f0ff976464016": "est différent de",
   "5b87f053a6eade85": "fait partie de",
@@ -12189,6 +12203,7 @@
   "37e80263a4e725ab": "Retirer",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "73c444d8a301d049": "Ouvrez d’abord un formulaire de tâche planifiée.",
+  "0f53dc0e1e3993f7": "Aucun projet disponible.",
   "82d19e72f239570e": "Aucun fil correspondant",
   "bff2cac3aec08574": "Téléchargement…",
   "e53efea34895f488": "Mise à jour prête",

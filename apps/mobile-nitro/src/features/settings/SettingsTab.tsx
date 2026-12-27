@@ -35,7 +35,11 @@ import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
-import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
+import {
+  ScheduledTaskBranchScreen,
+  ScheduledTaskProjectsScreen,
+  ScheduledTaskThreadScreen,
+} from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
@@ -251,6 +255,11 @@ export function SettingsTab() {
         name="ScheduledTaskBranch"
         component={ScheduledTaskBranchScreen}
         options={{ title: m(msg("Base branch")) }}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskProjects"
+        component={ScheduledTaskProjectsScreen}
+        options={{ title: m(msg("Projects")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTaskThread"

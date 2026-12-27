@@ -18,6 +18,7 @@ import {
   Clock3Icon,
   CopyIcon,
   FlaskConicalIcon,
+  FolderIcon,
   InboxIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -27,6 +28,7 @@ import {
   GitBranchIcon,
   PlusIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Match, Predicate, Struct } from "effect";
@@ -62,6 +64,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
+import {
+  scheduledTaskProjectsLabel,
+  toggleScheduledTaskProjectId,
+} from "@t3tools/client-runtime/scheduled-task-projects";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -74,6 +80,7 @@ import {
   ProviderInstanceId,
   reportedScheduledRunStatus,
   resolveEnvironmentMachineKind,
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
@@ -139,6 +146,7 @@ import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from ".
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
+  changeDraftProjects,
   scheduleDraftErrors,
   toDateTimeLocalValue,
   webhookDeliveryLabel,
@@ -157,7 +165,15 @@ import { cn } from "~/lib/utils";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Label } from "../ui/label";
-import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
@@ -285,6 +301,7 @@ const EMPTY_DRAFT: DraftState = {
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
   projectId: "",
+  projectIds: [],
   threadId: "",
   savedThreadId: "",
   threadMode: "new_thread",
@@ -524,7 +541,7 @@ export function ScheduledTasksSettings(target: {
     (task) =>
       task.id === target.taskId &&
       linkedEnvironmentId !== undefined &&
-      matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
+      matchesScheduledTaskScope(scope, linkedEnvironmentId, scheduledTaskProjectIds(task)),
   );
 
   // A `taskId` link opens its editor once, the first time the task loads. The editor then owns
@@ -692,7 +709,7 @@ function ScheduledTaskEnvironmentList({
       timeZone: data?.timeZone,
       hasAnyTask: (data?.tasks.length ?? 0) > 0,
       tasks: data?.tasks.filter((task) =>
-        matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+        matchesScheduledTaskScope(scope, environment.environmentId, scheduledTaskProjectIds(task)),
       ),
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause, messages) : null,
     };
@@ -860,7 +877,7 @@ function ScheduledTaskEnvironmentSection({
   );
 
   const tasks = tasksQuery.data?.tasks.filter((task) =>
-    matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+    matchesScheduledTaskScope(scope, environment.environmentId, scheduledTaskProjectIds(task)),
   );
   const hasAnyTask = (tasksQuery.data?.tasks.length ?? 0) > 0;
   const linkedTask = tasks?.find((task) => task.id === taskId);
@@ -1043,6 +1060,17 @@ function ScheduledTaskRow({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  const allProjects = useProjects();
+  const taskProjectIds = scheduledTaskProjectIds(task);
+  const projectMap = new Map(
+    allProjects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => [project.id, project] as const),
+  );
+  const projectsSummary =
+    taskProjectIds.length > 1
+      ? scheduledTaskProjectsLabel(taskProjectIds, projectMap, messages)
+      : null;
 
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
@@ -1128,6 +1156,12 @@ function ScheduledTaskRow({
               gt`Not scheduled`
             )}
           </span>
+          {projectsSummary ? (
+            <Badge variant="outline" size="sm">
+              <FolderIcon className="size-3" />
+              {projectsSummary}
+            </Badge>
+          ) : null}
           {runStatus === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
           ) : runStatus !== "never" ? (
@@ -1547,9 +1581,8 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
 }
 
 /** What a template fills into a new task's form. */
-export type ScheduledTaskTemplateDraft = Pick<
-  DraftState,
-  "title" | "prompt" | "timeOfDay" | "weekdays"
+export type ScheduledTaskTemplateDraft = Partial<
+  Pick<DraftState, "title" | "prompt" | "timeOfDay" | "weekdays" | "projectIds">
 >;
 
 export function ScheduledTaskEditorDialog({
@@ -1634,6 +1667,7 @@ function useScheduledTaskThreadModelSelection(
 function ScheduledTaskDestination({
   environmentId,
   projectId,
+  multiProject,
   threadId,
   threadMode,
   disabled,
@@ -1642,6 +1676,7 @@ function ScheduledTaskDestination({
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: string;
+  readonly multiProject: boolean;
   readonly threadId: ThreadId | null;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly disabled: boolean;
@@ -1663,7 +1698,7 @@ function ScheduledTaskDestination({
         : gt`Started by the first run`;
   const shells = useDestinationThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch(open && projectId ? [environmentId] : [], query, {
+  useThreadSearch(open && projectId && !multiProject ? [environmentId] : [], query, {
     titlesOnly: true,
     ...(projectId
       ? { projectIdsByEnvironment: { [environmentId]: [projectId as ProjectId] } }
@@ -1683,8 +1718,9 @@ function ScheduledTaskDestination({
     if (!next) setQuery("");
   };
 
-  const detail =
-    threadMode === "new_thread"
+  const detail = multiProject
+    ? gt`Each run starts a new thread in each selected project with the workspace and model below.`
+    : threadMode === "new_thread"
       ? gt`Each run starts a new thread with the workspace and model below.`
       : ref === null
         ? threadMode === "continue"
@@ -1698,12 +1734,15 @@ function ScheduledTaskDestination({
     <Field label={gt`Destination`} htmlFor="scheduled-task-destination">
       {onThreadModeChange ? (
         <Select
-          value={threadMode}
+          value={multiProject ? "new_thread" : threadMode}
+          disabled={disabled || multiProject}
           // SAFETY: the select only offers THREAD_MODE_LABELS keys as item values.
           onValueChange={(value) => onThreadModeChange(value as ScheduledTaskThreadMode)}
         >
           <SelectTrigger size="sm" id="scheduled-task-destination">
-            <SelectValue>{messages(THREAD_MODE_LABELS[threadMode])}</SelectValue>
+            <SelectValue>
+              {messages(THREAD_MODE_LABELS[multiProject ? "new_thread" : threadMode])}
+            </SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {Struct.keys(THREAD_MODE_LABELS).map((mode) => (
@@ -1714,7 +1753,7 @@ function ScheduledTaskDestination({
           </SelectPopup>
         </Select>
       ) : null}
-      {threadMode !== "new_thread" ? (
+      {!multiProject && threadMode !== "new_thread" ? (
         <Combobox
           items={items}
           filteredItems={items}
@@ -1769,7 +1808,7 @@ function ScheduledTaskDestination({
       ) : null}
       <div className="space-y-1 text-sm">
         <p className="text-muted-foreground">{detail}</p>
-        {threadMode !== "new_thread" ? (
+        {!multiProject && threadMode !== "new_thread" ? (
           <p className="text-muted-foreground">
             <T>Deleting the thread also deletes this task.</T>
           </p>
@@ -1810,6 +1849,9 @@ function ScheduledTaskEditorForm({
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersMultiProject =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskMultiProject === true ||
+    (task !== null && scheduledTaskProjectIds(task).length > 1);
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
 
@@ -1843,23 +1885,37 @@ function ScheduledTaskEditorForm({
   // Daily and Weekdays are day sets too; this keeps the day toggles open once picked.
   const [specificDays, setSpecificDays] = useState(false);
 
-  const [draft, setDraft] = useState<DraftState>(() =>
-    task
-      ? taskToDraft(task)
-      : {
-          ...EMPTY_DRAFT,
-          ...template,
-          projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
-        },
-  );
+  const [projectSearch, setProjectSearch] = useState("");
+  const [draft, setDraft] = useState<DraftState>(() => {
+    if (task) return taskToDraft(task);
+    const defaultId = defaultScheduledTaskProjectId(scopedProjects, scope);
+    const initialIds =
+      template?.projectIds && template.projectIds.length > 0
+        ? template.projectIds.filter((id) => scopedProjects.some((project) => project.id === id))
+        : defaultId
+          ? [defaultId]
+          : [];
+    const primaryId = initialIds[0] ?? defaultId;
+    return {
+      ...EMPTY_DRAFT,
+      ...template,
+      projectId: primaryId,
+      projectIds: primaryId && initialIds.length === 0 ? [primaryId] : initialIds,
+    };
+  });
 
-  // Pinned first. The chosen project stays listed after it is archived.
-  const projects = scopedProjects
+  // Pinned first. Any selected or saved project on this environment stays listed even if archived or outside the current project scope.
+  const savedProjectIds = task ? new Set(scheduledTaskProjectIds(task)) : null;
+  const selectedProjectSet = new Set(draft.projectIds);
+  const projects = allProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
-        project.id === draft.projectId ||
-        project.id === task?.projectId,
+        project.environmentId === environmentId &&
+        ((matchesScheduledTaskScope(scope, environmentId, project.id) &&
+          project.archivedAt == null) ||
+          selectedProjectSet.has(project.id) ||
+          project.id === draft.projectId ||
+          savedProjectIds?.has(project.id) === true),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
 
@@ -1876,8 +1932,26 @@ function ScheduledTaskEditorForm({
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
 
-  const selectedProjectId = draft.projectId || projects[0]?.id || "";
+  const selectedProjectIds = offersMultiProject
+    ? draft.projectIds
+    : draft.projectId
+      ? [draft.projectId as ProjectId]
+      : projects[0]
+        ? [projects[0].id]
+        : [];
+  const selectedProjectId = selectedProjectIds[0] ?? "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
+  const multiProject = selectedProjectIds.length > 1;
+  const projectsById = new Map(projects.map((project) => [project.id, project] as const));
+  const normalizedProjectSearch = projectSearch.trim().toLowerCase();
+  const filteredProjects =
+    normalizedProjectSearch === ""
+      ? projects
+      : projects.filter(
+          (project) =>
+            project.title.toLowerCase().includes(normalizedProjectSearch) ||
+            project.workspaceRoot.toLowerCase().includes(normalizedProjectSearch),
+        );
 
   const automaticBaseRef =
     draft.workspaceMode === "worktree" && !trimAsciiWhitespace(draft.baseRef);
@@ -1964,10 +2038,16 @@ function ScheduledTaskEditorForm({
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
-      !projects.some((project) => project.id === selectedProjectId) ||
+      selectedProjectIds.length === 0 ||
+      !selectedProjectIds.every((id) => projects.some((project) => project.id === id)) ||
       selection === null
     ) {
-      reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
+      reportFailure(
+        gt`Scheduled task is incomplete`,
+        offersMultiProject
+          ? gt`Add a title, prompt, at least one project, and model.`
+          : gt`Add a title, prompt, project, and model.`,
+      );
 
       return;
     }
@@ -2022,13 +2102,21 @@ function ScheduledTaskEditorForm({
       return;
     }
 
-    if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
+    if (
+      !multiProject &&
+      draft.workspaceMode === "existing_worktree" &&
+      !draft.existingWorktreePath.trim()
+    ) {
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
 
       return;
     }
 
-    const workspaceStrategy = Match.value(draft.workspaceMode).pipe(
+    const effectiveWorkspaceMode =
+      multiProject && draft.workspaceMode === "existing_worktree"
+        ? "worktree"
+        : draft.workspaceMode;
+    const workspaceStrategy = Match.value(effectiveWorkspaceMode).pipe(
       Match.when("root", (): OrchestrationV2ThreadLaunchWorkspaceStrategy => ({ type: "root" })),
       Match.when("existing_worktree", (): OrchestrationV2ThreadLaunchWorkspaceStrategy => ({
         type: "existing_worktree",
@@ -2046,10 +2134,13 @@ function ScheduledTaskEditorForm({
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
       schedule,
-      projectId: selectedProjectId as ProjectId,
-      threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
-      ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      projectId: selectedProjectIds[0]!,
+      ...(offersMultiProject ? { projectIds: selectedProjectIds } : {}),
+      threadId: multiProject ? null : draft.threadId ? (draft.threadId as ThreadId) : null,
+      ...((multiProject || draft.threadId === "") && draft.savedThreadId !== ""
+        ? { unbindThread: true }
+        : {}),
+      ...(offersThreadModes ? { threadMode: multiProject ? "new_thread" : draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
       ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy,
@@ -2608,6 +2699,161 @@ function ScheduledTaskEditorForm({
             ) : null}
           </div>
 
+          <Field
+            label={offersMultiProject ? gt`Projects` : gt`Project`}
+            htmlFor="scheduled-task-project"
+          >
+            {offersMultiProject ? (
+              <div className="space-y-2">
+                <Menu
+                  onOpenChange={(open) => {
+                    if (!open) setProjectSearch("");
+                  }}
+                >
+                  <MenuTrigger
+                    render={
+                      <Button
+                        id="scheduled-task-project"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full justify-between"
+                      />
+                    }
+                  >
+                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {selectedProjectIds.length > 0
+                        ? scheduledTaskProjectsLabel(selectedProjectIds, projectsById, messages)
+                        : gt`Select projects`}
+                    </span>
+                    <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  </MenuTrigger>
+                  <MenuPopup align="start" className="w-80">
+                    {projects.length > 6 ? (
+                      <MenuSearchInput
+                        placeholder={gt`Search projects`}
+                        aria-label={gt`Search projects`}
+                        value={projectSearch}
+                        onChange={(event) => setProjectSearch(event.target.value)}
+                      />
+                    ) : null}
+                    {filteredProjects.length === 0 ? (
+                      <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                        <T>No matching projects.</T>
+                      </p>
+                    ) : (
+                      filteredProjects.map((project) => {
+                        const checked = selectedProjectIds.includes(project.id);
+                        return (
+                          <MenuCheckboxItem
+                            key={project.id}
+                            checked={checked}
+                            closeOnClick={false}
+                            onCheckedChange={() =>
+                              setDraft((current) =>
+                                changeDraftProjects(
+                                  current,
+                                  toggleScheduledTaskProjectId(current.projectIds, project.id),
+                                  task,
+                                ),
+                              )
+                            }
+                          >
+                            <span className="block truncate" dir={textDirection(project.title)}>
+                              {project.title}
+                            </span>
+                            {allProjects.some(
+                              (other) =>
+                                other.title === project.title &&
+                                (other.environmentId !== project.environmentId ||
+                                  other.id !== project.id),
+                            ) ? (
+                              <span className="block max-w-64 truncate text-xs text-muted-foreground">
+                                {project.workspaceRoot}
+                              </span>
+                            ) : null}
+                          </MenuCheckboxItem>
+                        );
+                      })
+                    )}
+                  </MenuPopup>
+                </Menu>
+                {multiProject ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedProjectIds.map((id) => {
+                      const project = projectsById.get(id);
+                      const label = project?.title ?? id;
+                      return (
+                        <Badge key={id} variant="secondary" size="sm">
+                          <span className="max-w-44 truncate" dir={textDirection(label)}>
+                            {label}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={gt`Remove ${{ project: label }}`}
+                            className="ms-0.5 inline-flex cursor-pointer items-center rounded-xs opacity-70 outline-none hover:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                            onClick={() =>
+                              setDraft((current) =>
+                                changeDraftProjects(
+                                  current,
+                                  current.projectIds.filter((entry) => entry !== id),
+                                  task,
+                                ),
+                              )
+                            }
+                          >
+                            <XIcon className="size-3" />
+                          </button>
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {multiProject ? (
+                  <p className="text-xs text-muted-foreground">
+                    <T>Each trigger starts a separate thread in each selected project.</T>
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <Select
+                value={selectedProjectId}
+                onValueChange={(projectId) =>
+                  setDraft((current) => changeDraftProject(current, projectId ?? "", task))
+                }
+              >
+                <SelectTrigger size="sm" id="scheduled-task-project">
+                  <SelectValue
+                    placeholder={gt`Select a project`}
+                    dir={selectedProject ? textDirection(selectedProject.title) : undefined}
+                  >
+                    {selectedProject?.title}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id} label={project.title}>
+                      <span className="block truncate" dir={textDirection(project.title)}>
+                        {project.title}
+                      </span>
+                      {allProjects.some(
+                        (other) =>
+                          other.title === project.title &&
+                          (other.environmentId !== project.environmentId ||
+                            other.id !== project.id),
+                      ) ? (
+                        <span className="block max-w-72 truncate text-xs text-muted-foreground">
+                          {project.workspaceRoot}
+                        </span>
+                      ) : null}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            )}
+          </Field>
+
           <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
             <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
               <T>Advanced settings</T>
@@ -2632,12 +2878,14 @@ function ScheduledTaskEditorForm({
 
                       if (!next) return;
                       setEnvironmentId(next.environmentId);
+                      const nextDefaultProjectId = defaultScheduledTaskProjectId(
+                        projectsOn(next.environmentId),
+                        scope,
+                      );
                       setDraft((current) => ({
                         ...unbindDraftFromThread(current),
-                        projectId: defaultScheduledTaskProjectId(
-                          projectsOn(next.environmentId),
-                          scope,
-                        ),
+                        projectId: nextDefaultProjectId,
+                        projectIds: nextDefaultProjectId ? [nextDefaultProjectId] : [],
                         modelSelection: null,
                         baseRef: "",
                         startFromOrigin: true,
@@ -2696,6 +2944,7 @@ function ScheduledTaskEditorForm({
                 <ScheduledTaskDestination
                   environmentId={environmentId}
                   projectId={selectedProjectId}
+                  multiProject={multiProject}
                   threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
                   threadMode={draft.threadMode}
                   // Without thread modes there is no way back to a new thread each run, so stay read-only.
@@ -2714,7 +2963,8 @@ function ScheduledTaskEditorForm({
                   }
                 />
 
-                {draft.threadMode === "continue" &&
+                {!multiProject &&
+                draft.threadMode === "continue" &&
                 environment?.serverConfig?.environment.capabilities.scheduledTaskSendMode ===
                   true ? (
                   <Field
@@ -2753,74 +3003,45 @@ function ScheduledTaskEditorForm({
                   </Field>
                 ) : null}
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label={gt`Project`} htmlFor="scheduled-task-project">
-                    <Select
-                      value={selectedProjectId}
-                      onValueChange={(projectId) =>
-                        setDraft((current) => changeDraftProject(current, projectId ?? "", task))
-                      }
-                    >
-                      <SelectTrigger size="sm" id="scheduled-task-project">
-                        <SelectValue
-                          placeholder={gt`Select a project`}
-                          dir={selectedProject ? textDirection(selectedProject.title) : undefined}
-                        >
-                          {selectedProject?.title}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {projects.map((project) => (
-                          <SelectItem key={project.id} value={project.id} label={project.title}>
-                            <span className="block truncate" dir={textDirection(project.title)}>
-                              {project.title}
-                            </span>
-                            {allProjects.some(
-                              (other) =>
-                                other.title === project.title &&
-                                (other.environmentId !== project.environmentId ||
-                                  other.id !== project.id),
-                            ) ? (
-                              <span className="block max-w-72 truncate text-xs text-muted-foreground">
-                                {project.workspaceRoot}
-                              </span>
-                            ) : null}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </Field>
-
-                  <Field label={gt`Workspace`} htmlFor="scheduled-task-workspace">
-                    <Select
-                      value={draft.workspaceMode}
-                      onValueChange={(value) =>
-                        // SAFETY: the select only offers WorkspaceMode item values.
-                        setDraft((current) => ({
-                          ...current,
-                          workspaceMode: value as WorkspaceMode,
-                        }))
-                      }
-                    >
-                      <SelectTrigger size="sm" id="scheduled-task-workspace">
-                        <SelectValue>
-                          {messages(WORKSPACE_MODE_LABELS[draft.workspaceMode])}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="worktree">
-                          <T>Create a new worktree</T>
-                        </SelectItem>
-                        <SelectItem value="root">
-                          <T>Use the project checkout</T>
-                        </SelectItem>
-                        <SelectItem value="existing_worktree">
-                          <T>Use a specific checkout</T>
-                        </SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  </Field>
-                </div>
+                <Field label={gt`Workspace`} htmlFor="scheduled-task-workspace">
+                  <Select
+                    value={
+                      multiProject && draft.workspaceMode === "existing_worktree"
+                        ? "worktree"
+                        : draft.workspaceMode
+                    }
+                    onValueChange={(value) =>
+                      // SAFETY: the select only offers WorkspaceMode item values.
+                      setDraft((current) => ({
+                        ...current,
+                        workspaceMode: value as WorkspaceMode,
+                      }))
+                    }
+                  >
+                    <SelectTrigger size="sm" id="scheduled-task-workspace">
+                      <SelectValue>
+                        {messages(
+                          WORKSPACE_MODE_LABELS[
+                            multiProject && draft.workspaceMode === "existing_worktree"
+                              ? "worktree"
+                              : draft.workspaceMode
+                          ],
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="worktree">
+                        <T>Create a new worktree</T>
+                      </SelectItem>
+                      <SelectItem value="root">
+                        <T>Use the project checkout</T>
+                      </SelectItem>
+                      <SelectItem value="existing_worktree" disabled={multiProject}>
+                        <T>Use a specific checkout</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </Field>
 
                 {draft.workspaceMode === "worktree" ? (
                   <Field label={gt`Base branch`} htmlFor="scheduled-task-base-ref">
@@ -2837,9 +3058,14 @@ function ScheduledTaskEditorForm({
                       }
                       disabled={saving || !connected}
                     />
+                    {multiProject ? (
+                      <p className="text-xs text-muted-foreground">
+                        <T>Projects without this branch fall back to their own default branch.</T>
+                      </p>
+                    ) : null}
                   </Field>
                 ) : null}
-                {draft.workspaceMode === "existing_worktree" ? (
+                {!multiProject && draft.workspaceMode === "existing_worktree" ? (
                   <Field label={gt`Checkout path`} htmlFor="scheduled-task-checkout">
                     <Input
                       id="scheduled-task-checkout"

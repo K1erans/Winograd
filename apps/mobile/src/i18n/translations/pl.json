@@ -2757,6 +2757,7 @@
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "8ff45796457632f4": ["Wątek ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "Brak dostępnych projektów.",
   "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1d682d16a7fd7437": "Ten projekt nie jest już dostępny.",
   "715e17fded39a77a": "No branches found",
@@ -2804,6 +2805,7 @@
   "c762ca23f1fbabe1": "Jednorazowo",
   "6fc1033f8bf7f4ed": "Interwał",
   "34eb59d0956c8bd9": "Przy webhooku",
+  "26dae1c3ea0d29f4": "Każde uruchomienie tworzy nowy wątek w każdym wybranym projekcie.",
   "2103f4975328c00d": "Każde uruchomienie rozpoczyna nowy wątek.",
   "afe23b12c7029da3": "Uruchomienia kontynuują jedną rozmowę. Pierwsze uruchomienie rozpoczyna wątek. Jego usunięcie usuwa też to zadanie.",
   "7727e51950850a6e": "Uruchomienia kontynuują jedną rozmowę. Usunięcie go usuwa też to zadanie.",
@@ -3095,6 +3097,7 @@
   "57f61620a52a9a16": "łącznik",
   "6eefc4a4a2fea182": "Kod",
   "ecba5df38e97ffdd": "Projekty",
+  "d702420539f4aeaf": "Wybierz projekty",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "przegląd",
   "92163b55f329fb76": "checkouty",
@@ -5131,6 +5134,19 @@
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
   "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
   "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projekt"],
+        "few": [["count"], " projekty"],
+        "many": [["count"], " projektów"],
+        "other": [["count"], " projektu"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "równa się",
   "128f0ff976464016": "nie równa się",
   "5b87f053a6eade85": "jest jednym z",
@@ -13151,6 +13167,7 @@
   "37e80263a4e725ab": "Usuń",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
   "73c444d8a301d049": "Najpierw otwórz formularz zaplanowanego zadania.",
+  "0f53dc0e1e3993f7": "Brak dostępnych projektów.",
   "82d19e72f239570e": "Brak pasujących wątków",
   "bff2cac3aec08574": "Pobieranie…",
   "e53efea34895f488": "Aktualizacja gotowa",

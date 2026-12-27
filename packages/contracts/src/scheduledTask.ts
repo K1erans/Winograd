@@ -276,6 +276,21 @@ export function scheduledTaskEffectiveSendMode(
   return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
 }
 
+/** Ordered, deduplicated projects a task targets (always at least `[task.projectId]`). */
+export function scheduledTaskProjectIds(
+  task: Pick<ScheduledTask, "projectId" | "projectIds">,
+): ReadonlyArray<ProjectId> {
+  if (!task.projectIds || task.projectIds.length === 0) return [task.projectId];
+  const seen = new Set<ProjectId>();
+  const result: ProjectId[] = [];
+  for (const id of task.projectIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result.length > 0 ? result : [task.projectId];
+}
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -283,6 +298,8 @@ export const ScheduledTask = Schema.Struct({
   enabled: Schema.Boolean,
   schedule: ScheduledTaskSchedule,
   projectId: ProjectId,
+  /** Present when the task runs across multiple projects; `projectId` is always the first entry. */
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
   threadId: Schema.NullOr(ThreadId),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
   // Older servers omit it; they always queue.
@@ -348,6 +365,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   enabled: Schema.Boolean,
   schedule: ScheduledTaskUpsertSchedule,
   projectId: ProjectId,
+  /** Target multiple projects (runs once per project in a new thread each). Omitted keeps stored extra projects when `projectId` is unchanged. */
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
   /** Omitted or null: keep the stored thread, which a first run may have bound since the form opened. */
   threadId: Schema.optional(Schema.NullOr(ThreadId)),
   /** True with no `threadId`: the user cleared the thread, so the next run starts one. */

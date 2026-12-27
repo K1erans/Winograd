@@ -21,6 +21,7 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   resolveEnvironmentMachineKind,
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
@@ -49,6 +50,7 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
+import { scheduledTaskProjectsLabel } from "@t3tools/client-runtime/scheduled-task-projects";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   nextLocalHour,
@@ -123,6 +125,7 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskEdit: undefined;
   SettingsScheduledTaskModel: undefined;
   SettingsScheduledTaskBranch: undefined;
+  SettingsScheduledTaskProjects: undefined;
   SettingsScheduledTaskThread: undefined;
 };
 
@@ -767,16 +770,20 @@ function TaskForm({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  // Pinned first. The chosen project stays listed after it is archived.
+  // Pinned first. Any selected or saved project stays listed after it is archived.
+  const savedProjectIds = draft.task ? new Set(scheduledTaskProjectIds(draft.task)) : null;
+  const selectedProjectSet = new Set(draft.projectIds);
   const projects = useProjects()
     .filter(
       (project) =>
         project.environmentId === environmentId &&
         (project.archivedAt == null ||
+          selectedProjectSet.has(project.id) ||
           project.id === draft.projectId ||
-          project.id === draft.task?.projectId),
+          savedProjectIds?.has(project.id) === true),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  const projectsById = new Map(projects.map((project) => [project.id, project] as const));
   const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
   const automaticBaseRefCwd = automaticBaseRef
     ? (projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null)
@@ -833,6 +840,15 @@ function TaskForm({
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersMultiProject =
+    config?.environment.capabilities.scheduledTaskMultiProject === true ||
+    (draft.task !== null && scheduledTaskProjectIds(draft.task).length > 1);
+  const selectedProjectIds = offersMultiProject
+    ? draft.projectIds
+    : draft.projectId !== null
+      ? [draft.projectId]
+      : [];
+  const multiProject = selectedProjectIds.length > 1;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -894,13 +910,19 @@ function TaskForm({
       );
       return;
     }
+    const saveProjectIds = offersMultiProject
+      ? draft.projectIds
+      : draft.projectId !== null
+        ? [draft.projectId]
+        : [];
+    const saveMultiProject = saveProjectIds.length > 1;
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
-      !draft.projectId ||
+      saveProjectIds.length === 0 ||
       !draft.modelSelection ||
       !schedule ||
-      (draft.workspace === "existing_worktree" && !draft.checkoutPath.trim())
+      (!saveMultiProject && draft.workspace === "existing_worktree" && !draft.checkoutPath.trim())
     ) {
       Dialog.alert(
         gt`Incomplete task`,
@@ -908,26 +930,33 @@ function TaskForm({
       );
       return;
     }
-    if (!projects.some((project) => project.id === draft.projectId)) {
+    if (!saveProjectIds.every((id) => projects.some((project) => project.id === id))) {
       Dialog.alert(gt`Project unavailable`, gt`Choose a project in this environment.`);
       return;
     }
+    const effectiveWorkspace =
+      saveMultiProject && draft.workspace === "existing_worktree" ? "worktree" : draft.workspace;
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
-      projectId: draft.projectId,
+      projectId: saveProjectIds[0]!,
+      ...(offersMultiProject ? { projectIds: saveProjectIds } : {}),
       modelSelection: withImplicitFastModeSelection(draft.modelSelection, config?.providers ?? []),
       schedule,
       enabled: draft.enabled,
-      threadId: draft.threadId,
-      ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      threadId: saveMultiProject ? null : draft.threadId,
+      ...((saveMultiProject || draft.threadId === null) && draft.task?.threadId != null
+        ? { unbindThread: true }
+        : {}),
+      ...(offersThreadModes
+        ? { threadMode: saveMultiProject ? "new_thread" : draft.threadMode }
+        : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy:
-        draft.workspace === "root"
+        effectiveWorkspace === "root"
           ? { type: "root" }
-          : draft.workspace === "existing_worktree"
+          : effectiveWorkspace === "existing_worktree"
             ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
             : {
                 type: "worktree",
@@ -1014,49 +1043,66 @@ function TaskForm({
         </SettingsSection>
 
         <SettingsSection title={gt({ context: "section heading: project and model" })`Context`}>
-          <SelectRow
-            label={gt`Project`}
-            value={
-              projects.find((project) => project.id === draft.projectId)?.title ??
-              (projects.length ? gt`Choose project` : gt`No projects available`)
-            }
-            actions={projects.map((project) => ({
-              id: project.id,
-              title: project.title,
-              state: project.id === draft.projectId ? "on" : undefined,
-            }))}
-            onSelect={(id) => {
-              const project = projects.find((item) => item.id === id);
-              if (!project) return;
-              setEnvironmentDraft((current) => {
-                const selectedProvider = config?.providers.find(
-                  (provider) => provider.instanceId === current.modelSelection?.instanceId,
-                );
-                const keepsExplicitModel =
-                  current.modelSelectionIsExplicit &&
-                  (current.modelSelection === null ||
-                    !config?.settings ||
-                    (selectedProvider
-                      ? resolveReportedProviderEnabled(
-                          config.settings,
-                          project.id,
-                          selectedProvider,
-                        )
-                      : resolveProjectProviderInstanceEnabled(
-                          config.settings,
-                          project.id,
-                          current.modelSelection.instanceId,
-                        )));
-                return {
-                  ...changeDraftProject(current, project.id),
-                  modelSelection: keepsExplicitModel
-                    ? current.modelSelection
-                    : scheduledTaskDefaultModel(config, project),
-                  modelSelectionIsExplicit: keepsExplicitModel,
-                };
-              });
-            }}
-          />
+          {offersMultiProject ? (
+            <PickerRow
+              label={gt`Projects`}
+              value={
+                selectedProjectIds.length > 0
+                  ? scheduledTaskProjectsLabel(selectedProjectIds, projectsById, m)
+                  : projects.length
+                    ? gt`Choose projects`
+                    : gt`No projects available`
+              }
+              onPress={() => navigation.navigate("SettingsScheduledTaskProjects")}
+              disabled={
+                saving || dictationPending || environmentUnavailable || projects.length === 0
+              }
+            />
+          ) : (
+            <SelectRow
+              label={gt`Project`}
+              value={
+                projects.find((project) => project.id === draft.projectId)?.title ??
+                (projects.length ? gt`Choose project` : gt`No projects available`)
+              }
+              actions={projects.map((project) => ({
+                id: project.id,
+                title: project.title,
+                state: project.id === draft.projectId ? "on" : undefined,
+              }))}
+              onSelect={(id) => {
+                const project = projects.find((item) => item.id === id);
+                if (!project) return;
+                setEnvironmentDraft((current) => {
+                  const selectedProvider = config?.providers.find(
+                    (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                  );
+                  const keepsExplicitModel =
+                    current.modelSelectionIsExplicit &&
+                    (current.modelSelection === null ||
+                      !config?.settings ||
+                      (selectedProvider
+                        ? resolveReportedProviderEnabled(
+                            config.settings,
+                            project.id,
+                            selectedProvider,
+                          )
+                        : resolveProjectProviderInstanceEnabled(
+                            config.settings,
+                            project.id,
+                            current.modelSelection.instanceId,
+                          )));
+                  return {
+                    ...changeDraftProject(current, project.id),
+                    modelSelection: keepsExplicitModel
+                      ? current.modelSelection
+                      : scheduledTaskDefaultModel(config, project),
+                    modelSelectionIsExplicit: keepsExplicitModel,
+                  };
+                });
+              }}
+            />
+          )}
           <PickerRow
             label={gt`Model`}
             borderTop
@@ -1081,28 +1127,34 @@ function TaskForm({
           <SettingsSection
             title={gt`Destination`}
             footer={
-              draft.threadMode === "new_thread"
-                ? gt`Each run starts a new thread.`
-                : draft.threadMode === "continue"
-                  ? draft.threadId === null
-                    ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
-                    : gt`Runs continue one conversation. Deleting it also deletes this task.`
-                  : draft.threadId === null
-                    ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
-                    : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
+              multiProject
+                ? gt`Each run starts a new thread in each selected project.`
+                : draft.threadMode === "new_thread"
+                  ? gt`Each run starts a new thread.`
+                  : draft.threadMode === "continue"
+                    ? draft.threadId === null
+                      ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
+                      : gt`Runs continue one conversation. Deleting it also deletes this task.`
+                    : draft.threadId === null
+                      ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
+                      : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
             }
           >
             {offersThreadModes ? (
               <SelectRow
                 label={gt`Runs go to`}
-                value={m(THREAD_MODE_LABELS[draft.threadMode])}
-                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
-                    id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    state: draft.threadMode === mode ? "on" : undefined,
-                  }),
-                )}
+                value={m(THREAD_MODE_LABELS[multiProject ? "new_thread" : draft.threadMode])}
+                actions={
+                  multiProject
+                    ? []
+                    : (Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                        (mode) => ({
+                          id: mode,
+                          title: m(THREAD_MODE_LABELS[mode]),
+                          state: draft.threadMode === mode ? "on" : undefined,
+                        }),
+                      )
+                }
                 onSelect={(id) => {
                   if (id === "new_thread")
                     setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
@@ -1111,7 +1163,7 @@ function TaskForm({
                 }}
               />
             ) : null}
-            {draft.threadMode !== "new_thread" ? (
+            {!multiProject && draft.threadMode !== "new_thread" ? (
               <PickerRow
                 label={gt`Thread`}
                 borderTop={offersThreadModes}
@@ -1130,7 +1182,8 @@ function TaskForm({
           </SettingsSection>
         ) : null}
 
-        {draft.threadMode === "continue" &&
+        {!multiProject &&
+        draft.threadMode === "continue" &&
         config?.environment.capabilities.scheduledTaskSendMode === true ? (
           <SettingsSection
             title={gt`Thread`}
@@ -1177,11 +1230,15 @@ function TaskForm({
                 title: gt`Project checkout`,
                 state: draft.workspace === "root" ? "on" : undefined,
               },
-              {
-                id: "existing_worktree",
-                title: gt`Specific checkout`,
-                state: draft.workspace === "existing_worktree" ? "on" : undefined,
-              },
+              ...(multiProject
+                ? []
+                : [
+                    {
+                      id: "existing_worktree",
+                      title: gt`Specific checkout`,
+                      state: draft.workspace === "existing_worktree" ? ("on" as const) : undefined,
+                    },
+                  ]),
             ]}
             onSelect={(id) => {
               if (id === "worktree" || id === "root" || id === "existing_worktree")
@@ -1684,7 +1741,9 @@ function EnvironmentTasks({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
+    (task) =>
+      projectIds === null ||
+      scheduledTaskProjectIds(task).some((projectId) => projectIds.includes(projectId)),
   );
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),

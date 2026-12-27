@@ -2628,6 +2628,7 @@
   "e0aa6fd386bfdbbc": "Ny tråd vid varje körning",
   "8ff45796457632f4": ["Tråd ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "Inga projekt tillgängliga.",
   "d29e9f753448b92b": "Hämtar basgrenen och startar worktree från dess fjärrversion.",
   "1d682d16a7fd7437": "Projektet är inte längre tillgängligt.",
   "715e17fded39a77a": "No branches found",
@@ -2675,6 +2676,7 @@
   "c762ca23f1fbabe1": "En gång",
   "6fc1033f8bf7f4ed": "Intervall",
   "34eb59d0956c8bd9": "Vid webhook",
+  "26dae1c3ea0d29f4": "Varje körning startar en ny tråd i varje valt projekt.",
   "2103f4975328c00d": "Varje körning startar en ny tråd.",
   "afe23b12c7029da3": "Körningar fortsätter en konversation. Den första körningen startar tråden. Om den tas bort tas även den här uppgiften bort.",
   "7727e51950850a6e": "Körningar fortsätter en konversation. Om den tas bort tas även den här uppgiften bort.",
@@ -2969,6 +2971,7 @@
   "57f61620a52a9a16": "anslutning",
   "6eefc4a4a2fea182": "Kod",
   "ecba5df38e97ffdd": "Projekt",
+  "d702420539f4aeaf": "Välj projekt",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "översikt",
   "92163b55f329fb76": "utcheckningar",
@@ -4933,6 +4936,17 @@
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
   "e904762129dd1de6": ["Använd högst ", ["max"], " tecken."],
   "171d2bd28d10fcc1": "Det finns redan en vy med det här namnet.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projekt"],
+        "other": [["count"], " projekt"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "är lika med",
   "128f0ff976464016": "är inte lika med",
   "5b87f053a6eade85": "är en av",
@@ -12024,6 +12038,7 @@
   "37e80263a4e725ab": "Ta bort",
   "fb3e47fd490abb12": "Rensa trådsökningen",
   "73c444d8a301d049": "Öppna ett formulär för schemalagd uppgift först.",
+  "0f53dc0e1e3993f7": "Inga projekt tillgängliga.",
   "82d19e72f239570e": "Inga matchande trådar",
   "bff2cac3aec08574": "Laddar ned…",
   "e53efea34895f488": "Uppdatering klar",

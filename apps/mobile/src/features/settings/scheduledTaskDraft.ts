@@ -1,4 +1,8 @@
-import { isWebhookDedupeTemplate, scheduledTaskThreadMode } from "@t3tools/contracts";
+import {
+  isWebhookDedupeTemplate,
+  scheduledTaskProjectIds,
+  scheduledTaskThreadMode,
+} from "@t3tools/contracts";
 import type {
   ModelSelection,
   ProjectId,
@@ -11,6 +15,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
+import { normalizeScheduledTaskDraftProjectIds } from "@t3tools/client-runtime/scheduled-task-projects";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -168,6 +173,7 @@ export type ScheduledTaskDraft = {
   readonly title: string;
   readonly prompt: string;
   readonly projectId: ProjectId | null;
+  readonly projectIds: ReadonlyArray<ProjectId>;
   readonly threadId: ThreadId | null;
   readonly modelSelection: ModelSelection | null;
   readonly modelSelectionIsExplicit: boolean;
@@ -188,6 +194,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.title,
     draft.prompt,
     draft.projectId,
+    draft.projectIds,
     draft.threadId,
     draft.modelSelection?.instanceId,
     draft.modelSelection?.model,
@@ -249,18 +256,58 @@ export function changeDraftProject(
   draft: ScheduledTaskDraft,
   projectId: ProjectId,
 ): ScheduledTaskDraft {
-  if (projectId === draft.projectId) return draft;
+  return changeDraftProjects(draft, [projectId]);
+}
+
+/** Updates the draft's selected projects, enforcing single-project-only thread and checkout constraints. */
+export function changeDraftProjects(
+  draft: ScheduledTaskDraft,
+  nextProjectIds: ReadonlyArray<ProjectId>,
+): ScheduledTaskDraft {
+  const projectIds = normalizeScheduledTaskDraftProjectIds(nextProjectIds);
+  const projectId = projectIds[0] ?? null;
+  if (
+    projectIds.length === draft.projectIds.length &&
+    projectIds.every((id, index) => id === draft.projectIds[index]) &&
+    projectId === draft.projectId
+  ) {
+    return draft;
+  }
   const saved = draft.task;
-  if (saved && projectId === saved.projectId) {
+  if (projectIds.length > 1) {
+    const unbound = unbindDraftFromThread(draft);
+    return {
+      ...unbound,
+      projectId,
+      projectIds,
+      threadMode: "new_thread",
+      ...(unbound.workspace === "existing_worktree"
+        ? { workspace: "worktree" as const, checkoutPath: "", startFromOrigin: true }
+        : {}),
+    };
+  }
+  if (
+    saved &&
+    projectIds.length === 1 &&
+    projectId === saved.projectId &&
+    scheduledTaskProjectIds(saved).length === 1
+  ) {
     const restored = {
       ...draft,
       ...workspaceDraft(saved.workspaceStrategy),
       projectId,
+      projectIds,
       threadId: saved.threadId,
     };
     return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
-  return { ...unbindDraftFromThread(draft), projectId, baseRef: "", checkoutPath: "" };
+  return {
+    ...unbindDraftFromThread(draft),
+    projectId,
+    projectIds,
+    baseRef: "",
+    checkoutPath: "",
+  };
 }
 
 export function createDraft(
@@ -272,6 +319,7 @@ export function createDraft(
     title: "",
     prompt: "",
     projectId,
+    projectIds: projectId === null ? [] : [projectId],
     threadId: null,
     modelSelection,
     modelSelectionIsExplicit: false,
@@ -294,6 +342,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     title: task.title,
     prompt: task.prompt,
     projectId: task.projectId,
+    projectIds: scheduledTaskProjectIds(task),
     threadId: task.threadId,
     modelSelection: task.modelSelection,
     modelSelectionIsExplicit: true,

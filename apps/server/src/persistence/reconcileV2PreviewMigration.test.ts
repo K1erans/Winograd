@@ -154,6 +154,7 @@ describe("V2 preview upgrade", () => {
         [173, "RemoteResultIndex"],
         [174, "ProjectionProjectsParent"],
         [175, "Organize"],
+        [176, "ScheduledTaskProjectIds"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

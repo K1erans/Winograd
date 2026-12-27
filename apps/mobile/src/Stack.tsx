@@ -141,6 +141,7 @@ import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRoute
 import {
   ScheduledTaskModelPickerRouteScreen,
   ScheduledTaskBranchPickerRouteScreen,
+  ScheduledTaskProjectsPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
@@ -221,6 +222,7 @@ const ROUTE_TITLES = new Map(
     SettingsScheduledTaskNew: msg("New scheduled task"),
     SettingsScheduledTaskEdit: msg("Edit scheduled task"),
     SettingsScheduledTaskBranch: msg("Base branch"),
+    SettingsScheduledTaskProjects: msg("Projects"),
     SettingsScheduledTaskThread: msg("Destination"),
     SettingsClientStorage: msg("Client Storage"),
     SettingsDiagnostics: msg("Diagnostics"),
@@ -431,6 +433,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsScheduledTaskBranch: createNativeStackScreen({
     screen: ScheduledTaskBranchPickerRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsScheduledTaskProjects: createNativeStackScreen({
+    screen: ScheduledTaskProjectsPickerRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTaskThread: createNativeStackScreen({

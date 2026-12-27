@@ -15,6 +15,7 @@ import type {
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
   changeDraftProject,
+  changeDraftProjects,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
@@ -136,6 +137,25 @@ describe("fixed-time scheduled tasks", () => {
     expect(
       changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task),
     ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
+  });
+
+  it("forces new threads and non-specific checkout when multiple projects are selected", () => {
+    const task: ScheduledTask = {
+      ...legacyTask,
+      threadId: ThreadId.make("thread:bound"),
+      threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/checkout" },
+    };
+    const multi = changeDraftProjects(
+      taskToDraft(task),
+      [task.projectId, ProjectId.make("project:second")],
+      task,
+    );
+    expect(multi.projectIds).toEqual([task.projectId, ProjectId.make("project:second")]);
+    expect(multi.threadId).toBe("");
+    expect(multi.threadMode).toBe("new_thread");
+    expect(multi.workspaceMode).toBe("worktree");
+    expect(multi.existingWorktreePath).toBe("");
   });
 
   it("keeps a fixed run time and rejects a cleared one", () => {

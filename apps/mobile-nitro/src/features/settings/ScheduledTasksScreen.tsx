@@ -18,6 +18,7 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
+import { scheduledTaskProjectsLabel } from "@t3tools/client-runtime/scheduled-task-projects";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -41,6 +42,7 @@ import {
   ProjectId,
   resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
+  scheduledTaskProjectIds,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -582,16 +584,20 @@ function ScheduledTaskEditor(props: {
   const environmentLabel =
     targets.find((target) => target.environmentId === environmentId)?.label ?? environmentId;
 
-  // Pinned first. The chosen project stays listed after it is archived.
+  // Pinned first. Any selected or saved project stays listed after it is archived.
+  const savedProjectIds = draft.task ? new Set(scheduledTaskProjectIds(draft.task)) : null;
+  const selectedProjectSet = new Set(draft.projectIds);
   const projects = allProjects
     .filter(
       (project) =>
         project.environmentId === environmentId &&
         (project.archivedAt == null ||
+          selectedProjectSet.has(project.id) ||
           project.id === draft.projectId ||
-          project.id === draft.task?.projectId),
+          savedProjectIds?.has(project.id) === true),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  const projectsById = new Map(projects.map((project) => [project.id, project] as const));
 
   const selectedProject = projects.find((project) => project.id === draft.projectId) ?? null;
 
@@ -638,6 +644,15 @@ function ScheduledTaskEditor(props: {
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersMultiProject =
+    config?.environment.capabilities.scheduledTaskMultiProject === true ||
+    (task !== null && scheduledTaskProjectIds(task).length > 1);
+  const selectedProjectIds = offersMultiProject
+    ? draft.projectIds
+    : draft.projectId !== null
+      ? [draft.projectId]
+      : [];
+  const multiProject = selectedProjectIds.length > 1;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -652,6 +667,7 @@ function ScheduledTaskEditor(props: {
     const nextDraft = {
       ...draft,
       projectId: nextProject?.id ?? null,
+      projectIds: nextProject ? [nextProject.id] : [],
       threadId: null,
       modelSelection: nextModel,
       modelSelectionIsExplicit: false,
@@ -740,13 +756,21 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
+    const saveProjectIds = offersMultiProject
+      ? currentDraft.projectIds
+      : currentDraft.projectId !== null
+        ? [currentDraft.projectId]
+        : [];
+    const saveMultiProject = saveProjectIds.length > 1;
     if (
       !currentDraft.title.trim() ||
       !currentDraft.prompt.trim() ||
-      currentDraft.projectId === null ||
+      saveProjectIds.length === 0 ||
       !currentDraft.modelSelection ||
       !planned ||
-      (currentDraft.workspace === "existing_worktree" && !currentDraft.checkoutPath.trim())
+      (!saveMultiProject &&
+        currentDraft.workspace === "existing_worktree" &&
+        !currentDraft.checkoutPath.trim())
     ) {
       void showAlert(
         m(msg("Incomplete task")),
@@ -754,35 +778,44 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
-    if (!projects.some((project) => project.id === currentDraft.projectId)) {
+    if (!saveProjectIds.every((id) => projects.some((project) => project.id === id))) {
       void showAlert(
         m(msg("Project unavailable")),
         m(msg("Choose a project in this environment.")),
       );
       return;
     }
+    const effectiveWorkspace =
+      saveMultiProject && currentDraft.workspace === "existing_worktree"
+        ? "worktree"
+        : currentDraft.workspace;
     const input: ScheduledTaskUpsertInput = {
       ...(task === null ? {} : { id: task.id, requireExisting: true }),
       title: currentDraft.title.trim(),
       prompt: currentDraft.prompt.trim(),
       enabled: currentDraft.enabled,
       schedule: planned,
-      projectId: ProjectId.make(currentDraft.projectId),
+      projectId: ProjectId.make(saveProjectIds[0]!),
+      ...(offersMultiProject ? { projectIds: saveProjectIds } : {}),
       modelSelection: withImplicitFastModeSelection(
         currentDraft.modelSelection,
         config?.providers ?? [],
       ),
-      threadId: currentDraft.threadId,
-      ...(currentDraft.threadId === null && savedThreadId !== null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
+      threadId: saveMultiProject ? null : currentDraft.threadId,
+      ...((saveMultiProject || currentDraft.threadId === null) && savedThreadId !== null
+        ? { unbindThread: true }
+        : {}),
+      ...(offersThreadModes
+        ? { threadMode: saveMultiProject ? "new_thread" : currentDraft.threadMode }
+        : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
       workspaceStrategy:
-        currentDraft.workspace === "root"
+        effectiveWorkspace === "root"
           ? { type: "root" }
-          : currentDraft.workspace === "existing_worktree"
+          : effectiveWorkspace === "existing_worktree"
             ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
             : {
                 type: "worktree",
@@ -831,8 +864,9 @@ function ScheduledTaskEditor(props: {
   ];
   const runAt = new Date(draft.schedule.runAt);
   const intervalValid = parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1;
-  const destinationFooter =
-    draft.threadMode === "new_thread"
+  const destinationFooter = multiProject
+    ? m(msg("Each run starts a new thread in each selected project."))
+    : draft.threadMode === "new_thread"
       ? m(msg("Each run starts a new thread."))
       : draft.threadMode === "continue"
         ? draft.threadId === null
@@ -910,59 +944,75 @@ function ScheduledTaskEditor(props: {
         />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
-        <ValueRow
-          label={m(msg("Project"))}
-          value={
-            selectedProject?.title ??
-            (projects.length > 0 ? m(msg("Choose project")) : m(msg("No projects available")))
-          }
-          chevron="down"
-          disabled={disabled || projects.length === 0}
-          menu={
-            projects.length === 0 ? undefined : (
-              <MenuOverlay
-                items={projects.map((project) => ({
-                  id: project.id,
-                  title: project.title,
-                  group: "project",
-                  on: project.id === draft.projectId,
-                }))}
-                onSelect={(id) => {
-                  const project = projects.find((item) => item.id === id);
-                  if (!project) return;
-                  updateDraft((current) => {
-                    const selectedProvider = config?.providers.find(
-                      (provider) => provider.instanceId === current.modelSelection?.instanceId,
-                    );
-                    const keepsExplicitModel =
-                      current.modelSelectionIsExplicit &&
-                      (current.modelSelection === null ||
-                        !config?.settings ||
-                        (selectedProvider
-                          ? resolveReportedProviderEnabled(
-                              config.settings,
-                              project.id,
-                              selectedProvider,
-                            )
-                          : resolveProjectProviderInstanceEnabled(
-                              config.settings,
-                              project.id,
-                              current.modelSelection.instanceId,
-                            )));
-                    return {
-                      ...changeDraftProject(current, project.id),
-                      modelSelection: keepsExplicitModel
-                        ? current.modelSelection
-                        : scheduledTaskDefaultModel(config, project),
-                      modelSelectionIsExplicit: keepsExplicitModel,
-                    };
-                  });
-                  setCheckoutPathRevision((revision) => revision + 1);
-                }}
-              />
-            )
-          }
-        />
+        {offersMultiProject ? (
+          <ValueRow
+            label={m(msg("Projects"))}
+            value={
+              selectedProjectIds.length > 0
+                ? scheduledTaskProjectsLabel(selectedProjectIds, projectsById, m)
+                : projects.length > 0
+                  ? m(msg("Choose projects"))
+                  : m(msg("No projects available"))
+            }
+            chevron="right"
+            disabled={disabled || projects.length === 0}
+            onPress={() => navigation.push("ScheduledTaskProjects")}
+          />
+        ) : (
+          <ValueRow
+            label={m(msg("Project"))}
+            value={
+              selectedProject?.title ??
+              (projects.length > 0 ? m(msg("Choose project")) : m(msg("No projects available")))
+            }
+            chevron="down"
+            disabled={disabled || projects.length === 0}
+            menu={
+              projects.length === 0 ? undefined : (
+                <MenuOverlay
+                  items={projects.map((project) => ({
+                    id: project.id,
+                    title: project.title,
+                    group: "project",
+                    on: project.id === draft.projectId,
+                  }))}
+                  onSelect={(id) => {
+                    const project = projects.find((item) => item.id === id);
+                    if (!project) return;
+                    updateDraft((current) => {
+                      const selectedProvider = config?.providers.find(
+                        (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                      );
+                      const keepsExplicitModel =
+                        current.modelSelectionIsExplicit &&
+                        (current.modelSelection === null ||
+                          !config?.settings ||
+                          (selectedProvider
+                            ? resolveReportedProviderEnabled(
+                                config.settings,
+                                project.id,
+                                selectedProvider,
+                              )
+                            : resolveProjectProviderInstanceEnabled(
+                                config.settings,
+                                project.id,
+                                current.modelSelection.instanceId,
+                              )));
+                      return {
+                        ...changeDraftProject(current, project.id),
+                        modelSelection: keepsExplicitModel
+                          ? current.modelSelection
+                          : scheduledTaskDefaultModel(config, project),
+                        modelSelectionIsExplicit: keepsExplicitModel,
+                      };
+                    });
+                    setCheckoutPathRevision((revision) => revision + 1);
+                  }}
+                />
+              )
+            }
+          />
+        )}
         <ValueRow
           label={m(msg("Model"))}
           value={modelLabel}
@@ -1013,34 +1063,37 @@ function ScheduledTaskEditor(props: {
             <ValueRow
               key="thread-mode"
               label={m(msg("Runs go to"))}
-              value={m(THREAD_MODE_LABELS[draft.threadMode])}
+              value={m(THREAD_MODE_LABELS[multiProject ? "new_thread" : draft.threadMode])}
               chevron="down"
-              disabled={disabled}
+              disabled={disabled || multiProject}
               menu={
-                <MenuOverlay
-                  items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                    (mode) => ({
-                      id: mode,
-                      title: m(THREAD_MODE_LABELS[mode]),
-                      group: "thread-mode",
-                      on: draft.threadMode === mode,
-                    }),
-                  )}
-                  onSelect={(id) => {
-                    if (id === "new_thread") {
-                      updateDraft((current) => ({
-                        ...unbindDraftFromThread(current),
-                        threadMode: id,
-                      }));
-                    } else if (id === "continue" || id === "fresh_session") {
-                      updateDraft((current) => ({ ...current, threadMode: id }));
-                    }
-                  }}
-                />
+                multiProject ? undefined : (
+                  <MenuOverlay
+                    items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                      (mode) => ({
+                        id: mode,
+                        title: m(THREAD_MODE_LABELS[mode]),
+                        group: "thread-mode",
+                        on: draft.threadMode === mode,
+                      }),
+                    )}
+                    onSelect={(id) => {
+                      if (id === "new_thread") {
+                        updateDraft((current) => ({
+                          ...unbindDraftFromThread(current),
+                          threadMode: id,
+                        }));
+                      } else if (id === "continue" || id === "fresh_session") {
+                        updateDraft((current) => ({ ...current, threadMode: id }));
+                      }
+                    }}
+                  />
+                )
               }
             />
           ) : null}
-          {draft.threadMode === "continue" &&
+          {!multiProject &&
+          draft.threadMode === "continue" &&
           config?.environment.capabilities.scheduledTaskSendMode === true ? (
             <ValueRow
               key="send-mode"
@@ -1065,7 +1118,7 @@ function ScheduledTaskEditor(props: {
               }
             />
           ) : null}
-          {draft.threadMode !== "new_thread" ? (
+          {!multiProject && draft.threadMode !== "new_thread" ? (
             <ValueRow
               key="thread"
               label={m(msg("Thread"))}
@@ -1105,12 +1158,16 @@ function ScheduledTaskEditor(props: {
                   group: "workspace",
                   on: draft.workspace === "root",
                 },
-                {
-                  id: "existing_worktree",
-                  title: m(msg("Specific checkout")),
-                  group: "workspace",
-                  on: draft.workspace === "existing_worktree",
-                },
+                ...(multiProject
+                  ? []
+                  : [
+                      {
+                        id: "existing_worktree",
+                        title: m(msg("Specific checkout")),
+                        group: "workspace",
+                        on: draft.workspace === "existing_worktree",
+                      },
+                    ]),
               ]}
               onSelect={(id) => {
                 if (id === "worktree" || id === "root" || id === "existing_worktree") {

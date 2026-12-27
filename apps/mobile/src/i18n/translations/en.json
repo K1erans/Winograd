@@ -2611,6 +2611,7 @@
   "e0aa6fd386bfdbbc": "New thread each run",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "No projects available.",
   "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1d682d16a7fd7437": "This project is no longer available.",
   "715e17fded39a77a": "No branches found",
@@ -2658,6 +2659,7 @@
   "c762ca23f1fbabe1": "Once",
   "6fc1033f8bf7f4ed": "Interval",
   "34eb59d0956c8bd9": "On webhook",
+  "26dae1c3ea0d29f4": "Each run starts a new thread in each selected project.",
   "2103f4975328c00d": "Each run starts a new thread.",
   "afe23b12c7029da3": "Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.",
   "7727e51950850a6e": "Runs continue one conversation. Deleting it also deletes this task.",
@@ -2949,6 +2951,7 @@
   "57f61620a52a9a16": "connector",
   "6eefc4a4a2fea182": "Code",
   "ecba5df38e97ffdd": "Projects",
+  "d702420539f4aeaf": "Choose projects",
   "820956969bef9b61": "project",
   "e893a8622cbc024f": "overview",
   "92163b55f329fb76": "checkouts",
@@ -4884,6 +4887,17 @@
   "ea21c65daf87e2cb": "Enter a name for this view.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "171d2bd28d10fcc1": "A view with this name already exists.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " project"],
+        "other": [["count"], " projects"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "equals",
   "128f0ff976464016": "does not equal",
   "5b87f053a6eade85": "is one of",
@@ -11944,6 +11958,7 @@
   "37e80263a4e725ab": "Remove",
   "fb3e47fd490abb12": "Clear thread search",
   "73c444d8a301d049": "Open a scheduled task form first.",
+  "0f53dc0e1e3993f7": "No projects available.",
   "82d19e72f239570e": "No matching threads",
   "bff2cac3aec08574": "Downloading…",
   "e53efea34895f488": "Update ready",

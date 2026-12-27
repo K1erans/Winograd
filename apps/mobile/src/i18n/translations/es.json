@@ -2649,6 +2649,7 @@
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "5d6900d755d9f5f0": "Abre primero un formulario de tarea programada.",
+  "b9beb7efa6bd5dff": "No hay proyectos disponibles.",
   "d29e9f753448b92b": "Hace fetch de la rama base e inicia el worktree desde su remoto.",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "715e17fded39a77a": "No se encontraron ramas",
@@ -2696,6 +2697,7 @@
   "c762ca23f1fbabe1": "Una vez",
   "6fc1033f8bf7f4ed": "Intervalo",
   "34eb59d0956c8bd9": "Al recibir un webhook",
+  "26dae1c3ea0d29f4": "Cada ejecución inicia un nuevo hilo en cada proyecto seleccionado.",
   "2103f4975328c00d": "Cada ejecución inicia un hilo nuevo.",
   "afe23b12c7029da3": "Las ejecuciones continúan una misma conversación. La primera ejecución inicia el hilo. Al eliminarlo también se elimina esta tarea.",
   "7727e51950850a6e": "Las ejecuciones continúan una misma conversación. Al eliminarla también se elimina esta tarea.",
@@ -2994,6 +2996,7 @@
   "57f61620a52a9a16": "conector",
   "6eefc4a4a2fea182": "Código",
   "ecba5df38e97ffdd": "Proyectos",
+  "d702420539f4aeaf": "Elegir proyectos",
   "820956969bef9b61": "proyecto",
   "e893a8622cbc024f": "resumen",
   "92163b55f329fb76": "checkouts",
@@ -4979,6 +4982,17 @@
   "ea21c65daf87e2cb": "Escribe un nombre para esta vista.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],
   "171d2bd28d10fcc1": "Ya existe una vista con este nombre.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proyecto"],
+        "other": [["count"], " proyectos"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "es igual a",
   "128f0ff976464016": "no es igual a",
   "5b87f053a6eade85": "es uno de",
@@ -12135,6 +12149,7 @@
   "37e80263a4e725ab": "Quitar",
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "73c444d8a301d049": "Primero abre un formulario de tarea programada.",
+  "0f53dc0e1e3993f7": "No hay proyectos disponibles.",
   "82d19e72f239570e": "No hay hilos coincidentes",
   "bff2cac3aec08574": "Descargando…",
   "e53efea34895f488": "Actualización lista",

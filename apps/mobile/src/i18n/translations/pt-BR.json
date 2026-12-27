@@ -2653,6 +2653,7 @@
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "Nenhum projeto disponível.",
   "d29e9f753448b92b": "Busca o branch base e inicia o worktree a partir do remoto.",
   "1d682d16a7fd7437": "Este projeto não está mais disponível.",
   "715e17fded39a77a": "No branches found",
@@ -2700,6 +2701,7 @@
   "c762ca23f1fbabe1": "Uma vez",
   "6fc1033f8bf7f4ed": "Intervalo",
   "34eb59d0956c8bd9": "Por webhook",
+  "26dae1c3ea0d29f4": "Cada execução inicia uma nova conversa em cada projeto selecionado.",
   "2103f4975328c00d": "Cada execução inicia uma nova thread.",
   "afe23b12c7029da3": "As execuções continuam uma única conversa. A primeira execução inicia a thread. Excluí-la também exclui esta tarefa.",
   "7727e51950850a6e": "As execuções continuam uma única conversa. Excluí-la também exclui esta tarefa.",
@@ -2991,6 +2993,7 @@
   "57f61620a52a9a16": "conector",
   "6eefc4a4a2fea182": "Código",
   "ecba5df38e97ffdd": "Projetos",
+  "d702420539f4aeaf": "Escolher projetos",
   "820956969bef9b61": "projeto",
   "e893a8622cbc024f": "visão geral",
   "92163b55f329fb76": "checkouts",
@@ -4973,6 +4976,17 @@
   "ea21c65daf87e2cb": "Digite um nome para esta visualização.",
   "e904762129dd1de6": ["Use no máximo ", ["max"], " caracteres."],
   "171d2bd28d10fcc1": "Já existe uma visualização com este nome.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projeto"],
+        "other": [["count"], " projetos"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "é igual a",
   "128f0ff976464016": "é diferente de",
   "5b87f053a6eade85": "é um de",
@@ -12126,6 +12140,7 @@
   "37e80263a4e725ab": "Remover",
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
   "73c444d8a301d049": "Abra um formulário de tarefa agendada primeiro.",
+  "0f53dc0e1e3993f7": "Nenhum projeto disponível.",
   "82d19e72f239570e": "Nenhuma thread correspondente",
   "bff2cac3aec08574": "Baixando…",
   "e53efea34895f488": "Atualização pronta",

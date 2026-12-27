@@ -3,11 +3,18 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { toggleScheduledTaskProjectId } from "@t3tools/client-runtime/scheduled-task-projects";
 import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { trimAsciiWhitespace } from "@t3tools/contracts";
+import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+  scheduledTaskProjectIds,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -27,6 +34,7 @@ import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { changeDraftProjects } from "./scheduledTaskDraft";
 import { useScheduledTaskDestinationLabel, useScheduledTaskEditor } from "./scheduled-task-editor";
 
 function MissingTaskDraft() {
@@ -36,6 +44,94 @@ function MissingTaskDraft() {
       <Text className="p-5 text-base text-foreground-muted">
         <T>Open a scheduled task form first.</T>
       </Text>
+    </SettingsScreen>
+  );
+}
+
+export function ScheduledTaskProjectsPickerRouteScreen() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const { editor, setEditor } = useScheduledTaskEditor();
+  const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
+  const allProjects = useProjects();
+
+  if (!editor) return <MissingTaskDraft />;
+
+  const savedProjectIds = editor.draft.task
+    ? new Set(scheduledTaskProjectIds(editor.draft.task))
+    : null;
+  const selectedIds = editor.draft.projectIds;
+  const selectedSet = new Set(selectedIds);
+  const projects = allProjects
+    .filter(
+      (project) =>
+        project.environmentId === editor.environmentId &&
+        (project.archivedAt == null ||
+          selectedSet.has(project.id) ||
+          savedProjectIds?.has(project.id) === true),
+    )
+    .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+
+  const toggleProject = (projectId: (typeof projects)[number]["id"]) => {
+    void Haptics.selectionAsync();
+    setEditor((current) => {
+      if (!current) return current;
+      const nextIds = toggleScheduledTaskProjectId(current.draft.projectIds, projectId);
+      const nextPrimary = projects.find((item) => item.id === nextIds[0]) ?? null;
+      const selectedProvider = config?.providers.find(
+        (provider) => provider.instanceId === current.draft.modelSelection?.instanceId,
+      );
+      const keepsExplicitModel =
+        current.draft.modelSelectionIsExplicit &&
+        (current.draft.modelSelection === null ||
+          nextPrimary === null ||
+          !config?.settings ||
+          (selectedProvider
+            ? resolveReportedProviderEnabled(config.settings, nextPrimary.id, selectedProvider)
+            : resolveProjectProviderInstanceEnabled(
+                config.settings,
+                nextPrimary.id,
+                current.draft.modelSelection.instanceId,
+              )));
+      return {
+        ...current,
+        draft: {
+          ...changeDraftProjects(current.draft, nextIds),
+          modelSelection:
+            keepsExplicitModel || nextPrimary === null
+              ? current.draft.modelSelection
+              : scheduledTaskDefaultModel(config, nextPrimary),
+          modelSelectionIsExplicit: keepsExplicitModel,
+        },
+      };
+    });
+  };
+
+  return (
+    <SettingsScreen title={gt`Projects`}>
+      <LegendList
+        data={projects}
+        keyExtractor={(item) => item.id}
+        renderScrollComponent={NativeScrollView}
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: 12,
+          paddingBottom: Math.max(insets.bottom, 18) + 18,
+        }}
+        ListEmptyComponent={
+          <Text className="p-4 text-base text-foreground-muted">
+            <T>No projects available.</T>
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <SelectionRow
+            title={item.title}
+            subtitle={item.workspaceRoot}
+            selected={selectedSet.has(item.id)}
+            onPress={() => toggleProject(item.id)}
+          />
+        )}
+      />
     </SettingsScreen>
   );
 }

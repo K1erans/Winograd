@@ -107,6 +107,7 @@ export type SettingsLinkScreen =
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
+        | "ScheduledTaskProjects"
         | "ScheduledTaskThread"
         | "Project"
         | "LicenseDetail"

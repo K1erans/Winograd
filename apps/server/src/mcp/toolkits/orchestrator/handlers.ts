@@ -140,6 +140,7 @@ const handlers = {
     McpToolAccess.writes(
       ({
         scheduledTaskId,
+        projectIds,
         prompt,
         title,
         schedule,
@@ -155,6 +156,7 @@ const handlers = {
 
           return yield* service.updateScheduledTask(scope, {
             scheduledTaskId,
+            projectIds,
             prompt,
             title,
             schedule,
