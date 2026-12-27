@@ -1043,7 +1043,7 @@ export const make = Effect.gen(function* () {
     const stillInstalling = yield* desktopState.endUpdateInstall;
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
-    yield* removeInstallRecord;
+    // Keep the record so a relaunch also skips this build for automatic installs.
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
       // A quit that began during the install keeps its backends stopped.

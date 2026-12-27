@@ -658,6 +658,15 @@ export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
   return state.status === "running" && state.stage === "resuming";
 }
 
+export function isUpdateRunInFlight(run: UpdateEverythingRun | null): boolean {
+  return (
+    run !== null &&
+    (run.phase !== "updating" ||
+      run.localVersion !== null ||
+      run.machines.some((machine) => machine.result === null))
+  );
+}
+
 export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythingRun | null {
   return run.phase === "updating" &&
     run.localVersion === null &&

@@ -813,7 +813,11 @@ describe("DesktopUpdates", () => {
         ]);
         assert.equal(harness.updateRestartMarkers.size, 0);
         assert.isUndefined(harness.updateInProgressMarker());
-        assert.equal(harness.installRecords.size, 0);
+        assert.equal(harness.installRecords.size, 1);
+        assert.equal(result.state.refusedInstallVersion, "1.2.4");
+        yield* updates.check("poll");
+        assert.equal((yield* updates.getState).refusedInstallVersion, "1.2.4");
+        assert.isTrue((yield* updates.install).accepted);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

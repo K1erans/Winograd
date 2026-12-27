@@ -38,6 +38,7 @@ import type * as Types from "effect/Types";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
@@ -684,6 +685,47 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
 
   return { threadId, completedAt, snoozedUntil };
 });
+
+it.effect("refuses a run during automatic restart without recording a rejection on retry", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const gate = yield* ServerUpdateGate.ServerUpdateGate;
+    const threadId = ThreadId.make("thread:automatic-restart");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-automatic-restart"),
+      threadId,
+      projectId: ProjectId.make("project:automatic-restart"),
+      title: "Automatic restart",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const send = orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-during-restart"),
+      threadId,
+      messageId: MessageId.make("send-during-restart"),
+      text: "Run after restart",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const rejection = yield* gate.handoff(send).pipe(Effect.flip);
+    assert.equal(rejection._tag, "OrchestratorCommandRejectedError");
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+    yield* send;
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+  }).pipe(Effect.provide(Layer.merge(layerTest, ServerUpdateGate.layer))),
+);
 
 it.effect("mark unread leaves a future snooze untouched", () =>
   Effect.gen(function* () {

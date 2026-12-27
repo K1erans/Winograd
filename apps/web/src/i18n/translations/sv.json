@@ -18690,6 +18690,8 @@
   "f6e315143348a1ff": "Byter den här appen och varje ansluten dator vars databas målversionen stöder.",
   "22ebda96e6e5d30b": "Uppdateringsspår",
   "8e331bd08e2e005e": "Byter releasekanal för den webbaserade appen.",
+  "f15db006554159e9": "Återställ automatiska uppdateringar till standard",
+  "5fa67eefd179b603": "Installera uppdateringar automatiskt",
   "36c7621ada1896ee": "Navigeringsposter",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Följ systemet",
@@ -20861,6 +20863,7 @@
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
+  "6d09549defac73ff": "auto update automatic background idle restart",
   "57e546f4a6e5972e": "Kommandot t3",
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
   "91b2507cf21becbe": "Mobilapp",
@@ -21346,6 +21349,20 @@
   "3d9a2f6b9c114039": "Leverantörer",
   "f4baf8deafbb227d": "Överhoppad",
   "f938bb483eb3d189": "startar om sist",
+  "8a3f92a49adc23d7": "Preview-byggen uppdateras bara när du ber om det.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Väntar på att ", ["count"], " tråd blir klar."],
+        "other": ["Väntar på att ", ["count"], " trådar blir klara."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "Appen och servrarna uppdateras när Winograd har varit inaktivt i 10 minuter.",
+  "31e3b7abcb455c15": ["Försöker igen kl. ", ["time"], "."],
+  "2b2405a5112d0443": "Den här appen och anslutna servrar uppdateras när berörda trådar är klara och Winograd har varit inaktivt i 10 minuter.",
   "4a537961b4c9ed6d": "inte ansluten",
   "b65827a0bb2842d9": "behöver uppdateras manuellt",
   "034c3b83bc55849a": ["på kanalen ", ["channel"]],

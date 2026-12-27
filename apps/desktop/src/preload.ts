@@ -430,6 +430,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getWindowFullscreenState: () =>
     ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),
+  getAppIdleMs: () => ipcRenderer.invoke(IpcChannels.APP_IDLE_MS_CHANNEL),
   onWindowFullscreenStateChange: (listener, threadPopoutName) => {
     const wrappedListener = (
       _event: Electron.IpcRendererEvent,

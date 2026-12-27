@@ -18576,6 +18576,8 @@
   "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
   "22ebda96e6e5d30b": "Update track",
   "8e331bd08e2e005e": "Switches the hosted app release channel.",
+  "f15db006554159e9": "Reset automatic updates to default",
+  "5fa67eefd179b603": "Install updates automatically",
   "36c7621ada1896ee": "Navigation entries",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
@@ -20711,6 +20713,7 @@
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
+  "6d09549defac73ff": "auto update automatic background idle restart",
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
@@ -21193,6 +21196,20 @@
   "3d9a2f6b9c114039": "Providers",
   "f4baf8deafbb227d": "Skipped",
   "f938bb483eb3d189": "restarts last",
+  "8a3f92a49adc23d7": "Preview builds update only when you ask.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Waiting for ", ["count"], " thread to finish."],
+        "other": ["Waiting for ", ["count"], " threads to finish."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "App and server updates wait until Winograd has been idle for 10 minutes.",
+  "31e3b7abcb455c15": ["Will try again at ", ["time"], "."],
+  "2b2405a5112d0443": "This app and connected servers update once affected threads finish and Winograd has been idle for 10 minutes.",
   "4a537961b4c9ed6d": "not connected",
   "b65827a0bb2842d9": "needs a manual update",
   "034c3b83bc55849a": ["on the ", ["channel"], " channel"],

@@ -39,6 +39,7 @@ import {
   checkForUpdate,
   downloadUpdate,
   getUpdateState,
+  installAppIdleMonitor,
   installUpdate,
   setUpdateChannel,
 } from "./methods/updates.ts";
@@ -196,6 +197,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
 
   for (const m of [...LOCAL_LAUNCHER_IPC_METHODS, ...LOCAL_MIRROR_IPC_METHODS])
     yield* ipc.handle(m);
+  yield* installAppIdleMonitor();
   yield* ipc.handle(getUpdateState);
   yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);

@@ -26,6 +26,7 @@ import {
   closeFinishedUpdateRun,
   getUpdateEverythingToastView,
   isServerUpdateHandedOff,
+  isUpdateRunInFlight,
   type RestoredRetry,
   type UpdateEverythingResult,
   type UpdateEverythingRun,
@@ -39,6 +40,10 @@ const updateEverythingRunAtom = Atom.make<UpdateEverythingRun | null>(null).pipe
 
 export function useUpdateEverythingRun(): UpdateEverythingRun | null {
   return useAtomValue(updateEverythingRunAtom);
+}
+
+export function isUpdateEverythingRunInFlight(): boolean {
+  return isUpdateRunInFlight(appAtomRegistry.get(updateEverythingRunAtom));
 }
 
 export function setUpdateEverythingRun(

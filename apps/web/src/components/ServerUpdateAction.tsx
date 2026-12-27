@@ -126,7 +126,10 @@ export function useServerUpdate() {
   const updateServer = useAtomCommand(serverEnvironment.updateServer, { reportFailure: false });
   return async (
     target: ServerUpdateTarget,
-    { quiet = false }: { readonly quiet?: boolean } = {},
+    {
+      quiet = false,
+      requireIdle = false,
+    }: { readonly quiet?: boolean; readonly requireIdle?: boolean } = {},
   ): Promise<ServerUpdateOutcome> => {
     const { environmentId, serverLabel, selfUpdate, targetVersion } = target;
     const denial = readUpdatesDenial(environmentId, m);
@@ -150,6 +153,7 @@ export function useServerUpdate() {
       environmentId,
       input: {
         targetVersion,
+        ...(requireIdle ? { requireIdle: true as const } : {}),
         ...(target.channel === undefined ? {} : { channel: target.channel }),
         ...(target.targetDatabaseMigration === undefined
           ? {}

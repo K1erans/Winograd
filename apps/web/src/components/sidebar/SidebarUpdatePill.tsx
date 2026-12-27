@@ -156,6 +156,20 @@ const toastUpdateError: ReportLocalUpdateError = (title, description) => {
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
 };
 
+export async function runUpdateEverythingWithToast(run: () => Promise<void>): Promise<void> {
+  const result = await settlePromise(run);
+  if (result._tag !== "Failure") return;
+  const m = await getMessages();
+  const error = squashAtomCommandFailure(result);
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: m(msg("Could not update everything")),
+      description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
+    }),
+  );
+}
+
 export async function downloadLocalUpdate(
   bridge: DesktopBridge,
   {
@@ -453,7 +467,7 @@ function SidebarUpdateControl() {
     const bridge = window.desktopBridge;
     setIsConfirmingEverything(false);
     setIsActionPending(true);
-    const result = await settlePromise(() =>
+    await runUpdateEverythingWithToast(() =>
       everything.run({
         ...(bridge && action === "download"
           ? {
@@ -469,16 +483,6 @@ function SidebarUpdateControl() {
           : {}),
       }),
     );
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not update everything`,
-          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
-        }),
-      );
-    }
     setIsActionPending(false);
   };
 

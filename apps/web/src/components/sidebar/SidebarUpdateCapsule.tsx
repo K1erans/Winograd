@@ -33,7 +33,12 @@ function useNow(intervalMs: number | null): number {
     const timer = setInterval(onChange, intervalMs);
     return () => clearInterval(timer);
   };
-  return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / step) * step);
+  // Rounding up for the 1s countdown avoids displaying an extra second (e.g. 61s for a 60s delay).
+  return useSyncExternalStore(subscribe, () =>
+    intervalMs === 1_000
+      ? Math.ceil(Date.now() / step) * step
+      : Math.floor(Date.now() / step) * step,
+  );
 }
 
 function useUpdateRunMachineViews(

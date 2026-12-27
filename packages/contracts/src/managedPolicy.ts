@@ -44,8 +44,9 @@ export const ManagedProviderLimits = Schema.Struct({
 export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 /**
- * How Winograd updates itself. `auto` is the default: it checks, and installs only when a user
- * asks. `off` never checks, for machines that get Winograd through MDM.
+ * How Winograd updates itself. `auto` is the default: it checks, and installs when a user asks,
+ * or on its own in a desktop app whose user turned on automatic installs. `off` never checks or
+ * installs, for machines that get Winograd through MDM.
  */
 export const ManagedUpdatesMode = Schema.Literals(["auto", "off"]);
 

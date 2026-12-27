@@ -71,6 +71,25 @@ reconnected ready state to distinguish commit from rollback. Desktop updates use
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.
 
+## Automatic updates
+
+Servers never start their own updates. Only a desktop app's main-window renderer, with **Install
+updates automatically** on, starts them, by running the same Update Everything flow as the sidebar
+button (without provider updates, which `ProviderAutoUpdate` owns per environment). Before a
+restart, the renderer checks `isLiveSubagentShell` on affected machines (including connected SSH
+routes) and asks Electron for app-wide inactivity, since only the main process sees input in both
+the app window and Browser guests.
+
+Automatic runs leave other desktops alone because the initiating client cannot see all their
+backends or user activity. Only boot services advertising `serverUpdateStaging` and
+`serverUpdateIdleCheck` can restart automatically. The client rechecks activity after staging and
+the server rechecks live work at handoff. Because the launcher acknowledges an update before
+stopping the old process, the [server update gate](../../apps/server/src/cloud/ServerUpdateGate.ts)
+stays shared by run commits, provider installers, and automatic handoff; a refused handoff reopens
+admission so commands can be retried. An approved desktop install is bound to its downloaded
+version (`expectedVersion`), and failed installs record `refusedInstallVersion` and retain the
+install record so automatic installs do not retry them.
+
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.

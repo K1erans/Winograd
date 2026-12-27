@@ -18887,6 +18887,8 @@
   "f6e315143348a1ff": "Bascule cette app et chaque machine connectée dont la base de données est prise en charge par la version cible.",
   "22ebda96e6e5d30b": "Canal de mise à jour",
   "8e331bd08e2e005e": "Change le canal de version de l’app hébergée.",
+  "f15db006554159e9": "Réinitialiser les mises à jour automatiques",
+  "5fa67eefd179b603": "Installer les mises à jour automatiquement",
   "36c7621ada1896ee": "Éléments de navigation",
   "660d62a2c17be79f": "Thème",
   "0acdabe0cc54abe7": "Suivre le système",
@@ -21078,6 +21080,7 @@
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
+  "6d09549defac73ff": "auto update automatic background idle restart",
   "57e546f4a6e5972e": "Commande t3",
   "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "91b2507cf21becbe": "App mobile",
@@ -21571,6 +21574,21 @@
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
+  "8a3f92a49adc23d7": "Les builds preview ne se mettent à jour que sur demande.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "many": ["En attente de la fin de ", ["count"], " threads."],
+        "one": ["En attente de la fin de ", ["count"], " thread."],
+        "other": ["En attente de la fin de ", ["count"], " threads."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "Les mises à jour de l’application et des serveurs attendent 10 minutes d’inactivité dans Winograd.",
+  "31e3b7abcb455c15": ["Nouvelle tentative à ", ["time"], "."],
+  "2b2405a5112d0443": "Cette application et les serveurs connectés se mettent à jour une fois les fils concernés terminés et Winograd inactif pendant 10 minutes.",
   "4a537961b4c9ed6d": "non connecté",
   "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
   "034c3b83bc55849a": ["sur le canal ", ["channel"]],

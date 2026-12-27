@@ -242,7 +242,7 @@ export function reduceDesktopUpdateStateOnInstallFailure(
   state: DesktopUpdateState,
   message: string,
 ): DesktopUpdateState {
-  return {
+  const failed: DesktopUpdateState = {
     ...withoutTrackMismatch(state),
     status: "downloaded",
     message,
@@ -250,6 +250,8 @@ export function reduceDesktopUpdateStateOnInstallFailure(
     errorContext: "install",
     canRetry: true,
   };
+  if (state.downloadedVersion !== null) failed.refusedInstallVersion = state.downloadedVersion;
+  return failed;
 }
 
 export interface DesktopUpdateInstallRecord {

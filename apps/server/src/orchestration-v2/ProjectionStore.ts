@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
+  isLiveSubagentShell,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -936,6 +937,7 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly hasLiveThreadWork: Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -14191,6 +14193,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map(decodeShellSnapshot),
       );
 
+    // The index includes possible background work and watched PRs. Decode only those candidates
+    // to apply the same restart veto as the client, including unlisted subagents.
+    const hasLiveThreadWork = Effect.gen(function* () {
+      const rows = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const threadIds = (yield* listActiveShellIndex())
+              .filter((thread) => thread.mayBeLive)
+              .map((thread) => thread.id);
+            if (threadIds.length === 0) return null;
+            return yield* readShellSnapshotRows({ location: "active", threadIds });
+          }),
+        )
+        .pipe(Effect.mapError(shellSnapshotReadError));
+      return rows !== null && (yield* decodeShellSnapshot(rows)).threads.some(isLiveSubagentShell);
+    }).pipe(NodeSqliteClient.readOnly, Effect.withSpan("ProjectionStore.hasLiveThreadWork"));
+
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
     )(function* ({ threadId, settled, excludeSubagents = false }) {
@@ -14935,6 +14954,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      hasLiveThreadWork,
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

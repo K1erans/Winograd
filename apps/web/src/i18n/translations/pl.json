@@ -20265,6 +20265,8 @@
   "f6e315143348a1ff": "Przełącza tę aplikację i każdy połączony komputer, którego bazę danych obsługuje docelowe wydanie.",
   "22ebda96e6e5d30b": "Kanał aktualizacji",
   "8e331bd08e2e005e": "Przełącza kanał wydań aplikacji hostowanej.",
+  "f15db006554159e9": "Przywróć domyślne automatyczne aktualizacje",
+  "5fa67eefd179b603": "Instaluj aktualizacje automatycznie",
   "36c7621ada1896ee": "Elementy nawigacji",
   "660d62a2c17be79f": "Motyw",
   "0acdabe0cc54abe7": "Zgodnie z systemem",
@@ -22499,6 +22501,7 @@
   "d503b7b5c884e329": "generowane tytuły wątków prompt własny styl nazewnictwo zmień nazwę wygeneruj ponownie",
   "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
+  "6d09549defac73ff": "auto update automatic background idle restart",
   "57e546f4a6e5972e": "komenda t3",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
@@ -23096,6 +23099,22 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
+  "8a3f92a49adc23d7": "Wersje preview aktualizują się tylko na żądanie.",
+  "bed29f59e221d273": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Czekam na zakończenie ", ["count"], " wątków."],
+        "many": ["Czekam na zakończenie ", ["count"], " wątków."],
+        "one": ["Czekam na zakończenie ", ["count"], " wątku."],
+        "other": ["Czekam na zakończenie ", ["count"], " wątku."]
+      }
+    ]
+  ],
+  "f36dc3137b09994d": "Aktualizacje aplikacji i serwerów czekają na 10 minut bezczynności w Winograd.",
+  "31e3b7abcb455c15": ["Ponowna próba o ", ["time"], "."],
+  "2b2405a5112d0443": "Ta aplikacja i połączone serwery aktualizują się po zakończeniu odpowiednich wątków i 10 minutach bezczynności Winograd.",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "034c3b83bc55849a": ["na kanale ", ["channel"]],

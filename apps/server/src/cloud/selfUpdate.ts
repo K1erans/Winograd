@@ -33,6 +33,7 @@ import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
@@ -47,6 +48,7 @@ import {
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
+import * as ServerUpdateGate from "./ServerUpdateGate.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
   compareExactServiceVersions,
@@ -154,6 +156,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const gate = yield* ServerUpdateGate.ServerUpdateGate;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -194,6 +198,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     );
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
+    }
+    if (input.requireIdle && capability !== "boot-service") {
+      return yield* failWith("This server cannot check activity before restarting.");
     }
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
@@ -278,26 +285,38 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return { targetVersion, method: "boot-service" as const };
       }
       yield* reportProgress("installing");
-      const updateId = yield* Effect.uninterruptible(
-        launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
-          Effect.mapError((error) =>
-            failWith(
-              error._tag === "ServiceLauncherRejectedError"
-                ? error.reason
-                : "Could not ask the service launcher to activate the prepared update.",
-              error,
-            ),
+      const handoff = launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
+        Effect.mapError((error) =>
+          failWith(
+            error._tag === "ServiceLauncherRejectedError"
+              ? error.reason
+              : "Could not ask the service launcher to activate the prepared update.",
+            error,
           ),
-          // The launcher stops this server next; one from before its serving lock holds nothing
-          // until the new server starts, so this marker is what an SSH launch waits on.
-          Effect.tap(() =>
-            DesktopUpdateMarker.publish(
-              path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
-            ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true })),
-          ),
-          Effect.tap(() => onHandoffAccepted()),
         ),
+        // The launcher stops this server next; one from before its serving lock holds nothing
+        // until the new server starts, so this marker is what an SSH launch waits on.
+        Effect.tap(() =>
+          DesktopUpdateMarker.publish(
+            path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true })),
+        ),
+        Effect.tap(() => onHandoffAccepted()),
       );
+      const whileIdle = Effect.gen(function* () {
+        const busy = yield* projections.hasLiveThreadWork.pipe(
+          Effect.mapError((cause) => failWith("Could not check for active threads.", cause)),
+        );
+        if (busy) {
+          return yield* failWith("A thread is still active. Try updating after it finishes.");
+        }
+        return yield* handoff;
+      });
+      const updateId = input.requireIdle
+        ? yield* Effect.fromOption(yield* gate.handoff(whileIdle), () =>
+            failWith("A thread or installer is active. Try updating after it finishes."),
+          )
+        : yield* Effect.uninterruptible(handoff);
 
       yield* Effect.logInfo("Server update prepared; handing off to the service launcher.", {
         updateId,
@@ -366,7 +385,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 });
 
 export const layer = Layer.effect(ServerSelfUpdate, make()).pipe(
-  Layer.provide(ProcessRunner.layer),
+  Layer.provide(Layer.merge(ProcessRunner.layer, ServerUpdateGate.layer)),
 );
 
 // The update outlives client sockets; progress offers to a closed queue are ignored.

@@ -119,6 +119,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -2143,6 +2144,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const updates = yield* ServerUpdateGate.ServerUpdateGate;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
 
   const nextTurnItemOrdinal = (
@@ -22042,7 +22044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commitInput.updateDelegatedCompletionOnlyRunId = plan.updateDelegatedCompletionOnlyRunId;
     }
 
-    const committed = yield* eventSink.commitCommand(commitInput).pipe(
+    const commit = eventSink.commitCommand(commitInput).pipe(
       Effect.mapError(
         (cause) =>
           new OrchestratorDispatchError({
@@ -22052,6 +22054,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+
+    const committed = commitInput.events.some((event) => event.type === "run.created")
+      ? yield* updates.admit(commit).pipe(
+          Effect.flatMap((result) =>
+            Effect.fromOption(
+              result,
+              () =>
+                new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "The server is restarting. Try sending again after it reconnects.",
+                }),
+            ),
+          ),
+        )
+      : yield* commit;
 
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
@@ -23471,5 +23489,7 @@ export const layer: Layer.Layer<
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.
-  Layer.provide(Layer.merge(ThreadCommandExecutor.layer, WorktreeSetupTracker.layer)),
+  Layer.provide(
+    Layer.mergeAll(ThreadCommandExecutor.layer, WorktreeSetupTracker.layer, ServerUpdateGate.layer),
+  ),
 );
