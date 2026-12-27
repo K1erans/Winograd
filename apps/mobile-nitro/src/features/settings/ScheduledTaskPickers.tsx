@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { toggleScheduledTaskProjectId } from "@t3tools/client-runtime/scheduled-task-projects";
 import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
@@ -7,6 +9,9 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+  scheduledTaskProjectIds,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ThreadId,
@@ -22,6 +27,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -34,7 +40,11 @@ import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { scheduledTaskEditorAtom, updateScheduledTaskEditorDraft } from "./scheduledTaskDraft.ts";
+import {
+  changeDraftProjects,
+  scheduledTaskEditorAtom,
+  updateScheduledTaskEditorDraft,
+} from "./scheduledTaskDraft.ts";
 
 const NO_THREAD_SHELL = Atom.make(null);
 const PAGE_SIZE = 100;
@@ -148,6 +158,85 @@ function MissingDraft() {
   return (
     <SettingsPage>
       <Note>{m(msg("Open a scheduled task form first."))}</Note>
+    </SettingsPage>
+  );
+}
+
+export function ScheduledTaskProjectsScreen() {
+  const m = useMessages();
+  const session = useAtomValue(scheduledTaskEditorAtom);
+  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const configAtom = useMemo(
+    () =>
+      session === null ? NO_THREAD_SHELL : serverEnvironment.configValueAtom(session.environmentId),
+    [session],
+  );
+  const config = useAtomValue(configAtom);
+
+  if (session === null) return <MissingDraft />;
+
+  const savedProjectIds = session.draft.task
+    ? new Set(scheduledTaskProjectIds(session.draft.task))
+    : null;
+  const selectedIds = session.draft.projectIds;
+  const selectedSet = new Set(selectedIds);
+  const projects = allProjects
+    .filter(
+      (project) =>
+        project.environmentId === session.environmentId &&
+        (project.archivedAt == null ||
+          selectedSet.has(project.id) ||
+          savedProjectIds?.has(project.id) === true),
+    )
+    .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+
+  const toggleProject = (projectId: (typeof projects)[number]["id"]) => {
+    updateScheduledTaskEditorDraft((current) => {
+      const nextIds = toggleScheduledTaskProjectId(current.projectIds, projectId);
+      const nextPrimary = projects.find((item) => item.id === nextIds[0]) ?? null;
+      const selectedProvider = config?.providers.find(
+        (provider) => provider.instanceId === current.modelSelection?.instanceId,
+      );
+      const keepsExplicitModel =
+        current.modelSelectionIsExplicit &&
+        (current.modelSelection === null ||
+          nextPrimary === null ||
+          !config?.settings ||
+          (selectedProvider
+            ? resolveReportedProviderEnabled(config.settings, nextPrimary.id, selectedProvider)
+            : resolveProjectProviderInstanceEnabled(
+                config.settings,
+                nextPrimary.id,
+                current.modelSelection.instanceId,
+              )));
+      return {
+        ...changeDraftProjects(current, nextIds),
+        modelSelection:
+          keepsExplicitModel || nextPrimary === null
+            ? current.modelSelection
+            : scheduledTaskDefaultModel(config, nextPrimary),
+        modelSelectionIsExplicit: keepsExplicitModel,
+      };
+    });
+  };
+
+  return (
+    <SettingsPage lazy>
+      {projects.length === 0 ? (
+        <Note>{m(msg("No projects available."))}</Note>
+      ) : (
+        <GroupedSection>
+          {projects.map((project) => (
+            <ChoiceRow
+              key={project.id}
+              title={project.title}
+              description={project.workspaceRoot}
+              selected={selectedSet.has(project.id)}
+              onPress={() => toggleProject(project.id)}
+            />
+          ))}
+        </GroupedSection>
+      )}
     </SettingsPage>
   );
 }

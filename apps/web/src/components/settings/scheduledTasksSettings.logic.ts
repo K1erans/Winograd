@@ -11,6 +11,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   type ModelSelection,
   type RuntimeMode,
@@ -26,6 +27,7 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { normalizeScheduledTaskDraftProjectIds } from "@t3tools/client-runtime/scheduled-task-projects";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -86,12 +88,13 @@ export function scheduleLabel(
 export function matchesScheduledTaskScope(
   scope: ResolvedSettingsScope,
   environmentId: EnvironmentId,
-  projectId: ProjectId,
+  projectOrIds: ProjectId | ReadonlyArray<ProjectId>,
 ): boolean {
   if (scope.kind === "unavailable" || !scope.environmentIds.includes(environmentId)) return false;
   if (scope.kind === "project" || scope.kind === "checkout") {
+    const ids = Array.isArray(projectOrIds) ? projectOrIds : [projectOrIds];
     return scope.members.some(
-      (member) => member.environmentId === environmentId && member.id === projectId,
+      (member) => member.environmentId === environmentId && ids.includes(member.id),
     );
   }
   return true;
@@ -133,6 +136,7 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly savedRunAt: string;
   readonly weekdays: ReadonlySet<number>;
   readonly projectId: string;
+  readonly projectIds: ReadonlyArray<ProjectId>;
   readonly threadId: string;
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
   readonly savedThreadId: string;
@@ -344,6 +348,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
     projectId: task.projectId,
+    projectIds: scheduledTaskProjectIds(task),
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
@@ -388,19 +393,66 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
 export function changeDraftProject(
   draft: DraftState,
   projectId: string,
-  saved: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy"> | null = null,
+  saved: Pick<
+    ScheduledTask,
+    "projectId" | "projectIds" | "threadId" | "workspaceStrategy"
+  > | null = null,
 ): DraftState {
-  if (projectId === draft.projectId) return draft;
-  if (saved && projectId === saved.projectId) {
+  return changeDraftProjects(draft, projectId ? [projectId as ProjectId] : [], saved);
+}
+
+/** Updates the draft's selected projects, enforcing single-project-only thread and checkout constraints. */
+export function changeDraftProjects(
+  draft: DraftState,
+  nextProjectIds: ReadonlyArray<ProjectId>,
+  saved: Pick<
+    ScheduledTask,
+    "projectId" | "projectIds" | "threadId" | "workspaceStrategy"
+  > | null = null,
+): DraftState {
+  const projectIds = normalizeScheduledTaskDraftProjectIds(nextProjectIds);
+  const projectId = projectIds[0] ?? "";
+  if (
+    projectIds.length === draft.projectIds.length &&
+    projectIds.every((id, index) => id === draft.projectIds[index]) &&
+    projectId === draft.projectId
+  ) {
+    return draft;
+  }
+  if (projectIds.length > 1) {
+    const unbound = unbindDraftFromThread(draft);
+    return {
+      ...unbound,
+      projectId,
+      projectIds,
+      threadMode: "new_thread",
+      ...(unbound.workspaceMode === "existing_worktree"
+        ? { workspaceMode: "worktree" as const, existingWorktreePath: "", startFromOrigin: true }
+        : {}),
+    };
+  }
+  if (
+    saved &&
+    projectIds.length === 1 &&
+    projectId === saved.projectId &&
+    scheduledTaskProjectIds(saved).length === 1
+  ) {
     const restored = {
       ...draft,
       ...workspaceDraft(saved.workspaceStrategy),
       projectId,
+      projectIds,
       threadId: saved.threadId ?? "",
     };
     return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
-  return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
+  return {
+    ...unbindDraftFromThread(draft),
+    projectId,
+    projectIds,
+    baseRef: "",
+    existingWorktreePath: "",
+  };
 }
 
 /**

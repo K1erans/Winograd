@@ -64,6 +64,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -339,6 +340,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     prompt: task.prompt,
     enabled: task.enabled,
     projectId: task.projectId,
+    ...(task.projectIds && task.projectIds.length > 1 ? { projectIds: task.projectIds } : {}),
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
@@ -2777,12 +2779,27 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-      const projectId = yield* resolveProjectTarget(parent, input.projectId);
-      yield* assertLiveCallerForOtherProject(scope, parent, projectId);
+      const requestedProjectIds =
+        input.projectIds !== undefined && input.projectIds.length > 0
+          ? [...new Set(input.projectIds)]
+          : [yield* resolveProjectTarget(parent, input.projectId)];
+      const projectId = requestedProjectIds[0]!;
+      const multiProject = requestedProjectIds.length > 1;
+      for (const targetProjectId of requestedProjectIds) {
+        yield* assertLiveCallerForOtherProject(scope, parent, targetProjectId);
+        yield* requireProject(targetProjectId);
+      }
       const project = yield* requireProject(projectId);
-      const bindToCurrentThread =
-        input.bindToCurrentThread ??
-        (parent !== undefined && parent.thread.projectId === projectId);
+      const bindToCurrentThread = multiProject
+        ? input.bindToCurrentThread === true
+        : (input.bindToCurrentThread ??
+          (parent !== undefined && parent.thread.projectId === projectId));
+      if (multiProject && bindToCurrentThread) {
+        return yield* failure(
+          "invalid_request",
+          "bindToCurrentThread cannot be used when targeting multiple projects.",
+        );
+      }
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -2812,12 +2829,15 @@ const make = Effect.gen(function* () {
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
+        ...(multiProject ? { projectIds: requestedProjectIds } : {}),
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
-        threadMode: input.freshSession
-          ? "fresh_session"
-          : bindToCurrentThread
-            ? "continue"
-            : "new_thread",
+        threadMode: multiProject
+          ? "new_thread"
+          : input.freshSession
+            ? "fresh_session"
+            : bindToCurrentThread
+              ? "continue"
+              : "new_thread",
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
         runtimeMode: limits.runtimeMode,
@@ -2865,7 +2885,7 @@ const make = Effect.gen(function* () {
           tasks: tasks
             .filter(
               (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
+                (projectId === undefined || scheduledTaskProjectIds(task).includes(projectId)) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
             .map((task) => {
@@ -2881,10 +2901,25 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
-        yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        const targetProjectIds =
+          input.projectIds !== undefined && input.projectIds.length > 0
+            ? [...new Set(input.projectIds)]
+            : scheduledTaskProjectIds(existing);
+        const targetProjectId = targetProjectIds[0]!;
+        const multiProject = targetProjectIds.length > 1;
+        for (const pid of targetProjectIds) {
+          yield* assertLiveCallerForOtherProject(scope, parent, pid);
+          if (input.projectIds !== undefined) yield* requireProject(pid);
+        }
+        if (multiProject && input.bindToCurrentThread === true) {
+          return yield* failure(
+            "invalid_request",
+            "bindToCurrentThread cannot be used when targeting multiple projects.",
+          );
+        }
         if (
           input.bindToCurrentThread === true &&
-          (parent === undefined || parent.thread.projectId !== existing.projectId)
+          (parent === undefined || parent.thread.projectId !== targetProjectId)
         ) {
           return yield* failure(
             "invalid_request",
@@ -2896,6 +2931,7 @@ const make = Effect.gen(function* () {
         // A save keeps a bound thread unless the task goes back to new threads, so this pair
         // would leave runs in the old thread.
         if (
+          !multiProject &&
           input.bindToCurrentThread === false &&
           input.freshSession === true &&
           existing.threadId !== null
@@ -2905,17 +2941,20 @@ const make = Effect.gen(function* () {
             "To move this task to a new thread with fresh sessions, first unbind it with bindToCurrentThread: false, then set freshSession: true in a second call.",
           );
         }
-        const threadId =
-          input.bindToCurrentThread === undefined
+        const threadId = multiProject
+          ? null
+          : input.bindToCurrentThread === undefined
             ? existing.threadId
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
-        // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
+        // Reset the workspace only when the binding flips or multi-project disallows existing_worktree.
         const workspaceStrategy =
-          (threadId === null) === (existing.threadId === null)
-            ? existing.workspaceStrategy
-            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+          multiProject && existing.workspaceStrategy.type === "existing_worktree"
+            ? yield* scheduledTaskWorkspaceStrategy(false, targetProjectId)
+            : (threadId === null) === (existing.threadId === null)
+              ? existing.workspaceStrategy
+              : yield* scheduledTaskWorkspaceStrategy(threadId !== null, targetProjectId);
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -2923,10 +2962,12 @@ const make = Effect.gen(function* () {
           prompt: input.prompt ?? existing.prompt,
           enabled: input.enabled ?? existing.enabled,
           schedule: input.schedule ?? existing.schedule,
-          projectId: existing.projectId,
+          projectId: targetProjectId,
+          projectIds: targetProjectIds,
           threadId,
-          threadMode:
-            input.freshSession === undefined && input.bindToCurrentThread === undefined
+          threadMode: multiProject
+            ? "new_thread"
+            : input.freshSession === undefined && input.bindToCurrentThread === undefined
               ? scheduledTaskThreadMode(existing)
               : (input.freshSession ??
                   (input.bindToCurrentThread !== false &&

@@ -363,6 +363,7 @@ export type SettingsRoutes = {
     readonly templateId?: ScheduledTaskTemplate["id"];
   };
   ScheduledTaskBranch: undefined;
+  ScheduledTaskProjects: undefined;
   ScheduledTaskThread: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };

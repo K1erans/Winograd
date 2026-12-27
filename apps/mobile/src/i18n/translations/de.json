@@ -2619,6 +2619,7 @@
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "b9beb7efa6bd5dff": "Keine Projekte verfügbar.",
   "d29e9f753448b92b": "Fetcht den Basis-Branch und startet den Worktree von dessen Remote.",
   "1d682d16a7fd7437": "Dieses Projekt ist nicht mehr verfügbar.",
   "715e17fded39a77a": "No branches found",
@@ -2666,6 +2667,7 @@
   "c762ca23f1fbabe1": "Einmal",
   "6fc1033f8bf7f4ed": "Intervall",
   "34eb59d0956c8bd9": "Per Webhook",
+  "26dae1c3ea0d29f4": "Jeder Lauf startet einen neuen Thread in jedem ausgewählten Projekt.",
   "2103f4975328c00d": "Jede Ausführung startet einen neuen Thread.",
   "afe23b12c7029da3": "Ausführungen setzen eine Unterhaltung fort. Die erste Ausführung startet den Thread. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
   "7727e51950850a6e": "Ausführungen setzen eine Unterhaltung fort. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
@@ -2964,6 +2966,7 @@
   "57f61620a52a9a16": "Connector",
   "6eefc4a4a2fea182": "Code",
   "ecba5df38e97ffdd": "Projekte",
+  "d702420539f4aeaf": "Projekte wählen",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "übersicht",
   "92163b55f329fb76": "checkouts",
@@ -4961,6 +4964,17 @@
   "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
   "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
   "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt"],
+        "other": [["count"], " Projekte"]
+      }
+    ]
+  ],
+  "e65f0f361e449e9c": [["first"], " +", ["count"]],
   "e72bf3694ce42fdd": "ist gleich",
   "128f0ff976464016": "ist ungleich",
   "5b87f053a6eade85": "ist einer von",
@@ -12154,6 +12168,7 @@
   "37e80263a4e725ab": "Entfernen",
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "73c444d8a301d049": "Öffne zuerst ein Formular für eine geplante Aufgabe.",
+  "0f53dc0e1e3993f7": "Keine Projekte verfügbar.",
   "82d19e72f239570e": "Keine passenden Threads",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e53efea34895f488": "Update bereit",

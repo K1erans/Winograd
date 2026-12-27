@@ -932,6 +932,11 @@ export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabiliti
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,
+  projectIds: Schema.optional(
+    Schema.Array(ProjectId).check(Schema.isMinLength(1)).annotate({
+      description: "Run once per project in a new thread each. Overrides `projectId` when set.",
+    }),
+  ),
   prompt: OrchestratorMcpPrompt,
   schedule: OrchestratorMcpSchedule,
   title: Schema.optional(OrchestratorMcpTitle),
@@ -974,6 +979,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   }),
   enabled: Schema.Boolean,
   projectId: ProjectId,
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
   sendMode: ScheduledTask.fields.sendMode,
@@ -1016,6 +1022,7 @@ export type OrchestratorMcpListScheduledTasksResult =
 export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   scheduledTaskId: ScheduledTaskId,
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
   prompt: Schema.optional(OrchestratorMcpPrompt),
   title: Schema.optional(OrchestratorMcpTitle),
   schedule: Schema.optional(OrchestratorMcpSchedule),

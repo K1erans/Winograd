@@ -1,20 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  matchesScheduledTaskProjectFilter,
+  scheduledTaskProjectKey,
+  scheduledTaskProjectsLabel,
+} from "@t3tools/client-runtime/scheduled-task-projects";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  scheduledTaskProjectIds,
   type EnvironmentId,
+  type ProjectId,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { Match, Predicate } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowUpDownIcon,
   CalendarCheckIcon,
+  ChevronDownIcon,
   Clock3Icon,
+  FolderIcon,
   ListFilterIcon,
   MoreHorizontalIcon,
   PackageIcon,
@@ -32,10 +41,12 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { useProjects } from "../../state/entities";
 import { environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { SettingsScopeProvider, useSettingsScope } from "../settings/SettingsScopeContext";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
@@ -52,11 +63,13 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSearchInput,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
@@ -151,9 +164,18 @@ function ScheduledTasksPageContent() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [sort, setSort] = useState<Sort>("next-run");
+  const [selectedProjectKeys, setSelectedProjectKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [projectFilterQuery, setProjectFilterQuery] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
 
   const connectedIds = connectedEnvironments.map((entry) => entry.environmentId);
+  const connectedIdSet = new Set(connectedIds);
+  const environmentLabels = new Map(
+    connectedEnvironments.map((entry) => [entry.environmentId, entry.label] as const),
+  );
+  const allProjects = useProjects();
 
   const queries = useAtomValue(scheduledTasksListAtom(environmentIdsKey(connectedIds)));
 
@@ -170,17 +192,106 @@ function ScheduledTasksPageContent() {
   const loading = queries.some((result) => AsyncResult.isInitial(result));
   const normalizedQuery = query.trim().toLowerCase();
 
-  const entries: TaskEntry[] = connectedIds
-    .flatMap((environmentId, index) => {
-      const data = AsyncResult.getOrElse(queries[index]!, () => null);
+  const allEntries: TaskEntry[] = connectedIds.flatMap((environmentId, index) => {
+    const data = AsyncResult.getOrElse(queries[index]!, () => null);
 
-      return (data?.tasks ?? []).map((task) => ({ environmentId, task, timeZone: data?.timeZone }));
-    })
+    return (data?.tasks ?? []).map((task) => ({ environmentId, task, timeZone: data?.timeZone }));
+  });
+
+  const referencedProjectKeys = new Set(
+    allEntries.flatMap(({ environmentId, task }) =>
+      scheduledTaskProjectIds(task).map((projectId) =>
+        scheduledTaskProjectKey(environmentId, projectId),
+      ),
+    ),
+  );
+
+  const connectedProjects = allProjects
     .filter(
-      ({ task }) =>
-        normalizedQuery === "" ||
-        task.title.toLowerCase().includes(normalizedQuery) ||
-        task.prompt.toLowerCase().includes(normalizedQuery),
+      (project) =>
+        connectedIdSet.has(project.environmentId) &&
+        (project.archivedAt == null ||
+          selectedProjectKeys.has(scheduledTaskProjectKey(project.environmentId, project.id)) ||
+          referencedProjectKeys.has(scheduledTaskProjectKey(project.environmentId, project.id))),
+    )
+    .toSorted(
+      (left, right) =>
+        Number(right.pinnedAt != null) - Number(left.pinnedAt != null) ||
+        left.title.localeCompare(right.title),
+    );
+
+  const projectsByEnvironment = new Map<
+    EnvironmentId,
+    Map<ProjectId, { readonly title: string }>
+  >();
+  for (const project of allProjects) {
+    let map = projectsByEnvironment.get(project.environmentId);
+    if (!map) {
+      map = new Map();
+      projectsByEnvironment.set(project.environmentId, map);
+    }
+    map.set(project.id, project);
+  }
+
+  const activeSelectedKeys = new Set(
+    [...selectedProjectKeys].filter((key) =>
+      connectedProjects.some(
+        (project) => scheduledTaskProjectKey(project.environmentId, project.id) === key,
+      ),
+    ),
+  );
+
+  const normalizedProjectFilterQuery = projectFilterQuery.trim().toLowerCase();
+  const visibleFilterProjects =
+    normalizedProjectFilterQuery === ""
+      ? connectedProjects
+      : connectedProjects.filter(
+          (project) =>
+            project.title.toLowerCase().includes(normalizedProjectFilterQuery) ||
+            project.workspaceRoot.toLowerCase().includes(normalizedProjectFilterQuery),
+        );
+
+  let selectedProjectsLabel = gt`Projects`;
+  if (activeSelectedKeys.size === 1) {
+    const onlyKey = [...activeSelectedKeys][0]!;
+    const onlyProject = connectedProjects.find(
+      (project) => scheduledTaskProjectKey(project.environmentId, project.id) === onlyKey,
+    );
+    selectedProjectsLabel =
+      onlyProject?.title ??
+      gt`${plural(
+        { count: activeSelectedKeys.size },
+        {
+          one: part`${{ count: activeSelectedKeys.size }} project`,
+          other: part`${{ count: activeSelectedKeys.size }} projects`,
+        },
+      )}`;
+  } else if (activeSelectedKeys.size > 1) {
+    selectedProjectsLabel = gt`${plural(
+      { count: activeSelectedKeys.size },
+      {
+        one: part`${{ count: activeSelectedKeys.size }} project`,
+        other: part`${{ count: activeSelectedKeys.size }} projects`,
+      },
+    )}`;
+  }
+
+  const toggleProjectFilter = (key: string) => {
+    setSelectedProjectKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const entries: TaskEntry[] = allEntries
+    .filter(
+      ({ environmentId, task }) =>
+        matchesScheduledTaskProjectFilter(task, environmentId, activeSelectedKeys) &&
+        (normalizedQuery === "" ||
+          task.title.toLowerCase().includes(normalizedQuery) ||
+          task.prompt.toLowerCase().includes(normalizedQuery)),
     )
     .toSorted((a, b) =>
       sort === "name"
@@ -193,14 +304,39 @@ function ScheduledTasksPageContent() {
     ...(status === "active" ? [] : entries.filter(({ task }) => !task.enabled)),
   ];
 
-  const filtering = normalizedQuery !== "" || status !== "all";
+  const filtering = normalizedQuery !== "" || status !== "all" || activeSelectedKeys.size > 0;
 
   const startTask = (template?: ScheduledTaskTemplateDraft) => {
     if (creationEnvironmentId === undefined) return;
 
-    const next: Editor = { environmentId: creationEnvironmentId, task: null };
+    const selectedByEnv = new Map<EnvironmentId, ProjectId[]>();
+    for (const project of connectedProjects) {
+      if (!activeSelectedKeys.has(scheduledTaskProjectKey(project.environmentId, project.id)))
+        continue;
+      const list = selectedByEnv.get(project.environmentId) ?? [];
+      list.push(project.id);
+      selectedByEnv.set(project.environmentId, list);
+    }
 
-    if (template) next.template = template;
+    const permittedTarget =
+      (selectedByEnv.has(creationEnvironmentId)
+        ? creationEnvironmentId
+        : permitted.find((entry) => selectedByEnv.has(entry.environmentId))?.environmentId) ??
+      creationEnvironmentId;
+    const prefilledProjectIds = selectedByEnv.get(permittedTarget);
+    const mergedTemplate: ScheduledTaskTemplateDraft | undefined =
+      template || (prefilledProjectIds && prefilledProjectIds.length > 0)
+        ? {
+            ...template,
+            ...(prefilledProjectIds && prefilledProjectIds.length > 0
+              ? { projectIds: prefilledProjectIds }
+              : {}),
+          }
+        : undefined;
+
+    const next: Editor = { environmentId: permittedTarget, task: null };
+
+    if (mergedTemplate) next.template = mergedTemplate;
     setEditor(next);
   };
 
@@ -223,7 +359,7 @@ function ScheduledTasksPageContent() {
             <T>No environments available</T>
           </EmptyTitle>
           <EmptyDescription>
-            <T>Connect an environment to manage scheduled tasks.</T>
+            <T>Connect an environment to manage schedules.</T>
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -235,6 +371,7 @@ function ScheduledTasksPageContent() {
           <ScheduledTaskListItem
             key={`${entry.environmentId}:${entry.task.id}`}
             entry={entry}
+            projectsById={projectsByEnvironment.get(entry.environmentId) ?? new Map()}
             onEdit={() => editTask(entry)}
           />
         ))}
@@ -245,7 +382,7 @@ function ScheduledTasksPageContent() {
   } else if (filtering) {
     body = (
       <p className="py-16 text-center text-sm text-muted-foreground">
-        <T>No tasks match your search.</T>
+        <T>No schedules match your filter.</T>
       </p>
     );
   } else {
@@ -257,7 +394,7 @@ function ScheduledTasksPageContent() {
               <Clock3Icon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>No scheduled tasks yet</T>
+              <T>No schedules yet</T>
             </EmptyTitle>
             <EmptyDescription>
               <T>Start from a template below, or set one up yourself.</T>
@@ -285,7 +422,7 @@ function ScheduledTasksPageContent() {
             <Clock3Icon aria-hidden className="size-3.5 text-muted-foreground" />
           </span>
           <h1 className="shrink-0 text-sm font-semibold">
-            <T>Scheduled tasks</T>
+            <T>Schedules</T>
           </h1>
           <ToggleGroup
             variant="pill"
@@ -308,6 +445,73 @@ function ScheduledTasksPageContent() {
           <div className="ms-auto flex min-w-0 items-center gap-1">
             {tab === "yours" ? (
               <>
+                {connectedProjects.length > 0 ? (
+                  <Menu
+                    onOpenChange={(open) => {
+                      if (!open) setProjectFilterQuery("");
+                    }}
+                  >
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="sm"
+                          variant={activeSelectedKeys.size === 0 ? "ghost-muted" : "secondary"}
+                          aria-label={gt`Filter by projects`}
+                          data-testid="schedules-project-filter"
+                        />
+                      }
+                    >
+                      <FolderIcon />
+                      <span className="max-w-36 truncate">{selectedProjectsLabel}</span>
+                      <ChevronDownIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="end" className="w-72">
+                      {connectedProjects.length > 6 ? (
+                        <MenuSearchInput
+                          placeholder={gt`Search projects`}
+                          aria-label={gt`Search projects`}
+                          value={projectFilterQuery}
+                          onChange={(event) => setProjectFilterQuery(event.target.value)}
+                        />
+                      ) : null}
+                      {activeSelectedKeys.size > 0 ? (
+                        <>
+                          <MenuItem onClick={() => setSelectedProjectKeys(new Set())}>
+                            <T>All projects</T>
+                          </MenuItem>
+                          <MenuSeparator />
+                        </>
+                      ) : null}
+                      {visibleFilterProjects.length === 0 ? (
+                        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                          <T>No matching projects.</T>
+                        </p>
+                      ) : (
+                        visibleFilterProjects.map((project) => {
+                          const key = scheduledTaskProjectKey(project.environmentId, project.id);
+                          const showEnv = connectedEnvironments.length > 1;
+                          return (
+                            <MenuCheckboxItem
+                              key={key}
+                              checked={activeSelectedKeys.has(key)}
+                              closeOnClick={false}
+                              onCheckedChange={() => toggleProjectFilter(key)}
+                            >
+                              <span className="block truncate" dir={textDirection(project.title)}>
+                                {project.title}
+                              </span>
+                              {showEnv ? (
+                                <span className="block truncate text-xs text-muted-foreground">
+                                  {environmentLabels.get(project.environmentId)}
+                                </span>
+                              ) : null}
+                            </MenuCheckboxItem>
+                          );
+                        })
+                      )}
+                    </MenuPopup>
+                  </Menu>
+                ) : null}
                 <InputGroup className="w-52 max-sm:hidden">
                   <InputGroupAddon>
                     <SearchIcon aria-hidden />
@@ -317,8 +521,8 @@ function ScheduledTasksPageContent() {
                     type="text"
                     role="searchbox"
                     value={query}
-                    placeholder={gt`Search tasks`}
-                    aria-label={gt`Search tasks`}
+                    placeholder={gt`Search schedules`}
+                    aria-label={gt`Search schedules`}
                     onChange={(event) => setQuery(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") setQuery("");
@@ -419,7 +623,15 @@ function ScheduledTasksPageContent() {
   );
 }
 
-function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: () => void }) {
+function ScheduledTaskListItem({
+  entry,
+  projectsById,
+  onEdit,
+}: {
+  entry: TaskEntry;
+  projectsById: ReadonlyMap<ProjectId, { readonly title: string }>;
+  onEdit: () => void;
+}) {
   const { environmentId, task, timeZone } = entry;
   const gt = useGT();
   const messages = useMessages();
@@ -428,6 +640,8 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
   const [busy, setBusy] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
   const Icon = isWebhook ? WebhookIcon : Clock3Icon;
+  const targetProjectIds = scheduledTaskProjectIds(task);
+  const projectsLabel = scheduledTaskProjectsLabel(targetProjectIds, projectsById, messages);
 
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
@@ -514,6 +728,14 @@ function ScheduledTaskListItem({ entry, onEdit }: { entry: TaskEntry; onEdit: ()
             <ScheduledTaskRunBadge status={task.lastRunStatus} />
           </div>
           <p className="line-clamp-2 text-sm text-muted-foreground">{task.prompt}</p>
+          {projectsLabel ? (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <Badge variant="outline" size="sm">
+                <FolderIcon className="size-3" />
+                <span className="max-w-52 truncate">{projectsLabel}</span>
+              </Badge>
+            </div>
+          ) : null}
           {task.lastRunError ? (
             <p className="truncate text-xs text-destructive">{task.lastRunError}</p>
           ) : null}

@@ -2,7 +2,7 @@ import {
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type ProjectId,
+  ProjectId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -26,6 +26,7 @@ import {
   type ScheduledTaskUpsertInput,
   managedPolicyDeniedMessage,
   scheduledTaskEffectiveSendMode,
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
@@ -228,6 +229,29 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeProjectIdsJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ProjectId).check(Schema.isMinLength(1))),
+);
+
+function resolveUpsertProjectIds(
+  input: Pick<ScheduledTaskUpsertInput, "projectId" | "projectIds">,
+  existingTask: Pick<ScheduledTask, "projectId" | "projectIds"> | null,
+): ReadonlyArray<ProjectId> {
+  if (input.projectIds !== undefined) {
+    const seen = new Set<ProjectId>();
+    const deduped: ProjectId[] = [];
+    for (const id of input.projectIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      deduped.push(id);
+    }
+    if (deduped.length > 0) return deduped;
+  }
+  if (existingTask !== null && existingTask.projectId === input.projectId) {
+    return scheduledTaskProjectIds(existingTask);
+  }
+  return [input.projectId];
+}
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -255,6 +279,7 @@ interface ScheduledTaskRow {
   readonly enabled: number;
   readonly schedule_json: string;
   readonly project_id: string;
+  readonly project_ids_json: string | null;
   readonly thread_id: string | null;
   readonly thread_mode: string;
   readonly send_mode: string;
@@ -473,6 +498,8 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const projectIds =
+      row.project_ids_json == null ? undefined : yield* decodeProjectIdsJson(row.project_ids_json);
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -480,6 +507,7 @@ const decodeRow = Effect.fnUntraced(
       enabled: row.enabled === 1,
       schedule,
       projectId: row.project_id,
+      ...(projectIds !== undefined && projectIds.length > 1 ? { projectIds } : {}),
       threadId: row.thread_id,
       threadMode: row.thread_mode,
       sendMode: row.send_mode,
@@ -630,6 +658,7 @@ export const layer = Layer.effect(
         enabled,
         schedule_json,
         project_id,
+        project_ids_json,
         thread_id,
         thread_mode,
         send_mode,
@@ -676,6 +705,7 @@ export const layer = Layer.effect(
         enabled,
         schedule_json,
         project_id,
+        project_ids_json,
         thread_id,
         thread_mode,
         send_mode,
@@ -785,6 +815,7 @@ export const layer = Layer.effect(
           enabled,
           schedule_json,
           project_id,
+          project_ids_json,
           thread_id,
           thread_mode,
           send_mode,
@@ -812,6 +843,7 @@ export const layer = Layer.effect(
           ${task.enabled ? 1 : 0},
           ${JSON.stringify(task.schedule)},
           ${task.projectId},
+          ${task.projectIds && task.projectIds.length > 1 ? JSON.stringify(task.projectIds) : null},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
           ${task.sendMode},
@@ -840,6 +872,7 @@ export const layer = Layer.effect(
           enabled = excluded.enabled,
           schedule_json = excluded.schedule_json,
           project_id = excluded.project_id,
+          project_ids_json = excluded.project_ids_json,
           -- A first run may bind the thread while this save is in flight, so a save
           -- without a thread keeps any thread but the one it unbinds.
           thread_id = CASE
@@ -1317,21 +1350,22 @@ export const layer = Layer.effect(
     const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
       task: ScheduledTask,
       script: string,
+      projectIdOverride?: ProjectId,
     ) {
       if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
       // A bound run works in its thread's folder, whatever strategy the task saved.
       const thread =
-        task.threadId === null
+        projectIdOverride !== undefined || task.threadId === null
           ? null
           : yield* threadManagement
               .getThreadShell(ThreadId.make(task.threadId))
               .pipe(Effect.orElseSucceed(() => null));
-      if (task.threadId !== null && thread === null) {
+      if (projectIdOverride === undefined && task.threadId !== null && thread === null) {
         return "Could not find the thread for the gate script.";
       }
       const [project] = yield* sql<{ readonly workspace_root: string }>`
         SELECT workspace_root FROM projection_projects
-        WHERE project_id = ${thread?.projectId ?? task.projectId} AND deleted_at IS NULL
+        WHERE project_id = ${projectIdOverride ?? thread?.projectId ?? task.projectId} AND deleted_at IS NULL
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.orElseSucceed(() => []),
@@ -1496,18 +1530,41 @@ export const layer = Layer.effect(
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
+        const targetProjectIds = scheduledTaskProjectIds(active);
+        const isMultiProject = targetProjectIds.length > 1;
+        let dispatchProjectIds = targetProjectIds;
         // Run now and webhook deliveries are explicit requests, so only timed runs check first.
         if (trigger === "scheduled" && active.gateScript !== undefined) {
-          const gate = yield* checkGate(active, active.gateScript);
-          if (gate !== "passed") {
-            yield* rescheduleMissedRun(
-              active,
-              // A clock step back during the gate must not offer the skipped slot again.
-              DateTime.max(startedAt, yield* localNow),
-              "gate script did not pass",
-              gate === "skipped" ? undefined : gate,
-            );
-            return { task: active, threadId: null, dispatchFailed: false };
+          if (!isMultiProject) {
+            const gate = yield* checkGate(active, active.gateScript);
+            if (gate !== "passed") {
+              yield* rescheduleMissedRun(
+                active,
+                // A clock step back during the gate must not offer the skipped slot again.
+                DateTime.max(startedAt, yield* localNow),
+                "gate script did not pass",
+                gate === "skipped" ? undefined : gate,
+              );
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+          } else {
+            const passing: ProjectId[] = [];
+            let firstGateError: string | undefined;
+            for (const projectId of targetProjectIds) {
+              const gate = yield* checkGate(active, active.gateScript, projectId);
+              if (gate === "passed") passing.push(projectId);
+              else if (gate !== "skipped" && firstGateError === undefined) firstGateError = gate;
+            }
+            if (passing.length === 0) {
+              yield* rescheduleMissedRun(
+                active,
+                DateTime.max(startedAt, yield* localNow),
+                "gate script did not pass",
+                firstGateError,
+              );
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+            dispatchProjectIds = passing;
           }
         }
         // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
@@ -1603,70 +1660,149 @@ export const layer = Layer.effect(
               }),
             );
 
-        // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const dispatch =
-          boundThreadId === null
-            ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  Effect.flatMap((workspaceStrategy) =>
-                    threadLaunch.launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    }),
-                  ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                  ),
-                  Effect.map((threadId) => ({ threadId, queued: false })),
-                ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(boundThreadId, active.projectId, 2).pipe(
-                  Effect.map((sent) => ({
-                    threadId: boundThreadId,
-                    queued: sent.delivery === "queued",
-                  })),
-                ),
-              );
+        let runSucceeded: boolean;
+        let lastRunError: string | null;
+        let threadId: ThreadId | null;
+        let outcomeMessageId: MessageId = messageId;
+        let lastRunQueued = false;
+        let moved = false;
 
-        // A lost reply can hide a committed command. Check on the writer so a reader
-        // failure cannot strand an immediate delivery's replay key without a retry window.
-        const [receipt] =
-          webhook !== undefined && dispatch._tag === "Failure"
-            ? yield* sql<{ aggregate_id: ThreadId }>`
-                SELECT aggregate_id FROM orchestration_command_receipts
-                WHERE command_id = ${commandId} AND status = 'accepted'
-              `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
-            : [];
-        const result =
-          receipt === undefined
-            ? dispatch
-            : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
-        const runSucceeded = result._tag === "Success";
-        if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
+        if (isMultiProject) {
+          const launched: Array<{ readonly threadId: ThreadId; readonly messageId: MessageId }> =
+            [];
+          const failures: string[] = [];
+          for (const projectId of dispatchProjectIds) {
+            const projectCommandId = CommandId.make(
+              `scheduled-task:${fireKey}:project:${projectId}`,
+            );
+            const projectMessageId = MessageId.make(
+              `scheduled-task-message:${fireKey}:project:${projectId}`,
+            );
+            const projectDispatch = yield* Effect.exit(
+              resolveWorkspaceStrategy(projectId, active.workspaceStrategy).pipe(
+                Effect.flatMap((workspaceStrategy) =>
+                  threadLaunch.launch({
+                    commandId: projectCommandId,
+                    projectId,
+                    title: active.title,
+                    titleRenamed: true,
+                    modelSelection: active.modelSelection,
+                    runtimeMode: active.runtimeMode,
+                    interactionMode: active.interactionMode,
+                    workspaceStrategy,
+                    initialMessage: {
+                      messageId: projectMessageId,
+                      scheduledTaskId: active.id,
+                      text: prompt,
+                      attachments: [],
+                    },
+                    createdBy: active.createdBy,
+                    creationSource: active.creationSource,
+                  }),
+                ),
+                Effect.map((result) => result.threadId),
+              ),
+            );
+            const [projectReceipt] =
+              webhook !== undefined && projectDispatch._tag === "Failure"
+                ? yield* sql<{ aggregate_id: ThreadId }>`
+                    SELECT aggregate_id FROM orchestration_command_receipts
+                    WHERE command_id = ${projectCommandId} AND status = 'accepted'
+                  `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
+                : [];
+            if (projectReceipt !== undefined) {
+              launched.push({ threadId: projectReceipt.aggregate_id, messageId: projectMessageId });
+            } else if (projectDispatch._tag === "Success") {
+              launched.push({ threadId: projectDispatch.value, messageId: projectMessageId });
+            } else {
+              failures.push(dispatchErrorMessage(projectDispatch.cause));
+            }
+          }
+          runSucceeded = failures.length === 0 && launched.length > 0;
+          if (webhook !== undefined && launched.length > 0)
+            yield* Ref.set(webhook.dispatched, true);
+          lastRunError = failures.length > 0 ? [...new Set(failures)].join("; ") : null;
+          threadId = launched[0]?.threadId ?? null;
+          outcomeMessageId = launched[0]?.messageId ?? messageId;
+        } else {
+          // Capture defects and interrupts too so dispatch failures still reach markCompleted.
+          const dispatch =
+            boundThreadId === null
+              ? yield* Effect.exit(
+                  resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                    Effect.flatMap((workspaceStrategy) =>
+                      threadLaunch.launch({
+                        commandId,
+                        projectId: active.projectId,
+                        title: active.title,
+                        titleRenamed: true,
+                        modelSelection: active.modelSelection,
+                        runtimeMode: active.runtimeMode,
+                        interactionMode: active.interactionMode,
+                        workspaceStrategy,
+                        initialMessage: {
+                          messageId,
+                          scheduledTaskId: active.id,
+                          text: prompt,
+                          attachments: [],
+                        },
+                        createdBy: active.createdBy,
+                        creationSource: active.creationSource,
+                      }),
+                    ),
+                    Effect.map((launched) => launched.threadId),
+                    Effect.tap((launchedThreadId) =>
+                      threadMode === "new_thread"
+                        ? Effect.void
+                        : bindThread(active, launchedThreadId),
+                    ),
+                    Effect.map((launchedThreadId) => ({
+                      threadId: launchedThreadId,
+                      queued: false,
+                    })),
+                  ),
+                )
+              : yield* Effect.exit(
+                  // The stored selection only seeds fresh threads. A bound run
+                  // follows the thread's current provider, so it passes none.
+                  sendBound(boundThreadId, active.projectId, 2).pipe(
+                    Effect.map((sent) => ({
+                      threadId: boundThreadId,
+                      queued: sent.delivery === "queued",
+                    })),
+                  ),
+                );
+
+          // A lost reply can hide a committed command. Check on the writer so a reader
+          // failure cannot strand an immediate delivery's replay key without a retry window.
+          const [receipt] =
+            webhook !== undefined && dispatch._tag === "Failure"
+              ? yield* sql<{ aggregate_id: ThreadId }>`
+                  SELECT aggregate_id FROM orchestration_command_receipts
+                  WHERE command_id = ${commandId} AND status = 'accepted'
+                `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
+              : [];
+          const result =
+            receipt === undefined
+              ? dispatch
+              : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
+          if (result._tag === "Success") {
+            runSucceeded = true;
+            if (webhook !== undefined) yield* Ref.set(webhook.dispatched, true);
+            lastRunError = null;
+            threadId = result.value.threadId;
+            lastRunQueued = result.value.queued;
+            moved = false;
+          } else {
+            runSucceeded = false;
+            lastRunError = dispatchErrorMessage(result.cause);
+            threadId = null;
+            lastRunQueued = false;
+            moved = threadMovedAway(result.cause);
+          }
+        }
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
-        const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
-        const threadId = runSucceeded ? result.value.threadId : null;
-        const lastRunQueued = runSucceeded && result.value.queued;
-        const moved = result._tag === "Failure" && threadMovedAway(result.cause);
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1722,7 +1858,7 @@ export const layer = Layer.effect(
             queued: lastRunQueued,
             startedAtIso,
             disable: movedOff,
-            pendingOutcome: threadId === null ? null : { threadId, messageId },
+            pendingOutcome: threadId === null ? null : { threadId, messageId: outcomeMessageId },
           });
           let written = false;
           if (webhook === undefined) written = yield* completion;
@@ -1756,7 +1892,7 @@ export const layer = Layer.effect(
           );
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
-          yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
+          yield* watchRunOutcome(active.id, startedAtIso, threadId, outcomeMessageId);
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -2128,20 +2264,38 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const initial = yield* findTask(id, null);
+      const resolvedProjectIds = resolveUpsertProjectIds(input, initial);
+      const primaryProjectId = resolvedProjectIds[0]!;
+      const multiProject = resolvedProjectIds.length > 1;
+      if (multiProject && input.workspaceStrategy.type === "existing_worktree") {
+        return yield* taskError(
+          "A schedule targeting multiple projects cannot use a specific checkout path.",
+          { taskId: id },
+        );
+      }
       // An unchanged destination is not validated (it may be archived). Inherit the
       // binding at commit time so a concurrent unbind cannot restore the old thread.
-      const threadId = input.threadId === initial?.threadId ? null : (input.threadId ?? null);
+      const threadId = multiProject
+        ? null
+        : input.threadId === initial?.threadId
+          ? null
+          : (input.threadId ?? null);
       if (threadId !== null && input.threadMode !== "new_thread") {
-        yield* requireDestinationThread(threadId, input.projectId, id);
+        yield* requireDestinationThread(threadId, primaryProjectId, id);
       }
-      const workspaceStrategy = yield* resolveWorkspaceStrategy(
-        input.projectId,
-        input.workspaceStrategy,
-      );
+      // Multi-project runs resolve each project's workspace strategy at dispatch time.
+      const workspaceStrategy = multiProject
+        ? input.workspaceStrategy
+        : yield* resolveWorkspaceStrategy(primaryProjectId, input.workspaceStrategy);
       const origin = yield* readWebhookOrigin;
       const saved = yield* sql
         .withTransaction(
-          saveTaskInTx(id, { ...input, threadId, workspaceStrategy }, initial, origin),
+          saveTaskInTx(
+            id,
+            { ...input, projectId: primaryProjectId, threadId, workspaceStrategy },
+            initial,
+            origin,
+          ),
         )
         .pipe(
           Effect.mapError((cause) =>
@@ -2173,13 +2327,26 @@ export const layer = Layer.effect(
       if (enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(webhookPolicyBlock, { taskId: id });
       }
-      const threadMode = resolveThreadMode(input, existingTask ?? initial);
-      const keptThreadId =
-        input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
+      const projectIds = resolveUpsertProjectIds(input, existingTask ?? initial);
+      const primaryProjectId = projectIds[0]!;
+      const multiProject = projectIds.length > 1;
+      if (multiProject && input.workspaceStrategy.type === "existing_worktree") {
+        return yield* taskError(
+          "A schedule targeting multiple projects cannot use a specific checkout path.",
+          { taskId: id },
+        );
+      }
+      const threadMode = multiProject
+        ? ("new_thread" as const)
+        : resolveThreadMode(input, existingTask ?? initial);
+      const keptThreadId = multiProject
+        ? null
+        : (input.threadId ??
+          (input.unbindThread === true ? null : (existingTask?.threadId ?? null)));
       // A bound thread belongs to its project, so moving the task leaves it for a new one.
       const movedOffThread =
         existingTask !== null &&
-        existingTask.projectId !== input.projectId &&
+        existingTask.projectId !== primaryProjectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
       // Refused on save rather than at run time; a disabled task can still be saved, so one
@@ -2271,7 +2438,8 @@ export const layer = Layer.effect(
         prompt: input.prompt,
         enabled,
         schedule,
-        projectId: input.projectId,
+        projectId: primaryProjectId,
+        ...(multiProject ? { projectIds } : {}),
         threadId,
         threadMode,
         // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.

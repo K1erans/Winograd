@@ -102,7 +102,7 @@ While a thread runs, or waits on subagents, watched PRs, or monitors, it leaves 
 
 **Needs a look**, above the list, shows the projects whose threads are waiting on you, have failed, or finished unread; click one to open its most urgent thread. A folded section, branch, or topic shows a colored dot for the most urgent thread it hides.
 
-**Scheduled** at the top of the sidebar swaps the thread list for your scheduled tasks and webhooks; click it again to go back. It lists them with failures marked and the time until each next run. Click one to open it in **Settings → Scheduled tasks**.
+**Schedules** at the top of the sidebar opens the Schedules page, where you can filter by project, manage recurring schedules and webhooks, and start new ones from templates.
 
 ### Filter the thread list (web/desktop)
 

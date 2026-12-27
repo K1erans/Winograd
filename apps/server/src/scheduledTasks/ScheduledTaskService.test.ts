@@ -1845,3 +1845,82 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "a multi-project scheduled task launches one thread per selected project and preserves extra projects on legacy edits",
+  () =>
+    Effect.gen(function* () {
+      const launched = yield* Ref.make<
+        Array<{ readonly projectId: ProjectId; readonly commandId: string }>
+      >([]);
+      const sql = yield* SqlClient.SqlClient;
+      const projectA = ProjectId.make("project:alpha");
+      const projectB = ProjectId.make("project:beta");
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) =>
+            Ref.update(launched, (all) => [
+              ...all,
+              { projectId: input.projectId, commandId: input.commandId },
+            ]).pipe(
+              Effect.as(makeStubLaunchResult(ThreadId.make(`thread:${input.projectId}`), input)),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const baseInput = {
+          id: ScheduledTaskId.make("task:multi-project"),
+          title: "Daily sweep",
+          prompt: "Check for issues.",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId: projectA,
+          projectIds: [projectA, projectB, projectA],
+          workspaceStrategy: { type: "worktree" as const, baseRef: "main", startFromOrigin: true },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+        };
+        const { task } = yield* service.upsert(baseInput);
+        assert.equal(task.projectId, projectA);
+        assert.deepEqual(task.projectIds, [projectA, projectB]);
+        assert.isNull(task.threadId);
+
+        const rejected = yield* Effect.exit(
+          service.upsert({
+            ...baseInput,
+            workspaceStrategy: { type: "existing_worktree", worktreePath: "/tmp/wt" },
+          }),
+        );
+        assert.equal(rejected._tag, "Failure");
+
+        yield* service.runNow({ id: task.id });
+        const runs = yield* Ref.get(launched);
+        assert.deepEqual(
+          runs.map((entry) => entry.projectId),
+          [projectA, projectB],
+        );
+        assert.equal(new Set(runs.map((entry) => entry.commandId)).size, 2);
+
+        // Older clients omit projectIds on edit; keep the stored extra projects when projectId stays the same.
+        const { projectIds: _omitted, ...legacyEdit } = baseInput;
+        const { task: afterLegacyEdit } = yield* service.upsert({
+          ...legacyEdit,
+          title: "Daily sweep (edited)",
+        });
+        assert.deepEqual(afterLegacyEdit.projectIds, [projectA, projectB]);
+
+        // New clients pass a single-element projectIds to shrink back to one project.
+        const { task: afterShrink } = yield* service.upsert({
+          ...baseInput,
+          projectIds: [projectB],
+        });
+        assert.equal(afterShrink.projectId, projectB);
+        assert.isUndefined(afterShrink.projectIds);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

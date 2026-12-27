@@ -1,4 +1,5 @@
 import {
+  scheduledTaskProjectIds,
   scheduledTaskThreadMode,
   type EnvironmentId,
   type ModelSelection,
@@ -11,6 +12,7 @@ import {
   type ServerProviderModel,
   type ThreadId,
 } from "@t3tools/contracts";
+import { normalizeScheduledTaskDraftProjectIds } from "@t3tools/client-runtime/scheduled-task-projects";
 import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
@@ -27,6 +29,7 @@ export type ScheduledTaskDraft = {
   readonly title: string;
   readonly prompt: string;
   readonly projectId: ProjectId | null;
+  readonly projectIds: ReadonlyArray<ProjectId>;
   readonly threadId: ThreadId | null;
   readonly modelSelection: ModelSelection | null;
   readonly modelSelectionIsExplicit: boolean;
@@ -107,6 +110,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.title,
     draft.prompt,
     draft.projectId,
+    draft.projectIds,
     draft.threadId,
     draft.modelSelection?.instanceId,
     draft.modelSelection?.model,
@@ -168,18 +172,58 @@ export function changeDraftProject(
   draft: ScheduledTaskDraft,
   projectId: ProjectId,
 ): ScheduledTaskDraft {
-  if (projectId === draft.projectId) return draft;
+  return changeDraftProjects(draft, [projectId]);
+}
+
+/** Updates the draft's selected projects, enforcing single-project-only thread and checkout constraints. */
+export function changeDraftProjects(
+  draft: ScheduledTaskDraft,
+  nextProjectIds: ReadonlyArray<ProjectId>,
+): ScheduledTaskDraft {
+  const projectIds = normalizeScheduledTaskDraftProjectIds(nextProjectIds);
+  const projectId = projectIds[0] ?? null;
+  if (
+    projectIds.length === draft.projectIds.length &&
+    projectIds.every((id, index) => id === draft.projectIds[index]) &&
+    projectId === draft.projectId
+  ) {
+    return draft;
+  }
   const saved = draft.task;
-  if (saved && projectId === saved.projectId) {
+  if (projectIds.length > 1) {
+    const unbound = unbindDraftFromThread(draft);
+    return {
+      ...unbound,
+      projectId,
+      projectIds,
+      threadMode: "new_thread",
+      ...(unbound.workspace === "existing_worktree"
+        ? { workspace: "worktree" as const, checkoutPath: "", startFromOrigin: true }
+        : {}),
+    };
+  }
+  if (
+    saved &&
+    projectIds.length === 1 &&
+    projectId === saved.projectId &&
+    scheduledTaskProjectIds(saved).length === 1
+  ) {
     const restored = {
       ...draft,
       ...workspaceDraft(saved.workspaceStrategy),
       projectId,
+      projectIds,
       threadId: saved.threadId,
     };
     return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
-  return { ...unbindDraftFromThread(draft), projectId, baseRef: "", checkoutPath: "" };
+  return {
+    ...unbindDraftFromThread(draft),
+    projectId,
+    projectIds,
+    baseRef: "",
+    checkoutPath: "",
+  };
 }
 
 export function createDraft(
@@ -191,6 +235,7 @@ export function createDraft(
     title: "",
     prompt: "",
     projectId,
+    projectIds: projectId === null ? [] : [projectId],
     threadId: null,
     modelSelection,
     modelSelectionIsExplicit: false,
@@ -213,6 +258,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     title: task.title,
     prompt: task.prompt,
     projectId: task.projectId,
+    projectIds: scheduledTaskProjectIds(task),
     threadId: task.threadId,
     modelSelection: task.modelSelection,
     modelSelectionIsExplicit: true,
@@ -237,7 +283,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["gateScript"],
   ["modelSelection", "modelSelectionIsExplicit"],
 ];
-const DESTINATION_FIELDS = ["projectId", "threadId", "threadMode"] as const;
+const DESTINATION_FIELDS = ["projectId", "projectIds", "threadId", "threadMode"] as const;
 const WORKSPACE_FIELDS = ["workspace", "baseRef", "checkoutPath", "startFromOrigin"] as const;
 
 const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
@@ -312,8 +358,8 @@ export function rebaseScheduledTaskEditorSession(
   const remote = editDraft(task);
   // A workspace belongs to its project, so a project changed on either side takes it along.
   const destinationGroups: FieldGroups<ScheduledTaskDraft> =
-    remote.projectId === session.base.projectId &&
-    session.draft.projectId === session.base.projectId
+    sameValue(remote.projectIds, session.base.projectIds) &&
+    sameValue(session.draft.projectIds, session.base.projectIds)
       ? [DESTINATION_FIELDS, WORKSPACE_FIELDS]
       : [[...DESTINATION_FIELDS, ...WORKSPACE_FIELDS]];
   const fields = rebaseFields(
