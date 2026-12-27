@@ -35,6 +35,7 @@ export const installAppIdleMonitor = Effect.fn("desktop.ipc.updates.installAppId
             case "rawKeyDown":
             case "keyDown":
             case "mouseDown":
+            case "mouseMove":
             case "mouseWheel":
             case "gestureScrollUpdate":
             case "touchStart":
@@ -91,12 +92,23 @@ export const downloadUpdate = DesktopIpc.makeIpcMethod({
 export const installUpdate = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.UPDATE_INSTALL_CHANNEL,
   /** A version installs only that downloaded build, never one that replaced it. */
-  payload: Schema.UndefinedOr(Schema.String),
+  payload: Schema.Union([
+    Schema.UndefinedOr(Schema.String),
+    Schema.Struct({
+      expectedVersion: Schema.optionalKey(Schema.String),
+      allowRedownload: Schema.optionalKey(Schema.Boolean),
+    }),
+  ]),
   result: DesktopUpdateActionResultSchema,
-  handler: Effect.fn("desktop.ipc.updates.install")(function* (expectedVersion) {
+  handler: Effect.fn("desktop.ipc.updates.install")(function* (input) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+    const expectedVersion = typeof input === "object" ? input.expectedVersion : input;
+    const allowRedownload = typeof input === "object" ? input.allowRedownload : undefined;
     if (expectedVersion === undefined) return yield* updates.install;
-    const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
+    const { accepted, completed, state } = yield* updates.installPrepared(
+      expectedVersion,
+      allowRedownload === undefined ? undefined : { allowRedownload },
+    );
     return { accepted, completed, state };
   }),
 });

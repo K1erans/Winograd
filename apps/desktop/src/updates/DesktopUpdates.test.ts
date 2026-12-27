@@ -813,14 +813,45 @@ describe("DesktopUpdates", () => {
         ]);
         assert.equal(harness.updateRestartMarkers.size, 0);
         assert.isUndefined(harness.updateInProgressMarker());
-        assert.equal(harness.installRecords.size, 1);
+        assert.equal(harness.installRecords.size, 0);
         assert.equal(result.state.refusedInstallVersion, "1.2.4");
         yield* updates.check("poll");
         assert.equal((yield* updates.getState).refusedInstallVersion, "1.2.4");
-        assert.isTrue((yield* updates.install).accepted);
+        yield* updates.setChannel("nightly");
+        yield* updates.setChannel("latest");
+        assert.equal((yield* updates.getState).refusedInstallVersion, "1.2.4");
+        assert.isUndefined((yield* updates.getState).notAppliedVersion);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "installPrepared with allowRedownload:false clears a missing download without re-downloading",
+    () => {
+      const harness = makeHarness();
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-downloaded", {
+            version: "1.2.4",
+            downloadedFile: "/cache/1.2.4.dmg",
+          });
+          yield* flushCallbacks;
+          harness.deletedFiles.add("/cache/1.2.4.dmg");
+
+          const result = yield* updates.installPrepared("1.2.4", { allowRedownload: false });
+          assert.isFalse(result.accepted);
+          assert.equal(result.state.status, "available");
+          assert.equal(result.state.availableVersion, "1.2.4");
+          assert.isNull(result.state.downloadedVersion);
+          assert.equal(harness.downloadCount(), 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("a quit that begins during an install survives the install failing", () =>
     Effect.gen(function* () {

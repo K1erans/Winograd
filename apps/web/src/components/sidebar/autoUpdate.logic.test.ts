@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AUTO_UPDATE_IDLE_MS,
   type AutoUpdateInput,
+  autoDownloadVersion,
   autoLocalUpdateVersion,
   autoUpdateOffReason,
   autoUpdateTargetKeys,
@@ -116,6 +117,43 @@ describe("autoUpdate.logic", () => {
         }),
       ),
     ).toBe("1.0.2");
+    expect(
+      autoDownloadVersion(
+        desktopState({
+          status: "available",
+          availableVersion: "1.0.1",
+          notAppliedVersion: "1.0.1",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      autoDownloadVersion(
+        desktopState({
+          status: "available",
+          availableVersion: "1.0.1",
+          refusedInstallVersion: "1.0.1",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      autoDownloadVersion(
+        desktopState({
+          status: "available",
+          availableVersion: "1.0.1",
+          errorContext: "download",
+          canRetry: true,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      autoDownloadVersion(
+        desktopState({
+          status: "available",
+          availableVersion: "1.0.2",
+          notAppliedVersion: "1.0.1",
+        }),
+      ),
+    ).toBe("1.0.2");
   });
 
   it("downloads an available build before waiting on threads", () => {
@@ -181,6 +219,17 @@ describe("autoUpdate.logic", () => {
     expect(
       decideAutoUpdate(baseInput({ runKeys: ["app@1.0.2"], attempts: twice, now: t0 + 10_000 })),
     ).toEqual({ kind: "run", keys: ["app@1.0.2"] });
+
+    // A newly connected server runs on its own without pulling backed-off targets back in.
+    expect(
+      decideAutoUpdate(
+        baseInput({
+          runKeys: ["app@1.0.1", "server:a@1.0.1", "server:b@1.0.1"],
+          attempts: recordAutoUpdateAttempts(once, ["server:a@1.0.1"], t0),
+          now: t0 + 60_000,
+        }),
+      ),
+    ).toEqual({ kind: "run", keys: ["server:b@1.0.1"] });
   });
 
   it("only allows automatic server updates on boot services that support staging and idle checks", () => {

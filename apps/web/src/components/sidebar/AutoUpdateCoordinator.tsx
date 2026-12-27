@@ -22,13 +22,16 @@ import {
   type AutoUpdateDecision,
   autoDownloadVersion,
   autoLocalUpdateVersion,
+  autoUpdateLocalKey,
   autoUpdateOffReason,
+  autoUpdateServerKey,
   autoUpdateTargetKeys,
   canAutomaticallyUpdateServer,
   decideAutoUpdate,
   describeAutoUpdateStatus,
   desktopRestartTargets,
   isAppIdleForUpdate,
+  isAutoUpdateKeyDue,
   recordAutoUpdateAttempts,
 } from "./autoUpdate.logic";
 import {
@@ -90,13 +93,6 @@ function AutoUpdateRunner() {
   const everything = useUpdateEverything(localVersion, undefined, false, { automatic: true });
   const runActive = isUpdateRunInFlight(useUpdateEverythingRun());
 
-  const restarting = everything.restarts.map((machine) => machine.environmentId);
-  const guarded =
-    localVersion === null
-      ? restarting
-      : desktopRestartTargets(restarting, everything.presentationById);
-  const blockersKey = environmentIdsKey([...guarded]);
-  const restartBlockers = useAtomValue(restartBlockerCountAtom(blockersKey));
   const [now, setNow] = useState(Date.now);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the idle and retry gates advance with time, not with atoms
@@ -104,6 +100,26 @@ function AutoUpdateRunner() {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+
+  const dueLocalVersion =
+    localVersion !== null && isAutoUpdateKeyDue(attempts, autoUpdateLocalKey(localVersion), now)
+      ? localVersion
+      : null;
+  const dueServers = everything.servers.filter((server) =>
+    isAutoUpdateKeyDue(
+      attempts,
+      autoUpdateServerKey(server.environmentId, server.targetVersion),
+      now,
+    ),
+  );
+  const dueServerIds = new Set(dueServers.map((server) => server.environmentId));
+  const restarting = dueServers.map((server) => server.environmentId);
+  const guarded =
+    dueLocalVersion === null
+      ? restarting
+      : desktopRestartTargets(restarting, everything.presentationById);
+  const blockersKey = environmentIdsKey([...guarded]);
+  const restartBlockers = useAtomValue(restartBlockerCountAtom(blockersKey));
 
   const decision = decideAutoUpdate({
     offReason: autoUpdateOffReason({ appVersion: APP_VERSION, state, managedDenial }, messages),
@@ -151,6 +167,7 @@ function AutoUpdateRunner() {
 
     const options: UpdateEverythingRunOptions = {
       only: "restarts",
+      serverIds: dueServerIds,
       restartDelayMs: AUTO_UPDATE_RESTART_DELAY_MS,
       canRestart: async () => {
         if (
@@ -163,7 +180,7 @@ function AutoUpdateRunner() {
           appAtomRegistry.get(desktopUpdateStateAtom),
           () => null,
         );
-        if (!localVersion || autoLocalUpdateVersion(latest) !== localVersion) return false;
+        if (!dueLocalVersion || autoLocalUpdateVersion(latest) !== dueLocalVersion) return false;
         // Connections can come up during staging and the countdown without any user input.
         const affected = desktopRestartTargets(
           guarded,
@@ -193,10 +210,10 @@ function AutoUpdateRunner() {
           ? null
           : describeAutoUpdateStatus({ kind: "wait-threads", count: liveCount }, String, messages);
       },
-      ...(localVersion !== null
+      ...(dueLocalVersion !== null
         ? {
             installLocal: (reportError, version) =>
-              installLocalUpdate(bridge, version, reportError),
+              installLocalUpdate(bridge, version, reportError, { allowRedownload: false }),
           }
         : {}),
     };

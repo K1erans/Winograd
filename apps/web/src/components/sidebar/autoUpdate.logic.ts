@@ -72,9 +72,15 @@ export function autoLocalUpdateVersion(state: DesktopUpdateState | null): string
 
 /** The version a download would fetch, when downloading is this app's next step. */
 export function autoDownloadVersion(state: DesktopUpdateState | null): string | null {
-  return state && resolveDesktopUpdateButtonAction(state) === "download"
-    ? state.availableVersion
-    : null;
+  if (!state || resolveDesktopUpdateButtonAction(state) !== "download") return null;
+  if (
+    state.errorContext === "download" ||
+    state.availableVersion === state.notAppliedVersion ||
+    state.availableVersion === state.refusedInstallVersion
+  ) {
+    return null;
+  }
+  return state.availableVersion;
 }
 
 // A tunnel can own the server even when another saved route is listed first.
@@ -114,6 +120,14 @@ export function canAutomaticallyUpdateServer(
   );
 }
 
+export function autoUpdateLocalKey(version: string): string {
+  return `app@${version}`;
+}
+
+export function autoUpdateServerKey(environmentId: EnvironmentId, targetVersion: string): string {
+  return `server:${environmentId}@${targetVersion}`;
+}
+
 export function autoUpdateTargetKeys({
   localVersion,
   servers,
@@ -125,8 +139,8 @@ export function autoUpdateTargetKeys({
   }>;
 }): ReadonlyArray<string> {
   return [
-    ...(localVersion === null ? [] : [`app@${localVersion}`]),
-    ...servers.map((server) => `server:${server.environmentId}@${server.targetVersion}`),
+    ...(localVersion === null ? [] : [autoUpdateLocalKey(localVersion)]),
+    ...servers.map((server) => autoUpdateServerKey(server.environmentId, server.targetVersion)),
   ];
 }
 
@@ -155,6 +169,14 @@ function nextAutoUpdateDueAt(attempt: AutoUpdateAttempt | undefined): number {
 
 function isAutoUpdateDue(attempt: AutoUpdateAttempt | undefined, now: number): boolean {
   return now >= nextAutoUpdateDueAt(attempt);
+}
+
+export function isAutoUpdateKeyDue(
+  attempts: AutoUpdateAttempts,
+  key: string,
+  now: number,
+): boolean {
+  return isAutoUpdateDue(attempts.get(key), now);
 }
 
 export function recordAutoUpdateAttempts(
@@ -197,7 +219,8 @@ export function decideAutoUpdate(input: AutoUpdateInput): AutoUpdateDecision {
   if (input.downloading) return { kind: "busy" };
 
   const due = (key: string) => isAutoUpdateDue(input.attempts.get(key), input.now);
-  if (!input.runKeys.some(due)) {
+  const dueKeys = input.runKeys.filter(due);
+  if (dueKeys.length === 0) {
     const waiting = [...(downloadKey === null ? [] : [downloadKey]), ...input.runKeys];
     return waiting.length === 0
       ? { kind: "current" }
@@ -209,7 +232,7 @@ export function decideAutoUpdate(input: AutoUpdateInput): AutoUpdateDecision {
 
   if (input.restartBlockers === null) return { kind: "wait-sync" };
   if (input.restartBlockers > 0) return { kind: "wait-threads", count: input.restartBlockers };
-  return { kind: "run", keys: input.runKeys };
+  return { kind: "run", keys: dueKeys };
 }
 
 export function describeAutoUpdateStatus(

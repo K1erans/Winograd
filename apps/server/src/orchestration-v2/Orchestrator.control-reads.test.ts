@@ -724,6 +724,37 @@ it.effect("refuses a run during automatic restart without recording a rejection 
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
     yield* send;
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+
+    // Resuming a held queue (run.updated -> active) is also blocked while handoff holds the gate.
+    const firstRunId = (yield* projections.getThreadProjection(threadId)).runs[0]!.id;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("queue-before-interrupt"),
+      threadId,
+      messageId: MessageId.make("queue-before-interrupt"),
+      text: "Queued follow-up",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("interrupt-before-handoff"),
+      threadId,
+      runId: firstRunId,
+      holdQueue: true,
+    });
+    const resume = orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("resume-during-restart"),
+      threadId,
+    });
+    const resumeRejection = yield* gate.handoff(resume).pipe(Effect.flip);
+    assert.equal(resumeRejection._tag, "OrchestratorCommandRejectedError");
+    assert.isTrue((yield* projections.getThreadProjection(threadId)).runs[1]?.queueHeld);
+    yield* resume;
+    assert.equal((yield* projections.getThreadProjection(threadId)).runs[1]?.status, "starting");
   }).pipe(Effect.provide(Layer.merge(layerTest, ServerUpdateGate.layer))),
 );
 

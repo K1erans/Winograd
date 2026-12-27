@@ -64,6 +64,7 @@ export type ReportLocalUpdateError = (title: string, description: string) => voi
 
 export interface UpdateEverythingRunOptions {
   readonly only?: "restarts";
+  readonly serverIds?: ReadonlySet<EnvironmentId>;
   readonly downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
   readonly resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
   readonly installLocal?: (
@@ -168,6 +169,7 @@ export function useUpdateEverything(
     restarts,
     run: async ({
       only,
+      serverIds,
       downloadLocal,
       resolveInstallVersion,
       installLocal,
@@ -177,7 +179,10 @@ export function useUpdateEverything(
     }: UpdateEverythingRunOptions) => {
       // A second run would replace this one's progress and register a second restart countdown.
       if (isUpdateEverythingRunInFlight()) return;
-      const servers = availableServers;
+      const servers =
+        serverIds === undefined
+          ? availableServers
+          : availableServers.filter((server) => serverIds.has(server.environmentId));
       const providers = only === "restarts" ? noProviders : availableProviders;
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {

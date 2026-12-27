@@ -276,6 +276,7 @@ export function getDesktopUpdateActionError(
 export async function installDesktopUpdate(
   bridge: Pick<DesktopBridge, "installUpdate" | "onUpdateState">,
   expectedVersion?: string,
+  options?: { readonly allowRedownload?: boolean },
 ): Promise<DesktopUpdateActionResult> {
   let awaitingFailure = false;
   let reportFailure: (state: DesktopUpdateState) => void = () => {};
@@ -289,7 +290,7 @@ export async function installDesktopUpdate(
   });
 
   try {
-    const result = await bridge.installUpdate(expectedVersion);
+    const result = await bridge.installUpdate(expectedVersion, options);
 
     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
       return result;

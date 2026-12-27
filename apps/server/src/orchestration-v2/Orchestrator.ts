@@ -29,6 +29,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
@@ -22055,7 +22056,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-    const committed = commitInput.events.some((event) => event.type === "run.created")
+    const startsRunWork = commitInput.events.some(
+      (event) =>
+        event.type === "run.created" ||
+        (event.type === "run.updated" &&
+          ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some(
+            (status) => status === event.payload.status,
+          )),
+    );
+
+    const committed = startsRunWork
       ? yield* updates.admit(commit).pipe(
           Effect.flatMap((result) =>
             Effect.fromOption(

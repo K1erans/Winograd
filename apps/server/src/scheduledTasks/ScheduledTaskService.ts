@@ -33,6 +33,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -598,6 +599,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
+    const updateGate = yield* ServerUpdateGate.ServerUpdateGate;
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -2244,27 +2246,32 @@ export const layer = Layer.effect(
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
-            Effect.suspend(() => {
-              // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
-              return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled", undefined, slot);
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+            updateGate
+              .admit(
+                Effect.suspend(() => {
+                  // A missed slot does not skip a later one the server is back in time for.
+                  const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
+                    ? currentFixedTimeSlot(task.schedule, now)
+                    : dueAt;
+                  return slot === null
+                    ? rescheduleMissedRun(
+                        task,
+                        now,
+                        "missed",
+                        "Missed a scheduled run because the server was not running at that time.",
+                      )
+                    : runTask(task, "scheduled", undefined, slot);
+                }),
+              )
+              .pipe(
+                Effect.asVoid,
+                Effect.catch((cause) =>
+                  Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+                ),
+                // Not awaited: a dispatch that never returns would hold the scheduler's
+                // permit and stop every other task. activeRuns keeps a task to one run.
+                Effect.forkIn(serviceScope, { startImmediately: true }),
               ),
-              // Not awaited: a dispatch that never returns would hold the scheduler's
-              // permit and stop every other task. activeRuns keeps a task to one run.
-              Effect.forkIn(serviceScope, { startImmediately: true }),
-            ),
           { discard: true },
         );
       },
@@ -3906,7 +3913,9 @@ export const layer = Layer.effect(
             (reserved) =>
               reserved
                 ? webhookPermit(taskId).pipe(
-                    Effect.flatMap((permit) => dispatch.pipe(permit.withPermits(1))),
+                    Effect.flatMap((permit) =>
+                      updateGate.admit(dispatch.pipe(permit.withPermits(1))).pipe(Effect.asVoid),
+                    ),
                     Effect.catch((cause) =>
                       Effect.logWarning("Pending webhook dispatch failed", { cause }),
                     ),
@@ -3947,4 +3956,4 @@ export const layer = Layer.effect(
       triggerWebhook,
     });
   }),
-);
+).pipe(Layer.provide(ServerUpdateGate.layer));

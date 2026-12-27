@@ -85,10 +85,11 @@ backends or user activity. Only boot services advertising `serverUpdateStaging` 
 `serverUpdateIdleCheck` can restart automatically. The client rechecks activity after staging and
 the server rechecks live work at handoff. Because the launcher acknowledges an update before
 stopping the old process, the [server update gate](../../apps/server/src/cloud/ServerUpdateGate.ts)
-stays shared by run commits, provider installers, and automatic handoff; a refused handoff reopens
-admission so commands can be retried. An approved desktop install is bound to its downloaded
-version (`expectedVersion`), and failed installs record `refusedInstallVersion` and retain the
-install record so automatic installs do not retry them.
+stays shared by run commits, scheduled task dispatch, provider installers, and automatic handoff;
+a refused handoff reopens admission so commands can be retried. An approved desktop install is
+bound to its downloaded version (`expectedVersion`) without re-downloading during automatic
+install, and failed installs persist `refusedInstallVersion` separately from the install record
+so automatic installs skip them without blocking manual or remote updates.
 
 ## Recovering interrupted threads
 

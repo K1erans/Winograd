@@ -200,9 +200,10 @@ export async function installLocalUpdate(
   bridge: DesktopBridge,
   expectedVersion: string,
   reportError: ReportLocalUpdateError = toastUpdateError,
+  options?: { readonly allowRedownload?: boolean },
 ): Promise<boolean> {
   try {
-    const result = await installDesktopUpdate(bridge, expectedVersion);
+    const result = await installDesktopUpdate(bridge, expectedVersion, options);
     if (result.completed && result.accepted) return true;
     const m = await getMessages();
     const actionError = getDesktopUpdateActionError(result, expectedVersion, m);

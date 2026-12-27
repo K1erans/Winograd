@@ -45,6 +45,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerUpdateGate from "../cloud/ServerUpdateGate.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -465,6 +466,78 @@ it.effect("a server stop before a one-time run is dispatched still sends it afte
       }),
     );
     assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a one-time task due during an automatic update handoff still runs after restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "once-handoff",
+        next: runAt,
+        enabled: 1,
+        status: "never",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      runAt,
+    );
+    yield* TestClock.setTime(Date.parse(runAt));
+    const handoffLaunches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* Layer.build(
+          Layer.merge(
+            makeScheduledTaskServiceLayer({
+              sql,
+              decorateLaunch: (real) => ({
+                ...real,
+                launch: (input) =>
+                  Ref.update(handoffLaunches, (all) => [
+                    ...all,
+                    input.initialMessage?.text ?? "",
+                  ]).pipe(
+                    Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-handoff"), input)),
+                  ),
+              }),
+            }),
+            ServerUpdateGate.layer,
+          ),
+        );
+        const gate = yield* ServerUpdateGate.ServerUpdateGate.pipe(Effect.provide(ctx));
+        // Accept handoff (closes the gate until the process exits), then let the task become due.
+        const handedOff = yield* gate.handoff(Effect.succeed("launcher-id"));
+        assert.isTrue(Option.isSome(handedOff));
+        yield* TestClock.adjust("6 seconds");
+      }),
+    );
+    assert.deepEqual(yield* Ref.get(handoffLaunches), []);
+
+    // Replacement server starts on the same database and runs the one-time task.
+    const restartLaunches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: (input) =>
+                Ref.update(restartLaunches, (all) => [
+                  ...all,
+                  input.initialMessage?.text ?? "",
+                ]).pipe(
+                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-handoff"), input)),
+                ),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("6 seconds");
+      }),
+    );
+    assert.deepEqual(yield* Ref.get(restartLaunches), ["Run task"]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
