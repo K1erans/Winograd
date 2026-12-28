@@ -57,6 +57,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  PuzzleIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -685,6 +686,7 @@ function surfaceTitle(
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
+    case "addon-view":
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
@@ -800,6 +802,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "addon-view":
+      return <PuzzleIcon className="size-3 shrink-0" />;
     case "device":
       switch (surface.target?.platform) {
         case "ios":

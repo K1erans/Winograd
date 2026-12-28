@@ -43,6 +43,7 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <AddonsRow />
         <PromptSuggestionsRow />
         <McpGatewayRow />
         <SimlockHostsRow />
@@ -175,6 +176,30 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function AddonsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("addons-beta")}
+      settingKeys={["addonsEnabled"]}
+      description={gt`Run add-ons from the add-ons folder of this server's T3 home. Add-ons run their own code on this machine, so install only ones you trust. While off, none load.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["addonsEnabled"]}
+          checked={settings.addonsEnabled}
+          onCheckedChange={(checked) => updateSettings({ addonsEnabled: Boolean(checked) })}
+          aria-label={gt`Add-ons`}
         />
       }
     />

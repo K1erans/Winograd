@@ -22,10 +22,17 @@ import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyle
 import {
   moveThreadDetailsBlock,
   THREAD_DETAILS_BLOCKS,
-  type ThreadDetailsBlockId,
+  type AddonThreadDetailsItem,
 } from "./threadDetailsItems";
 
-type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
+type BuiltInBlock = (typeof THREAD_DETAILS_BLOCKS)[number];
+
+// An add-on row is a block of its own, named by its descriptor's label and never in a group.
+interface Block {
+  readonly id: string;
+  readonly group: BuiltInBlock["group"];
+  readonly name: string;
+}
 
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
@@ -45,8 +52,9 @@ function sameIdsAsBefore(ids: string[]) {
 
 /** Renders the card's blocks in the saved order; each one drags by the grip in its left gutter. */
 export function ThreadDetailsBlocks(props: {
-  readonly order: ReadonlyArray<ThreadDetailsBlockId>;
-  readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
+  readonly order: ReadonlyArray<string>;
+  readonly blocks: Readonly<Record<string, ReactNode>>;
+  readonly addonItems: ReadonlyArray<AddonThreadDetailsItem>;
   readonly density: "full" | "compact" | "essential";
 }) {
   const gt = useGT();
@@ -61,9 +69,19 @@ export function ThreadDetailsBlocks(props: {
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
 
+  const findBlock = (id: string | number): Block | undefined => {
+    const addon = props.addonItems.find((item) => item.id === id);
+
+    const builtIn = THREAD_DETAILS_BLOCKS.find((block) => block.id === id);
+
+    if (builtIn) return { id: builtIn.id, group: builtIn.group, name: m(builtIn.label) };
+
+    return addon && { id: addon.id, group: null, name: addon.label };
+  };
+
   const shown = props.order
-    .filter((id) => props.blocks[id] !== null)
-    .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
+    .filter((id) => props.blocks[id] !== null && props.blocks[id] !== undefined)
+    .flatMap((id) => findBlock(id) ?? []);
 
   // Neighbors of one group share a section, as the card laid them out before blocks could move.
   const runs: Block[][] = [];
@@ -80,9 +98,9 @@ export function ThreadDetailsBlocks(props: {
   const syncHiddenBlocks = () => {
     const blocks = listRef.current?.querySelectorAll<HTMLElement>("[data-thread-details-block-id]");
 
-    const hidden = [...(blocks ?? [])]
-      .filter((block) => block.getClientRects().length === 0)
-      .map((block) => block.dataset.threadDetailsBlockId!);
+    const hidden = [...(blocks ?? [])].flatMap((block) =>
+      block.getClientRects().length === 0 ? [block.dataset.threadDetailsBlockId!] : [],
+    );
 
     setHiddenWhileDragging((current) =>
       current.size === hidden.length && hidden.every((id) => current.has(id))
@@ -99,8 +117,9 @@ export function ThreadDetailsBlocks(props: {
     updateClientSettings({
       threadDetailsOrder: moveThreadDetailsBlock(
         props.order,
-        event.active.id as ThreadDetailsBlockId,
-        event.over.id as ThreadDetailsBlockId,
+        String(event.active.id),
+        String(event.over.id),
+        props.addonItems,
       ),
     });
   };
@@ -112,9 +131,7 @@ export function ThreadDetailsBlocks(props: {
   );
 
   const blockName = (id: string | number) => {
-    const block = THREAD_DETAILS_BLOCKS.find((candidate) => candidate.id === id);
-
-    return block ? m(block.label) : String(id);
+    return findBlock(id)?.name ?? String(id);
   };
 
   return (
@@ -145,7 +162,7 @@ export function ThreadDetailsBlocks(props: {
       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
         syncHiddenBlocks();
-        setDragged(THREAD_DETAILS_BLOCKS.find((block) => block.id === event.active.id) ?? null);
+        setDragged(findBlock(event.active.id) ?? null);
       }}
       onDragMove={syncHiddenBlocks}
       onDragEnd={handleDragEnd}
@@ -173,7 +190,8 @@ export function ThreadDetailsBlocks(props: {
                 className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
               >
                 <BlockGrip
-                  block={block}
+                  id={block.id}
+                  name={block.name}
                   inset={group === null ? "section" : "row"}
                   disabled={hiddenWhileDragging.has(block.id)}
                 />
@@ -225,7 +243,7 @@ export function ThreadDetailsBlocks(props: {
               )}
             >
               <GripVerticalIcon className="size-3 text-muted-foreground" aria-hidden />
-              {m(dragged.label)}
+              {dragged.name}
             </div>
           ) : null}
         </DragOverlay>,
@@ -237,12 +255,12 @@ export function ThreadDetailsBlocks(props: {
 
 // Memoized: grips are built in a loop, where the compiler cannot cache their elements.
 const BlockGrip = memo(function BlockGrip(props: {
-  readonly block: Block;
+  readonly id: string;
+  readonly name: string;
   readonly inset: "section" | "row";
   readonly disabled: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
 
   const {
     attributes,
@@ -254,7 +272,7 @@ const BlockGrip = memo(function BlockGrip(props: {
     index,
     activeIndex,
   } = useSortable({
-    id: props.block.id,
+    id: props.id,
     disabled: { draggable: props.disabled, droppable: props.disabled },
   });
 
@@ -283,7 +301,7 @@ const BlockGrip = memo(function BlockGrip(props: {
         style={{ position: "absolute" }}
         {...attributes}
         {...listeners}
-        aria-label={gt`Move ${{ name: m(props.block.label) }}`}
+        aria-label={gt`Move ${{ name: props.name }}`}
         className={cn(
           "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           // A section's grip centers on its first row, which is 24px tall in compact sections.

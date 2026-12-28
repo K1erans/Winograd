@@ -62,8 +62,10 @@ model.
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or
   a runtime-mode ceiling rather than raw scopes. Every non-`/mcp` HTTP and WebSocket route rejects
   `mcp-client` sessions (except the read-only thread relay and client-pairing routes restricted to
-  [peer links](./05_remote.md#peer-links)). Every MCP tool must statically declare its access level in
-  [`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts), and thread-only tools must still
+  [peer links](./05_remote.md#peer-links)). Every built-in MCP tool must statically declare its access level in
+  [`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts). Add-on tools are registered at
+  runtime and pass `checkDynamicTool` instead: a read op is checked like a read, and a write op
+  needs the broadest access and is refused for linked callers. Thread-only tools must still
   refuse outside callers in handlers—hiding from tool listings is only discovery. A workflow run
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or

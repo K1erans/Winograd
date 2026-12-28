@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/skills"
   | "/settings/tools"
+  | "/settings/addons"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -120,6 +121,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
+  "/settings/addons": msg("Add-ons"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/local-mirrors": msg("Local Mirrors"),
@@ -168,6 +170,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/skills",
       "/settings/tools",
+      "/settings/addons",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -644,6 +647,13 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "workflows-beta",
     scope: "environment",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
+  },
+  {
+    id: "addons-beta",
+    title: msg("Add-ons"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta add-on addon extension plugin script custom code css theme paste")],
   },
   {
     id: "prompt-suggestions-beta",
@@ -1277,6 +1287,23 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "addons",
+    title: msg("Add-ons"),
+    to: "/settings/addons",
+    scope: "environment",
+    searchTerms: [
+      msg("addon extension plugin script custom code css restyle theme commands rows views mcp"),
+    ],
+  },
+  {
+    id: "addons-install",
+    title: msg("Add an add-on"),
+    to: "/settings/addons",
+    targetId: "addons",
+    scope: "environment",
+    searchTerms: [msg("install paste code source remove edit logs enable disable")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1755,6 +1782,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/addons": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

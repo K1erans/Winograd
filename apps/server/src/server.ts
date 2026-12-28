@@ -97,6 +97,9 @@ import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts"
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as AddonBridgeLive from "./addons/AddonBridgeLive.ts";
+import * as AddonHost from "./addons/AddonHost.ts";
+import * as AddonProviders from "./addons/AddonProviders.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -989,6 +992,25 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+// Above the orchestration its bridge reads; clients (WebSocket) and agents (/mcp) share one host.
+// Request handlers reach it, so it is provided around the served routes, not inside them.
+const layerAddons = AddonProviders.layer.pipe(
+  Layer.provideMerge(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+
+        return AddonHost.layer({
+          forcedOff: config.addonsOff === true,
+          addonsDir: config.addonsDir,
+          addonsDataDir: config.addonsDataDir,
+        });
+      }),
+    ),
+  ),
+  Layer.provideMerge(AddonBridgeLive.layer),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1575,6 +1597,7 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(layerAddons),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(

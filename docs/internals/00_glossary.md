@@ -45,3 +45,10 @@ Skip are defined in the root [GLOSSARY.md](../../GLOSSARY.md).
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |
 | Checkpoint        | A saved workspace state used for diffs and restore, stored as a hidden Git ref.                              |
+
+## Add-ons
+
+| Term   | Meaning                                                                                                                                                                                            |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add-on | One TypeScript file in an environment's add-ons folder. It adds settings, ops, UI, and triggers to that environment. Server code in it is trusted like the OS user. See [add-ons](./18_addons.md). |
+| Op     | A named server operation an add-on declares, with an access level, an input schema, and a `run` function that returns plain data. Buttons, commands, views, schedules, and MCP tools all call ops. |

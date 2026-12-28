@@ -67,6 +67,11 @@ const noBrowserFlag = Flag.Boolean("no-browser").pipe(
   Flag.optional,
 );
 
+const noAddonsFlag = Flag.Boolean("no-addons").pipe(
+  Flag.withDescription("Start with every add-on off (equivalent to T3CODE_ADDONS_OFF=1)."),
+  Flag.optional,
+);
+
 const bootstrapFdFlag = Flag.Int("bootstrap-fd").pipe(
   Flag.withSchema(Schema.Int),
   Flag.withDescription("Read one-time bootstrap secrets from the given file descriptor."),
@@ -189,6 +194,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("T3CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  addonsOff: Config.Boolean("T3CODE_ADDONS_OFF").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("T3CODE_DEV_AUTH_TOKEN").pipe(
@@ -225,6 +234,7 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
+  readonly noAddons: Option.Option<boolean>;
 }
 
 export interface CliAuthLocationFlags {
@@ -260,6 +270,7 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  noAddons: noAddonsFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(
@@ -325,6 +336,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
+    noAddons: flags.noAddons ?? Option.none(),
   } satisfies CliServerFlags;
 
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
@@ -453,6 +465,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       Option.fromUndefinedOr(env.logWebSocketEvents),
     ),
     () => Boolean(devUrl),
+  );
+
+  const addonsOff = Option.getOrElse(
+    resolveOptionPrecedence(normalizedFlags.noAddons, Option.fromUndefinedOr(env.addonsOff)),
+    () => false,
   );
 
   const tailscaleServeEnabled = Option.getOrElse(
@@ -618,6 +635,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
 
   if (privateNetworkOnly) config.privateNetworkOnly = privateNetworkOnly;
 
+  if (addonsOff) config.addonsOff = true;
+
   if (devAuthToken !== undefined) config.devAuthToken = devAuthToken;
 
   if (desktopBootstrapSecret !== undefined) config.desktopBootstrapSecret = desktopBootstrapSecret;
@@ -652,6 +671,7 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
+      noAddons: Option.none(),
     },
     cliLogLevel,
     options,

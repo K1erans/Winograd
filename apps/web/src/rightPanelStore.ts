@@ -36,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "addon-view",
 ] as const;
 
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
@@ -122,7 +123,34 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  | AddonViewSurface;
+
+/** An add-on's thread view, titled as its view descriptor was when opened. */
+export type AddonViewSurface = {
+  id: `addon-view:${string}`;
+  kind: "addon-view";
+  environmentId: string;
+  addonId: string;
+  viewId: string;
+  threadId: string;
+  title: string;
+};
+
+const isNonEmptyString = (value: unknown): value is string =>
+  Predicate.isString(value) && value !== "";
+
+function addonViewSurface(target: Omit<AddonViewSurface, "id" | "kind">): AddonViewSurface {
+  return {
+    id: `addon-view:${encodeURIComponent(target.environmentId)}:${target.addonId}:${encodeURIComponent(target.viewId)}`,
+    kind: "addon-view",
+    environmentId: target.environmentId,
+    addonId: target.addonId,
+    viewId: target.viewId,
+    threadId: target.threadId,
+    title: target.title,
+  };
+}
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -209,7 +237,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "addon-view"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -253,6 +288,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
   ) => void;
+  /** Opens an add-on's thread view as a tab, retitled when its descriptor's title changed. */
+  openAddonView: (ref: ScopedThreadRef, target: Omit<AddonViewSurface, "id" | "kind">) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -301,7 +338,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "addon-view"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -340,6 +384,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "addon-view"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -452,7 +497,7 @@ function issueSurface(target: IssueSurfaceTarget): IssueSurface {
 export function withPullRequestUrlHost<
   T extends { readonly host?: string | undefined; readonly url?: string; readonly number: number },
 >(target: T): T {
-  if (typeof target.host === "string" || typeof target.url !== "string") return target;
+  if (Predicate.isString(target.host) || !Predicate.isString(target.url)) return target;
   const link = sourceControlClients.parseChangeRequestUrl(target.url)?.link;
 
   return link === undefined || link.number !== target.number
@@ -875,6 +920,19 @@ export function migratePersistedRightPanelState(persistedState: Schema.Json): Ri
                     ];
                   }
 
+                  if (surface.kind === "addon-view") {
+                    const { environmentId, addonId, viewId, threadId, title } = surface;
+
+                    // The view mounts these as branded ids, which refuse "".
+                    return isNonEmptyString(environmentId) &&
+                      isNonEmptyString(addonId) &&
+                      isNonEmptyString(viewId) &&
+                      isNonEmptyString(threadId) &&
+                      Predicate.isString(title)
+                      ? [addonViewSurface({ environmentId, addonId, viewId, threadId, title })]
+                      : [];
+                  }
+
                   if (surface.kind !== "terminal") return [surface];
 
                   if (
@@ -1261,6 +1319,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               isOpen: current.isOpen || current.surfaces.length === 0,
               activeSurfaceId: surface.id,
               surfaces: [surface],
+            };
+          }),
+        ),
+      openAddonView: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = addonViewSurface(target);
+            const next = upsertSurface(current, surface);
+
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
             };
           }),
         ),
@@ -1663,13 +1733,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const { [threadKey]: _previous, ...otherObservations } =
           state.terminalObservationsByThreadKey;
 
-        set({
-          ...(next === current ? {} : automaticUpdate(state, threadKey, () => next)),
-          terminalObservationsByThreadKey:
-            observedIds.length === 0
-              ? otherObservations
-              : { ...otherObservations, [threadKey]: { ids: observedIds, snapshotId } },
-        });
+        const terminalObservationsByThreadKey =
+          observedIds.length === 0
+            ? otherObservations
+            : { ...otherObservations, [threadKey]: { ids: observedIds, snapshotId } };
+
+        set(
+          next === current
+            ? { terminalObservationsByThreadKey }
+            : { ...automaticUpdate(state, threadKey, () => next), terminalObservationsByThreadKey },
+        );
       },
       show: (ref) =>
         set((state) =>
@@ -1816,8 +1889,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           ),
         ),
         terminalObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.terminalObservationsByThreadKey).filter(
-            ([, observation]) => typeof observation.snapshotId === "string",
+          Object.entries(state.terminalObservationsByThreadKey).filter(([, observation]) =>
+            Predicate.isString(observation.snapshotId),
           ),
         ),
       }),

@@ -229,6 +229,9 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
+    case "addon-view":
+      panels.openAddonView(ref, surface);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

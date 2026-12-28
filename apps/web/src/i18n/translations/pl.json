@@ -7011,6 +7011,19 @@
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
   "d8c6ecae71665200": "Ten projekt konfiguruje worktree własnym poleceniem, którego w obecnej formie nikt nie zatwierdził. To połączenie nie może go zatwierdzić: zatwierdź go z klienta, który może korzystać z terminala.",
   "10daa080e8af2b4c": "Nie udało się zatwierdzić polecenia układu worktree.",
+  "c14ef1651db95d7f": "Otwórz wątek",
+  "3bd8ae8ddafb719c": [["name"], " nie mógł tego zrobić"],
+  "dca76536fd93f573": ["Nie ma widoku o nazwie ", ["viewId"], "."],
+  "07473613bd3717d3": "Ten widok wymaga wątku, obok którego może się otworzyć.",
+  "f93da03652b8fe10": "Skopiowano do schowka",
+  "73395c448cbb9d95": "Nie udało się skopiować do schowka.",
+  "8ce3e447452f6bca": "Można otwierać tylko linki http i https.",
+  "4122e6574a6a03ff": [["name"], " zablokował(a) Twoją wiadomość."],
+  "cd6d28a99398c050": [["name"], " przepisał(a) Twoją wiadomość."],
+  "547e0772e1871aef": [
+    ["name"],
+    " nie sprawdził(a) Twojej wiadomości na czas, więc wysłano ją bez zmian."
+  ],
   "97b85134b9d73306": "Responsywny",
   "03728d59d210ff9e": "Pasek narzędzi urządzenia przeglądarki",
   "1d68e640c7feba0c": "Profil urządzenia przeglądarki",
@@ -8880,7 +8893,6 @@
   "c49b9856256d0529": "Wątek nie powiódł się",
   "3cfff9baf0809826": "Prośba gościa",
   "fdfb7966ab932a7c": "Wymagane dane",
-  "c14ef1651db95d7f": "Otwórz wątek",
   "70bdebaa3d291d3b": "Wątek niedostępny",
   "a351ebbdcf1a3f7a": "Ten wątek znajduje się w środowisku, z którym ta aplikacja nie jest połączona.",
   "54fccb6e1ebbd42a": [["label"], ":"],
@@ -10227,6 +10239,12 @@
   "516ba3b741c07f77": "Nieprawidłowe dane wejściowe uruchomienia terminala",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
+  "4d398a3833580dc1": "Widok dodatku",
+  "875564c675c1b0f8": "Nie udało się załadować tego widoku dodatku.",
+  "c0b0fc90d64f1474": "Widok opuścił swoją stronę i został zatrzymany.",
+  "12cd782d5ed4e1eb": "Nie udało się uruchomić widoku.",
+  "97adda4c2a748675": "Ładowanie",
+  "f4c27d6049e55077": "Ten widok dodatku jest niedostępny.",
   "6299380f954608f7": "Nie udało się dotrzeć do tego środowiska. Spróbuj ponownie.",
   "697606d455431465": "Ten link logowania jest niekompletny",
   "f3232d0fa98c4014": "Zamknij tę stronę i rozpocznij logowanie ponownie ze swojego agenta.",
@@ -10381,6 +10399,8 @@
   "984c25ffcae69300": "Dodaj backend",
   "08570ee0982df89d": "Parowanie...",
   "3bbae7c96b6cbfc3": "Otwórz aplikację",
+  "5bba5aea7bec2c08": "Nie udało się wyrenderować",
+  "772c0d3328785e4b": "Twoje połączenie nie może wprowadzać zmian w tym środowisku.",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -11583,6 +11603,7 @@
   ],
   "0d10fae8b000d03a": ["Przypisani: ", ["names"]],
   "42f634397f3960aa": "Pokaż w szczegółach wątku",
+  "69259b36105d386c": "Dodatki",
   "e3738ef0423ddfe7": "Przywróć domyślne",
   "6db1a671fe0d556c": "Obciążenie maszyny",
   "a249c54a2e2de3b4": "CPU",
@@ -19427,6 +19448,8 @@
   "1c1929d5704758d3": "Powiązane środowiska",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "b43641ed4dc3539a": "Przepływy pracy",
+  "654a62fc85005245": "Uruchamiaj dodatki z folderu dodatków w katalogu głównym T3 tego serwera. Dodatki wykonują własny kod na tym komputerze, więc instaluj tylko te, którym ufasz. Gdy opcja jest wyłączona, żaden się nie ładuje.",
+  "3b59c75b4debc8c1": "Dodatki",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
@@ -23282,6 +23305,7 @@
   "5100b41c18d510a4": "beta link inna maszyna vps peer agenci praca tam deleguj",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "86265a74486da450": "beta dodatek addon rozszerzenie wtyczka skrypt własny kod css motyw wklej",
   "7e4e0b984dd8e00d": "beta tab autouzupełnianie przewiduj następną wiadomość claude codex tekst widmo",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
@@ -23378,6 +23402,9 @@
   "40f5a63251631db0": "turn off disable enable hide agent skills plugins slash commands composer provider per project override inherit",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
+  "97f0c0c05e366460": "dodatek addon rozszerzenie wtyczka skrypt własny kod css stylizacja motyw polecenia wiersze widoki mcp",
+  "86c304efad64b39d": "Dodaj dodatek",
+  "b7c8ec59b1e3b03b": "zainstaluj wklej kod źródło usuń edytuj logi włącz wyłącz",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
@@ -25295,5 +25322,164 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "32eb4273c43a5e00": "Wybierz…",
+  "cf2dfeffc59ebb7c": "Ustaw",
+  "9783eb2159303bd4": "Wpisz, aby zastąpić",
+  "78b1971fec95aa11": "Wpisz, aby ustawić",
+  "b7088cd1c566d9c9": "Zastąp",
+  "4f113bb0bc732b3d": "Wyczyść",
+  "bde9e40c80e13334": ["Zapisano ", ["name"]],
+  "59283f5b210fd762": "Kod źródłowy dodatku",
+  "45739f7993c3ef21": "export default T3.addon({ … })",
+  "b9aa904cac372baf": "Wklej plik TypeScript dodatku. Zacznie działać zaraz po instalacji.",
+  "99af280a915b7091": "Zapisanie ponownie załaduje dodatek z tym kodem źródłowym.",
+  "f93626014b43d5c0": "Dodatek działa z pełnym dostępem do tego komputera",
+  "84178aee8583de5a": "Może odczytywać i zmieniać Twoje pliki, uruchamiać polecenia i korzystać z Twoich kont, tak samo jak Ty. Wklejaj tylko kod, który sam napisałeś lub któremu ufasz.",
+  "b848773fd942cc02": "Zainstaluj",
+  "e668e20586c6d778": ["Kod źródłowy ", ["name"]],
+  "bf27d1c9fa46de15": ["Logi ", ["name"]],
+  "9070772c5b5db601": "Logi dodatku",
+  "ee686cd3ebf4377d": "Plik w takiej postaci, w jakiej znajduje się na tym serwerze.",
+  "39043065802f5a4e": "Najnowsze wiersze, najnowszy na końcu.",
+  "442c27456faccba6": "Nic jeszcze nie zapisano.",
+  "b5d05d985dbdfb98": "To połączenie nie ma uprawnień do instalowania ani zmieniania dodatków w tym środowisku.",
+  "e656c70ccdb57aea": ["Nie udało się zmienić ", ["name"]],
+  "c269cf26fce2b675": ["Włącz ", ["name"]],
+  "fdcf26a33767bef3": ["Więcej dla ", ["name"]],
+  "3b77985445e264e0": "Brak połączonego środowiska",
+  "8d7b2fd9fcbb4faf": "Dodaj dodatek",
+  "83fa45a868732047": "Ładowanie dodatków…",
+  "3991dddfdee2782e": "Brak dodatków",
+  "e408293329719127": "Dodaj dodatek, wklejając jego kod.",
+  "2afe99a3974d49f1": "Dodatki są wyłączone dla tego serwera",
+  "9759622fd65e3313": [
+    "Uruchomiono go z ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "--no-addons"
+    },
+    " lub ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "T3CODE_ADDONS_OFF"
+    },
+    ", więc żaden dodatek się nie ładuje. Uruchom go ponownie bez żadnego z nich, aby używać dodatków."
+  ],
+  "dd654275794a3cc6": "Włącz Dodatki w Labs",
+  "93687e884f822998": "Dodatki są wyłączone dla tego środowiska, więc żaden się nie ładuje i nie można dodać nowych.",
+  "96a93da2b0cbb58c": "Otwórz Labs",
+  "b87e55d7a246a771": "Nadal działa ostatnia poprawna wersja.",
+  "8a135e63b19b5636": "Ustawienia",
+  "e398e4f5da6b8d8c": "Zobacz kod źródłowy",
+  "7f41545dc72a20ff": "Logi",
+  "c40c8b60e69bd0f4": "Edytuj kod źródłowy",
+  "f3f3f2f380301212": "Włącz dodatek i napraw ewentualny błąd powyżej, aby otworzyć jego ustawienia.",
+  "3273887d1aec27db": "Ten dodatek nie ma ustawień.",
+  "f163bfc1c810cbf8": ["Wiersz ", ["line"], ": ", ["message"]],
+  "0325345a208bc875": "Aktywny",
+  "88abe9b2ebf0c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " ustawienia"],
+        "many": [["count"], " ustawień"],
+        "one": [["count"], " ustawienie"],
+        "other": [["count"], " ustawień"]
+      }
+    ]
+  ],
+  "9cb093df8ef28d88": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " operacje"],
+        "many": [["count"], " operacji"],
+        "one": [["count"], " operacja"],
+        "other": [["count"], " operacji"]
+      }
+    ]
+  ],
+  "7296480cb9ca1fb1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " narzędzia MCP"],
+        "many": [["count"], " narzędzi MCP"],
+        "one": [["count"], " narzędzie MCP"],
+        "other": [["count"], " narzędzi MCP"]
+      }
+    ]
+  ],
+  "41e55266d9ff50cc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wiersze"],
+        "many": [["count"], " wierszy"],
+        "one": [["count"], " wiersz"],
+        "other": [["count"], " wierszy"]
+      }
+    ]
+  ],
+  "fba59e8acd95d5a5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " widoki"],
+        "many": [["count"], " widoków"],
+        "one": [["count"], " widok"],
+        "other": [["count"], " widoków"]
+      }
+    ]
+  ],
+  "ef8f52fd1aa8471c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pozycje menu"],
+        "many": [["count"], " pozycji menu"],
+        "one": [["count"], " pozycja menu"],
+        "other": [["count"], " pozycji menu"]
+      }
+    ]
+  ],
+  "014c37df910a7c7b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " harmonogramy"],
+        "many": [["count"], " harmonogramów"],
+        "one": [["count"], " harmonogram"],
+        "other": [["count"], " harmonogramów"]
+      }
+    ]
+  ],
+  "d2a9dc01265db59d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " dostawców"],
+        "many": [["count"], " dostawców"],
+        "one": [["count"], " dostawca"],
+        "other": [["count"], " dostawców"]
+      }
+    ]
+  ],
+  "c0ffa5b5aa3690d0": ["Hooki: ", ["hooks"]],
+  "e5ea96f9cd7ebad3": "CSS",
+  "61eb4b3061c7057d": ["Usunięto ", ["name"]],
+  "3d82e47755a19e14": ["Usunąć ", ["name"], "?"],
+  "1f2ffbbda29b2d4a": "Jego plik zostanie usunięty z tego serwera, a wszystko, co dodał, zniknie. Ustawienia i zapisane dane pozostaną, chyba że usuniesz je również.",
+  "f689ca4eac6b20a2": "Usuń także jego zapisane dane"
 }

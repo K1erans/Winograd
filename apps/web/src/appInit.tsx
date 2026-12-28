@@ -9,6 +9,7 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 import { onCurrentMessagesChange } from "gt-react";
 
+import { startAddons } from "./addons/start";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -312,6 +313,7 @@ export function startAppServices(): AppRouter {
     immediate: true,
   });
   startEnvironmentThemeRepaint();
+  startAddons(router);
   startThemeBackground();
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();

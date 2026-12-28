@@ -142,6 +142,8 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as AddonHost from "./addons/AddonHost.ts";
+import * as AddonTestkit from "./addons/AddonHost.testkit.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -947,6 +949,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+  Layer.mock(AddonHost.AddonHost)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(FeedbackStore.FeedbackStore)({}),
   Layer.mock(SecretResolver.SecretResolver)({}),
@@ -3303,4 +3306,82 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const addonTags = [WS_METHODS.addonsCallOp, WS_METHODS.addonsInstall] as const;
+
+const addonRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    // SAFETY: widens the literal tuple only to test membership of an arbitrary tag.
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof addonTags)[number]
+    > => !(addonTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+it.effect("an add-on's write op and installing an add-on need a session's broader scopes", () =>
+  Effect.gen(function* () {
+    const { host } = yield* AddonTestkit.setup({ files: ["write-op"] });
+    const browser = yield* ServerBrowser.ServerBrowser;
+
+    const clientWith = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(addonRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("addon-test"),
+              subject: "addon-test",
+              method: "browser-session-cookie",
+              scopes: [...scopes],
+            },
+            browser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                layerUnusedConfigRpcServices,
+                Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+                Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+                Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+                Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+                Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                  namedProjectsRoot: "/unused",
+                }),
+                Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+                Layer.mock(ThreadTopicService.ThreadTopicService)({}),
+                Layer.mock(ProjectRouter.ProjectRouter)({}),
+                Layer.mock(OrganizeService.OrganizeService)({}),
+                Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+                Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+                // Last, so it replaces the unused mock above.
+                Layer.succeed(AddonHost.AddonHost, host),
+              ),
+            ),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+
+    const bump = { addonId: AddonTestkit.id("write-op"), op: "bump" };
+    const reader = yield* clientWith([AuthOrchestrationReadScope]);
+    const refused = yield* reader[WS_METHODS.addonsCallOp](bump).pipe(Effect.flip);
+    assert.deepEqual(
+      [refused._tag, "reason" in refused ? refused.reason : null],
+      ["AddonRequestError", "forbidden"],
+    );
+
+    const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    assert.deepEqual(yield* operator[WS_METHODS.addonsCallOp](bump), { data: 1 });
+
+    const install = yield* operator[WS_METHODS.addonsInstall]({ source: "" }).pipe(Effect.flip);
+    assert.deepEqual(
+      [install._tag, "requiredPermission" in install ? install.requiredPermission : null],
+      ["EnvironmentAuthorizationError", AuthTerminalOperateScope],
+    );
+  }).pipe(Effect.provide(Layer.merge(layerWorkflowRpcTest, AddonTestkit.services)), Effect.scoped),
 );

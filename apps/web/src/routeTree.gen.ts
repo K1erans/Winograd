@@ -57,12 +57,14 @@ import { Route as ChatSettingsBrowserRouteImport } from './routes/_chat.settings
 import { Route as ChatSettingsBetaRouteImport } from './routes/_chat.settings.beta'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
+import { Route as ChatSettingsAddonsRouteImport } from './routes/_chat.settings.addons'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatProjectsEnvironmentIdProjectIdRouteImport } from './routes/_chat.projects.$environmentId.$projectId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatAddonsEnvironmentIdAddonIdViewIdRouteImport } from './routes/_chat.addons.$environmentId.$addonId.$viewId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -309,6 +311,11 @@ const ChatSettingsAppearanceRoute = ChatSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsAddonsRoute = ChatSettingsAddonsRouteImport.update({
+  id: '/addons',
+  path: '/addons',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsAccessRoute = ChatSettingsAccessRouteImport.update({
   id: '/access',
   path: '/access',
@@ -344,6 +351,12 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatAddonsEnvironmentIdAddonIdViewIdRoute =
+  ChatAddonsEnvironmentIdAddonIdViewIdRouteImport.update({
+    id: '/addons/$environmentId/$addonId/$viewId',
+    path: '/addons/$environmentId/$addonId/$viewId',
+    getParentRoute: () => ChatRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -366,6 +379,7 @@ export interface FileRoutesByFullPath {
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
+  '/settings/addons': typeof ChatSettingsAddonsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/beta': typeof ChatSettingsBetaRoute
@@ -398,6 +412,7 @@ export interface FileRoutesByFullPath {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/projects/': typeof ChatProjectsIndexRoute
   '/projects/$environmentId/$projectId': typeof ChatProjectsEnvironmentIdProjectIdRoute
+  '/addons/$environmentId/$addonId/$viewId': typeof ChatAddonsEnvironmentIdAddonIdViewIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -421,6 +436,7 @@ export interface FileRoutesByTo {
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
+  '/settings/addons': typeof ChatSettingsAddonsRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/beta': typeof ChatSettingsBetaRoute
@@ -453,6 +469,7 @@ export interface FileRoutesByTo {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/projects': typeof ChatProjectsIndexRoute
   '/projects/$environmentId/$projectId': typeof ChatProjectsEnvironmentIdProjectIdRoute
+  '/addons/$environmentId/$addonId/$viewId': typeof ChatAddonsEnvironmentIdAddonIdViewIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -478,6 +495,7 @@ export interface FileRoutesById {
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
+  '/_chat/settings/addons': typeof ChatSettingsAddonsRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
   '/_chat/settings/beta': typeof ChatSettingsBetaRoute
@@ -510,6 +528,7 @@ export interface FileRoutesById {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/projects/': typeof ChatProjectsIndexRoute
   '/_chat/projects/$environmentId/$projectId': typeof ChatProjectsEnvironmentIdProjectIdRoute
+  '/_chat/addons/$environmentId/$addonId/$viewId': typeof ChatAddonsEnvironmentIdAddonIdViewIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -535,6 +554,7 @@ export interface FileRouteTypes {
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
+    | '/settings/addons'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/beta'
@@ -567,6 +587,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/projects/'
     | '/projects/$environmentId/$projectId'
+    | '/addons/$environmentId/$addonId/$viewId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -590,6 +611,7 @@ export interface FileRouteTypes {
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
+    | '/settings/addons'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/beta'
@@ -622,6 +644,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/projects'
     | '/projects/$environmentId/$projectId'
+    | '/addons/$environmentId/$addonId/$viewId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -646,6 +669,7 @@ export interface FileRouteTypes {
     | '/_chat/draft/$draftId'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
+    | '/_chat/settings/addons'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
     | '/_chat/settings/beta'
@@ -678,6 +702,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/projects/'
     | '/_chat/projects/$environmentId/$projectId'
+    | '/_chat/addons/$environmentId/$addonId/$viewId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1031,6 +1056,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAppearanceRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/addons': {
+      id: '/_chat/settings/addons'
+      path: '/addons'
+      fullPath: '/settings/addons'
+      preLoaderRoute: typeof ChatSettingsAddonsRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/access': {
       id: '/_chat/settings/access'
       path: '/access'
@@ -1073,12 +1105,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/addons/$environmentId/$addonId/$viewId': {
+      id: '/_chat/addons/$environmentId/$addonId/$viewId'
+      path: '/addons/$environmentId/$addonId/$viewId'
+      fullPath: '/addons/$environmentId/$addonId/$viewId'
+      preLoaderRoute: typeof ChatAddonsEnvironmentIdAddonIdViewIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
   }
 }
 
 interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
   ChatSettingsAccessRoute: typeof ChatSettingsAccessRoute
+  ChatSettingsAddonsRoute: typeof ChatSettingsAddonsRoute
   ChatSettingsAppearanceRoute: typeof ChatSettingsAppearanceRoute
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
   ChatSettingsBetaRoute: typeof ChatSettingsBetaRoute
@@ -1113,6 +1153,7 @@ interface ChatSettingsRouteChildren {
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsAboutRoute: ChatSettingsAboutRoute,
   ChatSettingsAccessRoute: ChatSettingsAccessRoute,
+  ChatSettingsAddonsRoute: ChatSettingsAddonsRoute,
   ChatSettingsAppearanceRoute: ChatSettingsAppearanceRoute,
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
   ChatSettingsBetaRoute: ChatSettingsBetaRoute,
@@ -1162,6 +1203,7 @@ interface ChatRouteChildren {
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatProjectsIndexRoute: typeof ChatProjectsIndexRoute
   ChatProjectsEnvironmentIdProjectIdRoute: typeof ChatProjectsEnvironmentIdProjectIdRoute
+  ChatAddonsEnvironmentIdAddonIdViewIdRoute: typeof ChatAddonsEnvironmentIdAddonIdViewIdRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1180,6 +1222,8 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatProjectsIndexRoute: ChatProjectsIndexRoute,
   ChatProjectsEnvironmentIdProjectIdRoute:
     ChatProjectsEnvironmentIdProjectIdRoute,
+  ChatAddonsEnvironmentIdAddonIdViewIdRoute:
+    ChatAddonsEnvironmentIdAddonIdViewIdRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

@@ -79,6 +79,7 @@ describe("layerSettingsWatcher", () => {
         reloadSecrets: () => Effect.sync(() => void reloads++),
         rebuild: () => Effect.void,
         applySecret: () => Effect.succeed([]),
+        setExtraDrivers: () => Effect.void,
       });
 
       yield* Layer.build(

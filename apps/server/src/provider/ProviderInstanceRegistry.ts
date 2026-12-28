@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
+import { trackExtraDrivers } from "./ProviderInstanceExtraDrivers.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { Predicate } from "effect";
@@ -710,6 +711,8 @@ export const makeProviderInstanceRegistry = Effect.fn(
     input.drivers.map((driver) => [driver.driverKind, driver]),
   );
 
+  const extras = trackExtraDrivers(driversById);
+
   // Capture the enclosing scope so per-instance child scopes can be
   // attached to it at `reconcile` time. Without this, `reconcile`
   // called later (e.g. from the hydration layer) would attach child
@@ -744,9 +747,22 @@ export const makeProviderInstanceRegistry = Effect.fn(
     (configMap) =>
       semaphore.withPermits(1)(
         Ref.set(configMapRef, configMap).pipe(
-          Effect.andThen(reconcileWithR(configMap)),
+          Effect.andThen(Effect.suspend(() => reconcileWithR(extras.withDefaults(configMap)))),
           Effect.provideContext(driverContext),
         ),
+      );
+
+  const setExtraDrivers: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorApi["setExtraDrivers"] =
+    (drivers) =>
+      semaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const changed = yield* extras.replace(drivers);
+
+          if (changed.size === 0) return;
+
+          const configMap = extras.withDefaults(yield* Ref.get(configMapRef));
+          yield* reconcileWithR(configMap, extras.instancesOf(configMap, changed));
+        }).pipe(Effect.provideContext(driverContext)),
       );
 
   // Rebuilds an instance only when it was unavailable or its secrets changed, so a refresh does
@@ -757,7 +773,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
       select: (rawInstanceId: string, entry: ProviderInstanceConfig) => boolean,
       checked?: CheckedSecret,
     ) {
-      const configMap = yield* Ref.get(configMapRef);
+      const configMap = extras.withDefaults(yield* Ref.get(configMapRef));
 
       const targets = yield* Effect.filter(Object.entries(configMap), ([rawInstanceId, entry]) =>
         select(rawInstanceId, entry) && secretReferencesOf(driversById, entry).length > 0
@@ -845,7 +861,9 @@ export const makeProviderInstanceRegistry = Effect.fn(
   ) =>
     semaphore.withPermits(1)(
       Ref.get(configMapRef).pipe(
-        Effect.flatMap((configMap) => reconcileWithR(configMap, new Set(instanceIds))),
+        Effect.flatMap((configMap) =>
+          reconcileWithR(extras.withDefaults(configMap), new Set(instanceIds)),
+        ),
         Effect.provideContext(driverContext),
       ),
     );
@@ -885,7 +903,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
         Effect.gen(function* () {
           const current = yield* Ref.get(configMapRef);
 
-          if (current === input.configMap) yield* reconcileWithR(current);
+          if (current === input.configMap) yield* reconcileWithR(extras.withDefaults(current));
         }),
       );
     }).pipe(Effect.provideContext(driverContext), Effect.forkScoped);
@@ -910,6 +928,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
     reloadSecrets,
     rebuild,
     applySecret,
+    setExtraDrivers,
   };
 
   return { registry, mutator };

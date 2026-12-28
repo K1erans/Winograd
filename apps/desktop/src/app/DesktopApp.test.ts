@@ -180,6 +180,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as PreviewPasskeys.PreviewPasskeys["Service"]),
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
           configure: stub.record("menu"),
+          setAddonItems: () => Effect.void,
         }),
         Effect.provideService(
           DesktopUpdates.DesktopUpdates,

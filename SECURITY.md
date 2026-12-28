@@ -24,21 +24,22 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 ## Principals
 
-| Principal                                                                                        | How it gets in                                                           | What it may do                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
-| Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, T3 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
-| Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
-| MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
-| Linked environment (peer link)                                                                   | OAuth client `t3code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
-| Agent run by T3                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
-| Guest link                                                                                       | HMAC token for one share                                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
-| Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
-| Local Mirror ticket                                                                              | Minted with `filesystem:read` (and `filesystem:write` for mutations)     | Scoped to the `local-mirror` audience on `/api/local-mirror/*` and `/ws/local-mirror`; DPoP proof-key bound and `requireTls`-enforced when minted over HTTPS; torn down immediately on session revocation.               |
-| Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
-| T3 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
-| Managed policy                                                                                   | Admin-deployed file, read at startup                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
-| Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
+| Principal                                                                                        | How it gets in                                                                                            | What it may do                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Anyone who reaches the port                                                                      | Network                                                                                                   | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
+| Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, T3 Connect device) | Pairing, token exchange, Connect mint                                                                     | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
+| Narrow client                                                                                    | Pairing link with explicit scopes                                                                         | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
+| MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                                                           | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
+| Linked environment (peer link)                                                                   | OAuth client `t3code-peer-link`                                                                           | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
+| Agent run by T3                                                                                  | Thread's runtime mode and thread credential                                                               | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
+| Guest link                                                                                       | HMAC token for one share                                                                                  | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
+| Signed asset URL                                                                                 | Minted with `filesystem:read`                                                                             | One file, by device and inode identity, until it expires.                                                                                                                                                                |
+| Local Mirror ticket                                                                              | Minted with `filesystem:read` (and `filesystem:write` for mutations)                                      | Scoped to the `local-mirror` audience on `/api/local-mirror/*` and `/ws/local-mirror`; DPoP proof-key bound and `requireTls`-enforced when minted over HTTPS; torn down immediately on session revocation.               |
+| Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one                                  | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
+| T3 Connect relay                                                                                 | Environment link                                                                                          | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
+| Managed policy                                                                                   | Admin-deployed file, read at startup                                                                      | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
+| Add-on (server code)                                                                             | A file in the add-ons folder (installing, changing settings, and the Labs switch need `terminal:operate`) | Anything the server's OS user can do. The owner chose to run it, like an extension. Its CSS and views are untrusted content (see the last row).                                                                          |
+| Preview pages, HTML renders, file previews, agent output, add-on views and CSS                   | Rendered by clients                                                                                       | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
 ## A real finding crosses one of these
 
@@ -47,7 +48,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 2. **Scope escalation.** An RPC, HTTP route, or MCP tool running without its
    declared scope; pairing or token exchange widening a grant; an
    `mcp-client` session reaching a non-`/mcp` route; a read-only MCP grant
-   calling a write tool.
+   calling a write tool; an add-on op, called over RPC or exposed as an MCP
+   tool, running below its declared access or above the caller's runtime-mode
+   ceiling.
 3. **Mode or policy escalation.** An agent, MCP client, or peer link acting
    above its runtime-mode ceiling, `linkOrigin`, `T3-Mode-Limit`, or managed
    policy.
@@ -60,11 +63,17 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    the relay, socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
    expected environment, or a token paired over HTTPS sent over plain HTTP.
+   An add-on secret setting reaching a snapshot, view props, a log line, or any
+   client. Secrets stay on the server and are read only with `ctx.secrets.get`.
 7. **Impersonation and egress.** Another process or the relay impersonating an
    environment; endpoint discovery, previews, or webhooks used to reach
    arbitrary hosts (SSRF).
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
+   Add-on views run only in an opaque-origin sandboxed iframe (`allow-scripts
+   allow-forms`) and talk to the app through its message bridge. Add-on CSS
+   passes the theme sanitizer before any client applies it. The desktop shell
+   receives add-on menu items and notifications as data and never add-on script.
 9. **Filesystem writes escaping workspace path rules.** Reads are separate:
    `filesystem:read` intentionally covers the whole OS account.
 
@@ -104,6 +113,15 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the stated trust assumption; device approval is the mitigation.
 - `T3CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
   ignored outside development servers.
+- Add-on server code runs in the server process with the OS user's privileges.
+  Installing an add-on is running code, so install, update, remove, enable,
+  changing its settings, and turning on the Add-ons Labs switch all need
+  `terminal:operate`, and the install screen warns about it. Add-ons are
+  off by default, and off whenever `--no-addons` or `T3CODE_ADDONS_OFF=1` is
+  set. It is a finding when anyone but the owner can add or change an add-on
+  file through the app, or when an add-on gets past the limits on its CSS,
+  views, secrets, and ops described above. An add-on that hangs or throws and
+  breaks only its own surface is an ordinary bug.
 - A webhook URL is a credential for one task. Unless the task requires a
   signature, whoever holds the URL can start that task's run, and the request's
   content, within the route's limits, is theirs to choose. It is a finding when
@@ -131,6 +149,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)
 - Per-RPC scopes: [`auth/RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts). It also enforces the scopes [`clientRpcPermissions.ts`](packages/contracts/src/clientRpcPermissions.ts) declares for client UI.
 - MCP: [`auth/McpOAuth.ts`](apps/server/src/auth/McpOAuth.ts), [`mcp/McpToolAccess.ts`](apps/server/src/mcp/McpToolAccess.ts), [`mcp/threadAccess.ts`](apps/server/src/mcp/threadAccess.ts), [`mcp/linkOrigin.ts`](apps/server/src/mcp/linkOrigin.ts)
+- Add-ons: [`addons/AddonHost.ts`](apps/server/src/addons/AddonHost.ts) (op access, deadlines, secrets), [`packages/shared/src/themeCss.ts`](packages/shared/src/themeCss.ts) (CSS sanitizer)
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Local Mirror sync & path fencing: [`localMirror/LocalMirrorHttp.ts`](apps/server/src/localMirror/LocalMirrorHttp.ts), [`localMirror/LocalMirrorWorkspaceFence.ts`](apps/server/src/localMirror/LocalMirrorWorkspaceFence.ts)

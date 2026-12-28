@@ -71,6 +71,11 @@ vi.mock("@effect/atom-react", async (original) => ({
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
 
+vi.mock("../addons/hooks", () => ({
+  useAddonSnapshot: () => null,
+  useAddonWriteAccess: () => false,
+}));
+
 vi.mock("../remoteOpen", async (original) => ({
   ...(await original<typeof import("../remoteOpen")>()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }),

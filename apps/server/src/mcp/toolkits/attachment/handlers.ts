@@ -132,7 +132,8 @@ export const layer = McpToolAccess.toLayer(
                   },
             ).pipe(
               Effect.mapError((error) =>
-                Predicate.isTagged(error, "AttachmentClaimError")
+                Predicate.isTagged(error, "AttachmentClaimError") ||
+                Predicate.isTagged(error, "AddonTurnBlockedError")
                   ? new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message: error.message,

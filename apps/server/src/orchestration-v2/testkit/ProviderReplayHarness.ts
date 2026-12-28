@@ -173,6 +173,8 @@ export function createReplayServerConfig(
       environmentIdPath: path.join(stateDir, "environment-id"),
       serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
       secretsDir: path.join(stateDir, "secrets"),
+      addonsDir: path.join(stateDir, "addons"),
+      addonsDataDir: path.join(stateDir, "addons-data"),
     };
   });
 }

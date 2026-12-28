@@ -223,6 +223,22 @@ export const writesOwnerWork = <P, A, E, R>(
   );
 };
 
+/**
+ * The check for a tool registered at runtime, which cannot carry a declaration. A read checks
+ * what `reads` checks. A write runs code that picks its own effects, so it needs what
+ * `writesOwnerWork` needs; `name` names the tool in a refusal.
+ */
+export const checkDynamicTool = (access: "read" | "write", name: string) => {
+  if (access === "read") return Effect.void;
+  const what = `run ${name}`;
+
+  return orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) => assertBroadestAccess(caller, what)),
+    Effect.asVoid,
+  );
+};
+
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
 export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(

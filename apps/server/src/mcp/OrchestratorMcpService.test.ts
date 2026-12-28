@@ -77,8 +77,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import { AddonBridge } from "../addons/AddonBridge.ts";
+import { AddonHost } from "../addons/AddonHost.ts";
+import * as AddonTestkit from "../addons/AddonHost.testkit.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -3159,19 +3162,23 @@ describe("OrchestratorMcpService provider resolution", () => {
               delegate: (_scope, input) =>
                 Effect.gen(function* () {
                   const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-                  yield* orchestrator.dispatch({
-                    type: "delegated_task.remote.request",
+
+                  const request = {
+                    type: "delegated_task.remote.request" as const,
                     commandId: CommandId.make("command:remote-delegate:wait-cancelled"),
                     parentThreadId,
                     parentRunId: run.id,
                     parentNodeId: run.rootNodeId!,
                     task: input.task,
-                    ...(input.title === undefined ? {} : { title: input.title }),
                     driver: ProviderDriverKind.make("remote"),
                     modelSelection: run.modelSelection,
                     remoteChild: { ...remoteChild, title: input.title ?? "MCP parent" },
-                    completionWake: "settled_only",
-                  });
+                    completionWake: "settled_only" as const,
+                  };
+
+                  yield* orchestrator.dispatch(
+                    input.title === undefined ? request : { ...request, title: input.title },
+                  );
                   const parent = yield* orchestrator.getThreadProjection(parentThreadId);
 
                   return { taskId: parent.subagents[0]!.id };
@@ -4421,6 +4428,70 @@ describe("OrchestratorMcpService thread lookup", () => {
         ),
       );
     }),
+  );
+  it.effect(
+    "an agent's send passes add-on hooks: a guard refuses it, a retry of a sent one is not re-checked",
+    () =>
+      Effect.gen(function* () {
+        const onMain = ThreadId.make("thread-main");
+
+        const { host, bridge } = yield* AddonTestkit.setup({
+          files: ["main-branch-guard"],
+          threads: [AddonTestkit.thread({ id: onMain, branch: "main" })],
+        });
+
+        const sent = yield* Ref.make(0);
+        let accepted = false;
+
+        const send = (clientRequestId: string) =>
+          Effect.gen(function* () {
+            const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+            return yield* mcp.sendToThread(client, {
+              threadId: onMain,
+              message: "ship it",
+              clientRequestId,
+            });
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                service([liveThreadShell(onMain)], sent, {
+                  hasReceipt: () => Effect.succeed(accepted),
+                  sendToThread: () =>
+                    Ref.update(sent, (count) => count + 1).pipe(
+                      Effect.as(
+                        partialFixture<
+                          Effect.Success<
+                            ReturnType<
+                              ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]
+                            >
+                          >
+                        >({ run: { id: "run-1", status: "running" }, delivery: "started" }),
+                      ),
+                    ),
+                  getProjectThreadRecords: () =>
+                    Effect.succeed(idleThreadProjection(liveThreadShell(onMain))),
+                }),
+                Layer.succeed(AddonHost, host),
+                Layer.succeed(AddonBridge, bridge.service),
+              ),
+            ),
+          );
+
+        const refused = yield* send("first").pipe(Effect.flip);
+
+        assert.deepInclude(refused, {
+          code: "orchestration_error",
+          message:
+            'The add-on "Main Branch Guard" blocked this message: Use a worktree instead of sending turns on main.',
+        });
+        assert.equal(yield* Ref.get(sent), 0);
+
+        // Sent before the guard was installed: the retry replays it, it does not fail it.
+        accepted = true;
+        yield* send("first");
+        assert.equal(yield* Ref.get(sent), 1);
+      }).pipe(Effect.provide(AddonTestkit.services), Effect.scoped),
   );
 });
 

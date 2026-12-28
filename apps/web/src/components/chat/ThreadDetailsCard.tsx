@@ -141,6 +141,8 @@ export function ThreadDetailsCard({
       style={placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
+      // The stable hook add-on CSS targets.
+      data-thread-details
     >
       <ScrollArea scrollFade className="min-h-0">
         <div ref={setContentElement}>{children(density)}</div>

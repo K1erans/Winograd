@@ -92,6 +92,8 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
+import { useAddonThreadDetailsItems } from "../chat/AddonThreadDetailsRow";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProviders,
@@ -529,6 +531,9 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const { items: addonThreadDetailsItems } = useAddonThreadDetailsItems(localEnvironmentId);
+
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
@@ -609,8 +614,14 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!isDefaultSidebarRowLayout(resolveSidebarRowLayout(settings.sidebarRowLayout))
       ? [gt`Sidebar thread rows`]
       : []),
-    ...(!isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(settings)) ||
-    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
+    ...(!isDefaultThreadDetailsVisibility(
+      resolveThreadDetailsVisibility(settings, addonThreadDetailsItems),
+      addonThreadDetailsItems,
+    ) ||
+    !isDefaultThreadDetailsOrder(
+      resolveThreadDetailsOrder(settings, addonThreadDetailsItems),
+      addonThreadDetailsItems,
+    )
       ? [gt`Thread details`]
       : []),
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed

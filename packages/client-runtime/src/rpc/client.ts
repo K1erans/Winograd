@@ -90,6 +90,9 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeWorktreeSetup
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.organizeSubscribe
+  | typeof WS_METHODS.addonsSubscribe
+  | typeof WS_METHODS.addonsSubscribeThread
+  | typeof WS_METHODS.addonsSubscribeView
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve;
 

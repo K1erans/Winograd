@@ -9,6 +9,8 @@ import {
   CommandId,
   GuestMessageId,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -25,9 +27,13 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import type { DeepPartial } from "@t3tools/shared/Struct";
+import { AddonBridge } from "../addons/AddonBridge.ts";
+import { AddonHost } from "../addons/AddonHost.ts";
+import * as AddonTestkit from "../addons/AddonHost.testkit.ts";
 
 const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProviders: true }) =>
   ThreadMessageIntake.dispatchCommand(command, sender);
@@ -282,4 +288,141 @@ it.effect("a queued /logout edit without provider management must keep an attach
     expect(captured[1]).not.toHaveProperty("attachments");
     expect(captured[2]).not.toHaveProperty("attachments");
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("an add-on's beforeTurnSend refuses a message by name or sends its rewrite", () =>
+  Effect.gen(function* () {
+    const { host, bridge } = yield* AddonTestkit.setup({
+      files: ["main-branch-guard"],
+      threads: [
+        AddonTestkit.thread({ id: "thread-main", branch: "main" }),
+        AddonTestkit.thread({ id: "thread-feature", branch: "feature" }),
+      ],
+    });
+
+    const installed = yield* host.install(`export default T3.addon({
+      id: "shout",
+      name: "Shout",
+      triggers: {
+        hooks: {
+          beforeTurnSend: {
+            run: (_ctx, turn) => ({
+              action: "rewrite",
+              prompt: turn.prompt === "blank" ? "  \\n " : turn.prompt.toUpperCase(),
+            }),
+          },
+        },
+      },
+    });`);
+
+    expect(installed).toMatchObject({ ok: true, state: { status: "active" } });
+
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const accepted = new Set<string>();
+
+    const send = (threadId: string, text = "hello", commandId = `send-${threadId}`) =>
+      dispatchCommand({
+        type: "message.dispatch",
+        commandId: CommandId.make(commandId),
+        threadId: ThreadId.make(threadId),
+        messageId: MessageId.make(`message-${threadId}`),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              dispatch: layerFailingDispatchHandler(captured),
+              getThreadRecords: noPendingRuntimeRequests,
+              hasReceipt: (commandId) => Effect.succeed(accepted.has(commandId)),
+            }),
+            Layer.succeed(AddonHost, host),
+            Layer.succeed(AddonBridge, bridge.service),
+          ),
+        ),
+        Effect.flip,
+      );
+
+    const blocked = yield* send("thread-main");
+
+    expect(blocked).toMatchObject({
+      _tag: "AddonTurnBlockedError",
+      addonId: "main-branch-guard",
+      addonName: "Main Branch Guard",
+      reason: "Use a worktree instead of sending turns on main.",
+    });
+    expect(blocked.message).toBe(
+      'The add-on "Main Branch Guard" blocked this message: Use a worktree instead of sending turns on main.',
+    );
+    expect(captured).toEqual([]);
+
+    // A retry of a message the server already accepted replays it, unchecked.
+    accepted.add("send-thread-main-again");
+    yield* send("thread-main", "hello", "send-thread-main-again");
+    expect(captured).toMatchObject([{ threadId: "thread-main", text: "hello" }]);
+
+    yield* send("thread-feature");
+    yield* send("thread-feature", "blank", "send-blank");
+    expect(captured.slice(1)).toMatchObject([
+      { threadId: "thread-feature", text: "HELLO" },
+      { threadId: "thread-feature", text: "blank" },
+    ]);
+  }).pipe(Effect.provide(Layer.merge(layerIntakeTest, AddonTestkit.services)), Effect.scoped),
+);
+
+it.effect("a launch's beforeTurnSend sees the id the new thread will have", () =>
+  Effect.gen(function* () {
+    const { host, bridge } = yield* AddonTestkit.setup();
+
+    yield* host.install(`export default T3.addon({
+      id: "tag",
+      name: "Tag",
+      triggers: {
+        hooks: {
+          beforeTurnSend: { run: (_ctx, turn) => ({ action: "rewrite", prompt: turn.thread.id }) },
+        },
+      },
+    });`);
+
+    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+
+    yield* ThreadMessageIntake.launchThread({
+      commandId: CommandId.make("launch-1"),
+      projectId: ProjectId.make("project-1"),
+      title: "New",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: { text: "hello", attachments: [] },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+          }),
+          Layer.mock(ThreadLaunch.ThreadLaunchService)({
+            allocateThreadId: () => Effect.succeed(ThreadId.make("thread-minted")),
+            launch: (input) => {
+              launched.push(input);
+
+              return Effect.die("Stop after intake");
+            },
+          }),
+          Layer.succeed(AddonHost, host),
+          Layer.succeed(AddonBridge, bridge.service),
+        ),
+      ),
+      Effect.exit,
+    );
+
+    expect(launched).toMatchObject([
+      { threadId: "thread-minted", initialMessage: { text: "thread-minted" } },
+    ]);
+  }).pipe(Effect.provide(Layer.merge(layerIntakeTest, AddonTestkit.services)), Effect.scoped),
 );

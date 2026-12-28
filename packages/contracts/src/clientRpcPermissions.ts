@@ -108,6 +108,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  // An op or action runs add-on code here. The server refuses a write one without orchestration:operate.
+  [WS_METHODS.addonsCallOp]: AuthOrchestrationReadScope,
+  [WS_METHODS.addonsRunAction]: AuthOrchestrationReadScope,
+  // The server runs this file: installing, updating or enabling it is running code there, as a terminal does.
+  [WS_METHODS.addonsInstall]: AuthTerminalOperateScope,
+  [WS_METHODS.addonsUpdate]: AuthTerminalOperateScope,
+  [WS_METHODS.addonsRemove]: AuthTerminalOperateScope,
+  [WS_METHODS.addonsSetEnabled]: AuthTerminalOperateScope,
+  // An add-on's settings steer code that runs on this machine, such as where it sends its API key.
+  [WS_METHODS.addonsSetSettings]: AuthTerminalOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

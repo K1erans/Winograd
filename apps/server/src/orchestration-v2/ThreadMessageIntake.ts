@@ -1,14 +1,22 @@
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
+  AddonTurnBlockedError,
   AuthProvidersManageScope,
   type ChatAttachment,
+  type CommandId,
   type OrchestrationV2Command,
+  ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AddonBridge, type AddonThread, type AddonTurn } from "../addons/AddonBridge.ts";
+import { AddonHost } from "../addons/AddonHost.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
@@ -141,6 +149,91 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
 });
 
 /**
+ * Add-on `beforeTurnSend` hooks see each message a person or agent sends, and may rewrite or
+ * refuse it. A retry of an accepted command skips them: its message is already sent. With no
+ * add-on that has the hook, this is one read of the host's current snapshot.
+ * Returns the turn as the hooks left it, or undefined when none ran.
+ */
+export const addonTurn = Effect.fn("ThreadMessageIntake.addonTurn")(function* <E, R>(
+  commandId: CommandId,
+  prompt: string,
+  thread: (bridge: AddonBridge["Service"]) => Effect.Effect<AddonThread | undefined, E, R>,
+) {
+  const host = yield* Effect.serviceOption(AddonHost);
+  const bridge = yield* Effect.serviceOption(AddonBridge);
+
+  if (Option.isNone(host) || Option.isNone(bridge)) return undefined;
+
+  const hooked = Option.exists(yield* Stream.runHead(host.value.snapshot), (snapshot) =>
+    snapshot.addons.some((addon) => addon.contributes.hooks.includes("beforeTurnSend")),
+  );
+
+  if (!hooked) return undefined;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+
+  if (yield* threads.hasReceipt(commandId)) return undefined;
+  const target = yield* thread(bridge.value);
+
+  if (target === undefined) return undefined;
+  const decision = yield* host.value.beforeTurnSend({ thread: target, prompt });
+
+  if (decision.action === "allow") {
+    // A rewrite to blank text would send nothing, so the original goes instead.
+    const sent = decision.prompt.trim() === "" ? prompt : decision.prompt;
+
+    return { thread: target, prompt: sent } satisfies AddonTurn;
+  }
+
+  const [blocker] = decision.notices;
+
+  return yield* new AddonTurnBlockedError(
+    blocker.reason === undefined
+      ? { addonId: blocker.addonId, addonName: blocker.addonName }
+      : { addonId: blocker.addonId, addonName: blocker.addonName, reason: blocker.reason },
+  );
+});
+
+/** A new thread has no record yet, so its hooks see the thread about to be created. */
+export const newAddonThread = Effect.fn("ThreadMessageIntake.newAddonThread")(function* (
+  bridge: AddonBridge["Service"],
+  thread: Pick<AddonThread, "id" | "title" | "projectId" | "branch" | "worktreePath">,
+) {
+  const now = DateTime.formatIso(yield* DateTime.now);
+
+  return {
+    ...thread,
+    projectName: (yield* bridge.getProject(thread.projectId))?.name ?? null,
+    status: "idle",
+    settled: false,
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+    lastActivityAt: null,
+    turnCount: 0,
+  } satisfies AddonThread;
+});
+
+const withAddonPrompt = Effect.fn("ThreadMessageIntake.withAddonPrompt")(function* (
+  command: OrchestrationV2Command,
+) {
+  // A guest message is sent with the guest's own text, not `text`.
+  if (
+    command.type !== "queued-run.edit" &&
+    (command.type !== "message.dispatch" || command.guestMessageId !== undefined)
+  ) {
+    return command;
+  }
+
+  const turn = yield* addonTurn(command.commandId, command.text, (bridge) =>
+    bridge.getThread(command.threadId),
+  );
+
+  return turn === undefined || turn.prompt === command.text
+    ? command
+    : { ...command, text: turn.prompt };
+});
+
+/**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
  * that keeps its attachments is the one case decided here.
@@ -149,12 +242,15 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
+  // Add-on hooks first, so the checks below see the text that is sent.
+  const sent = yield* withAddonPrompt(incoming);
+
   const command =
-    incoming.type === "message.dispatch"
-      ? yield* withGuestAttachments(incoming)
-      : incoming.type === "queued-run.edit" && !sender.managesProviders
-        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+    sent.type === "message.dispatch"
+      ? yield* withGuestAttachments(sent)
+      : sent.type === "queued-run.edit" && !sender.managesProviders
+        ? yield* withQueuedAttachmentsOnSignOutText(sent)
+        : sent;
 
   const threads = yield* ThreadManagement.ThreadManagementService;
 
@@ -318,9 +414,15 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
+
+  const turn = yield* addonTurn(input.commandId, input.text, (bridge) =>
+    bridge.getThread(input.threadId),
+  );
+
+  const text = turn?.prompt ?? input.text;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
 
-  return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
+  return yield* threads.sendToThread({ ...input, text, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
     Effect.tapError((error) =>
       dispatchWasNotAccepted(error)
@@ -330,11 +432,53 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
   );
 });
 
-export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+/**
+ * A launch's hooks see the thread it is about to create, under the id it will have, so a
+ * launch without one gets its id here.
+ */
+const withLaunchAddonPrompt = Effect.fn("ThreadMessageIntake.withLaunchAddonPrompt")(function* (
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
+  const message = input.initialMessage;
+
+  if (message === undefined) return input;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+
+  const turn = yield* addonTurn(input.commandId, message.text, (bridge) =>
+    Effect.gen(function* () {
+      const existing =
+        input.threadId === undefined ? undefined : yield* bridge.getThread(input.threadId);
+
+      if (existing !== undefined) return existing;
+      const strategy = input.workspaceStrategy;
+
+      const id = input.threadId ?? (yield* launches.allocateThreadId(input));
+
+      return yield* newAddonThread(bridge, {
+        id,
+        title: input.title,
+        projectId: input.projectId,
+        branch: strategy.branch ?? null,
+        worktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : null,
+      });
+    }),
+  );
+
+  if (turn === undefined) return input;
+
+  return {
+    ...input,
+    threadId: ThreadId.make(turn.thread.id),
+    initialMessage: { ...message, text: turn.prompt },
+  };
+});
+
+export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+  launchInput: ThreadLaunch.ThreadLaunchInput,
+) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  yield* AttachmentClaims.validateAttachmentLimits(launchInput.initialMessage?.attachments ?? []);
+  const input = yield* withLaunchAddonPrompt(launchInput);
 
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

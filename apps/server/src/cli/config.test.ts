@@ -260,6 +260,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: Option.none<boolean>(),
         tailscaleServePort: Option.none<number>(),
         lan: Option.none<boolean>(),
+        noAddons: Option.none(),
       };
 
       const layerConfig = ConfigProvider.layer(
@@ -326,6 +327,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          noAddons: Option.none(),
         },
         Option.some("Debug"),
       ).pipe(
@@ -391,6 +393,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           tailscaleServeEnabled: Option.none(),
           tailscaleServePort: Option.none(),
           lan: Option.none(),
+          noAddons: Option.none(),
         },
         Option.none(),
         {
@@ -448,6 +451,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServeEnabled: Option.none<boolean>(),
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
+    noAddons: Option.none(),
   });
 
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>

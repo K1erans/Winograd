@@ -61,6 +61,8 @@ export interface ServerDerivedPaths {
   readonly environmentIdPath: string;
   readonly serverRuntimeStatePath: string;
   readonly secretsDir: string;
+  readonly addonsDir: string;
+  readonly addonsDataDir: string;
 }
 
 export interface DeriveServerPathsOptions {
@@ -116,6 +118,8 @@ export class ServerConfig extends Context.Service<
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
+    /** The add-ons kill switch (`--no-addons`, `T3CODE_ADDONS_OFF=1`). */
+    readonly addonsOff?: boolean | undefined;
   }
 >()("wino/config/ServerConfig") {
   static readonly layerTest = (
@@ -184,6 +188,8 @@ export const deriveServerPaths = Effect.fn(function* (
     environmentIdPath: join(stateDir, "environment-id"),
     serverRuntimeStatePath: join(stateDir, "server-runtime.json"),
     secretsDir: join(stateDir, "secrets"),
+    addonsDir: join(stateDir, "addons"),
+    addonsDataDir: join(stateDir, "addons-data"),
   };
 });
 

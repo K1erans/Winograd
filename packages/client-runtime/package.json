@@ -67,6 +67,10 @@
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
     },
+    "./addons": {
+      "types": "./src/addons/state.ts",
+      "default": "./src/addons/state.ts"
+    },
     "./workflows": {
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
@@ -706,6 +710,10 @@
     "./mcp-apps": {
       "types": "./src/mcpApps/host.ts",
       "default": "./src/mcpApps/host.ts"
+    },
+    "./mcp-apps/addon-view": {
+      "types": "./src/mcpApps/addonView.ts",
+      "default": "./src/mcpApps/addonView.ts"
     },
     "./state/mcp-apps": {
       "types": "./src/state/mcpApps.ts",

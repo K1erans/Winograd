@@ -42,7 +42,22 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
+let threadBadgeCount = 0;
+let addonBadgeCount = 0;
+
 export function setNotificationBadge(count: number) {
+  threadBadgeCount = count;
+  showNotificationBadge();
+}
+
+/** Add-ons' `setTrayBadge` total, shown beside the unread threads instead of replacing them. */
+export function setAddonNotificationBadge(count: number) {
+  addonBadgeCount = count;
+  showNotificationBadge();
+}
+
+function showNotificationBadge() {
+  const count = threadBadgeCount + addonBadgeCount;
   const bridge = window.desktopBridge;
   let image: string | null = null;
 

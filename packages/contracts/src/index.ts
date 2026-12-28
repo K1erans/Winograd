@@ -150,6 +150,8 @@ export * from "./milestones.ts";
 
 export * from "./workflow.ts";
 
+export * from "./addons.ts";
+
 export * from "./worktreeMcp.ts";
 
 export * from "./resourceTelemetry.ts";

@@ -348,6 +348,71 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("opens an add-on view once per thread, retitles it, and keeps it through reload", async () => {
+    const target = {
+      environmentId: "env-1",
+      addonId: "deploy-watcher",
+      viewId: "logs/live",
+      threadId: "thread-A",
+      title: "Logs",
+    };
+
+    useRightPanelStore.getState().openAddonView(refA, target);
+    useRightPanelStore.getState().openAddonView(refA, { ...target, title: "Deploy logs" });
+
+    const expected = {
+      id: "addon-view:env-1:deploy-watcher:logs%2Flive",
+      kind: "addon-view",
+      ...target,
+      title: "Deploy logs",
+    };
+
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
+      expect.objectContaining({ isOpen: true, activeSurfaceId: expected.id, surfaces: [expected] }),
+    );
+
+    await reloadRightPanelStore();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toEqual([expected]);
+  });
+
+  it("drops a saved add-on view that is missing what it needs to open", () => {
+    const view = {
+      id: "addon-view:stale",
+      kind: "addon-view",
+      environmentId: "env-1",
+      addonId: "turns",
+      viewId: "main",
+      threadId: "thread-A",
+      title: "Turns",
+    };
+
+    const { title: _title, ...untitled } = view;
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "addon-view:stale",
+          surfaces: [
+            view,
+            untitled,
+            { ...view, viewId: 7 },
+            ...(["environmentId", "addonId", "viewId", "threadId"] as const).map((field) => ({
+              ...view,
+              [field]: "",
+            })),
+          ],
+        },
+      },
+    });
+
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA).surfaces).toEqual([
+      { ...view, id: "addon-view:env-1:turns:main" },
+    ]);
+  });
+
   it("opens a side chat or subagent once per thread, and never the panel's own thread", () => {
     const store = useRightPanelStore.getState();
     const child = ThreadId.make("child");

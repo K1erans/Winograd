@@ -464,6 +464,29 @@ import {
   TextGeneratorError,
 } from "./settings.ts";
 import {
+  AddonActionResult,
+  AddonCallOpInput,
+  AddonCallOpResult,
+  AddonChangeResult,
+  AddonGetLogsInput,
+  AddonGetSourceInput,
+  AddonInstallInput,
+  AddonLogs,
+  AddonRemoveInput,
+  AddonRequestError,
+  AddonRunActionInput,
+  AddonSetEnabledInput,
+  AddonSetSettingsInput,
+  AddonSource,
+  AddonStreamEvent,
+  AddonSubscribeInput,
+  AddonSubscribeThreadInput,
+  AddonSubscribeViewInput,
+  AddonThreadProjection,
+  AddonUpdateInput,
+  AddonViewUpdate,
+} from "./addons.ts";
+import {
   WorkflowAnswerInput,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
@@ -727,6 +750,19 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  addonsSubscribe: "addons.subscribe",
+  addonsSubscribeThread: "addons.subscribeThread",
+  addonsSubscribeView: "addons.subscribeView",
+  addonsCallOp: "addons.callOp",
+  addonsRunAction: "addons.runAction",
+  addonsInstall: "addons.install",
+  addonsUpdate: "addons.update",
+  addonsRemove: "addons.remove",
+  addonsSetEnabled: "addons.setEnabled",
+  addonsSetSettings: "addons.setSettings",
+  addonsGetSource: "addons.getSource",
+  addonsGetLogs: "addons.getLogs",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2711,6 +2747,83 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const AddonsError = Schema.Union([AddonRequestError, EnvironmentAuthorizationError]);
+
+const WsAddonsSubscribeRpc = Rpc.make(WS_METHODS.addonsSubscribe, {
+  payload: AddonSubscribeInput,
+  success: AddonStreamEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsAddonsSubscribeThreadRpc = Rpc.make(WS_METHODS.addonsSubscribeThread, {
+  payload: AddonSubscribeThreadInput,
+  success: AddonThreadProjection,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsAddonsSubscribeViewRpc = Rpc.make(WS_METHODS.addonsSubscribeView, {
+  payload: AddonSubscribeViewInput,
+  success: AddonViewUpdate,
+  error: AddonsError,
+  stream: true,
+});
+
+const WsAddonsCallOpRpc = Rpc.make(WS_METHODS.addonsCallOp, {
+  payload: AddonCallOpInput,
+  success: AddonCallOpResult,
+  error: AddonsError,
+});
+
+const WsAddonsRunActionRpc = Rpc.make(WS_METHODS.addonsRunAction, {
+  payload: AddonRunActionInput,
+  success: AddonActionResult,
+  error: AddonsError,
+});
+
+const WsAddonsInstallRpc = Rpc.make(WS_METHODS.addonsInstall, {
+  payload: AddonInstallInput,
+  success: AddonChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAddonsUpdateRpc = Rpc.make(WS_METHODS.addonsUpdate, {
+  payload: AddonUpdateInput,
+  success: AddonChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAddonsRemoveRpc = Rpc.make(WS_METHODS.addonsRemove, {
+  payload: AddonRemoveInput,
+  success: AddonChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAddonsSetEnabledRpc = Rpc.make(WS_METHODS.addonsSetEnabled, {
+  payload: AddonSetEnabledInput,
+  success: AddonChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAddonsSetSettingsRpc = Rpc.make(WS_METHODS.addonsSetSettings, {
+  payload: AddonSetSettingsInput,
+  success: AddonChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsAddonsGetSourceRpc = Rpc.make(WS_METHODS.addonsGetSource, {
+  payload: AddonGetSourceInput,
+  success: AddonSource,
+  error: AddonsError,
+});
+
+const WsAddonsGetLogsRpc = Rpc.make(WS_METHODS.addonsGetLogs, {
+  payload: AddonGetLogsInput,
+  success: AddonLogs,
+  error: AddonsError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2903,6 +3016,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsAddonsSubscribeRpc,
+  WsAddonsSubscribeThreadRpc,
+  WsAddonsSubscribeViewRpc,
+  WsAddonsCallOpRpc,
+  WsAddonsRunActionRpc,
+  WsAddonsInstallRpc,
+  WsAddonsUpdateRpc,
+  WsAddonsRemoveRpc,
+  WsAddonsSetEnabledRpc,
+  WsAddonsSetSettingsRpc,
+  WsAddonsGetSourceRpc,
+  WsAddonsGetLogsRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

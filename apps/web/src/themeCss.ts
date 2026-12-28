@@ -117,6 +117,27 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
+function replaceWithoutFetches(sheet: CSSStyleSheet, css: string): void {
+  sheet.replaceSync(withoutFetchingShorthands(css));
+  stripFetches(sheet);
+}
+
+/** Add-on sheets by add-on id; `css` is null when the last text failed and must be retried. */
+let addonSheets = new Map<string, { sheet: CSSStyleSheet; css: string | null }>();
+
+/** Adopts `extra` and keeps every add-on sheet after the rest, so add-ons win over the theme. */
+function adoptSheets(extra: CSSStyleSheet[], previousAddonSheets: ReadonlySet<CSSStyleSheet>) {
+  const current = new Set(Array.from(addonSheets.values(), ({ sheet }) => sheet));
+
+  document.adoptedStyleSheets = [
+    ...document.adoptedStyleSheets.filter(
+      (sheet) => !previousAddonSheets.has(sheet) && !current.has(sheet),
+    ),
+    ...extra,
+    ...current,
+  ];
+}
+
 export function applyThemeCss(css: string | undefined): void {
   if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
   const next = css ?? "";
@@ -126,12 +147,11 @@ export function applyThemeCss(css: string | undefined): void {
   if (!themeSheet) {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
+    adoptSheets([themeSheet], new Set());
   }
 
   try {
-    themeSheet.replaceSync(withoutFetchingShorthands(next));
-    stripFetches(themeSheet);
+    replaceWithoutFetches(themeSheet, next);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
@@ -140,4 +160,36 @@ export function applyThemeCss(css: string | undefined): void {
   }
 
   appliedCss = next;
+}
+
+/**
+ * Applies each add-on's stylesheet after the theme's, filtered like theme CSS; an add-on left out
+ * of `entries` loses its sheet at once. A sheet that fails to clean stays empty.
+ */
+export function applyAddonCss(entries: ReadonlyArray<{ addonId: string; css: string }>): void {
+  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
+  const previous = addonSheets;
+  const next = new Map<string, { sheet: CSSStyleSheet; css: string | null }>();
+
+  for (const { addonId, css } of entries) {
+    const existing = next.get(addonId) ?? previous.get(addonId);
+
+    if (existing?.css === css) {
+      next.set(addonId, existing);
+      continue;
+    }
+
+    const sheet = existing?.sheet ?? new CSSStyleSheet();
+
+    try {
+      replaceWithoutFetches(sheet, css);
+      next.set(addonId, { sheet, css });
+    } catch {
+      sheet.replaceSync("");
+      next.set(addonId, { sheet, css: null });
+    }
+  }
+
+  addonSheets = next;
+  adoptSheets([], new Set(Array.from(previous.values(), ({ sheet }) => sheet)));
 }

@@ -112,6 +112,7 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import * as AddonMcpTools from "../addons/AddonMcpTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1541,7 +1542,18 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/** Add-on ops that declare `mcp`, listed per request so they follow add-on reloads. */
+export const layerAddonTools = Layer.unwrap(
+  Effect.map(
+    AddonMcpTools.source,
+    Option.match({ onNone: () => Layer.empty, onSome: McpServer.toolSource }),
+  ),
+);
+
+/**
+ * Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set, apart
+ * from add-on tools, which add-on authors write and the user installs.
+ */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -1559,6 +1571,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerAddonTools,
 );
 
 const enabledWhenFallbackClient = {

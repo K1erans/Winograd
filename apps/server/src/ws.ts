@@ -147,6 +147,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as AddonHost from "./addons/AddonHost.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -1694,6 +1695,11 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const addons = yield* AddonHost.AddonHost;
+
+      const addonCaller = {
+        canWrite: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+      };
 
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2575,6 +2581,13 @@ export const layerWsRpc = (
                         message: cause.message,
                         cause,
                       }),
+                    AddonTurnBlockedError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
                     ThreadLaunchError: (cause) => {
                       const fields = {
                         commandId: input.commandId,
@@ -2703,6 +2716,31 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.addonsSubscribe]: (input) =>
+          Stream.merge(
+            addons.snapshot.pipe(
+              Stream.map((snapshot) => ({ type: "snapshot" as const, snapshot })),
+            ),
+            addons
+              .desktopRequests(input.desktop === true)
+              .pipe(Stream.map((request) => ({ type: "desktop" as const, request }))),
+          ),
+        [WS_METHODS.addonsSubscribeThread]: (input) => addons.threadProjection(input.threadId),
+        [WS_METHODS.addonsSubscribeView]: (input) => addons.viewUpdates(input),
+        [WS_METHODS.addonsCallOp]: (input) =>
+          addons.callOp(input, addonCaller).pipe(Effect.map((data) => ({ data }))),
+        [WS_METHODS.addonsRunAction]: (input) => addons.runAction(input, addonCaller),
+        [WS_METHODS.addonsInstall]: (input) => addons.install(input.source),
+        [WS_METHODS.addonsUpdate]: (input) => addons.update(input.id, input.source),
+        [WS_METHODS.addonsRemove]: (input) =>
+          addons.remove(input.id, { deleteData: input.deleteData }),
+        [WS_METHODS.addonsSetEnabled]: (input) => addons.setEnabled(input.id, input.enabled),
+        [WS_METHODS.addonsSetSettings]: (input) =>
+          addons.setSettings(input.id, input.values, input.secrets),
+        [WS_METHODS.addonsGetSource]: (input) =>
+          addons.getSource(input.id).pipe(Effect.map((source) => ({ source }))),
+        [WS_METHODS.addonsGetLogs]: (input) =>
+          addons.getLogs(input.id).pipe(Effect.map((lines) => ({ lines }))),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -287,6 +287,10 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadLaunchRepositoryUnusableError
       | TaskFolderError
     >;
+    /** A new thread's id, for a caller that needs it before `launch`. */
+    readonly allocateThreadId: (
+      input: Pick<ThreadLaunchInput, "commandId" | "projectId">,
+    ) => Effect.Effect<ThreadId, ThreadLaunchError>;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
@@ -2253,6 +2257,19 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
+    allocateThreadId: Effect.fn("ThreadLaunchService.allocateThreadId")((input) =>
+      ids.allocate.thread({ projectId: input.projectId }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadLaunchError({
+              operation: "create-thread",
+              commandId: input.commandId,
+              projectId: input.projectId,
+              cause,
+            }),
+        ),
+      ),
+    ),
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,

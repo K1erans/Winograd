@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopAddonMenuItem, DesktopUpdateChannel } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -14,6 +14,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
+import { ADDON_MENU_ACTION_PREFIX } from "../ipc/channels.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
@@ -34,6 +35,8 @@ export class DesktopApplicationMenu extends Context.Service<
   DesktopApplicationMenu,
   {
     readonly configure: Effect.Effect<void>;
+    /** Replaces the Add-ons submenu's items; an empty list removes the submenu. */
+    readonly setAddonItems: (items: ReadonlyArray<DesktopAddonMenuItem>) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
 
@@ -67,6 +70,13 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
 ): Effect.fn.Return<void, never, DesktopWindow.DesktopWindow> {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.runMainContentsCommand(command);
+});
+
+const dispatchAddonMenuItem = Effect.fn("desktop.menu.dispatchAddonMenuItem")(function* (
+  key: string,
+): Effect.fn.Return<void, DesktopWindow.DesktopWindowError, DesktopWindow.DesktopWindow> {
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  yield* desktopWindow.dispatchMenuAction(`${ADDON_MENU_ACTION_PREFIX}${key}`, { reveal: true });
 });
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
@@ -201,6 +211,9 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  let addonItems: ReadonlyArray<DesktopAddonMenuItem> = [];
+  let configured = false;
+
   const configure = Effect.gen(function* () {
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
@@ -235,6 +248,22 @@ export const make = Effect.gen(function* () {
     const mainContentsClick = (command: DesktopWindow.MainWindowContentsCommand) => () => {
       runMenuEffect(command, runMainContentsCommand(command));
     };
+
+    const addonsMenu: Electron.MenuItemConstructorOptions[] =
+      addonItems.length === 0
+        ? []
+        : [
+            {
+              label: m(msg({ context: "menu bar title" })`Add-ons`),
+              submenu: addonItems.map((item) => ({
+                label: item.label,
+                enabled: item.enabled,
+                click: () => {
+                  runMenuEffect("addon-menu", dispatchAddonMenuItem(item.key));
+                },
+              })),
+            },
+          ];
 
     const template: Electron.MenuItemConstructorOptions[] = [];
 
@@ -416,6 +445,7 @@ export const make = Effect.gen(function* () {
             : []),
         ],
       },
+      ...addonsMenu,
       {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
@@ -446,10 +476,17 @@ export const make = Effect.gen(function* () {
   let rebuildsOnLocaleChange = false;
 
   return DesktopApplicationMenu.of({
+    setAddonItems: Effect.fn("desktop.menu.setAddonItems")(function* (items) {
+      addonItems = items;
+
+      if (configured) yield* configure;
+    }),
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>
         Effect.sync(() => {
+          configured = true;
+
           if (rebuildsOnLocaleChange) return;
           rebuildsOnLocaleChange = true;
           onLocaleChange(() => runFork(configure));

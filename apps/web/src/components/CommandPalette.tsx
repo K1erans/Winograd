@@ -267,6 +267,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
+import { useCommandPaletteAddonGroups } from "./CommandPaletteAddonItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteSidebarFilterItems } from "./CommandPaletteSidebarFilterItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
@@ -638,6 +639,11 @@ function OpenCommandPaletteDialog(props: {
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const sidebarFilterItems = useCommandPaletteSidebarFilterItems();
+
+  const addonGroups = useCommandPaletteAddonGroups({
+    environmentId: activeThread?.environmentId ?? primaryEnvironmentId ?? NO_ENVIRONMENT_ID,
+    threadId: activeThread?.id ?? null,
+  });
 
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -2243,7 +2249,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = [
+    ...buildRootGroups({ actionItems, recentThreadItems }, messages),
+    ...addonGroups,
+  ];
 
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;

@@ -1,4 +1,5 @@
 /** Reconcile closes removed/replaced scopes before creating replacements: at most one live instance per id. */
+import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type {
   ProviderInstanceConfigMap,
   ProviderInstanceId,
@@ -21,6 +22,11 @@ export interface ProviderInstanceRegistryMutatorApi {
     reference: SecretReference,
     value: string,
   ) => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
+  /**
+   * Replaces the drivers registered beside the built-in ones, such as add-ons'. Each gets a
+   * default instance; instances of a driver that changed are rebuilt, and of one that left, removed.
+   */
+  readonly setExtraDrivers: (drivers: ReadonlyArray<AnyProviderDriver>) => Effect.Effect<void>;
 }
 
 export class ProviderInstanceRegistryMutator extends Context.Service<

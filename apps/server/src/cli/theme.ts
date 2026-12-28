@@ -196,7 +196,8 @@ const hasLiveServer = (statePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
+/** The state paths of the server a CLI command acts on, without starting one. */
+export const resolveCliStatePaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
   const envHome = Option.filter(yield* envT3Home, (value) => value.trim().length > 0);
   const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
   const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
@@ -217,6 +218,12 @@ const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<st
 
     if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
   }
+
+  return derivedPaths;
+});
+
+const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
+  const derivedPaths = yield* resolveCliStatePaths(explicitBaseDir);
 
   return {
     settingsPath: derivedPaths.settingsPath,

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { CommandId, ProjectId } from "./baseSchemas.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
+import { WS_METHODS } from "./rpc.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -12,6 +14,7 @@ import {
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveDisabledSkills,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -412,6 +415,23 @@ describe("requiredScopesForProjectMutation", () => {
         scripts: [],
       }),
     ).toEqual(["orchestration:operate", "settings:write"]);
+  });
+});
+
+describe("add-on scopes", () => {
+  it("needs terminal operation to change add-on settings or switch add-ons on", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.addonsSetSettings)).toEqual(["terminal:operate"]);
+    expect(requiredScopesForServerSettingsPatch({ addonsEnabled: true })).toEqual([
+      "settings:write",
+      "terminal:operate",
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ addonsEnabled: false })).toEqual([
+      "settings:write",
+      "terminal:operate",
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ disabledSkills: [] })).toEqual([
+      "settings:write",
+    ]);
   });
 });
 

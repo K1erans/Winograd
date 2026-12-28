@@ -1,4 +1,4 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { AddonId, AddonRowDescriptor, ClientSettings } from "@t3tools/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
 import { msg } from "gt-react";
 
@@ -38,9 +38,47 @@ export const THREAD_DETAILS_ITEMS = [
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 
-export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
+/** Built-in ids are always set; an add-on row's id is set only for rows passed to the resolver. */
+export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>> &
+  Readonly<Record<string, boolean>>;
 
-type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
+type ThreadDetailsItem = { readonly id: string; readonly defaultVisible: boolean };
+
+/** A row an add-on contributes. Its id is stored in the same settings as the built-in ids. */
+export interface AddonThreadDetailsItem {
+  readonly id: string;
+  readonly addonId: AddonId;
+  readonly rowId: string;
+  readonly label: string;
+  readonly defaultVisible: true;
+}
+
+export function addonThreadDetailsItemId(addonId: AddonId, rowId: string) {
+  return `addon:${addonId}:${rowId}`;
+}
+
+/** One item per row descriptor; a repeated id keeps its first row. */
+export function resolveAddonThreadDetailsItems(
+  rows: ReadonlyArray<AddonRowDescriptor>,
+): ReadonlyArray<AddonThreadDetailsItem> {
+  const items = new Map<string, AddonThreadDetailsItem>();
+
+  for (const row of rows) {
+    const id = addonThreadDetailsItemId(row.addonId, row.rowId);
+
+    if (!items.has(id)) {
+      items.set(id, {
+        id,
+        addonId: row.addonId,
+        rowId: row.rowId,
+        label: row.label,
+        defaultVisible: true,
+      });
+    }
+  }
+
+  return [...items.values()];
+}
 
 type ThreadDetailsItemSettings = Pick<
   ClientSettings,
@@ -56,14 +94,15 @@ function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSett
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
+  addonItems: ReadonlyArray<AddonThreadDetailsItem>,
 ): ThreadDetailsVisibility {
   // SAFETY: the entries cover every thread details item id exactly once.
   return Object.fromEntries(
-    THREAD_DETAILS_ITEMS.map((item) => [
+    [...THREAD_DETAILS_ITEMS, ...addonItems].map((item) => [
       item.id,
       settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
     ]),
-  ) as Record<ThreadDetailsItemId, boolean>;
+  ) as ThreadDetailsVisibility;
 }
 
 /** Stores only choices that differ from the default, so a later default change reaches everyone else. */
@@ -77,8 +116,13 @@ export function setThreadDetailsItem(
   return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
 }
 
-export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
-  return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+export function isDefaultThreadDetailsVisibility(
+  visibility: ThreadDetailsVisibility,
+  addonItems: ReadonlyArray<AddonThreadDetailsItem>,
+) {
+  return [...THREAD_DETAILS_ITEMS, ...addonItems].every(
+    (item) => visibility[item.id] === item.defaultVisible,
+  );
 }
 
 // The card's movable blocks. A block in a group shares one section with group neighbors next to it.
@@ -109,16 +153,22 @@ export const THREAD_DETAILS_BLOCKS = [
 
 export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
 
-const DEFAULT_BLOCK_ORDER = THREAD_DETAILS_BLOCKS.map((block) => block.id);
+const DEFAULT_BLOCK_ORDER: ReadonlyArray<string> = THREAD_DETAILS_BLOCKS.map((block) => block.id);
 
-/** Saved order first; a block it never mentions, such as one added later, keeps its default neighbor. */
+/**
+ * Saved order first; a block it never mentions, such as one added later, keeps its default neighbor.
+ * An add-on row it never mentions goes last, and a saved id of an add-on that is gone is ignored.
+ */
 export function resolveThreadDetailsOrder(
   settings: Pick<ClientSettings, "threadDetailsOrder">,
-): ReadonlyArray<ThreadDetailsBlockId> {
+  addonItems: ReadonlyArray<AddonThreadDetailsItem>,
+): ReadonlyArray<string> {
+  const addonIds = addonItems.map((item) => item.id);
+
   const order = [
     ...new Set(
-      settings.threadDetailsOrder.filter((id): id is ThreadDetailsBlockId =>
-        DEFAULT_BLOCK_ORDER.includes(id as ThreadDetailsBlockId),
+      settings.threadDetailsOrder.filter(
+        (id) => DEFAULT_BLOCK_ORDER.includes(id) || addonIds.includes(id),
       ),
     ),
   ];
@@ -129,22 +179,28 @@ export function resolveThreadDetailsOrder(
     order.splice(previous === undefined ? 0 : order.indexOf(previous) + 1, 0, id);
   });
 
+  for (const id of addonIds) if (!order.includes(id)) order.push(id);
+
   return order;
 }
 
 /** Moves a block to where `target` is; an order equal to the default saves as `[]`. */
 export function moveThreadDetailsBlock(
-  order: ReadonlyArray<ThreadDetailsBlockId>,
-  id: ThreadDetailsBlockId,
-  target: ThreadDetailsBlockId,
+  order: ReadonlyArray<string>,
+  id: string,
+  target: string,
+  addonItems: ReadonlyArray<AddonThreadDetailsItem>,
 ): ClientSettings["threadDetailsOrder"] {
   const next = arrayMove([...order], order.indexOf(id), order.indexOf(target));
 
-  return isDefaultThreadDetailsOrder(next) ? [] : next;
+  return isDefaultThreadDetailsOrder(next, addonItems) ? [] : next;
 }
 
-export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBlockId>) {
-  return order.join() === DEFAULT_BLOCK_ORDER.join();
+export function isDefaultThreadDetailsOrder(
+  order: ReadonlyArray<string>,
+  addonItems: ReadonlyArray<AddonThreadDetailsItem>,
+) {
+  return order.join() === [...DEFAULT_BLOCK_ORDER, ...addonItems.map((item) => item.id)].join();
 }
 
 /** Also clears the retired Labs flag, so Usage and Context return to off. */

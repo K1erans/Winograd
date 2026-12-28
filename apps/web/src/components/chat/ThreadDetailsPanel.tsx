@@ -39,6 +39,7 @@ import {
   THREAD_DETAILS_ITEMS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
+import { AddonThreadDetailsRow, useAddonThreadDetailsItems } from "./AddonThreadDetailsRow";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
@@ -102,8 +103,14 @@ interface ThreadDetailsPanelProps extends Pick<
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
-  const order = useClientSettings(resolveThreadDetailsOrder);
+  const { items: addonItems } = useAddonThreadDetailsItems(props.environmentId);
+
+  const visible = useClientSettings((settings) =>
+    resolveThreadDetailsVisibility(settings, addonItems),
+  );
+
+  const order = useClientSettings((settings) => resolveThreadDetailsOrder(settings, addonItems));
+
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
 
   const t3File = useT3ProjectFileState(
@@ -178,8 +185,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
-        .map((item) => item.id)
+      contentKey={`${order.join()}:${[...THREAD_DETAILS_ITEMS, ...addonItems]
+        .flatMap((item) => (visible[item.id] ? item.id : []))
         .join()}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
@@ -342,10 +349,28 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null,
         };
 
+        const addonBlocks = Object.fromEntries(
+          addonItems.map((item) => [
+            item.id,
+            !props.draftId && visible[item.id] ? (
+              <AddonThreadDetailsRow
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                item={item}
+              />
+            ) : null,
+          ]),
+        );
+
         return (
           <>
             <div className="group/details-items">
-              <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              <ThreadDetailsBlocks
+                order={order}
+                blocks={{ ...blocks, ...addonBlocks }}
+                addonItems={addonItems}
+                density={density}
+              />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
@@ -383,7 +408,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 align="start"
                 side="bottom"
               >
-                <ThreadDetailsItemsMenuItems />
+                <ThreadDetailsItemsMenuItems environmentId={props.environmentId} />
               </MenuPopup>
             </Menu>
           </>

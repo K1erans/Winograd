@@ -121,6 +121,8 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
+import type { AddonBridge, AddonThread } from "../addons/AddonBridge.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1714,6 +1716,18 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+
+  /** An agent's message passes add-on hooks like a person's; a block fails with the add-on's words. */
+  const addonPrompt = (
+    commandId: CommandId,
+    prompt: string,
+    thread: (bridge: AddonBridge["Service"]) => Effect.Effect<AddonThread | undefined>,
+  ) =>
+    ThreadMessageIntake.addonTurn(commandId, prompt, thread).pipe(
+      Effect.map((turn) => turn?.prompt ?? prompt),
+      Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+      Effect.mapError((error) => failure("orchestration_error", error.message)),
+    );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3555,11 +3569,13 @@ const make = Effect.gen(function* () {
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
 
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
+        const remoteInput = { ...input, target: { ...input.target, environmentId } };
+
+        if (title !== undefined) {
+          remoteInput.title = title;
+        }
+
+        const { taskId } = yield* remoteDelegation.delegate(scope, remoteInput);
 
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3647,11 +3663,18 @@ const make = Effect.gen(function* () {
 
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-        workspaceStrategy = {
+        const strategy: Types.Mutable<
+          Extract<OrchestrationV2ThreadLaunchWorkspaceStrategy, { readonly type: "worktree" }>
+        > = {
           type: "worktree",
           baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
         };
+
+        if (repositories !== undefined) {
+          strategy.repositories = repositories;
+        }
+
+        workspaceStrategy = strategy;
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
 
@@ -3704,6 +3727,20 @@ const make = Effect.gen(function* () {
 
       const parentNodeId = parentRun.rootNodeId;
 
+      // The child has no thread yet. It works in the parent's checkout, or a new worktree whose
+      // branch is not named yet.
+      const task = yield* addonPrompt(commandId, taskPrompt(input), (bridge) =>
+        bridge
+          .getThread(parent.thread.id)
+          .pipe(
+            Effect.map((thread) =>
+              thread === undefined || workspaceStrategy === undefined
+                ? thread
+                : { ...thread, branch: null, worktreePath: null },
+            ),
+          ),
+      );
+
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3719,7 +3756,7 @@ const make = Effect.gen(function* () {
             parentThreadId: scope.thread.threadId,
             parentRunId: parentRun.id,
             parentNodeId,
-            task: taskPrompt(input),
+            task,
             modelSelection: target.modelSelection,
             runtimeMode,
             interactionMode,
@@ -4121,8 +4158,10 @@ const make = Effect.gen(function* () {
                 index,
               });
 
+              const prompt = request.prompt;
+
               const initialMessage =
-                request.prompt === undefined
+                prompt === undefined
                   ? undefined
                   : {
                       senderThreadId: scope.thread.threadId,
@@ -4131,7 +4170,15 @@ const make = Effect.gen(function* () {
                         requestKey: key,
                         index,
                       }),
-                      text: request.prompt,
+                      text: yield* addonPrompt(commandId, prompt, (bridge) =>
+                        ThreadMessageIntake.newAddonThread(bridge, {
+                          id: threadId,
+                          title,
+                          projectId: parent.thread.projectId,
+                          branch: parent.thread.branch,
+                          worktreePath: parent.thread.worktreePath,
+                        }),
+                      ),
                       attachments: [],
                     };
 
@@ -4533,15 +4580,20 @@ const make = Effect.gen(function* () {
         }
       }
 
-      return {
+      const result: Types.Mutable<OrchestratorMcpThreadReadResult> = {
         thread,
         recentRuns,
         items,
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
-        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
-      } satisfies OrchestratorMcpThreadReadResult;
+      };
+
+      if (items.some((item) => item.textTruncated)) {
+        result.note = THREAD_READ_TRUNCATED_NOTE;
+      }
+
+      return result;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
@@ -4583,6 +4635,10 @@ const make = Effect.gen(function* () {
       if (input.freshContext) sendInput.freshContext = true;
 
       if (input.outputSchema !== undefined) sendInput.outputSchema = input.outputSchema;
+
+      sendInput.text = yield* addonPrompt(sendInput.commandId, input.message, (bridge) =>
+        bridge.getThread(input.threadId),
+      );
 
       const result = yield* threadManagement
         .sendToThread(sendInput)

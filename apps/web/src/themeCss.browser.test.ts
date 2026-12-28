@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { applyThemeCss } from "./themeCss";
+import { applyAddonCss, applyThemeCss } from "./themeCss";
 
 it("applies theme CSS and drops every rule that would load a remote file", () => {
   const probe = document.createElement("div");
@@ -90,4 +90,46 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
 
   applyThemeCss(undefined);
   expect(getComputedStyle(probe).color).not.toBe("rgb(1, 2, 3)");
+});
+
+it("layers add-on CSS over the theme, filtered the same way, and removes an add-on's at once", () => {
+  const probe = document.createElement("div");
+  probe.dataset.addonCssProbe = "";
+  document.body.append(probe);
+  using _probe = { [Symbol.dispose]: () => probe.remove() };
+  using _theme = { [Symbol.dispose]: () => applyThemeCss(undefined) };
+  using _addons = { [Symbol.dispose]: () => applyAddonCss([]) };
+  const style = getComputedStyle(probe);
+
+  applyAddonCss([
+    {
+      addonId: "compact",
+      css: "[data-addon-css-probe] { color: rgb(9, 9, 9); background-image: url(https://example.com/a); }",
+    },
+    { addonId: "spacing", css: "[data-addon-css-probe] { padding-top: 3px; }" },
+  ]);
+  // Created after the add-on sheets, the theme's still comes first.
+  applyThemeCss("[data-addon-css-probe] { color: rgb(1, 2, 3); }");
+
+  expect(style.color).toBe("rgb(9, 9, 9)");
+  expect(style.backgroundImage).toBe("none");
+  expect(style.paddingTop).toBe("3px");
+
+  applyAddonCss([
+    { addonId: "compact", css: "[data-addon-css-probe] { color: rgb(7, 7, 7); }" },
+    { addonId: "compact", css: "[data-addon-css-probe] { color: rgb(8, 8, 8); }" },
+  ]);
+  expect(style.color).toBe("rgb(8, 8, 8)");
+  expect(style.paddingTop).toBe("0px");
+
+  applyAddonCss([{ addonId: "broken", css: "}}} not css {{{" }]);
+  expect(style.color).toBe("rgb(1, 2, 3)");
+
+  applyAddonCss([]);
+  expect(style.color).toBe("rgb(1, 2, 3)");
+  expect(
+    document.adoptedStyleSheets.flatMap((sheet) =>
+      Array.from(sheet.cssRules, (rule) => rule.cssText),
+    ),
+  ).toEqual(["[data-addon-css-probe] { color: rgb(1, 2, 3); }"]);
 });

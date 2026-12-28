@@ -1635,6 +1635,13 @@ export interface DesktopLocalMirrorBridge {
   setPrewarmEnabled?: LmCall<LMT<"SetPrewarmEnabledInput">, void>;
 }
 
+/** One entry of the app menu's Add-ons submenu; `key` comes back on click. Labels are plain text. */
+export interface DesktopAddonMenuItem {
+  readonly key: string;
+  readonly label: string;
+  readonly enabled: boolean;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1645,6 +1652,9 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  /** Replaces the app menu's Add-ons submenu; an empty list removes it. */
+  setAddonMenu: (items: ReadonlyArray<DesktopAddonMenuItem>) => Promise<void>;
+  onAddonMenuItem: (listener: (key: string) => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**

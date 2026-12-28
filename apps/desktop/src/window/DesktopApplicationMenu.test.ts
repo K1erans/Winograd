@@ -414,4 +414,100 @@ describe("DesktopApplicationMenu", () => {
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
     }),
   );
+
+  describe("add-on items", () => {
+    const addonMenuOf = (template: readonly Electron.MenuItemConstructorOptions[]) =>
+      template.find((item) => item.label === "Add-ons");
+
+    it.effect("is absent until an add-on supplies items, then rebuilds the menu", () =>
+      Effect.gen(function* () {
+        const selected: Array<string> = [];
+        const templates: Array<readonly Electron.MenuItemConstructorOptions[]> = [];
+
+        const recordingMenu = Layer.effect(
+          ElectronMenu.ElectronMenu,
+          ElectronMenu.make.pipe(
+            Effect.map((menu) => ({
+              ...menu,
+              setApplicationMenu: (template: readonly Electron.MenuItemConstructorOptions[]) =>
+                Effect.sync(() => {
+                  templates.push(template);
+                }),
+            })),
+          ),
+        ).pipe(Layer.provide(Layer.succeed(HostProcess.Platform, "linux")));
+
+        const dispatching = Layer.succeed(DesktopWindow.DesktopWindow, {
+          createMain: Effect.die("unexpected createMain"),
+          ensureMain: Effect.die("unexpected ensureMain"),
+          revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
+          activate: Effect.void,
+          createMainIfBackendReady: Effect.void,
+          showConnectingSplash: Effect.void,
+          handleBackendReady: () => Effect.void,
+          handleBackendNotReady: Effect.void,
+          flushMainWindowBounds: Effect.void,
+          prepareCaptureReveal: Effect.void,
+          dispatchMenuAction: (action) =>
+            Effect.sync(() => {
+              selected.push(action);
+            }),
+          dispatchSnapShotEvent: () => Effect.void,
+          zoomMain: () => Effect.void,
+          runMainContentsCommand: () => Effect.void,
+          syncAppearance: Effect.void,
+        } satisfies DesktopWindow.DesktopWindow["Service"]);
+
+        yield* Effect.gen(function* () {
+          const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+
+          yield* menu.setAddonItems([{ key: "early", label: "Early", enabled: true }]);
+          assert.lengthOf(templates, 0);
+
+          yield* menu.configure;
+          assert.lengthOf(templates, 1);
+          assert.isDefined(addonMenuOf(templates[0]!));
+
+          yield* menu.setAddonItems([
+            { key: "env|a|one", label: "One", enabled: true },
+            { key: "env|a|two", label: "Two", enabled: false },
+          ]);
+          assert.lengthOf(templates, 2);
+          const submenu = addonMenuOf(templates[1]!)?.submenu;
+
+          if (!Array.isArray(submenu)) throw new Error("Expected the Add-ons submenu.");
+          assert.deepEqual(
+            submenu.map((item) => [item.label, item.enabled]),
+            [
+              ["One", true],
+              ["Two", false],
+            ],
+          );
+
+          // SAFETY: the code under test only calls the click handler; it reads no argument.
+          submenu[0]?.click?.({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+          assert.deepEqual(selected, ["addon-menu:env|a|one"]);
+
+          yield* menu.setAddonItems([]);
+          assert.lengthOf(templates, 3);
+          assert.isUndefined(addonMenuOf(templates[2]!));
+        }).pipe(
+          Effect.provide(
+            DesktopApplicationMenu.layer.pipe(
+              Layer.provideMerge(recordingMenu),
+              Layer.provideMerge(dispatching),
+              Layer.provideMerge(layerDesktopUpdates({})),
+              Layer.provideMerge(layerElectronDialog({})),
+              Layer.provideMerge(layerElectronApp),
+              Layer.provideMerge(
+                DesktopEnvironment.layer(environmentInput).pipe(
+                  Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  });
 });

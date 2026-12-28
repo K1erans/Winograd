@@ -3,10 +3,6 @@
 // not keeps its last good version running. With no definitions there is no engine, unless runs
 // from before are kept: then one with nothing registered serves their history.
 import * as NodeAsyncHooks from "node:async_hooks";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the CommonJS cache is cleared in the same tick as the import.
-import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
-import * as NodeURL from "node:url";
 
 import type {
   WorkflowDefinitionChangeResult,
@@ -37,6 +33,7 @@ import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { importUserModule } from "../userModules.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
@@ -105,15 +102,12 @@ const isDefinition = (value: unknown): value is WorkflowDefinition =>
   Predicate.hasProperty(value, "asks") &&
   Predicate.isObjectOrArray(value.asks);
 
-// The API is handed to a file as globals, which the whole process shares, so files load one at
-// a time. A load that was given up on still runs, so `T3.workflow` registers with the load whose
-// code calls it, and with none once that load is over.
-const loading = Semaphore.makeUnsafe(1);
-
 // A file whose top-level code never settles would otherwise hold every later load. Real time,
 // since importing a module is.
 const LOAD_DEADLINE_MS = 20_000;
 
+// A load that was given up on still runs, so `T3.workflow` registers with the load whose code
+// calls it, and with none once that load is over.
 interface Evaluation {
   readonly registered: Array<unknown>;
   open: boolean;
@@ -123,75 +117,8 @@ const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
 
 // Counts loads across runtimes: one started again would otherwise get back the modules of the last.
 let loads = 0;
-const required = NodeModule.createRequire(import.meta.url);
 
-// A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
-// Packages keep theirs: they do not change while the server runs.
-let reloadingImports: NodeModule.ModuleHooks | undefined;
-
-/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
-const importsOf = new Map<string, Set<string>>();
-
-const reloadImports = () => {
-  reloadingImports ??= NodeModule.registerHooks({
-    resolve(specifier, context, next) {
-      const load = context.parentURL?.startsWith("file:")
-        ? /\?\d+$/.exec(context.parentURL)?.[0]
-        : undefined;
-
-      let resolved: ReturnType<typeof next>;
-
-      try {
-        resolved = next(specifier, context);
-      } catch (error) {
-        // A local file not created yet: kept with the rest, so creating it reaches the rescan.
-        if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
-          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
-        }
-
-        throw error;
-      }
-
-      if (
-        load === undefined ||
-        !resolved.url.startsWith("file:") ||
-        resolved.url.includes("?") ||
-        resolved.url.includes("/node_modules/")
-      ) {
-        return resolved;
-      }
-
-      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
-
-      return { ...resolved, url: resolved.url + load };
-    },
-  });
-};
-
-/** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
-const forget = (file: string) => {
-  delete required.cache[file];
-
-  try {
-    delete required.cache[NodeFS.realpathSync(file)];
-  } catch {
-    // Gone already, so nothing can be kept under its real path either.
-  }
-};
-
-const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const late = new Promise<undefined>((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off -- an import runs on real time, not a test clock.
-    timer = setTimeout(resolve, ms, undefined);
-  });
-
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
-};
-
-const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
-  const api = await import("./api.ts");
+const globalsFor = (api: typeof import("./api.ts")) => {
   const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...t3 } = api;
 
   // SAFETY: the wrapper passes its arguments through to `api.workflow` and returns its result.
@@ -210,47 +137,14 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
 
-  Object.assign(globalThis, {
+  return {
     T3: { ...t3, workflow },
     Effect: effect,
     Schema: schema,
     Option: option,
     Duration,
     Schedule,
-  });
-
-  // SAFETY: a module namespace is an object, and every field read here is optional and unknown.
-  const loaded = (await evaluating.run(evaluation, () => import(url))) as {
-    readonly default?: unknown;
-    "module.exports"?: unknown;
   };
-
-  // A file with no `import` or `export` loads as CommonJS, whose default is its `module.exports`:
-  // an empty object unless the file set one, which says nothing about what it defines.
-  const commonJs = "module.exports" in loaded;
-
-  const exported =
-    commonJs && Predicate.isObject(loaded.default) && Object.keys(loaded.default).length === 0
-      ? undefined
-      : loaded.default;
-
-  // One workflow exported by itself is as good as a list of one.
-  const listed =
-    exported === undefined
-      ? []
-      : Array.isArray(exported)
-        ? exported
-        : isDefinition(exported)
-          ? [exported]
-          : undefined;
-
-  if (listed === undefined) {
-    throw new Error(
-      "The default export is not a workflow or a list of them. Call T3.workflow(…), or export what it returned.",
-    );
-  }
-
-  return [...new Set([...evaluation.registered, ...listed])];
 };
 
 /**
@@ -266,31 +160,45 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
-  const file = path.resolve(module);
-  const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
+  const api = yield* Effect.promise(() => import("./api.ts"));
+  const evaluation: Evaluation = { registered: [], open: true };
 
-  const definitions = yield* Effect.tryPromise({
-    try: () => {
-      const evaluation: Evaluation = { registered: [], open: true };
-      forget(file);
-      reloadImports();
-      importsOf.set(`?${load}`, imports);
-
-      return within(evaluate(url, evaluation), deadlineMs).finally(() => {
+  const exported = yield* importUserModule({
+    file: path.resolve(module),
+    load,
+    imports,
+    deadlineMs,
+    globals: () => globalsFor(api),
+    around: (importing) => evaluating.run(evaluation, importing),
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
         evaluation.open = false;
-        importsOf.delete(`?${load}`);
-        forget(file);
-      });
-    },
-    catch: (cause) => new WorkflowDefinitionsLoadError({ module, cause }),
-  }).pipe(loading.withPermits(1));
+      }),
+    ),
+    Effect.mapError((error) => new WorkflowDefinitionsLoadError({ module, cause: error.cause })),
+  );
 
-  if (definitions === undefined) {
+  // One workflow exported by itself is as good as a list of one.
+  const listed =
+    exported === undefined
+      ? []
+      : Array.isArray(exported)
+        ? exported
+        : isDefinition(exported)
+          ? [exported]
+          : undefined;
+
+  if (listed === undefined) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
-      cause: `It did not finish loading within ${deadlineMs / 1000} seconds. Something at the top of the file waits for good.`,
+      cause: new Error(
+        "The default export is not a workflow or a list of them. Call T3.workflow(…), or export what it returned.",
+      ),
     });
   }
+
+  const definitions = [...new Set([...evaluation.registered, ...listed])];
 
   if (!definitions.every(isDefinition)) {
     return yield* new WorkflowDefinitionsLoadError({

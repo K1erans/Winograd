@@ -174,6 +174,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
 
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  setAddonMenu: (items) => ipcRenderer.invoke(IpcChannels.SET_ADDON_MENU_CHANNEL, items),
+  onAddonMenuItem: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: unknown) => {
+      if (typeof action === "string" && action.startsWith(IpcChannels.ADDON_MENU_ACTION_PREFIX)) {
+        listener(action.slice(IpcChannels.ADDON_MENU_ACTION_PREFIX.length));
+      }
+    };
+
+    ipcRenderer.on(IpcChannels.MENU_ACTION_CHANNEL, handler);
+
+    return () => ipcRenderer.removeListener(IpcChannels.MENU_ACTION_CHANNEL, handler);
+  },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
