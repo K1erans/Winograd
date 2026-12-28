@@ -560,7 +560,10 @@ function ChartCard(props: {
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
       : formatDayShort(day, locale);
 
-  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const chartDays = useMemo(
+    () => buildChartDays(props.days, props.daily, props.metric),
+    [props.days, props.daily, props.metric],
+  );
   const scrubbed =
     scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
       ? chartDays[scrubIndex]!
@@ -618,9 +621,7 @@ function ChartCard(props: {
       </View>
       {hasActivity ? (
         <UsageDailyChart
-          days={props.days}
-          daily={props.daily}
-          metric={props.metric}
+          chartDays={chartDays}
           height={CHART_HEIGHT}
           onSelectIndex={setScrubIndex}
         />
