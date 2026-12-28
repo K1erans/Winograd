@@ -11,15 +11,15 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
+  applyReviewerChanges,
   hostReviewerQuery,
+  reviewerKey,
   reviewerCandidateView,
   type ReviewerTruncation,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   emptySelection,
   isSelected,
-  changeBatches,
-  selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestReviewerCandidate } from "@t3tools/contracts";
@@ -132,7 +132,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   ) => {
     if (!allowed || inFlight.current) return;
     inFlight.current = true;
-    setPending(`${candidate.kind}:${candidate.id}`);
+    setPending(reviewerKey(candidate));
     setError(null);
     const response = await request({
       ...target,
@@ -157,18 +157,11 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
     detail.refresh();
   };
   const listCandidates = pr?.capabilities.reviewers.listCandidates === true;
-  // Loaded rows first: they carry the request state mutations update.
-  const latest = [...(result.data?.candidates ?? []), ...(searchResult.data?.candidates ?? [])];
+  const refreshSearch = searchResult.refresh;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {
-        const { add, remove } = selectionChanges(
-          draft,
-          (key, person) =>
-            latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
-            person.isRequested,
-        );
         const sendBatch = async (
           people: ReadonlyArray<PullRequestReviewerCandidate>,
           requested: boolean,
@@ -193,21 +186,25 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               : gt`The provider refused the change.`,
           );
         };
-        const send = async (
-          people: ReadonlyArray<PullRequestReviewerCandidate>,
-          requested: boolean,
-        ) => {
-          for (const batch of changeBatches(people)) await sendBatch(batch, requested);
-        };
-        // A search result is keyed by what was typed, so the writes do not reach it on their own.
-        const refreshSearch =
-          hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
-        // Removing first lets a host that keeps one reviewer take the new one.
-        void send(remove, false)
-          .then(() => send(add, true))
-          .then(() => refreshSearch?.());
+        void applyReviewerChanges(
+          { draft, loaded: result.data, searched: searchResult.data },
+          sendBatch,
+        ).then((changed) => {
+          if (changed && hostQuery !== null) refreshSearch();
+        });
       }),
-    [navigation, draft, latest, request, target, hostQuery, searchResult.refresh, gt, m],
+    [
+      navigation,
+      draft,
+      result.data,
+      searchResult.data,
+      request,
+      target,
+      hostQuery,
+      refreshSearch,
+      gt,
+      m,
+    ],
   );
   const reviewerSearch: AppBarSearch | undefined = listCandidates
     ? {
@@ -233,7 +230,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           <LegendList
             ref={listRef}
             data={candidates}
-            keyExtractor={(candidate) => `${candidate.kind}:${candidate.id}`}
+            keyExtractor={reviewerKey}
             extraData={{ allowed, draft }}
             estimatedItemSize={64}
             recycleItems
@@ -266,7 +263,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               </View>
             }
             renderItem={({ item }) => {
-              const id = `${item.kind}:${item.id}`;
+              const id = reviewerKey(item);
               const requested = isSelected(draft, id, item.isRequested);
               return (
                 <Pressable

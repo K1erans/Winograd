@@ -5,15 +5,15 @@ import type {
   PullRequestReviewerCandidate,
 } from "@t3tools/contracts";
 import {
+  applyReviewerChanges,
   hostReviewerQuery,
+  reviewerKey,
   reviewerCandidateView,
   type ReviewerTruncation,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   emptySelection,
   isSelected,
-  changeBatches,
-  selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { CheckIcon, UserPlusIcon } from "lucide-react";
@@ -96,9 +96,6 @@ export function PullRequestReviewerPicker({
     search: searchResult,
   });
 
-  const send = async (people: ReadonlyArray<PullRequestReviewerCandidate>, requested: boolean) => {
-    for (const batch of changeBatches(people)) await sendBatch(batch, requested);
-  };
   const sendBatch = async (
     people: ReadonlyArray<PullRequestReviewerCandidate>,
     requested: boolean,
@@ -132,25 +129,14 @@ export function PullRequestReviewerPicker({
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) return;
-    // Loaded rows first: they carry the request state mutations update.
-    const latest = [
-      ...(candidatesQuery.data?.candidates ?? []),
-      ...(searchResult.data?.candidates ?? []),
-    ];
-    const { add, remove } = selectionChanges(
-      draft,
-      (key, person) =>
-        latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
-        person.isRequested,
-    );
     setDraft(emptySelection());
     // A search result is keyed by what was typed, so the writes do not reach it on their own.
-    const refreshSearch =
-      hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
-    // Removing first lets a host that keeps one reviewer take the new one.
-    void send(remove, false)
-      .then(() => send(add, true))
-      .then(() => refreshSearch?.());
+    void applyReviewerChanges(
+      { draft, loaded: candidatesQuery.data, searched: searchResult.data },
+      sendBatch,
+    ).then((changed) => {
+      if (changed && hostQuery !== null) searchResult.refresh();
+    });
   };
 
   return (
@@ -178,15 +164,10 @@ export function PullRequestReviewerPicker({
       errorLabel={gt`The people with access could not be read.`}
       truncated={truncation !== null}
       truncatedLabel={truncation === null ? "" : TRUNCATED_LABELS[truncation](searchError, resolve)}
-      candidateKey={(candidate) => `${candidate.kind}:${candidate.id}`}
+      candidateKey={reviewerKey}
       onSelect={(candidate) =>
         setDraft((current) =>
-          toggleSelection(
-            current,
-            `${candidate.kind}:${candidate.id}`,
-            candidate,
-            candidate.isRequested,
-          ),
+          toggleSelection(current, reviewerKey(candidate), candidate, candidate.isRequested),
         )
       }
     >
@@ -196,7 +177,7 @@ export function PullRequestReviewerPicker({
           {candidate.kind === "team" ? (
             <span className="shrink-0 text-muted-foreground">team</span>
           ) : null}
-          {isSelected(draft, `${candidate.kind}:${candidate.id}`, candidate.isRequested) ? (
+          {isSelected(draft, reviewerKey(candidate), candidate.isRequested) ? (
             <CheckIcon aria-label={gt`Already asked`} className="size-3.5 shrink-0" />
           ) : null}
         </>

@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  applyReviewerChanges,
   hostReviewerQuery,
+  reviewerKey,
   reviewerCandidateView,
   type ReviewerTruncation,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
-  changeBatches,
   emptySelection,
   isSelected,
-  selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -107,57 +107,39 @@ export function PullRequestReviewersScreen() {
   const queryError = loadError ?? view.searchError;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
-  const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
+  const latest = useRef({ draft, loaded, searched });
   useLayoutEffect(() => {
-    latest.current = {
-      draft,
-      known: [...(loaded?.candidates ?? []), ...(searched?.candidates ?? [])],
-    };
+    latest.current = { draft, loaded, searched };
   });
   // Picks are sent when the screen leaves the stack, however it is dismissed.
   useEffect(
     () => () => {
-      const { draft: picks, known } = latest.current;
-      const { add, remove } = selectionChanges(
-        picks,
-        (key, person) =>
-          known.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
-          person.isRequested,
-      );
-      const send = async (
-        people: ReadonlyArray<PullRequestReviewerCandidate>,
-        requested: boolean,
-      ) => {
-        for (const batch of changeBatches(people)) {
-          const response = await runAtomCommand(
-            appAtomRegistry,
-            pullRequests.requestReviewers,
-            {
-              ...target,
-              input: {
-                ...target.input,
-                reviewers: batch.map(({ id, kind }) => ({ id, kind })),
-                requested,
-              },
+      void applyReviewerChanges(latest.current, async (batch, requested) => {
+        const response = await runAtomCommand(
+          appAtomRegistry,
+          pullRequests.requestReviewers,
+          {
+            ...target,
+            input: {
+              ...target.input,
+              reviewers: batch.map(({ id, kind }) => ({ id, kind })),
+              requested,
             },
-            { reportFailure: false },
-          );
-          const failure = commandError(response);
-          if (failure === null) continue;
-          const logins = batch.map((person) => person.login).join(", ");
-          showAlert(
-            requested
-              ? mNow(msg`Couldn't request a review from ${{ logins }}`)
-              : mNow(msg`Couldn't remove the review request from ${{ logins }}`),
-            failure,
-          );
-        }
-      };
-      if (add.length + remove.length === 0) return;
-      // Removing first lets a host that keeps one reviewer take the new one.
-      void send(remove, false)
-        .then(() => send(add, true))
-        .then(() => appAtomRegistry.refresh(pullRequests.detail(target)));
+          },
+          { reportFailure: false },
+        );
+        const failure = commandError(response);
+        if (failure === null) return;
+        const logins = batch.map((person) => person.login).join(", ");
+        showAlert(
+          requested
+            ? mNow(msg`Couldn't request a review from ${{ logins }}`)
+            : mNow(msg`Couldn't remove the review request from ${{ logins }}`),
+          failure,
+        );
+      }).then((changed) => {
+        if (changed) appAtomRegistry.refresh(pullRequests.detail(target));
+      });
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on leaving
     [],
@@ -201,7 +183,7 @@ export function PullRequestReviewersScreen() {
           {candidates.length > 0 ? (
             <CardGroup key="people">
               {candidates.map((person) => {
-                const id = `${person.kind}:${person.id}`;
+                const id = reviewerKey(person);
                 const requested = isSelected(draft, id, person.isRequested);
                 return (
                   <SelectionRow

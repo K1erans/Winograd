@@ -4,6 +4,38 @@ import type {
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
+import { changeBatches, selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
+
+export const reviewerKey = (candidate: Pick<PullRequestReviewerCandidate, "kind" | "id">) =>
+  `${candidate.kind}:${candidate.id}`;
+
+export async function applyReviewerChanges(
+  input: {
+    readonly draft: SelectionDraft<PullRequestReviewerCandidate>;
+    readonly loaded: PullRequestReviewerCandidateList | null;
+    readonly searched: PullRequestReviewerCandidateList | null;
+  },
+  sendBatch: (
+    people: ReadonlyArray<PullRequestReviewerCandidate>,
+    requested: boolean,
+  ) => Promise<void>,
+) {
+  const { add, remove } = selectionChanges(
+    input.draft,
+    (key, person) =>
+      input.loaded?.candidates.find((entry) => reviewerKey(entry) === key)?.isRequested ??
+      input.searched?.candidates.find((entry) => reviewerKey(entry) === key)?.isRequested ??
+      person.isRequested,
+  );
+
+  // Removing first lets a host that keeps one reviewer take the new one.
+  for (const batch of changeBatches(remove)) await sendBatch(batch, false);
+
+  for (const batch of changeBatches(add)) await sendBatch(batch, true);
+
+  return add.length + remove.length > 0;
+}
+
 // Loaded rows retain the request state updated by mutations.
 export function mergeReviewerCandidates(
   loaded: ReadonlyArray<PullRequestReviewerCandidate>,
@@ -11,19 +43,18 @@ export function mergeReviewerCandidates(
   query: string,
 ): ReadonlyArray<PullRequestReviewerCandidate> {
   const needle = foldPullRequestCompletionSearch(query.trim());
-  const key = (candidate: PullRequestReviewerCandidate) => `${candidate.kind}:${candidate.id}`;
-  const known = new Set(loaded.map(key));
-  const hostMatches = new Set(searched.map(key));
+  const known = new Set(loaded.map(reviewerKey));
+  const hostMatches = new Set(searched.map(reviewerKey));
   return [
     ...loaded.filter(
       (candidate) =>
-        hostMatches.has(key(candidate)) ||
+        hostMatches.has(reviewerKey(candidate)) ||
         needle.length === 0 ||
         foldPullRequestCompletionSearch(candidate.login).includes(needle) ||
         foldPullRequestCompletionSearch(candidate.name ?? "").includes(needle),
     ),
     // The host matched these on its own terms, an email for one, so they are not narrowed again.
-    ...searched.filter((candidate) => !known.has(key(candidate))),
+    ...searched.filter((candidate) => !known.has(reviewerKey(candidate))),
   ];
 }
 

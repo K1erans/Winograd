@@ -12,13 +12,6 @@ export interface UsageChartDay {
   readonly values: readonly { readonly provider: UsageProviderKind; readonly value: number }[];
 }
 
-export interface UsageChartBar {
-  readonly day: string;
-  readonly height: number;
-  /** Bottom-first, empty providers left out. */
-  readonly segments: readonly { readonly provider: UsageProviderKind; readonly height: number }[];
-}
-
 /** Raw stacked totals per period, preserving PROVIDER_ORDER for interactive scrubbing. */
 export function buildChartDays(
   days: readonly string[],
@@ -39,25 +32,4 @@ export function buildChartDays(
 
     return { day, values, total: values.reduce((sum, entry) => sum + entry.value, 0) };
   });
-}
-
-/** One stacked bar per period, scaled so the tallest period fills `height`. */
-export function buildChartBars(
-  days: readonly string[],
-  daily: readonly DailyTotals[],
-  metric: UsageChartMetric,
-  height: number,
-): readonly UsageChartBar[] {
-  const periods = buildChartDays(days, daily, metric);
-  const peak = periods.reduce((max, period) => Math.max(max, period.total), 0);
-  const scale = peak === 0 ? 0 : height / peak;
-
-  return periods.map((period) => ({
-    day: period.day,
-    height: period.total * scale,
-    segments: period.values.map((entry) => ({
-      provider: entry.provider,
-      height: entry.value * scale,
-    })),
-  }));
 }
