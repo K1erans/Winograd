@@ -8,6 +8,7 @@ import { capturePathTag, desktopFrames } from "./runtime/protocol.ts";
 import { desktop as wayland } from "./wayland/desktop.ts";
 import { portal } from "./wayland/portal.ts";
 import { desktop as native } from "./native/desktop.ts";
+import { vncDesktop } from "./native/vnc.ts";
 
 const displayInfo = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -20,18 +21,37 @@ const displayInfo = Schema.decodeUnknownSync(
 
 export const linux = NodeProcess.platform === "linux";
 const hyprland = Boolean(NodeProcess.env.HYPRLAND_INSTANCE_SIGNATURE);
-const desktop = linux ? (hyprland ? wayland : portal) : native;
+const configured = linux ? NodeProcess.env.T3CODE_VNC_DISPLAY : undefined;
+
+export const vncDisplay =
+  configured !== undefined && /^(0|[1-9][0-9]{0,3})$/.test(configured)
+    ? Number(configured)
+    : undefined;
+
+const desktop =
+  vncDisplay !== undefined ? vncDesktop : linux ? (hyprland ? wayland : portal) : native;
+
 export const python = NodeProcess.platform === "win32" ? "python" : "python3";
 
 export const helperOptions = {
   windowsHide: true,
-  env: linux
-    ? { ...NodeProcess.env, GDK_BACKEND: "wayland", GSK_RENDERER: "cairo" }
-    : NodeProcess.env,
+  env:
+    vncDisplay !== undefined
+      ? { ...NodeProcess.env, DISPLAY: `:${vncDisplay}` }
+      : linux
+        ? { ...NodeProcess.env, GDK_BACKEND: "wayland", GSK_RENDERER: "cairo" }
+        : NodeProcess.env,
 };
 
 export async function inspectDisplay() {
-  if (linux && (!NodeProcess.env.WAYLAND_DISPLAY || !NodeProcess.env.XDG_RUNTIME_DIR))
+  if (configured !== undefined && vncDisplay === undefined)
+    return { display: "", detail: "Set T3CODE_VNC_DISPLAY to a display number from 0 to 9999." };
+
+  if (
+    linux &&
+    vncDisplay === undefined &&
+    (!NodeProcess.env.WAYLAND_DISPLAY || !NodeProcess.env.XDG_RUNTIME_DIR)
+  )
     return { display: "", detail: "Start Winograd in an active Linux Wayland session." };
 
   if (!linux && NodeProcess.platform !== "darwin" && NodeProcess.platform !== "win32")
@@ -60,9 +80,11 @@ export async function inspectDisplay() {
               ? "Check Python 3 with Tk, pynput and PyObjC, and FFmpeg with AVFoundation in the host session."
               : !linux
                 ? "Check Python 3 with Tk, pynput and FFmpeg in the host session."
-                : hyprland
-                  ? "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host."
-                  : "Check Python 3, PyGObject, GTK 4, libportal and GStreamer on the host.",
+                : vncDisplay !== undefined
+                  ? "Check the Xvnc display, TigerVNC password file, Python 3 with Tk and Pillow, and LibVNCServer."
+                  : hyprland
+                    ? "Check Python 3, PyGObject, GTK 4 and gtk4-layer-shell on the host."
+                    : "Check Python 3, PyGObject, GTK 4, libportal and GStreamer on the host.",
         });
       },
     );
@@ -102,7 +124,7 @@ export async function shareDisplay(options: {
     if (!stopping) {
       stopping = true;
 
-      if (linux) child.kill();
+      if (linux && vncDisplay === undefined) child.kill();
       else child.stdin.end();
       deadline = setTimeout(() => child.kill("SIGKILL"), 1500);
     }

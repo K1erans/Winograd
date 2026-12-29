@@ -20,12 +20,23 @@ Install host tools where the account running Winograd can find them. If you use 
 
 - **Windows** needs Python 3 with Tk and `pynput`, plus FFmpeg with Desktop Duplication (`ddagrab`). Use the local console session. Windows secure desktops such as elevation prompts interrupt sharing.
 - **macOS** needs Python 3 with Tk, `pynput` and the PyObjC Quartz, Cocoa and ApplicationServices frameworks, plus FFmpeg with AVFoundation. Allow Screen Recording and Accessibility for the host in System Settings and restart Winograd.
-- **Linux** needs an active Wayland session with systemd-logind, Python 3, PyGObject and GTK 4. On Hyprland, install gtk4-layer-shell, grim and wtype, plus libjpeg-turbo and libyuv for faster capture on scaled displays. Other Wayland desktops need Remote Desktop and ScreenCast portal support, libportal with Python introspection, and GStreamer with the PipeWire, base and good plugins. Approve the system prompt on the host when you connect and select the whole monitor with keyboard and pointer access.
+- **Linux with Wayland** needs an active Wayland session with systemd-logind, Python 3, PyGObject and GTK 4. On Hyprland, install gtk4-layer-shell, grim and wtype, plus libjpeg-turbo and libyuv for faster capture on scaled displays. Other Wayland desktops need Remote Desktop and ScreenCast portal support, libportal with Python introspection, and GStreamer with the PipeWire, base and good plugins. Approve the system prompt on the host when you connect and select the whole monitor with keyboard and pointer access.
+- **Linux with Xvnc** can share a dedicated virtual screen without a physical monitor. See the [Xvnc setup](#share-a-linux-xvnc-screen) below.
 
 1. On a fully authorized [paired client](./remote-access.md), open **Desktop** and select **Device Desktop**. Check the host and display. Select **Open permissions on host** and note your client code.
 2. At the host, enter that code in the Winograd window, give this client a recognizable name and choose **Enable and trust this device**. Close any request you didn't initiate.
 3. Back on your client, choose **Check again**, confirm the target and select **Connect**. Click the screen to type. Physical keys use a US keyboard layout. On mobile, use **Keyboard** to enter up to 256 characters at a time. Use **Take control** to move input between connected viewers. A sharing indicator stays on the host while a viewer is connected.
 4. Choose **Disconnect** or close the viewer to leave your apps running. You can return from this client with **Connect** while its pairing remains valid. A replacement pairing or new client requires fresh approval.
+
+### Share a Linux Xvnc screen
+
+Run a Winograd server with Device Desktop support on the Linux computer, as the user who owns the screen. Install Python 3 with Tk and Pillow, plus the LibVNCServer shared library. Use a dedicated, persistent TigerVNC display with localhost-only access, RFB 3.8, VncAuth and shared connections. The server needs access to the X11 session and its process information in `/proc`.
+
+Set `T3CODE_VNC_DISPLAY=99` in the Linux Winograd server environment for the main t3os screen (`:99`) and restart that server. Winograd uses the Xvnc process’s `-rfbport` or 5900 plus the display number. It reads the binary TigerVNC password file at `~/.config/t3os/vncpasswd`. To use a different file, set `T3CODE_VNC_PASSWORD_FILE` to its absolute path. Only its owner should have access. Keep the VNC port private.
+
+For first approval, open the Xvnc screen in a trusted viewer, then follow the Device Desktop steps above. The approval window and Disconnect button appear on that screen. Approvals are separate for each display number and persist across restarts. Revoke them before reusing a number for another session. This screen runs independently of the physical console. Locking the physical console does not end sharing. Disconnect before resizing the screen and check the display again afterward.
+
+Unset `T3CODE_VNC_DISPLAY` and restart the Linux server to return to Wayland.
 
 ### End sharing or revoke access
 

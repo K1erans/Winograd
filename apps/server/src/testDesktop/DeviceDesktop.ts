@@ -93,9 +93,12 @@ export class DeviceDesktop {
   private readonly requests = new Map<string, Request>();
 
   private nextPrompt = 0;
-  constructor(secretsDir: string, host: Host) {
+  constructor(secretsDir: string, host: Host, vncDisplay?: number) {
     this.host = host;
-    this.path = NodePath.join(secretsDir, "device-desktop.json");
+    this.path = NodePath.join(
+      secretsDir,
+      vncDisplay === undefined ? "device-desktop.json" : `device-desktop-vnc-${vncDisplay}.json`,
+    );
   }
 
   private expire() {

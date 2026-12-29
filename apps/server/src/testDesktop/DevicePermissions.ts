@@ -2,7 +2,7 @@
 // Only the native host prompt can designate a remote approver.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
-import { helperOptions, python, linux } from "./DeviceDisplay.ts";
+import { helperOptions, python, linux, vncDisplay } from "./DeviceDisplay.ts";
 import { dialog as nativeDialog } from "./native/permissions.ts";
 
 export const DeviceGrant = Schema.Struct({
@@ -40,7 +40,7 @@ export function askHost(options: {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.execFile(
       python,
-      ["-I", "-c", linux ? dialog : nativeDialog],
+      ["-I", "-c", linux && vncDisplay === undefined ? dialog : nativeDialog],
       {
         ...helperOptions,
         signal: options.signal,

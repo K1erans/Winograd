@@ -23,6 +23,7 @@
     "speech:catalog:sync": "node scripts/sync-speech-catalog.ts",
     "speech:catalog:check": "node scripts/sync-speech-catalog.ts --check",
     "test": "vp test run",
+    "test:tear": "tear test src/testDesktop/DesktopViewers.tear.ts --runs 100 && tear test src/testDesktop/Vnc.tear.ts --runs 100",
     "record:codex-replay": "bun scripts/record-codex-app-server-replay-fixture.ts",
     "record:claude-replay": "bun scripts/record-claude-agent-sdk-replay-fixture.ts",
     "record:cursor-replay": "node --env-file-if-exists=../../.env --experimental-strip-types scripts/record-cursor-agent-sdk-replay-fixture.ts",
@@ -88,6 +89,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.4.0",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.5.0",
