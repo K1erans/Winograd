@@ -261,6 +261,9 @@ export function WorkspaceTitlebarControls(props: {
       ref={controlsRef}
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        // Center on the chat frame's header, which sits 6px lower under a 1px border.
+        !maximized &&
+          "md:[[data-sidebar-state=expanded]_&]:mt-1.5 md:[[data-sidebar-state=expanded]_&]:h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:pt-px",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls
