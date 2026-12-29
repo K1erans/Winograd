@@ -4,7 +4,7 @@ Deployment and client configuration for T3 Connect. See [T3 Connect](../internal
 
 ## Public application configuration
 
-T3 Connect is disabled in a fresh clone. Winograd ships no Clerk or relay values: bring your own Clerk instance and relay deployment, and set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`; `.env.example` lists every name, commented out):
+Winograd builds use T3 Connect by default. To use a separate deployment, set all four public identifiers in the repository root. Process variables take precedence over `.env.local`, then `.env`. Providing any one of these values disables the entire set of defaults. Nitro uses [the shared defaults](../../packages/shared/src/connectDefaults.ts) directly and can be customized in [its cloud configuration](../../apps/mobile-nitro/src/cloud/config.ts).
 
 ```dotenv
 T3CODE_CLERK_PUBLISHABLE_KEY=<publishable key>
@@ -13,7 +13,7 @@ T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=<public OAuth application client ID>
 T3CODE_RELAY_URL=https://relay.example.com
 ```
 
-`CLERK_SECRET_KEY` belongs only in relay secrets, never in client config. With none set the build has cloud features off. Client and bundled-server builds embed these values at build time; EAS preview/production environments need the publishable key, JWT template, and relay URL.
+`CLERK_SECRET_KEY` belongs only in relay secrets, never in client config. Client and bundled-server builds embed these values at build time. For a custom EAS deployment, set the publishable key, JWT template, and relay URL in the EAS environment.
 
 ## Clerk setup
 

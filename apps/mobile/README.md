@@ -16,7 +16,7 @@ This app has three variants:
 
 Run commands from `apps/mobile`.
 
-T3 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
+T3 Connect is available by default. Custom deployment settings belong in the
 repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
 [`../../.env.example`](../../.env.example).
 
@@ -146,10 +146,9 @@ Preview and production variants use Expo fingerprinting so OTA updates only reac
 
 The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
 
-For preview or production EAS environments, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
+For a custom Connect deployment in EAS, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
 `T3CODE_CLERK_JWT_TEMPLATE`, and `T3CODE_RELAY_URL`
-as EAS environment variables. Expo config maps the canonical values into the mobile build. All of them
-are bring-your-own: a build with none set has cloud features off. Set `EAS_PROJECT_ID` and
+as EAS environment variables. Expo config maps the canonical values into the mobile build. Set `EAS_PROJECT_ID` and
 `EXPO_OWNER` to build under your own Expo account (without a project id there is no OTA update
 channel), and `EXPO_APPLE_TEAM_ID` to pin the Apple team that signs the app. The passkey relying party
 comes from the Clerk publishable key.

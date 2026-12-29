@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { connectDefaults } from "../../packages/shared/src/connectDefaults.ts";
+
 export interface T3CodePublicConfig {
   readonly clerkPublishableKey: string | undefined;
   readonly clerkJwtTemplate: string | undefined;
@@ -30,7 +32,16 @@ export function loadRepoEnv({
 } = {}): Record<string, string | undefined> {
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
-  const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
+  const configured = resolvePublicConfig(baseEnv, localEnv, rootEnv);
+
+  // A partial self-hosted deployment must never use another deployment's credentials or relay.
+  const config =
+    configured.clerkPublishableKey ||
+    configured.clerkJwtTemplate ||
+    configured.clerkCliOAuthClientId ||
+    configured.relayUrl
+      ? configured
+      : { ...configured, ...connectDefaults };
 
   return {
     ...rootEnv,

@@ -1,6 +1,6 @@
 {
   "fill": {
-    "solid": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "solid": "srgb:0.96078,0.85490,0.74902,1.00000"
   },
   "groups": [
     {
@@ -9,8 +9,8 @@
           "image-name": "nitro-badge.svg",
           "name": "Nitro badge",
           "position": {
-            "scale": 2.3,
-            "translation-in-points": [318, 318]
+            "scale": 1.6,
+            "translation-in-points": [343, 343]
           }
         }
       ],
@@ -26,20 +26,13 @@
     {
       "layers": [
         {
-          "image-name": "text.svg",
-          "name": "Text",
-          "position": {
-            "scale": 8.5,
-            "translation-in-points": [0, -40]
-          }
+          "image-name": "winograd.png",
+          "name": "Winograd",
+          "glass": false
         }
       ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
       "translucency": {
-        "enabled": true,
+        "enabled": false,
         "value": 0.5
       }
     }

@@ -3153,7 +3153,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "Winograd (Nightly)"
+    ? "Winograd"
     : (desktopPackageJson.productName ?? "Winograd");
 }
 
