@@ -145,6 +145,8 @@ export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
   maximized?: boolean;
+  /** Inline only: the tab bar continues the inset chat frame beside it. */
+  joinsChatFrame?: boolean;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   keybindings: ResolvedKeybindingsConfig;
@@ -1941,6 +1943,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          // Same top inset, border and surface as ChatContentFrame, so the two read as one frame.
+          props.joinsChatFrame &&
+            !props.maximized &&
+            "bg-background md:[[data-sidebar-state=expanded]_&]:mt-1.5 md:[[data-sidebar-state=expanded]_&]:h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:min-h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:border-t md:[[data-sidebar-state=expanded]_&]:border-frame-border",
         )}
         data-right-panel-tabbar
       >
