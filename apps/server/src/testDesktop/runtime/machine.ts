@@ -1,3 +1,4 @@
+import { rfb } from "./rfb.ts";
 import type { DesktopMachine } from "@t3tools/contracts";
 
 // Machine desktops boot an installer image under UEFI. QEMU draws the screen,
@@ -144,17 +145,7 @@ def monitor(command):
 monitor('qmp_capabilities')
 
 vnc = connect('/control/vnc', qemu)
-vnc_in = vnc.makefile('rb')
-vnc_lock = threading.Lock()
-def read(n):
-    data = vnc_in.read(n)
-    if len(data) != n:
-        raise EOFError()
-    return data
-def write(data):
-    with vnc_lock:
-        vnc.sendall(data)
-
+${rfb}
 if not read(12).startswith(b'RFB 003.'):
     sys.exit(1)
 write(b'RFB 003.008\n')
@@ -176,8 +167,15 @@ state = threading.Condition()
 visible = False
 fresh = True
 
-def updates():
+def resize(w, h):
     global width, height, frame, fresh
+    width, height = w, h
+    frame = bytearray(w * h * 4)
+    with state:
+        fresh = True
+
+def updates():
+    global fresh
     due = 0
     while True:
         with state:
@@ -186,40 +184,9 @@ def updates():
             incremental = 0 if fresh else 1
             fresh = False
         write(struct.pack('>BBHHHH', 3, incremental, 0, 0, width, height))
-        changed = False
-        while True:
-            kind = read(1)[0]
-            if kind == 0:
-                read(1)
-                for _ in range(struct.unpack('>H', read(2))[0]):
-                    x, y, w, h, encoding = struct.unpack('>HHHHi', read(12))
-                    if encoding == 0:
-                        data = read(w * h * 4)
-                        row = width * 4
-                        for line in range(h):
-                            start = (y + line) * row + x * 4
-                            frame[start:start + w * 4] = data[line * w * 4:(line + 1) * w * 4]
-                        changed = True
-                    elif encoding == -223:
-                        width, height = w, h
-                        frame = bytearray(w * h * 4)
-                        with state:
-                            fresh = True
-                    elif encoding != -258:
-                        sys.exit(1)
-                break
-            elif kind == 1:
-                read(3)
-                read(struct.unpack('>H', read(2))[0] * 6)
-            elif kind == 3:
-                read(3)
-                read(struct.unpack('>I', read(4))[0])
-            elif kind != 2:
-                sys.exit(1)
+        changed = read_update(resize)
         if changed and visible:
-            picture = io.BytesIO()
-            Image.frombuffer('RGB', (width, height), bytes(frame), 'raw', 'BGRX', 0, 1).save(picture, 'JPEG', quality=85)
-            send(1, picture.getvalue())
+            send(1, jpeg())
             now = time.monotonic()
             due = max(due + 1 / 60, now)
             time.sleep(max(0, due - now))
@@ -250,11 +217,6 @@ def key(code, down):
         write(struct.pack('>BBHII', 255, 0, int(down), 0, scan))
         (held.add if down else held.discard)(code)
 
-def move(x, y, mask):
-    global pointer
-    pointer = (max(0, min(width - 1, int(x))), max(0, min(height - 1, int(y))))
-    write(struct.pack('>BBHH', 5, mask, *pointer))
-
 def type_text(text):
     for char in text.replace('\r\n', '\n').replace('\r', '\n'):
         if 'a' <= char.lower() <= 'z':
@@ -282,37 +244,16 @@ def stream(on):
         state.notify()
 
 def commands():
-    global buttons
     for raw in sys.stdin.buffer:
         m = json.loads(raw)
         t = m['type']
         try:
             if t == 'stream':
                 stream(m['visible'])
-            elif t == 'pointer':
-                b = m['buttons']
-                buttons = (b & 1) | (b & 4) >> 1 | (b & 2) << 1
-                move(m['x'], m['y'], buttons)
-            elif t == 'wheel':
-                for axis, low, high in [('deltaY', 8, 16), ('deltaX', 32, 64)]:
-                    delta = m[axis]
-                    if delta:
-                        for _ in range(min(12, 1 + int(abs(delta) // 120))):
-                            move(*pointer, buttons | (high if delta > 0 else low))
-                            move(*pointer, buttons)
-            elif t == 'key':
-                key(m['code'], m['down'])
-            elif t in ('text', 'paste'):
-                type_text(m['text'])
-            elif t == 'releaseKeys':
-                for code in list(held):
-                    key(code, False)
-                buttons = 0
-                move(*pointer, 0)
             elif t == 'stop':
                 monitor('system_powerdown')
             elif t not in ('resize', 'sync'):
-                raise ValueError('not available on this desktop')
+                dispatch(m)
             if 'request' in m:
                 reply('done', request=m['request'], ok=True)
         except Exception as error:

@@ -70,6 +70,15 @@ it("requires a local grant and a fresh connection per session, releases control 
     await host.settled();
     expect((await host.command(other, command)).device?.status).toBe("approval");
     expect((await host.command(session, { ...command, display: "OTHER" })).id).toBeUndefined();
+
+    const vnc = new DeviceDesktop(root, options, 99);
+
+    try {
+      expect((await vnc.command(session, command)).device?.status).toBe("disabled");
+    } finally {
+      await vnc.close();
+    }
+
     const stale = (await host.command(session, command)).id!;
     now += 60000;
     await expect(host.attach(stale, session, () => {})).rejects.toThrow();

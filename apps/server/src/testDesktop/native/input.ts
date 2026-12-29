@@ -1,3 +1,11 @@
+export const characters = String.raw`characters=dict(Minus='-',Equal='=',BracketLeft='[',BracketRight=']',Semicolon=';',Quote="'",
+    Backquote=chr(96),Backslash=chr(92),Comma=',',Period='.',Slash='/',NumpadAdd='+',
+    NumpadSubtract='-',NumpadMultiply='*',NumpadDecimal='.',NumpadDivide='/')
+for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+    characters['Key'+letter]=letter.lower()
+for digit in '0123456789':
+    characters['Digit'+digit]=characters['Numpad'+digit]=digit`;
+
 export const input = String.raw`
 from pynput import keyboard, mouse
 
@@ -14,13 +22,7 @@ for dom,key in [('Meta','cmd'),('Shift','shift'),('Control','ctrl'),('Alt','alt'
     special[dom+'Right']=key+'_r'
 for f in range(1,21):
     special['F'+str(f)]='f'+str(f)
-characters=dict(Minus='-',Equal='=',BracketLeft='[',BracketRight=']',Semicolon=';',Quote="'",
-    Backquote=chr(96),Backslash=chr(92),Comma=',',Period='.',Slash='/',NumpadAdd='+',
-    NumpadSubtract='-',NumpadMultiply='*',NumpadDecimal='.',NumpadDivide='/')
-for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
-    characters['Key'+letter]=letter.lower()
-for digit in '0123456789':
-    characters['Digit'+digit]=characters['Numpad'+digit]=digit
+${characters}
 
 def set_buttons(mask):
     global buttons

@@ -23,7 +23,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import { DeviceDesktop, connectKey } from "./DeviceDesktop.ts";
 import { askHost } from "./DevicePermissions.ts";
-import { inspectDisplay, shareDisplay } from "./DeviceDisplay.ts";
+import { inspectDisplay, shareDisplay, vncDisplay } from "./DeviceDisplay.ts";
 import { DesktopManager } from "./DesktopManager.ts";
 import { createDesktopRuntime } from "./runtime/index.ts";
 
@@ -62,12 +62,16 @@ const make = Effect.gen(function* () {
   const root = path.join(config.baseDir, "test-desktops");
   const manager = new DesktopManager(root, createDesktopRuntime(root));
 
-  const device = new DeviceDesktop(config.secretsDir, {
-    inspect: inspectDisplay,
-    share: shareDisplay,
-    approve: askHost,
-    now: Date.now,
-  });
+  const device = new DeviceDesktop(
+    config.secretsDir,
+    {
+      inspect: inspectDisplay,
+      share: shareDisplay,
+      approve: askHost,
+      now: Date.now,
+    },
+    vncDisplay,
+  );
 
   yield* Effect.addFinalizer(() =>
     Effect.tryPromise({
