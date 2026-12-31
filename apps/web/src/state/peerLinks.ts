@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
+  createLinkedThreadPairingAtom,
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
@@ -25,6 +26,7 @@ import { useEnvironmentQuery } from "./query";
 import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
+export const linkedThreadPairingAtom = createLinkedThreadPairingAtom(connectionAtomRuntime);
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */

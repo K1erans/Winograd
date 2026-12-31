@@ -28,7 +28,7 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
 }, Effect.scoped);
 
 test(
-  "Connect to interact opens the editable thread before a silent fallback times out",
+  "A linked thread opens automatically for editing before a silent fallback times out",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("primary");
@@ -68,12 +68,12 @@ test(
 
       await t3.open(`/linked/${via}/${target}/${thread.threadId}`);
       await screen.getByRole("heading", "Linked handoff").waitFor();
-      await screen.getByRole("button", "Connect to interact").tap();
 
       try {
         await expect
           .poll(() => browser.evaluate(() => location.pathname), { timeout: 4_000 })
           .toBe(`/${target}/${encodeURIComponent(thread.threadId)}`);
+        await expect(screen.getByRole("textbox", "Message Linked handoff")).toBeVisible();
       } finally {
         await app.screenshot("linked-thread-after-connect");
       }

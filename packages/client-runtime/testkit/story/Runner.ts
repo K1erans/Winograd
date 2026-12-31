@@ -107,6 +107,7 @@ export type StoryRuntimeServices =
   | ManagedRelay.ManagedRelayClient
   | ManagedRelay.ManagedRelayDpopSigner
   | HttpClient.HttpClient
+  | Persistence.ConnectionTargetStore
   | Persistence.EnvironmentCacheStore
   | ConnectionProfileStore.ConnectionProfileStore
   | EnvironmentQueryStore

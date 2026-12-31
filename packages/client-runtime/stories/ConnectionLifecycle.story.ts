@@ -1,11 +1,49 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
+import { createLinkedThreadPairingAtom } from "../src/state/peerLinks.ts";
+import { makeAtomRuntime } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
+  it.effect("opening a linked thread discovers a new account host and respects removal", () => {
+    const remote = Story.Host.define("linked-host", {
+      label: "Linked host",
+      httpBaseUrl: "https://linked.example.test",
+      dpopEnabled: true,
+    });
+    const open = (pair: boolean) =>
+      Story.do("open linked thread", (state) =>
+        Effect.gen(function* () {
+          const pairing = createLinkedThreadPairingAtom(yield* makeAtomRuntime(state));
+          expect(
+            yield* AtomRegistry.getResult(state.atomRegistry, pairing(remote.environmentId)),
+          ).toBe(pair);
+        }),
+      );
+
+    return Story.make({
+      name: "linked-thread-account-discovery",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [remote],
+    })(
+      Story.advance("10 seconds"),
+      open(true),
+      Story.Relay.linkHost(remote),
+      open(false),
+      Story.Client.awaitConnected(remote),
+      Story.Client.setEnabled(remote, false),
+      open(false),
+      Connection.expectStorage(remote, { disabled: true }),
+      Story.Client.remove(remote),
+      open(false),
+    );
+  });
+
   it.effect(
     "ignores offline for primary, gates relay while offline, honors retryNow, and prioritizes disconnect over wakeups",
     () => {

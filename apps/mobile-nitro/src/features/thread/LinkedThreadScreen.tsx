@@ -13,14 +13,19 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
-import { useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import {
+  linkedThreadPairingAtom,
+  peerLinkEnvironment,
+  useConnectLinkedEnvironment,
+} from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -109,13 +114,13 @@ function FailureCard(props: {
 }
 
 export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
+  readonly onConnected: () => void;
   readonly onMaximize: () => void;
   readonly onBackToAgents?: () => void;
 };
 
 /**
- * apps/mobile's LinkedThreadSheet: a linked environment's thread, read through the environment
- * this app is connected to. The app never connects to the linked one, so the view only reads.
+ * Shows the read-only stream until this device connects to the thread's environment.
  */
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
   const locale = useLocale();
@@ -133,6 +138,37 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
     label: params.label,
     title: params.title ?? null,
   }));
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const active = focused && foreground;
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(target.environmentId)) ===
+    "connected";
+  const shouldPair = useAtomValue(
+    linkedThreadPairingAtom(active && !connected ? target.environmentId : null),
+    (result) => result._tag === "Success" && result.value,
+  );
+  const connection = useConnectLinkedEnvironment(target);
+  const tried = useRef(false);
+  const follow = useEffectEvent(() => {
+    if (connected) {
+      if (inspector) inspector.onConnected();
+      else
+        navigation.replace("Thread", {
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+          title: target.title ?? "",
+          subtitle: "",
+        });
+    } else if (!tried.current) {
+      tried.current = true;
+      void connection.connect();
+    }
+  });
+  useEffect(() => {
+    if (active && (connected || (shouldPair && connection.mayPair))) follow();
+  }, [active, connected, shouldPair, connection.mayPair]);
   const [viewTarget] = useState(() => ({
     environmentId: target.viaEnvironmentId,
     input: { environmentId: target.environmentId, threadId: target.threadId },

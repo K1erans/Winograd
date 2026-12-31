@@ -260,7 +260,7 @@ export function useConnectLinkedEnvironment(
     }
     if (outcome.type === "connected") {
       setState({ phase: "idle" });
-      if (tabClosed) return outcome;
+      if (tabClosed || options?.unasked) return outcome;
       const shouldNavigate = stayed();
       // The thread opens where every thread on a connected environment does, so its tab is done.
       if (panelRef !== null) useRightPanelStore.getState().closeSurface(panelRef, surface.id);
@@ -282,7 +282,7 @@ export function useConnectLinkedEnvironment(
     if (stayed() && options?.unasked !== true) addWithCode(prefill);
     return outcome;
   };
-  return { state, connect, addWithCode };
+  return { state, connect, addWithCode, mayPair };
 }
 
 /** Where a linked thread's expanded rows read an item in full: through the linking environment. */

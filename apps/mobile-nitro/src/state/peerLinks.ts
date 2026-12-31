@@ -9,6 +9,7 @@ import {
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
 import {
+  createLinkedThreadPairingAtom,
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
@@ -30,6 +31,7 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
+export const linkedThreadPairingAtom = createLinkedThreadPairingAtom(connectionAtomRuntime);
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
@@ -135,7 +137,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
     );
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**

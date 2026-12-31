@@ -1,15 +1,21 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { linkedThreadPairingAtom } from "../../state/peerLinks";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { WorkspaceFrame } from "../WorkspaceFrame";
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Match } from "effect";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
-import { useEnvironmentLabel } from "../../state/environments";
+import { useEnvironmentConnected, useEnvironmentLabel } from "../../state/environments";
 import {
   linkedThreadItemSource,
   useConnectLinkedEnvironment,
@@ -71,17 +77,13 @@ function LinkedThreadComposer(props: {
   );
 }
 
-/** Environments an unasked connect was tried for; a failed one waits for the button after that. */
-const autoConnectTried = new Set<string>();
-
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
 
 /**
- * A linked environment's thread, streamed through the environment this client is connected to
- * and drawn by the timeline every thread uses. The client never connects to the linked one, so
- * the view only reads: what would need that connection is absent. Key it by its surface id.
+ * Streams the thread read-only through the linking environment until this client connects
+ * directly. Key it by its surface id.
  */
 export function LinkedThread(props: {
   /** The thread whose panel shows it as a tab, or null on the main screen. */
@@ -91,8 +93,6 @@ export function LinkedThread(props: {
   readonly visible: boolean;
   /** What sits above the timeline on the main screen; a tab already names the thread. */
   readonly renderHeader?: (title: string) => ReactNode;
-  /** Connect once without being asked; what it cannot do alone is left to the button. */
-  readonly autoConnect?: boolean;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
@@ -106,16 +106,34 @@ export function LinkedThread(props: {
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
 
-  const autoConnect = useEffectEvent(() => {
-    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
-    autoConnectTried.add(surface.environmentId);
+  const navigate = useNavigate();
+  const connected = useEnvironmentConnected(surface.environmentId);
+  const shouldPair = useAtomValue(
+    linkedThreadPairingAtom(props.visible && !connected ? surface.environmentId : null),
+    (result) => result._tag === "Success" && result.value,
+  );
+  const tried = useRef(false);
+  const follow = useEffectEvent(() => {
+    if (connected) {
+      if (panelRef === null) return;
+      useRightPanelStore.getState().closeSurface(panelRef, surface.id);
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
+      });
+      return;
+    }
+    if (tried.current || connectState.phase !== "idle") return;
+    tried.current = true;
     void connection.connect({ unasked: true });
   });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
-  useEffect(() => autoConnect(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the visible tab may pair or follow a newly connected environment
+  useEffect(() => {
+    if (props.visible && (connected || (shouldPair && connection.mayPair))) follow();
+  }, [props.visible, connected, shouldPair, connection.mayPair]);
 
   const connect = async () => {
+    tried.current = true;
     const outcome = await connection.connect();
 
     if (outcome.type === "connected") {

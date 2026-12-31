@@ -71,7 +71,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
-  const connect = async () => {
+  const connect = async (options?: { readonly unasked?: boolean }) => {
     setState({ phase: "connecting" });
     const outcome = await connectLinkedEnvironment({
       label: target.label,
@@ -101,12 +101,12 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         ? { phase: "unreachable", label: outcome.label }
         : { phase: "idle" },
     );
-    if (outcome.type === "manual") {
+    if (outcome.type === "manual" && !options?.unasked) {
       setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
     }
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**

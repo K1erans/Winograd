@@ -70,7 +70,6 @@ export function ThreadHandoffFollower({
     <Navigate
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there })}
-      search={{ connect: true }}
       replace
     />
   );

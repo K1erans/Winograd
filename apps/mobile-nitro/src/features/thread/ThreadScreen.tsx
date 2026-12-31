@@ -1099,6 +1099,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                             ...(previewTarget.fromAgents
                               ? { onBackToAgents: () => openInspectorMode("agents") }
                               : {}),
+                            onConnected: () =>
+                              setPreviewTarget({
+                                type: "thread",
+                                environmentId: previewTarget.environmentId,
+                                threadId: previewTarget.threadId,
+                                title: previewTarget.title ?? "",
+                                ...(previewTarget.fromAgents ? { fromAgents: true } : {}),
+                              }),
                             onMaximize: () => {
                               navigation.push("LinkedThread", linkedTarget);
                             },

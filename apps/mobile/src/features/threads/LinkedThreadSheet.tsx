@@ -41,7 +41,9 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
-import { peerLinkEnvironment } from "../../state/peerLinks";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentPresentations } from "../../state/presentation";
+import { linkedThreadPairingAtom, peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
@@ -251,9 +253,7 @@ const appIsActive = () => AppState.currentState === "active";
 const nowTimestampMs = () => performance.now();
 
 /**
- * A linked environment's thread, read through the environment this app is connected to. The app
- * never connects to the linked one, so the view only reads. It shows in the inspector, where
- * `presentation` maximizes it, or as its own screen, where `presentation` closes it.
+ * Shows the read-only stream in a sheet or inspector until the app connects directly.
  */
 export function LinkedThreadView(props: {
   readonly target: LinkedThreadTarget;
@@ -420,16 +420,32 @@ export function LinkedThreadView(props: {
       }
     };
   }, []);
-  const connect = async () => {
-    const outcome = await connection.connect();
-    if (outcome.type === "unreachable" || !shown.current) return;
-    // The read-only view gives way either way: the thread opens where the app is now connected,
-    // or the add-environment screen takes its place. In the inspector the thread replaces it there.
-    if (outcome.type === "connected") {
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(target.environmentId)) ===
+    "connected";
+  const active = focused && appActive;
+  const shouldPair = useAtomValue(
+    linkedThreadPairingAtom(active && !connected ? target.environmentId : null),
+    (result) => result._tag === "Success" && result.value,
+  );
+  const tried = useRef(false);
+  const follow = useEffectEvent(() => {
+    if (connected) {
       if (!inInspector) navigation.goBack();
       openThread({ environmentId: target.environmentId, threadId: target.threadId });
-      return;
+    } else if (!tried.current && connectState.phase === "idle") {
+      tried.current = true;
+      void connection.connect({ unasked: true });
     }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the live connection only while this sheet is in front
+  useEffect(() => {
+    if (active && (connected || (shouldPair && connection.mayPair))) follow();
+  }, [active, connected, shouldPair, connection.mayPair]);
+  const connect = async () => {
+    tried.current = true;
+    const outcome = await connection.connect();
+    if (outcome.type !== "manual" || !shown.current) return;
     if (inInspector) navigation.navigate("ConnectionsNew", { linked: target.environmentId });
     else {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));

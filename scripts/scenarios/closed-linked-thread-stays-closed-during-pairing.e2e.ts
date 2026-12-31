@@ -113,14 +113,11 @@ test(
         await t3.open(parent);
         await screen.getByText(linkedPrompt, { exact: true }).waitFor();
         const originalUrl = await browser.url();
-        await screen.getByRole("button", "Connect to interact", { exact: true }).tap();
         await requested.promise;
         await screen.getByRole("button", `Close ${linkedTitle}`, { exact: true }).tap();
 
         release.resolve();
-        await screen
-          .getByText("This device is paired with it and can use its threads.", { exact: true })
-          .waitFor();
+        await screen.getByText("linked", { exact: true }).waitFor();
 
         await app.screenshot("after-pairing-finishes");
         await expect(browser).toHaveURL(originalUrl);

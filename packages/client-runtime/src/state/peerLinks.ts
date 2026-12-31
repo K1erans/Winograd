@@ -13,9 +13,12 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
-import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { ConnectionTargetStore } from "../platform/persistence.ts";
+import { RelayEnvironmentDiscovery } from "../relay/discovery.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   lazyScopedThreadKeySet,
   parseScopedThreadKey,
@@ -46,6 +49,46 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
     environmentId,
     input: { environmentId: input.environmentId, threadId: input.threadId },
   });
+
+/** Opening a linked thread first wakes an existing route or looks for the machine on the
+ * signed-in account. Only an unknown machine needs a credential from the peer link. */
+export function createLinkedThreadPairingAtom<R, E>(
+  runtime: Atom.AtomRuntime<
+    EnvironmentRegistry | RelayEnvironmentDiscovery | ConnectionTargetStore | R,
+    E
+  >,
+) {
+  return Atom.family((id: EnvironmentId | null) => {
+    if (id === null) return Atom.make(AsyncResult.success(false));
+    return runtime
+      .atom(
+        Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry;
+          const saved = (yield* SubscriptionRef.get(registry.entries)).get(id);
+          if (saved) {
+            if (saved.enabled && saved.unsupportedReason === undefined)
+              yield* registry.retryNow(id);
+            return false;
+          }
+          const storage = yield* ConnectionTargetStore;
+          if ((yield* storage.listRemoved).includes(id)) return false;
+          const discovery = yield* RelayEnvironmentDiscovery;
+          const current = yield* SubscriptionRef.get(discovery.state);
+          if (!current.environments.has(id) && !current.offline) {
+            // Closing the tab must not leave account discovery halfway through a shared refresh.
+            yield* Effect.uninterruptible(discovery.refresh);
+          }
+          // Account discovery owns registration, including device approval and compatibility checks.
+          return (
+            !(yield* SubscriptionRef.get(discovery.state)).environments.has(id) &&
+            !(yield* SubscriptionRef.get(registry.entries)).has(id) &&
+            !(yield* storage.listRemoved).includes(id)
+          );
+        }),
+      )
+      .pipe(Atom.setIdleTTL(0));
+  });
+}
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
