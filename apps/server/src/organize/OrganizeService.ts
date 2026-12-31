@@ -514,12 +514,14 @@ const make = Effect.gen(function* () {
         if (stopped !== undefined && checked === 0) return yield* commit({ ...current, sweep });
 
         const chatsId = yield* chatsIdIn(yield* projectList);
+
         const candidateIds = [
           ...new Set([
             ...[...matched.proposals.values()].flat(),
             ...clusters.flatMap((cluster) => cluster.members),
           ]),
         ];
+
         const candidateShells = yield* shellsById(candidateIds);
         const stillLoose = (threadId: ThreadId) => isLoose(candidateShells.get(threadId), chatsId);
 
@@ -937,15 +939,61 @@ const make = Effect.gen(function* () {
 
         // Re-check under the write lock: the chat may have moved or archived while Jev answered.
         const latestShell = yield* threadShell(threadId);
+
         if (!isLoose(latestShell, chatsId)) return;
 
         const latestGroupShells = yield* shellsById(memberIds(latest.groups));
+
         if (isPlaced(liveGroups(latest, latestGroupShells), threadId)) return;
 
+        // Refresh the matched topic too: a cluster or group whose chats left Chats while Jev
+        // answered must not count archived/moved members toward a new unseen group.
+        const representative = joined.representative.threadId;
+
+        const matchingCluster = latest.clusters.find(
+          (cluster) => cluster.representative.threadId === representative,
+        );
+
+        let refreshedState = latest;
+        let nextRepresentative = representative;
+
+        if (matchingCluster !== undefined) {
+          const clusterShells = yield* shellsById(matchingCluster.members);
+
+          const looseMembers = matchingCluster.members.filter((id) =>
+            isLoose(clusterShells.get(id), chatsId),
+          );
+
+          refreshedState = {
+            ...latest,
+            clusters: looseMembers.includes(matchingCluster.representative.threadId)
+              ? latest.clusters.map((cluster) =>
+                  cluster === matchingCluster ? { ...cluster, members: looseMembers } : cluster,
+                )
+              : latest.clusters.filter((cluster) => cluster !== matchingCluster),
+          };
+        } else if (representative !== chat.threadId) {
+          const matchingGroup = latest.groups.find(
+            (group) =>
+              group.status === "proposed" &&
+              group.target.kind === "new" &&
+              group.members[0]?.threadId === representative,
+          );
+
+          if (
+            matchingGroup !== undefined &&
+            !matchingGroup.members.some((member) =>
+              isLoose(latestGroupShells.get(member.threadId), chatsId),
+            )
+          ) {
+            nextRepresentative = chat.threadId;
+          }
+        }
+
         yield* commit(
-          afterNotice(latest, {
+          afterNotice(refreshedState, {
             chat,
-            representative: joined.representative.threadId,
+            representative: nextRepresentative,
             newGroupId,
           }),
         );

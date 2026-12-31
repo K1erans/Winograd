@@ -597,4 +597,37 @@ describe("OrganizeService sweeps and noticing", () => {
       assert.isFalse(bread.unseen);
     }).pipe(Effect.scoped),
   );
+
+  it.live(
+    "rechecks pending cluster members under the lock so archived cluster chats do not trigger a new group",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* organizeWith({
+          chats: [
+            { id: "tax-1", title: "Tax return question", topic: "tax", daysAgo: 2 },
+            { id: "tax-2", title: "Tax deduction receipt", topic: "tax", daysAgo: 1 },
+          ],
+        });
+
+        yield* harness.organize.handle(finishedTurn("tax-1"));
+        yield* harness.organize.handle(finishedTurn("tax-2"));
+        assert.deepEqual((yield* harness.board).groups, []);
+
+        harness.chats.push({
+          id: "tax-3",
+          title: "Quarterly tax filing",
+          topic: "tax",
+          daysAgo: 0,
+        });
+        harness.hooks.onCall = () =>
+          Effect.sync(() => {
+            harness.chat("tax-1").archived = true;
+            harness.chat("tax-2").archived = true;
+          });
+
+        yield* harness.organize.handle(finishedTurn("tax-3"));
+
+        assert.deepEqual((yield* harness.board).groups, []);
+      }).pipe(Effect.scoped),
+  );
 });
