@@ -13,6 +13,7 @@ import {
   keptBySweep,
   type OrganizeGroupRecord,
   proposedMember,
+  splitClusters,
   topicsToCompare,
 } from "./organizeBoard.ts";
 import type { Cluster } from "./organizeGrouping.ts";
@@ -114,5 +115,23 @@ describe("topicsToCompare", () => {
       topics.map((topic) => topic.representative.threadId),
       ["newer", "older"],
     );
+  });
+});
+
+describe("splitClusters", () => {
+  it("drops clusters whose representative was excluded even when three other members remain", () => {
+    const rep = ThreadId.make("rep");
+    const m1 = ThreadId.make("m1");
+    const m2 = ThreadId.make("m2");
+    const m3 = ThreadId.make("m3");
+
+    const cluster: Cluster = {
+      representative: { threadId: rep, title: "Excluded rep", text: "Excluded rep", activityAt: 1 },
+      members: [rep, m1, m2, m3],
+    };
+
+    const { ready, pending } = splitClusters([cluster], [rep]);
+    assert.deepEqual(ready, []);
+    assert.deepEqual(pending, []);
   });
 });

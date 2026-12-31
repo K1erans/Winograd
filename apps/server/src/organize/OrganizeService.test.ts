@@ -576,4 +576,58 @@ describe("OrganizeService sweeps and noticing", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  it.live("drops a chat archived while notice is waiting on Jev without flipping unseen", () =>
+    Effect.gen(function* () {
+      const harness = yield* organizeWith({ chats: SEEDED });
+      yield* harness.sweep;
+      harness.chats.push({ id: "bread-4", title: "Bread flour types", topic: "bread", daysAgo: 0 });
+      harness.hooks.onCall = () =>
+        Effect.sync(() => {
+          harness.chat("bread-4").archived = true;
+        });
+
+      yield* harness.organize.handle(finishedTurn("bread-4"));
+
+      const bread = groupFor(yield* harness.board, BREAD);
+      assert.deepEqual(
+        bread.chats.map((chat) => chat.title),
+        ["Sourdough starter", "Rye loaf ratios", "Oven spring trouble"],
+      );
+      assert.isFalse(bread.unseen);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "rechecks pending cluster members under the lock so archived cluster chats do not trigger a new group",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* organizeWith({
+          chats: [
+            { id: "tax-1", title: "Tax return question", topic: "tax", daysAgo: 2 },
+            { id: "tax-2", title: "Tax deduction receipt", topic: "tax", daysAgo: 1 },
+          ],
+        });
+
+        yield* harness.organize.handle(finishedTurn("tax-1"));
+        yield* harness.organize.handle(finishedTurn("tax-2"));
+        assert.deepEqual((yield* harness.board).groups, []);
+
+        harness.chats.push({
+          id: "tax-3",
+          title: "Quarterly tax filing",
+          topic: "tax",
+          daysAgo: 0,
+        });
+        harness.hooks.onCall = () =>
+          Effect.sync(() => {
+            harness.chat("tax-1").archived = true;
+            harness.chat("tax-2").archived = true;
+          });
+
+        yield* harness.organize.handle(finishedTurn("tax-3"));
+
+        assert.deepEqual((yield* harness.board).groups, []);
+      }).pipe(Effect.scoped),
+  );
 });

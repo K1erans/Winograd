@@ -410,18 +410,15 @@ export const splitClusters = (
   clusters: ReadonlyArray<Cluster>,
   excluded: ReadonlyArray<ThreadId>,
 ) => {
-  const kept = clusters.map((cluster) => ({
-    ...cluster,
-    members: cluster.members.filter((threadId) => !excluded.includes(threadId)),
-  }));
+  const kept = clusters.flatMap((cluster) => {
+    const members = cluster.members.filter((threadId) => !excluded.includes(threadId));
+
+    return members.includes(cluster.representative.threadId) ? [{ ...cluster, members }] : [];
+  });
 
   return {
     ready: kept.filter((cluster) => cluster.members.length >= ORGANIZE_MIN_GROUP_SIZE),
-    pending: kept.filter(
-      (cluster) =>
-        cluster.members.length < ORGANIZE_MIN_GROUP_SIZE &&
-        cluster.members.includes(cluster.representative.threadId),
-    ),
+    pending: kept.filter((cluster) => cluster.members.length < ORGANIZE_MIN_GROUP_SIZE),
   };
 };
 

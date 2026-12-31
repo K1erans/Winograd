@@ -425,6 +425,9 @@ const make = Effect.gen(function* () {
     });
   }
 
+  const isHiddenApprovedConnectLink = (row: AuthPairingLinks.AuthPairingLinkRecord) =>
+    row.requiresConnectApproval === 1 && row.connectApproved === 1;
+
   const listActive: PairingGrantStore["Service"]["listActive"] = Effect.fn(
     "PairingGrantStore.listActive",
   )(
@@ -432,9 +435,7 @@ const make = Effect.gen(function* () {
       const now = yield* DateTime.now;
       const rows = yield* pairingLinks.listActive({ now });
       // An approved request only waits for its device to come back and spend it.
-      return rows
-        .filter((row) => !(row.requiresConnectApproval === 1 && row.connectApproved === 1))
-        .map(toPairingLink);
+      return rows.filter((row) => !isHiddenApprovedConnectLink(row)).map(toPairingLink);
     },
     Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })),
   );
@@ -509,8 +510,17 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    // Purpose-bound codes stay out of the pairing links and QR codes that clients show.
-    if (!subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX)) {
+    const alreadyApprovedConnect =
+      input?.requiresConnectApproval === true &&
+      input.proofKeyThumbprint !== undefined &&
+      (yield* connectDevices
+        .isTrusted(input.proofKeyThumbprint)
+        .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause }))));
+    // Purpose-bound codes and already-approved connect requests stay out of pairing lists.
+    if (
+      !subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX) &&
+      !alreadyApprovedConnect
+    ) {
       yield* emitUpsert({
         id,
         scopes: input?.scopes ?? AuthStandardClientScopes,
@@ -754,7 +764,9 @@ const make = Effect.gen(function* () {
       const row = yield* pairingLinks
         .getActiveById({ id: pairingLinkId, now })
         .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
-      if (Option.isSome(row)) yield* emitUpsert(toPairingLink(row.value));
+      if (Option.isSome(row) && !isHiddenApprovedConnectLink(row.value)) {
+        yield* emitUpsert(toPairingLink(row.value));
+      }
     });
 
   const trustConnectDevice: PairingGrantStore["Service"]["trustConnectDevice"] = Effect.fn(
@@ -764,6 +776,17 @@ const make = Effect.gen(function* () {
     yield* connectDevices
       .trust({ proofKeyThumbprint, client, approvedAt })
       .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
+    // Once a device key is trusted, listActive() hides its pending approval requests.
+    const activeRows = yield* pairingLinks
+      .listActive({ now: approvedAt })
+      .pipe(Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })));
+    yield* Effect.forEach(
+      activeRows.filter(
+        (row) => row.requiresConnectApproval === 1 && row.proofKeyThumbprint === proofKeyThumbprint,
+      ),
+      (row) => emitRemoved(row.id),
+      { discard: true },
+    );
     yield* emitConnectDevicesChanged;
   });
 
@@ -777,7 +800,22 @@ const make = Effect.gen(function* () {
     if (!approved) {
       return false;
     }
-    yield* emitRemoved(pairingLinkId);
+    const activeRows = yield* pairingLinks
+      .listActive({ now })
+      .pipe(Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })));
+    const approvedRow = activeRows.find((row) => row.id === pairingLinkId);
+    const removedIds = new Set<string>([pairingLinkId]);
+    if (approvedRow?.proofKeyThumbprint) {
+      for (const row of activeRows) {
+        if (
+          row.requiresConnectApproval === 1 &&
+          row.proofKeyThumbprint === approvedRow.proofKeyThumbprint
+        ) {
+          removedIds.add(row.id);
+        }
+      }
+    }
+    yield* Effect.forEach(removedIds, emitRemoved, { discard: true });
     yield* emitConnectDevicesChanged;
     return true;
   });
