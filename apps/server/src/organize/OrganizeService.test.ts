@@ -576,4 +576,25 @@ describe("OrganizeService sweeps and noticing", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  it.live("drops a chat archived while notice is waiting on Jev without flipping unseen", () =>
+    Effect.gen(function* () {
+      const harness = yield* organizeWith({ chats: SEEDED });
+      yield* harness.sweep;
+      harness.chats.push({ id: "bread-4", title: "Bread flour types", topic: "bread", daysAgo: 0 });
+      harness.hooks.onCall = () =>
+        Effect.sync(() => {
+          harness.chat("bread-4").archived = true;
+        });
+
+      yield* harness.organize.handle(finishedTurn("bread-4"));
+
+      const bread = groupFor(yield* harness.board, BREAD);
+      assert.deepEqual(
+        bread.chats.map((chat) => chat.title),
+        ["Sourdough starter", "Rye loaf ratios", "Oven spring trouble"],
+      );
+      assert.isFalse(bread.unseen);
+    }).pipe(Effect.scoped),
+  );
 });

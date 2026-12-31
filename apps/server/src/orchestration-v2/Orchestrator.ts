@@ -8124,6 +8124,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    if (command.sideChat === true && sourceProjection.thread.archivedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} is archived. Unarchive it before starting a side chat.`,
+      });
+    }
+
     if (
       command.sideChat === true &&
       (orchestrationV2WorktreePending(
@@ -21201,7 +21209,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
+        const parent = yield* findThread(command.threadId);
+        if (
+          command.type === "thread.unarchive" &&
+          parent?.lineage.sideChat === true &&
+          parent.lineage.parentThreadId !== null
+        ) {
+          const sideChatParent = yield* findThread(parent.lineage.parentThreadId);
+          if (
+            sideChatParent === null ||
+            sideChatParent.deletedAt !== null ||
+            sideChatParent.archivedAt !== null
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Parent thread ${parent.lineage.parentThreadId} is archived. Unarchive it before unarchiving its side chat.`,
+            });
+          }
+        }
+        const parentArchivedAt = parent?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
 
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
@@ -22296,9 +22323,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
-        : cascade;
+      if (command.type === "thread.delete") {
+        return yield* threadDispatch.withDeletionLock(cascade);
+      }
+
+      if (command.type === "thread.unarchive") {
+        const target = yield* findThread(command.threadId);
+        // Lock the side chat's parent first (ancestor before descendant) so unarchiving a side
+        // chat cannot race with archiving its parent.
+        if (
+          target?.lineage.sideChat === true &&
+          target.lineage.parentThreadId !== null &&
+          target.lineage.parentThreadId !== command.threadId
+        ) {
+          return yield* threadDispatch.withLock(target.lineage.parentThreadId, cascade);
+        }
+      }
+
+      return yield* cascade;
     }
 
     // Taken before the lineage read, so a message whose read yields keeps its

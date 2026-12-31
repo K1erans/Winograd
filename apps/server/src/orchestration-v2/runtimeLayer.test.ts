@@ -3253,6 +3253,70 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect("refuses starting or unarchiving a side chat while its parent thread is archived", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("runtime-layer-archived-side-chat-project");
+      const threadId = ThreadId.make("runtime-layer-archived-side-chat-parent");
+      const existingSideChatId = ThreadId.make("runtime-layer-archived-side-chat-existing");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-archived-side-chat-create"),
+        threadId,
+        projectId,
+        title: "Archived parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-archived-side-chat",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-archived-side-chat-initial-fork"),
+        sourceThreadId: threadId,
+        targetThreadId: existingSideChatId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-layer-archived-side-chat-archive"),
+        threadId,
+      });
+
+      const forkError = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-archived-side-chat-fork"),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("runtime-layer-archived-side-chat-child"),
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+        }),
+      );
+      assert.equal(forkError._tag, "OrchestratorDispatchError");
+      assert.include(String(forkError.cause), "is archived");
+
+      const unarchiveError = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("runtime-layer-archived-side-chat-unarchive"),
+          threadId: existingSideChatId,
+        }),
+      );
+      assert.equal(unarchiveError._tag, "OrchestratorDispatchError");
+      assert.include(String(unarchiveError.cause), "is archived");
+    }),
+  );
+
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

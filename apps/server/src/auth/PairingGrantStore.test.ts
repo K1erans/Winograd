@@ -239,4 +239,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       }
     }).pipe(Effect.scoped, Effect.provide(layerPairingGrantStore())),
   );
+
+  it.effect(
+    "removes pending connect requests from change stream when a device becomes trusted and ignores late client metadata",
+    () =>
+      Effect.gen(function* () {
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        const changes = yield* Queue.unbounded<PairingGrantStore.BootstrapCredentialChange>();
+        yield* grants.streamChanges.pipe(
+          Stream.runForEach((change) => Queue.offer(changes, change)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+
+        const pending = yield* grants.issueOneTimeToken({
+          proofKeyThumbprint: "connect-device-key",
+          requiresConnectApproval: true,
+        });
+        const upserted = yield* Queue.take(changes);
+        expect(upserted.type).toBe("pairingLinkUpserted");
+
+        yield* grants.trustConnectDevice("connect-device-key", {
+          label: "Trusted phone",
+          deviceType: "mobile",
+        });
+        expect(yield* Queue.take(changes)).toEqual({
+          type: "pairingLinkRemoved",
+          id: pending.id,
+        });
+        expect(yield* Queue.take(changes)).toEqual({ type: "connectDevicesChanged" });
+        expect(yield* grants.listActive()).toEqual([]);
+
+        // Late client metadata on the now-approved request must not re-add it to the stream.
+        yield* grants.recordConnectRequestClient(pending.id, {
+          label: "Late phone",
+          deviceType: "mobile",
+        });
+        const plain = yield* grants.issueOneTimeToken({ label: "Plain link" });
+        const nextChange = yield* Queue.take(changes);
+        expect(nextChange.type).toBe("pairingLinkUpserted");
+        if (nextChange.type !== "pairingLinkUpserted") {
+          throw new Error("Expected pairingLinkUpserted for plain link");
+        }
+        expect(nextChange.pairingLink.id).toBe(plain.id);
+      }).pipe(Effect.scoped, Effect.provide(layerPairingGrantStore())),
+  );
 });
