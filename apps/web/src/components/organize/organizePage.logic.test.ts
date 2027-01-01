@@ -1,14 +1,12 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   OrganizeGroupId,
-  ProjectId,
-  ThreadId,
   type OrganizeBoard,
   type OrganizeChat,
   type OrganizeGroup,
   type OrganizePreview,
   type OrganizeSweepStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/organize";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

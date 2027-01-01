@@ -5,19 +5,18 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import {
-  VcsRepositoryDetectionError,
-  VcsUnsupportedOperationError,
-  type ReviewBranchCommitsInput,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffFileContentsInput,
-  type ReviewDiffFileContentsResult,
-  type ReviewDiffLineBreakdownInput,
-  type ReviewDiffLineBreakdownResult,
-  type ReviewDiffPreviewError,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-} from "@t3tools/contracts";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+  ReviewDiffLineBreakdownInput,
+  ReviewDiffLineBreakdownResult,
+  ReviewDiffPreviewError,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+} from "@t3tools/contracts/review";
+import { VcsRepositoryDetectionError, VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import { changedFileKind, summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { countPatchCommentLines } from "@t3tools/shared/commentLines";
 
@@ -25,7 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const WORKSPACE_BOUND_SUBJECTS = {
   "ReviewService.getBranchCommits": "commit list",

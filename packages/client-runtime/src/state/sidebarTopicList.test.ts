@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, TopicId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";

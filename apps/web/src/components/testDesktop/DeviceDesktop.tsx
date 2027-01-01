@@ -4,12 +4,12 @@ import {
   disconnectedDesktop,
   type DesktopViewer,
 } from "@t3tools/client-runtime/test-desktop/viewer";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopAction,
   DesktopCommandResult,
   DeviceDesktopStatus,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import { T, useGT, useMessages } from "gt-react";
 import { Maximize } from "lucide-react";
 import { use, useEffect, useRef, useState, type RefObject } from "react";

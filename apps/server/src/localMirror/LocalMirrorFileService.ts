@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DictDelta from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";

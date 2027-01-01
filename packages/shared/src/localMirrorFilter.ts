@@ -1,4 +1,4 @@
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import { isBlockedLocalMirrorVcsSegment, isIgnoredLocalMirrorFileName } from "./localMirrorPath.ts";
 
 const LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES = C.LOCAL_MIRROR_DEFAULT_BULK_FILE_BYTES;

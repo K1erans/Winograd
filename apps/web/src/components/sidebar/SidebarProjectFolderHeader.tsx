@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";

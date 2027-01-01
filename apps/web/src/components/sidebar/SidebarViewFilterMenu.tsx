@@ -1,5 +1,5 @@
 import type { ThreadListFilter } from "@t3tools/client-runtime/state/thread-list-filter";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, part, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import { ListFilterIcon } from "lucide-react";
 import type { ReactElement } from "react";

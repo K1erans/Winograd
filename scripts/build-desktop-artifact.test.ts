@@ -13,12 +13,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   type DesktopBuildConfig,
   buildDesktopBundles,
+  bundleWindowsUndici,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
@@ -32,6 +34,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
+  stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
@@ -99,8 +102,6 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   return path.join(input.root, archiveName);
 });
 
-const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
-
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
@@ -148,8 +149,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
   if (input.wslRuntime !== undefined) {
-    const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, input.targetArch ?? "x64");
-
+    const stem = wslRuntimeArchiveStem(input.targetArch ?? "x64");
     const sourceArchivePath =
       input.wslRuntime === "loose-server-tree"
         ? yield* makeLinuxCliArchiveFixture({
@@ -399,6 +399,74 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "defaults local desktop builds to K1erans/Winograd and lets mock updates override it",
+    () =>
+      Effect.gen(function* () {
+        const stable = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.18",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const nightly = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.18-nightly.20261228.109",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const mocked = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.18-nightly.20261228.109",
+          false,
+          true,
+          4141,
+          undefined,
+        );
+        const preview = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.18-pr.55.1",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+
+        assert.deepStrictEqual(stable.publish, [
+          {
+            provider: "github",
+            owner: "K1erans",
+            repo: "Winograd",
+            releaseType: "release",
+          },
+        ]);
+        assert.deepStrictEqual(nightly.publish, [
+          {
+            provider: "github",
+            owner: "K1erans",
+            repo: "Winograd",
+            releaseType: "prerelease",
+            channel: "nightly",
+          },
+        ]);
+        assert.deepStrictEqual(mocked.publish, [
+          {
+            provider: "generic",
+            url: "http://localhost:4141",
+          },
+        ]);
+        assert.isNull(preview.publish);
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
@@ -640,6 +708,56 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }
   });
 
+  it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const stage = path.join(root, "server");
+        const dir = path.join(stage, "node_modules/undici");
+        const original = path.join(root, "store.js");
+        const source = 'module.exports = require("./proxy.js");';
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(original, source);
+        yield* fs.link(original, path.join(dir, "index.js"));
+        const proxy = path.join(dir, "proxy.js");
+        yield* fs.writeFileString(proxy, "module.exports = class EnvHttpProxyAgent {};");
+
+        yield* bundleWindowsUndici(stage, path.join(root, "server.asar"));
+        yield* fs.remove(proxy);
+        const requireFromStage = NodeModule.createRequire(path.join(stage, "server.cjs"));
+        assert.equal(requireFromStage("undici").name, "EnvHttpProxyAgent");
+        assert.equal(yield* fs.readFileString(original), source);
+      }),
+    ),
+  );
+
+  it.effect("copies an untrusted Windows preview without resolving its imports", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "shared");
+        const stage = path.join(root, "stage");
+        const archive = path.join(root, "server.asar");
+        const code = 'import "../outside-the-bundle.mjs";';
+        yield* fs.makeDirectory(source);
+        yield* fs.writeFileString(path.join(source, "bin.mjs"), code);
+        yield* stageWindowsServerDist(source, stage, archive);
+        yield* bundleWindowsUndici(stage, archive);
+        assert.equal(yield* fs.readFileString(path.join(stage, "bin.mjs")), code);
+      }),
+    ).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -720,7 +838,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         });
 
         const secondAsarPath = path.join(path.dirname(fixture.generatedAsarPath), "second.asar");
@@ -759,7 +876,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             stageDistDir: fixture.stageDistDir,
             appExecutableName: fixture.appExecutableName,
             targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
             expectWslRuntime: true,
           });
 
@@ -784,7 +900,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             stageDistDir: fixture.stageDistDir,
             appExecutableName: fixture.appExecutableName,
             targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
             expectWslRuntime: true,
           }).pipe(Effect.flip);
 
@@ -803,7 +918,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
           expectWslRuntime: true,
         }).pipe(Effect.flip);
 
@@ -825,15 +939,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
           expectWslRuntime: true,
         }).pipe(Effect.flip);
 
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "wsl-runtime-invalid");
         assert.deepStrictEqual(error.missingFiles, [
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/build/Release/pty.node`,
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/prebuilds/linux-x64/pty.node`,
+          `${wslRuntimeArchiveStem("x64")}/node_modules/node-pty/build/Release/pty.node`,
+          `${wslRuntimeArchiveStem("x64")}/node_modules/node-pty/prebuilds/linux-x64/pty.node`,
         ]);
       }),
     ),
@@ -848,7 +961,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         }).pipe(Effect.flip);
 
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
@@ -869,7 +981,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
           fileLimit: 2,
         }).pipe(Effect.flip);
 

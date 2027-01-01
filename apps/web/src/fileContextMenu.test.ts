@@ -1,4 +1,6 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, type CustomOpenProfile } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CustomOpenProfile } from "@t3tools/contracts/customOpenProfile";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileContextMenu } from "./fileContextMenu";
@@ -45,7 +47,7 @@ vi.mock(import("./state/session"), async (orig) => ({
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
-
+vi.mock("./components/files/useFileCopy", () => ({ useFileCopy: () => null }));
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));

@@ -1,7 +1,7 @@
 import { WorkspaceFrame } from "../WorkspaceFrame";
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Match } from "effect";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Match from "effect/Match";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";

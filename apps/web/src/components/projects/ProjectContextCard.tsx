@@ -1,12 +1,11 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  type EnvironmentId,
   PROJECT_CONTEXT_MAX_UPLOADS,
   type ProjectContextEntry,
-  type ProjectId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
-import { Predicate } from "effect";
+} from "@t3tools/contracts/projectContext";
+import * as Predicate from "effect/Predicate";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import {
   FileTextIcon,

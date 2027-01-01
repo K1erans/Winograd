@@ -1,9 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -47,8 +44,14 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  parentThreadLink: { threadId: ThreadId; title: string } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
+  originTitle: string | null;
+  /** How it came from there, for the link's tooltip and accessible name. */
+  originDescription: string | null;
+  onOpenOrigin: () => void;
+  /** The origin thread, for its own menu. Omitted when the thread came from a workflow run. */
+  originThreadEnvironmentId?: EnvironmentId | undefined;
+  originThreadId?: ThreadId | undefined;
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
@@ -76,8 +79,11 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
-  parentThreadLink,
-  onOpenThread,
+  originTitle,
+  originDescription,
+  onOpenOrigin,
+  originThreadEnvironmentId,
+  originThreadId,
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
@@ -94,6 +100,13 @@ export const ChatHeader = memo(function ChatHeader({
   );
 
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
+  const originThreadRef =
+    originThreadEnvironmentId !== undefined && originThreadId !== undefined
+      ? scopeThreadRef(originThreadEnvironmentId, originThreadId)
+      : null;
+  const canShareOriginWithGuest = useAtomValue(
+    canShareWithGuestAtom(originThreadEnvironmentId ?? activeThreadEnvironmentId),
+  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -120,7 +133,6 @@ export const ChatHeader = memo(function ChatHeader({
     renaming.environmentId === activeThreadEnvironmentId
       ? renaming.title
       : null;
-
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -183,13 +195,23 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
-
+  const { openMenu: openOriginMenu } = useThreadActionMenu({
+    threadRef: originThreadRef,
+    projectCwd: null,
+    canShareWithGuest: canShareOriginWithGuest,
+  });
+  const handleOriginContextMenu = (event: ReactMouseEvent) => {
+    // The header's own handler opens the current thread's menu.
+    event.stopPropagation();
+    if (originThreadRef === null) return;
+    event.preventDefault();
+    openOriginMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     openMenu({ x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
   };
-
   // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -313,20 +335,21 @@ export const ChatHeader = memo(function ChatHeader({
         onActiveContextMenu={handleHeaderContextMenu}
         onNewThread={onNewThreadInProject}
       />
-      {parentThreadLink ? (
+      {originTitle !== null ? (
         <SharedTooltipTrigger
           render={
             <button
               type="button"
-              aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
-              onClick={() => onOpenThread(parentThreadLink.threadId)}
+              aria-label={originDescription ?? originTitle}
+              onClick={onOpenOrigin}
+              onContextMenu={handleOriginContextMenu}
               className="inline-flex max-w-40 shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
-          label={parentThreadLink.title}
+          label={originDescription ?? originTitle}
         >
           <CornerLeftUpIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{parentThreadLink.title}</span>
+          <span className="min-w-0 truncate">{originTitle}</span>
         </SharedTooltipTrigger>
       ) : null}
       {renamingTitle === null && activeThreadLinkOrigin ? (

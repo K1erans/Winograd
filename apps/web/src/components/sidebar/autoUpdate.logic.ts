@@ -3,14 +3,11 @@ import {
   type EnvironmentPresentation,
   connectionRoutes,
 } from "@t3tools/client-runtime/connection";
-import type {
-  DesktopBridge,
-  DesktopUpdateState,
-  EnvironmentId,
-  ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { mSource, msg, part, plural } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";

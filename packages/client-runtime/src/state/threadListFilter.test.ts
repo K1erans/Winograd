@@ -1,5 +1,5 @@
-import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
-import { Schema } from "effect";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

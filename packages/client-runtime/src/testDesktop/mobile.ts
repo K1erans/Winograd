@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopAction,
   type DesktopCommandResult,
   type DesktopSession,
   type DesktopState,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 import * as Cause from "effect/Cause";
@@ -13,8 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { AtomRegistry, type Atom } from "effect/reactivity";
-import type { HttpClient } from "effect/http";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as HttpClient from "effect/http/HttpClient";
 import { msg, type M } from "gt-i18n";
 import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

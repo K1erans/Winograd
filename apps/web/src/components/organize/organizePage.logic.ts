@@ -1,18 +1,16 @@
-import {
-  EnvironmentId,
-  type OrganizeAcceptResult,
-  type OrganizeBoard,
-  type OrganizeGroup,
-  type OrganizeGroupId,
-  type OrganizePreview,
-  type OrganizeReadiness,
-  type OrganizeSweepStatus,
-  type OrganizeUndoResult,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrganizeAcceptResult,
+  OrganizeBoard,
+  OrganizeGroup,
+  OrganizeGroupId,
+  OrganizePreview,
+  OrganizeReadiness,
+  OrganizeSweepStatus,
+  OrganizeUndoResult,
+} from "@t3tools/contracts/organize";
 import { buildProjectTree } from "@t3tools/shared/projectTree";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 export interface OrganizeSearch {
   readonly environment?: string | undefined;

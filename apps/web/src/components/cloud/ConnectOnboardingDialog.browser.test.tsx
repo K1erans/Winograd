@@ -1,12 +1,13 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useSyncExternalStore } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import type { CloudLinkDesiredState } from "../../cloud/useCloudLinkController";
+import type { CloudLinkDesiredState } from "@t3tools/client-runtime/cloud-link";
 import type { useUpdatePrimarySettings } from "../../hooks/useSettings";
 
 const environmentId = EnvironmentId.make("primary");

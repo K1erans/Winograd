@@ -4,7 +4,7 @@ import type {
   DesktopLaunch,
   DesktopSession,
   DeviceDesktopStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import type {
   DesktopReply,
   DesktopUpdate,

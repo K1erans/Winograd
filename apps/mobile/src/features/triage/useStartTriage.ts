@@ -1,15 +1,15 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
-import * as Clipboard from "expo-clipboard";
 import { useMessages, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -19,7 +19,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const CLI_COMMAND = "npx wino triage";
 
@@ -43,8 +43,11 @@ export function useStartTriage() {
         {
           text: gt`Copy command`,
           onPress: () =>
-            void Clipboard.setStringAsync(CLI_COMMAND).catch(() =>
-              Dialog.alert(gt`Could not copy`, gt`Type ${{ command: CLI_COMMAND }} instead.`),
+            void tryCopyTextWithHaptic(CLI_COMMAND, { target: "triage command" }).then(
+              (didCopy) => {
+                if (!didCopy)
+                  Dialog.alert(gt`Could not copy`, gt`Type ${{ command: CLI_COMMAND }} instead.`);
+              },
             ),
         },
         { text: gt`OK`, style: "cancel" },
@@ -79,7 +82,7 @@ export function useStartTriage() {
 
     if (Predicate.isTagged(scratch, "Failure")) {
       if (!isAtomCommandInterrupted(scratch)) {
-        pipe(
+        Function.pipe(
           squashAtomCommandFailure(scratch),
           (failure) =>
             errorMessage(failure, gt`This machine cannot start threads without a project.`),
@@ -94,7 +97,7 @@ export function useStartTriage() {
 
     if (Predicate.isTagged(prepared, "Failure")) {
       if (!isAtomCommandInterrupted(prepared)) {
-        pipe(
+        Function.pipe(
           squashAtomCommandFailure(prepared),
           (failure) => errorMessage(failure, gt`The server could not prepare it.`),
           fail,

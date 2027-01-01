@@ -1,9 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ExecutionEnvironmentPlatformOs,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { Bot } from "lucide-react";
 import { useState } from "react";

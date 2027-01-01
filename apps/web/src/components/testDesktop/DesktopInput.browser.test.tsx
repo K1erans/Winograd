@@ -1,4 +1,4 @@
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import { expect, it, vi } from "vite-plus/test";
 import { createDesktopViewer } from "@t3tools/client-runtime/test-desktop/viewer";
 import { render, stubGlobal } from "../../../test/render";

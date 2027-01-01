@@ -9,13 +9,15 @@ import {
 } from "@t3tools/client-runtime/test-desktop/mobile";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironmentScope } from "../../state/session";
-import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import script from "@t3tools/mobile-desktop-stream";
 import { useMessages } from "gt-react-native";
 import { View } from "react-native";

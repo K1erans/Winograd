@@ -2,7 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import * as C from "@t3tools/contracts/localMirror";
 import * as Pack from "@t3tools/shared/localMirrorPack";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -46,7 +47,7 @@ const runCasAndCaps = (root: string) => {
     });
     const base = yield* H.getTestBaseUrl;
     const envId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId;
-    const ro = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+    const ro = yield* H.mintTestTicket([AuthFilesystemReadScope]);
     const u = mkUrls(base, root);
     let rwTicket = "";
 
@@ -92,7 +93,7 @@ const runCasAndCaps = (root: string) => {
       (yield* H.httpReq(u.pack("&proceed=1&revision=999"), { headers: H.tk(ro.ticket) })).status,
     ]).toEqual([200, "gzip", 413, 409]);
 
-    rwTicket = (yield* H.mintTestTicket([C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope]))
+    rwTicket = (yield* H.mintTestTicket([AuthFilesystemReadScope, AuthFilesystemWriteScope]))
       .ticket;
     const upd = H.encUtf8("updated content");
 
@@ -172,7 +173,7 @@ const runPackAndOps = (root: string) => {
     yield* H.wf(cfg.secretsDir, { "key.bin": "SECRET" });
     const base = yield* H.getTestBaseUrl;
     const packCache = yield* PackCache.LocalMirrorPackCache;
-    const ro = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+    const ro = yield* H.mintTestTicket([AuthFilesystemReadScope]);
     const u = mkUrls(base, root);
     let rwTicket = "";
 
@@ -211,7 +212,7 @@ const runPackAndOps = (root: string) => {
     expect(
       yield* opSt({ op: "mkdir", workspaceRoot: root, relativePath: "nested/dir" }, ro.ticket),
     ).toBe(403);
-    rwTicket = (yield* H.mintTestTicket([C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope]))
+    rwTicket = (yield* H.mintTestTicket([AuthFilesystemReadScope, AuthFilesystemWriteScope]))
       .ticket;
     const sha = H.sha256Hex("hello world");
 
@@ -274,7 +275,7 @@ const runWsMultiplex = (root: string) => {
     yield* H.wf(root, { "hello.ts": "v0", "blob.bin": "v0" });
     const base = yield* H.getTestBaseUrl;
     const sessions = yield* SessionStore.SessionStore;
-    const { session, ticket } = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+    const { session, ticket } = yield* H.mintTestTicket([AuthFilesystemReadScope]);
     const client = yield* H.openWatchWs(base, ticket);
     client.send({
       type: "subscribe",

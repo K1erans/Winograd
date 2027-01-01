@@ -1,4 +1,4 @@
-import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

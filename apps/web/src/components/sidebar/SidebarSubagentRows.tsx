@@ -1,6 +1,6 @@
 import * as Match from "effect/Match";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   hasSubagents,
@@ -15,7 +15,7 @@ import {
   type SubagentTreeNode,
 } from "@t3tools/client-runtime/state/subagent-tree";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { part, plural, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import {

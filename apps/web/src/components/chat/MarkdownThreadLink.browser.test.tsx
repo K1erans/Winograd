@@ -1,8 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -207,7 +209,7 @@ function setup() {
   return { reply, registry };
 }
 
-it('resolves an unloaded thread with its icon and the correct destination, {"legacy":false,"encoded":false}', async () => {
+it("resolves an unloaded thread with its icon and the correct destination", async () => {
   const { reply, registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const environmentId = EnvironmentId.make("environment");
@@ -243,13 +245,9 @@ it('resolves an unloaded thread with its icon and the correct destination, {"leg
   await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
   await link.click();
   await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(
-      `/environment/${encodeURIComponent(threadId)}`,
-    ),
+    expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
   );
-
   await act(() => registry.set(reply, AsyncResult.success({})));
-
   await expect
     .element(screen.getByText("Thread no longer available", { exact: true }))
     .toBeVisible();

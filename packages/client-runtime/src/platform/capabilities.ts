@@ -1,9 +1,9 @@
-import {
-  type AuthClientPresentationMetadata,
-  type DesktopSshEnvironmentBootstrap,
-  type DesktopSshEnvironmentTarget,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentTarget,
+} from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -27,11 +27,23 @@ export interface CloudSessionIdentity {
   readonly accountId: string;
 }
 
+/** One sign-in to the account on this device. */
+export interface AccountSignIn {
+  readonly id: string;
+  /**
+   * A token that proves to a host that this sign-in is live, and nothing more: the relay refuses it.
+   * Hosts must never see `CloudSession.clerkToken`, which acts for the account.
+   */
+  readonly proveLive: Effect.Effect<Option.Option<string>>;
+}
+
 export class CloudSession extends Context.Service<
   CloudSession,
   {
     readonly identity: Effect.Effect<Option.Option<CloudSessionIdentity>>;
     readonly clerkToken: Effect.Effect<string, ConnectionAttemptError>;
+    /** Without it, hosts can't renew this device's access while the relay is out. */
+    readonly signIn?: Effect.Effect<Option.Option<AccountSignIn>>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/CloudSession") {}
 
@@ -41,6 +53,21 @@ export class RelayDeviceIdentity extends Context.Service<
     readonly deviceId: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/RelayDeviceIdentity") {}
+
+/**
+ * A random id this client keeps across launches. Environments it connects to
+ * record its hash, so two environments opened from one device share an owner
+ * in analytics even when nobody is signed in.
+ */
+export class AnalyticsDevice extends Context.Reference<{
+  /** A client with its own telemetry level supplies it. Without it, the host's level decides. */
+  readonly enabled?: () => boolean;
+  readonly id: Effect.Effect<Option.Option<string>>;
+  /** Names of the Labs toggles that are on in this client. Empty unless the client is at Full. */
+  readonly labs?: () => ReadonlyArray<string>;
+}>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
+  defaultValue: () => ({ id: Effect.succeedNone }),
+}) {}
 
 /**
  * The client's timeline draws history gaps. A thread whose newest turn is too long to load

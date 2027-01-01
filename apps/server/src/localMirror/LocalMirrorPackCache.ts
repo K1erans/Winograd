@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads fenced workspace files with O_NOFOLLOW/O_NONBLOCK for warm Zstd packs.
 import * as NodeFSP from "node:fs/promises";
 
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as Pack from "@t3tools/shared/localMirrorPack";
 import * as Context from "effect/Context";

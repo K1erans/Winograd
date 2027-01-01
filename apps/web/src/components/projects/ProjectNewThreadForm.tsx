@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, ImageIcon, XIcon } from "lucide-react";
 import { type ClipboardEvent, useState } from "react";

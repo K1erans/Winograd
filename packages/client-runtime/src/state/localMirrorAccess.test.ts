@@ -1,11 +1,20 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as C from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLocalMirrorRouteUpdateInput } from "@t3tools/contracts/ipc";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as Auth from "../authorization/service.ts";
 import {
@@ -19,7 +28,7 @@ import {
   createLocalMirrorRouteWatcher,
 } from "./localMirrorAccess.ts";
 
-const ENV = C.EnvironmentId.make("environment-1");
+const ENV = EnvironmentId.make("environment-1");
 const HttpAuth = Data.taggedEnum<PreparedHttpAuthorization>();
 
 const prep = (
@@ -35,8 +44,8 @@ const prep = (
 });
 
 const sess = (
-  ...permissions: Array<typeof C.AuthFilesystemReadScope | typeof C.AuthFilesystemWriteScope>
-): C.AuthSessionState => ({
+  ...permissions: Array<typeof AuthFilesystemReadScope | typeof AuthFilesystemWriteScope>
+): AuthSessionState => ({
   authenticated: true,
   auth: {
     policy: "remote-reachable",
@@ -55,8 +64,8 @@ describe("localMirrorAccess", () => {
       Effect.gen(function* () {
         const prepared = Atom.make(Option.some(prep("https://lan.example.test")));
 
-        const session = Atom.make<AsyncResult.AsyncResult<C.AuthSessionState, unknown>>(
-          AsyncResult.success(sess(C.AuthFilesystemReadScope)),
+        const session = Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(
+          AsyncResult.success(sess(AuthFilesystemReadScope)),
         );
 
         let [mints, n] = [0, 0];
@@ -101,7 +110,7 @@ describe("localMirrorAccess", () => {
 
         registry.set(
           session,
-          AsyncResult.success(sess(C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope)),
+          AsyncResult.success(sess(AuthFilesystemReadScope, AuthFilesystemWriteScope)),
         );
         expect((yield* get("/api/local-mirror/file", { method: "PUT" }))?.readOnly).toBe(false);
 
@@ -155,7 +164,7 @@ describe("localMirrorAccess", () => {
           `jti-3:GET:https://relay.example.test/api/local-mirror/file:${d2?.ticket}`,
         ]);
 
-        const updates: C.DesktopLocalMirrorRouteUpdateInput[] = [];
+        const updates: DesktopLocalMirrorRouteUpdateInput[] = [];
 
         const watcher = createLocalMirrorRouteWatcher({
           registry,
@@ -169,7 +178,7 @@ describe("localMirrorAccess", () => {
         registry.set(prepared, Option.some(prep("https://box.tailnet.ts.net")));
         registry.set(prepared, Option.none());
         registry.set(prepared, Option.some(prep("https://relay.t3.codes/env/abc")));
-        registry.set(session, AsyncResult.success(sess(C.AuthFilesystemReadScope)));
+        registry.set(session, AsyncResult.success(sess(AuthFilesystemReadScope)));
         expect(updates.map((u) => [u.httpBaseUrl, u.readOnly])).toEqual([
           ["https://lan.example.test", false],
           ["https://box.tailnet.ts.net", false],

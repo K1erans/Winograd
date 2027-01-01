@@ -1,9 +1,9 @@
-import {
-  EnvironmentId,
-  type DesktopLocalLauncherBridge,
-  type DesktopLocalMirrorBridge,
-  type DesktopLocalMirrorWorkspaceStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopLocalLauncherBridge,
+  DesktopLocalMirrorBridge,
+  DesktopLocalMirrorWorkspaceStatus,
+} from "@t3tools/contracts/ipc";
 import { vi } from "vite-plus/test";
 
 const ok = () => vi.fn(async () => ({ ok: true as const }));

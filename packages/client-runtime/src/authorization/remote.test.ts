@@ -5,17 +5,21 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import {
   bootstrapRemoteBearerSession,
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
+  resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
 } from "./remote.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
 const encodeAuthInvalid = Schema.encodeSync(EnvironmentAuthInvalidError);
@@ -230,6 +234,28 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("puts a DPoP credential in the upgrade headers and keeps it out of the URL", () =>
+    Effect.gen(function* () {
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+      const result = yield* resolveDirectDpopWebSocketConnection({
+        url: yield* directWebSocketUrl({ wsBaseUrl: "ws://192.168.1.50:3773/" }),
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed("upgrade-proof");
+        },
+      });
+
+      expect(proofs).toEqual([
+        { method: "GET", url: "http://192.168.1.50:3773/ws", accessToken: "dpop-access-token" },
+      ]);
+      expect(result).toEqual({
+        socketUrl: "ws://192.168.1.50:3773/ws?connectionMethod=direct",
+        socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "upgrade-proof" },
+      });
+    }),
+  );
+
   it.effect("falls back to the bare ticket path on a server without the audience route", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -308,6 +334,41 @@ describe("remote environment authorization", () => {
         }),
       );
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
+    }),
+  );
+
+  it.effect("keeps analytics out of the handshake when consent is missing or withdrawn", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      let reads = 0;
+      const connect = resolveDirectBearerWebSocketConnection({
+        wsBaseUrl: "wss://remote.example.com/",
+        bearerToken: "bearer-token",
+        clientMetadata: { label: "Test", surface: "mobile", deviceType: "mobile" },
+        connectionMethod: "direct",
+      }).pipe(
+        Effect.provideService(ClientCapabilities.CloudSession, {
+          identity: Effect.succeedSome({ accountId: "user_connect" }),
+          clerkToken: Effect.succeed("clerk-token"),
+        }),
+        Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+          enabled: () => enabled,
+          id: Effect.gen(function* () {
+            reads++;
+            enabled = false;
+            return yield* Effect.succeedSome("device-1");
+          }),
+        }),
+      );
+      const expected = {
+        socketUrl: "wss://remote.example.com/ws",
+        socketHeaders: { authorization: "Bearer bearer-token" },
+      };
+      expect(yield* connect).toEqual(expected);
+      expect(reads).toBe(0);
+      enabled = true;
+      expect(yield* connect).toEqual(expected);
+      expect(reads).toBe(1);
     }),
   );
 });

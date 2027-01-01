@@ -7,13 +7,10 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type ContextMenuSource,
-  type EnvironmentId,
-  TOPIC_NAME_MAX_LENGTH,
-  type TopicId,
-} from "@t3tools/contracts";
-import { Predicate } from "effect";
+import type { EnvironmentId, TopicId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import { TOPIC_NAME_MAX_LENGTH } from "@t3tools/contracts/threadTopics";
+import * as Predicate from "effect/Predicate";
 import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from "react";

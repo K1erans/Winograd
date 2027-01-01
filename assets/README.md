@@ -49,6 +49,15 @@ Verify every result is 1024×1024 and has the classic macOS safe area: an 824×8
 
 Do not edit the generated PNG or ICO files directly.
 
+The desktop app also ships `nightly/Assets.car` or `prod/Assets.car`, which macOS 26 and newer use instead of the `.icns`. After changing an Icon Composer project, recompile its catalog with Xcode 26 or newer (shown for `nightly`):
+
+```sh
+xcrun actool assets/nightly/app-icon.icon --compile assets/nightly --app-icon app-icon \
+  --output-partial-info-plist /dev/null --target-device mac --platform macosx \
+  --minimum-deployment-target 26.0
+rm assets/nightly/app-icon.icns
+```
+
 ## Android launcher artwork
 
 Run `vp run icons:export:android` after changing the production artwork or the Android background layers. Both mobile clients use the same padded foreground so Android’s launcher mask leaves the computer visible. The development and nightly backgrounds still use their respective SVG layers.

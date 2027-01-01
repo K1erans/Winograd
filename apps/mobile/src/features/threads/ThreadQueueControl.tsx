@@ -1,3 +1,4 @@
+import { composerQuestions } from "@t3tools/client-runtime/state/captain";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,14 +17,10 @@ import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -161,9 +158,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const questions = pendingRequests?.userInputs ?? [];
+  const openQuestions = threadShell?.captain ? composerQuestions(questions) : questions;
   const editBlockedReason = queuedRunEditBlockedReason(
     {
-      openQuestionCount: pendingRequests?.userInputs.length ?? 0,
+      openQuestionCount: openQuestions.length,
     },
     m,
   );
@@ -432,10 +431,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs tracking-wide text-primary-text">
                         {gt({
                           context: "status badge on the queued message being edited",
-                        })`Editing`}
+                        })`Editing`.toUpperCase()}
                       </Text>
                     ) : null}
                   </Pressable>

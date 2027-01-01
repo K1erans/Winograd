@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -18,6 +18,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_DISABLED_SKILLS_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
@@ -217,6 +218,7 @@ const DISABLED_SKILLS_CMD = `/${PI_T3_DISABLED_SKILLS_COMMAND}`;
 const EXTENSION_CMDS = [
   SERVICE_TIER_CMD,
   DISABLED_SKILLS_CMD,
+  `/${PI_T3_INLINE_CONTEXT_COMMAND}`,
   `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
   `/${PI_T3_COMPACTION_POINT_COMMAND}`,
 ];

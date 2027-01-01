@@ -1,4 +1,18 @@
-import * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  CUSTOM_OPEN_PROFILE_ARG_MAX_LENGTH,
+  CUSTOM_OPEN_PROFILE_COMMAND_MAX_LENGTH,
+  CUSTOM_OPEN_PROFILE_MAX_COUNT,
+  CUSTOM_OPEN_PROFILE_NAME_MAX_LENGTH,
+  CustomOpenProfile,
+  CustomOpenProfileId,
+  dedupeCustomOpenProfiles,
+} from "@t3tools/contracts/customOpenProfile";
+import type {
+  DesktopLocalMirrorCacheStats,
+  DesktopLocalMirrorDiagnosticsSnapshot,
+} from "@t3tools/contracts/ipc";
+import { DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES } from "@t3tools/contracts/settings";
 import {
   normalizeLocalMirrorFilterOverrides,
   normalizeLocalMirrorGlob,
@@ -67,8 +81,8 @@ export function LocalMirrorsSettings() {
   const bridge = typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
 
   const [data, setData] = useState<{
-    stats: C.DesktopLocalMirrorCacheStats | null;
-    diag: C.DesktopLocalMirrorDiagnosticsSnapshot | null;
+    stats: DesktopLocalMirrorCacheStats | null;
+    diag: DesktopLocalMirrorDiagnosticsSnapshot | null;
   }>({ stats: null, diag: null });
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -103,7 +117,7 @@ export function LocalMirrorsSettings() {
   const { stats, diag } = data;
   const refresh = () => setTick((n) => n + 1);
 
-  const envLabel = (id: C.EnvironmentId, fb?: string) =>
+  const envLabel = (id: EnvironmentId, fb?: string) =>
     environments.find((e) => e.environmentId === id)?.label ?? fb ?? id;
 
   const runBusy = <T,>(key: string, work: () => Promise<T>) => {
@@ -116,7 +130,7 @@ export function LocalMirrorsSettings() {
   const capBytes = stats?.effectiveCapBytes ?? s.localMirrorMaxCacheBytes;
   const totalBytes = stats?.totalBytes ?? 0;
   const pct = capBytes > 0 ? Math.min(100, Math.round((totalBytes / capBytes) * 100)) : 0;
-  const defGb = C.DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES / GIB;
+  const defGb = DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES / GIB;
   const capGb = CAP_GBS.find((g) => g * GIB === s.localMirrorMaxCacheBytes) ?? defGb;
   const mirrors = (stats?.entries ?? []).filter((e) => e.kind === "mirror");
   const w = diag?.lastWaveTimings;
@@ -636,26 +650,24 @@ const parseArgs = (text: string) => text.split(/\r?\n/u).filter(Boolean);
 const fmtArgv = (cmd: string, args: readonly string[]) =>
   [cmd, ...args].map((t) => (/\s/u.test(t) ? `"${t.replaceAll('"', '\\"')}"` : t)).join(" ");
 
-const decodeProfileOpt = Schema.decodeUnknownOption(C.CustomOpenProfile);
+const decodeProfileOpt = Schema.decodeUnknownOption(CustomOpenProfile);
 
 export function CustomOpenProfilesSettings() {
   const gt = useGT();
   const fid = useId();
-  const profiles = C.dedupeCustomOpenProfiles(useClientSettings((s) => s.customOpenProfiles));
-  const [editing, setEditing] = useState<"add" | C.CustomOpenProfileId | null>(null);
+  const profiles = dedupeCustomOpenProfiles(useClientSettings((s) => s.customOpenProfiles));
+  const [editing, setEditing] = useState<"add" | CustomOpenProfileId | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [error, setError] = useState<string | null>(null);
   const trimmedCmd = draft.command.trim();
 
-  const save = (
-    fn: (l: ReadonlyArray<C.CustomOpenProfile>) => ReadonlyArray<C.CustomOpenProfile>,
-  ) =>
+  const save = (fn: (l: ReadonlyArray<CustomOpenProfile>) => ReadonlyArray<CustomOpenProfile>) =>
     void persistClientSettingsUpdate((c) => ({
       ...c,
-      customOpenProfiles: [...fn(C.dedupeCustomOpenProfiles(c.customOpenProfiles))],
+      customOpenProfiles: [...fn(dedupeCustomOpenProfiles(c.customOpenProfiles))],
     }));
 
-  const move = (id: C.CustomOpenProfileId, d: -1 | 1) =>
+  const move = (id: CustomOpenProfileId, d: -1 | 1) =>
     save((l) => {
       const i = l.findIndex((p) => p.id === id);
 
@@ -666,7 +678,7 @@ export function CustomOpenProfilesSettings() {
       return next;
     });
 
-  const openForm = (next: "add" | C.CustomOpenProfileId | null, nextDraft = EMPTY_DRAFT) => (
+  const openForm = (next: "add" | CustomOpenProfileId | null, nextDraft = EMPTY_DRAFT) => (
     setEditing(next),
     setDraft(nextDraft),
     setError(null)
@@ -685,7 +697,7 @@ export function CustomOpenProfilesSettings() {
 
     const isEdit = editing !== null && editing !== "add";
 
-    const parsed = args.every((a) => a.length <= C.CUSTOM_OPEN_PROFILE_ARG_MAX_LENGTH)
+    const parsed = args.every((a) => a.length <= CUSTOM_OPEN_PROFILE_ARG_MAX_LENGTH)
       ? decodeProfileOpt({
           id: isEdit ? editing : `profile-${randomUUID()}`,
           name,
@@ -706,7 +718,7 @@ export function CustomOpenProfilesSettings() {
     save((l) =>
       isEdit
         ? l.map((p) => (p.id === profile.id ? profile : p))
-        : l.length >= C.CUSTOM_OPEN_PROFILE_MAX_COUNT
+        : l.length >= CUSTOM_OPEN_PROFILE_MAX_COUNT
           ? l
           : [...l, profile],
     );
@@ -718,7 +730,7 @@ export function CustomOpenProfilesSettings() {
       <Button
         size="sm"
         variant="outline"
-        disabled={profiles.length >= C.CUSTOM_OPEN_PROFILE_MAX_COUNT}
+        disabled={profiles.length >= CUSTOM_OPEN_PROFILE_MAX_COUNT}
         onClick={() => openForm("add")}
       >
         <PlusIcon className="size-3.5" aria-hidden="true" />
@@ -860,7 +872,7 @@ export function CustomOpenProfilesSettings() {
                   <Input
                     id={`${fid}-name`}
                     size="sm"
-                    maxLength={C.CUSTOM_OPEN_PROFILE_NAME_MAX_LENGTH}
+                    maxLength={CUSTOM_OPEN_PROFILE_NAME_MAX_LENGTH}
                     value={draft.name}
                     // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
                     placeholder="Emacs"
@@ -875,7 +887,7 @@ export function CustomOpenProfilesSettings() {
                     id={`${fid}-cmd`}
                     size="sm"
                     font="mono"
-                    maxLength={C.CUSTOM_OPEN_PROFILE_COMMAND_MAX_LENGTH}
+                    maxLength={CUSTOM_OPEN_PROFILE_COMMAND_MAX_LENGTH}
                     value={draft.command}
                     placeholder="ghostty"
                     onChange={(e) => patch({ command: e.target.value })}

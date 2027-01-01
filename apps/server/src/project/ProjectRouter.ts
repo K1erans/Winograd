@@ -1,11 +1,11 @@
-import {
-  isListedThreadLineage,
-  type ProjectId,
-  type ProjectRouteInput,
-  type ProjectRouteMatch,
-  type ProjectRouteResult,
-  type ProjectRouteSkipReason,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type {
+  ProjectRouteInput,
+  ProjectRouteMatch,
+  ProjectRouteResult,
+  ProjectRouteSkipReason,
+} from "@t3tools/contracts/project";
 import { clipPathLabel } from "@t3tools/provider-core/server/runtimeInstructions";
 import { buildProjectTree } from "@t3tools/shared/projectTree";
 import * as Context from "effect/Context";

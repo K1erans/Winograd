@@ -1,10 +1,7 @@
 import * as NodeUtil from "node:util";
 
-import {
-  type ProjectId,
-  type ProjectSettingsOverrides,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectSettingsOverrides, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";

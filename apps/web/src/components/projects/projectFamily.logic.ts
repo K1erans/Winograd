@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { buildProjectTree, PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 
 import { projectKey } from "./projectsPage.logic";

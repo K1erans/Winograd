@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  isSecretReference,
   ORGANIZE_LOOKBACK_DAYS_DEFAULT,
   ORGANIZE_LOOKBACK_DAYS_MAX,
   ORGANIZE_LOOKBACK_DAYS_MIN,
-} from "@t3tools/contracts";
-import { Predicate } from "effect";
+} from "@t3tools/contracts/organize";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import * as Predicate from "effect/Predicate";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

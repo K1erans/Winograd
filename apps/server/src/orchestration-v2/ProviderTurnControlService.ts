@@ -2,15 +2,15 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
-  type ModelSelection,
-  type NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-  withMessageSenderNote,
-} from "@t3tools/contracts";
+  type NodeId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
+import { markMovesTold, readUntoldMoves, withCaptainNote, withUntoldMoves } from "./captain.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -436,6 +437,20 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const steerText = withMessageSenderNote(
+            message,
+            projectComposerContextForProvider({
+              text: message.text,
+              records: message.context?.records ?? [],
+            }),
+          );
+          const { captain } = yield* projections.getThread(input.threadId);
+          const untoldMoves =
+            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+          const captainText =
+            captain == null
+              ? steerText
+              : withUntoldMoves(withCaptainNote(steerText, storedMessage), untoldMoves);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -449,16 +464,13 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
+                text: captainText,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
+                ...(message.delegatedCompletion === undefined
+                  ? {}
+                  : { delegatedCompletion: message.delegatedCompletion }),
                 ...(message.scheduledTaskId === undefined
                   ? {}
                   : { scheduledTaskId: message.scheduledTaskId }),
@@ -498,6 +510,19 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          if (untoldMoves.length === 0) return;
+          // The message is out. Saying it twice is better than sending the message again.
+          yield* markMovesTold(projections, storedMessage, untoldMoves).pipe(
+            Effect.flatMap((events) =>
+              events.length === 0 ? Effect.void : eventSink.write({ events }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not record what a captain was told", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
         },
         (effect, input) =>
           effect.pipe(

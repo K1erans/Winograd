@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ScheduledTask } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { formatCompactRelativeElapsed } from "@t3tools/client-runtime/relative-time";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useGT, useMessages } from "gt-react";
 import { ClockIcon, WebhookIcon, ZapIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import type { MessageResolver } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
-import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -34,12 +36,12 @@ const taskFailed = (task: ScheduledTask) =>
   task.lastRunStatus === "failed" || task.blockedByPolicy !== undefined;
 
 /** "in 9h" for an upcoming run; elapsed-time labels only count backwards, so the gap is mirrored. */
-function untilLabel(iso: string, nowMs: number): string | null {
+function untilLabel(iso: string, nowMs: number, resolve: MessageResolver): string | null {
   const target = Date.parse(iso);
 
   if (Number.isNaN(target) || target <= nowMs) return null;
 
-  return formatElapsedDurationLabel(new Date(2 * nowMs - target).toISOString(), nowMs);
+  return formatCompactRelativeElapsed(target - nowMs, resolve);
 }
 
 /** Loads tasks only while mounted, which is only while the Automations tab shows. */
@@ -87,6 +89,7 @@ function SidebarAutomationsList(props: {
   emptyAction: ReactNode;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   // The tick is a UTC "YYYY-MM-DDTHH:mm" string with no zone, which Date.parse would read as local.
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
@@ -156,7 +159,7 @@ function SidebarAutomationsList(props: {
                   const problem = entry.task.lastRunError ?? entry.task.blockedByPolicy ?? null;
 
                   const next = entry.task.nextRunAt
-                    ? untilLabel(entry.task.nextRunAt, nowMs)
+                    ? untilLabel(entry.task.nextRunAt, nowMs, messages)
                     : null;
 
                   const Icon = taskKind(entry.task) === "webhook" ? WebhookIcon : ClockIcon;

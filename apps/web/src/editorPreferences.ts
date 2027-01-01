@@ -1,11 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CustomOpenProfileId,
-  EDITORS,
-  EditorId,
-  EnvironmentId,
   findCustomOpenProfile,
   type CustomOpenProfile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customOpenProfile";
+import { EDITORS, EditorId } from "@t3tools/contracts/editor";
 import {
   mapAtomCommandResult,
   type AtomCommandFailure,
@@ -13,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";

@@ -1,7 +1,13 @@
 import type * as NodeNet from "node:net";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import * as C from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import type {
+  EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+} from "@t3tools/contracts/environmentHttp";
+import * as C from "@t3tools/contracts/localMirror";
 import { clampLocalMirrorBulkFileBytes } from "@t3tools/shared/localMirrorFilter";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -61,7 +67,7 @@ const drained = (conn: NodeNet.Socket) =>
   });
 
 const mapAuth = (
-  e: C.EnvironmentAuthInvalidError | C.EnvironmentScopeRequiredError | C.EnvironmentInternalError,
+  e: EnvironmentAuthInvalidError | EnvironmentScopeRequiredError | EnvironmentInternalError,
 ) =>
   Match.value(e).pipe(
     Match.tagsExhaustive({
@@ -173,7 +179,7 @@ const withAuth = Effect.fnUntraced(function* <R>(
   if (!auth.ok) return auth.res;
   const idOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const envId = Option.isSome(idOpt) ? yield* idOpt.value.getEnvironmentId : null;
-  const writable = auth.s.scopes.includes(C.AuthFilesystemWriteScope) ? "1" : "0";
+  const writable = auth.s.scopes.includes(AuthFilesystemWriteScope) ? "1" : "0";
 
   return yield* run(
     req,

@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type OrganizeBoard,
-  type OrganizeEditInput,
-  type OrganizeGroupId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrganizeBoard,
+  OrganizeEditInput,
+  OrganizeGroupId,
+} from "@t3tools/contracts/organize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";

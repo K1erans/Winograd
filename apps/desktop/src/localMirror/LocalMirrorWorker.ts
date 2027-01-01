@@ -3,7 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import Electron from "electron";
 
-import type * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as C from "@t3tools/contracts/ipc";
 import * as Predicate from "effect/Predicate";
 import type {
   LocalMirrorMainToWorkerMessage,
@@ -29,7 +30,7 @@ if (!parentPort) throw new Error("LocalMirrorWorker must run inside an Electron 
 const pendingAccess = new Map<
   string,
   {
-    readonly environmentId: C.EnvironmentId;
+    readonly environmentId: EnvironmentId;
     readonly resolve: (a: C.DesktopLocalMirrorAccessCredentials | null) => void;
   }
 >();
@@ -57,9 +58,9 @@ const requestAccess = (req: S.LocalMirrorAccessRequest) =>
   });
 
 const diagnostics = createLocalMirrorDiagnostics();
-const pendingPurges = new Set<C.EnvironmentId>();
+const pendingPurges = new Set<EnvironmentId>();
 
-const onSessionRevoked = (environmentId: C.EnvironmentId) => {
+const onSessionRevoked = (environmentId: EnvironmentId) => {
   if (pendingPurges.has(environmentId)) return;
   pendingPurges.add(environmentId);
   void q(cm.purgeEnvironmentOnRevocation({ environmentId, reason: "revoked" })).finally(() =>

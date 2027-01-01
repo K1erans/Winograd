@@ -5,24 +5,22 @@ import { DeviceDesktop } from "./DeviceDesktop";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { createDesktopEnvironmentAtoms } from "@t3tools/client-runtime/state/desktop";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  type DesktopAction,
-  type DesktopCommandResult,
-  type DesktopLaunch,
-  type DesktopIso,
-  type DesktopMachine,
-  type DesktopInventory,
-  type EnvironmentId,
-  type ThreadId,
-  type DesktopSession,
-  type DesktopState,
-  type ProjectScript,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type {
+  DesktopAction,
+  DesktopCommandResult,
+  DesktopLaunch,
+  DesktopIso,
+  DesktopMachine,
+  DesktopInventory,
+  DesktopSession,
+  DesktopState,
+} from "@t3tools/contracts/testDesktop";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ChevronLeft,

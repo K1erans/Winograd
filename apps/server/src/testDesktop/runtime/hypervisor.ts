@@ -4,7 +4,7 @@ import * as NodeNet from "node:net";
 import * as NodeProcess from "node:process";
 import * as NodeReadline from "node:readline";
 import * as NodeTimersPromises from "node:timers/promises";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const windows = NodeProcess.platform === "win32";
 const arm = NodeProcess.arch === "arm64";

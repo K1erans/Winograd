@@ -1,6 +1,7 @@
-import { type EnvironmentId, type ProjectId, type ServerSettings } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 

@@ -15,7 +15,7 @@ import type {
   PreviewAnnotationStrokeTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
@@ -2037,17 +2037,27 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
-
+  let composingIn: EventTarget | null = null;
+  shadowRoot.addEventListener("compositionstart", (event) => {
+    composingIn = event.target;
+  });
+  shadowRoot.addEventListener("compositionend", () => {
+    composingIn = null;
+  });
   const onKeyDown = (event: KeyboardEvent): void => {
+    // Some browsers drop isComposing on an Escape the input method still owns.
+    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
+    const isComposing = event.isComposing || event.keyCode === 229;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
-    if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
+    if (voice && event.isTrusted && !isComposing) {
       if (event.key === "Escape" && voiceBusy) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        voiceKeyCode = null;
-        pendingVoiceSubmission = null;
-        sendVoice("key", event);
-
+        if (!event.repeat) {
+          voiceKeyCode = null;
+          pendingVoiceSubmission = null;
+          sendVoice("key", event);
+        }
         return;
       }
 
@@ -2060,16 +2070,21 @@ function startAnnotation(
         return;
       }
     }
-
-    if (event.key === "Escape" && !event.isComposing) {
+    const hasModifier =
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.getModifierState?.("AltGraph") === true;
+    if (event.key === "Escape" && !hasModifier && !isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      teardown(true);
-
+      if (!event.repeat) teardown(true);
       return;
     }
 
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
+    if (isComposing || hasModifier) return;
     // pointerup finishes a drag with the tool that started it.
     if (dragStart !== null) return;
     // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
@@ -2185,7 +2200,7 @@ function startAnnotation(
 
     if (!submission) return;
     event.preventDefault();
-    submitAnnotation(submission);
+    if (!event.repeat) submitAnnotation(submission);
   };
 
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });

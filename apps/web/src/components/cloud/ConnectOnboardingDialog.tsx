@@ -6,9 +6,10 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type AuthSessionState,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -17,6 +18,7 @@ import {
   ConnectOnboardingOptOutSchema,
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
 } from "~/cloud/connectOnboarding";
+import { isRestoredAccount } from "~/cloud/managedAuth";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -52,7 +54,7 @@ import { Dialog } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 export function ConnectOnboardingDialog() {
   if (!hasCloudPublicConfig()) return null;
@@ -152,8 +154,11 @@ function ConfiguredConnectOnboardingDialog() {
 
     if (nextAccount !== observedAccount) {
       setObservedAccount(nextAccount);
-
-      if (observedAccount !== undefined && nextAccount !== null) {
+      if (
+        observedAccount !== undefined &&
+        nextAccount !== null &&
+        !isRestoredAccount(nextAccount)
+      ) {
         setRequestedAccount(nextAccount);
       }
     }
@@ -444,7 +449,11 @@ function PublishStep({
           />
         ) : null}
       </div>
-      {operationError ? <p className="text-xs text-destructive">{operationError}</p> : null}
+      {operationError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {operationError}
+        </p>
+      ) : null}
       {tunnelLimit !== null ? (
         <OnboardingTunnelLimitAlert onOpenAccountPage={onOpenAccountPage} />
       ) : null}

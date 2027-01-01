@@ -3,30 +3,29 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  clampManagedRuntimeMode,
-  resolveProjectProviderInstanceEnabled,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts";
-import { readEnvironmentScope } from "../../state/session";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScheduledTask,
-  ScheduledTaskThreadMode,
-  ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+  type EnvironmentId,
+  type ProjectId,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import {
+  type ScheduledTask,
+  type ScheduledTaskThreadMode,
+  type ScheduledTaskUpsertInput,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  resolveEnvironmentMachineKind,
   scheduledTaskProjectIds,
   scheduledTaskThreadMode,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+} from "@t3tools/contracts/settings";
+import { readEnvironmentScope } from "../../state/session";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import type { MenuAction } from "@react-native-menu/menu";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
   isAtomCommandInterrupted,
@@ -48,6 +47,7 @@ import {
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskProjectsLabel } from "@t3tools/client-runtime/scheduled-task-projects";
@@ -85,6 +85,7 @@ import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
@@ -93,6 +94,7 @@ import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentat
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -114,6 +116,8 @@ import {
 import {
   discardScheduledTaskEditor,
   markScheduledTaskEditorSaved,
+  rebaseScheduledTaskEditor,
+  scheduledTaskEditorSessionAtom,
 } from "./scheduled-task-editor-state";
 import {
   formatNextScheduledTaskRun,
@@ -245,72 +249,6 @@ function FormField(props: {
   );
 }
 
-function SelectRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly valueIcon?: ReactNode;
-  readonly actions: MenuAction[];
-  readonly onSelect: (id: string) => void;
-  readonly borderTop?: boolean;
-}) {
-  const gt = useGT();
-  const value = (
-    <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
-      {props.valueIcon}
-      <Text
-        textRole="footnote"
-        className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
-      >
-        {props.value}
-      </Text>
-    </View>
-  );
-  if (props.actions.length === 0) {
-    return (
-      <View
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3"
-        }
-      >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
-      </View>
-    );
-  }
-  return (
-    <Menu
-      actions={props.actions}
-      onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
-    >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-        }
-      >
-        <Text textRole="body" className="text-foreground">
-          {props.label}
-        </Text>
-        {value}
-        <SymbolView
-          name="chevron.down"
-          size={14}
-          tintColorClassName="accent-chevron"
-          type="monochrome"
-        />
-      </Pressable>
-    </Menu>
-  );
-}
-
 function WebhookFilterRows(props: {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   readonly disabled: boolean;
@@ -354,7 +292,7 @@ function WebhookFilterRows(props: {
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
-          <SelectRow
+          <SettingsSelectRow
             label={gt({ context: "noun, the comparison a webhook filter applies" })`Test`}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
             actions={WEBHOOK_FILTER_OPS.map((option) => ({
@@ -635,18 +573,23 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
       Dialog.alert(gt`Saving task`, gt`Wait for the task to finish saving before leaving.`);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => {
-          discardDictation();
-          discardScheduledTaskEditor();
-          navigation.dispatch(data.action);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => {
+            discardDictation();
+            discardScheduledTaskEditor();
+            navigation.dispatch(data.action);
+          },
         },
-      },
-    ]);
+      ],
+      { cancelable: true },
+    );
   });
   return (
     <SettingsScreen
@@ -700,10 +643,19 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                     : current,
                 );
             }}
-            onSaved={() => {
-              saved.current = true;
+            onSaved={(task) => {
+              if (navigation.isFocused()) {
+                saved.current = true;
+                markScheduledTaskEditorSaved();
+                navigation.goBack();
+                return;
+              }
+              if (readEditor() === null) return;
+              // A covered editor now edits the task it created, so saving again does not create another.
+              setEditor((current) =>
+                current ? { ...current, draft: { ...current.draft, task } } : current,
+              );
               markScheduledTaskEditorSaved();
-              if (navigation.isFocused()) navigation.goBack();
             }}
             onChangeEnvironment={(target) => {
               setEditor((current) =>
@@ -759,7 +711,7 @@ function TaskForm({
   readonly promptField: ReactNode;
   readonly setDraft: (update: (current: Draft) => Draft) => void;
   readonly setEnvironmentDraft: (update: (current: Draft) => Draft) => void;
-  readonly onSaved: () => void;
+  readonly onSaved: (task: ScheduledTask) => void;
   readonly onChangeEnvironment: (target: SettingsTarget) => void;
 }) {
   const gt = useGT();
@@ -770,6 +722,11 @@ function TaskForm({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const updatedTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in an atom shared with the picker routes, so a task update from the server is written there
+  useEffect(() => {
+    if (updatedTask) rebaseScheduledTaskEditor(environmentId, updatedTask);
+  }, [environmentId, updatedTask]);
   // Pinned first. Any selected or saved project stays listed after it is archived.
   const savedProjectIds = draft.task ? new Set(scheduledTaskProjectIds(draft.task)) : null;
   const selectedProjectSet = new Set(draft.projectIds);
@@ -805,7 +762,14 @@ function TaskForm({
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
-  const modelOptions = buildModelOptions(config, null, undefined, draft.projectId);
+  // Includes hidden models so the row can name a task's model that was hidden later.
+  const modelOptions = buildModelOptions(
+    config,
+    null,
+    undefined,
+    draft.projectId,
+    shownSelection !== null,
+  );
   // Existing webhook tasks keep the option so they can still switch to a timer.
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const canOperate = useAtomValue(
@@ -853,6 +817,7 @@ function TaskForm({
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
     const draft = current.draft;
+    const base = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.initial?.draft;
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -865,7 +830,7 @@ function TaskForm({
       return;
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
     const sendWebhookSettings = cannotInheritWebhookSettings(
-      draft.task?.schedule.type,
+      base?.schedule.mode,
       liveTask?.schedule.type,
     );
     // Preserve signatures edited on other clients by sending the task's current value.
@@ -946,7 +911,9 @@ function TaskForm({
       schedule,
       enabled: draft.enabled,
       threadId: saveMultiProject ? null : draft.threadId,
-      ...((saveMultiProject || draft.threadId === null) && draft.task?.threadId != null
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      ...((saveMultiProject && (base?.threadId != null || draft.task?.threadId != null)) ||
+      (draft.threadId === null && base?.threadId != null)
         ? { unbindThread: true }
         : {}),
       ...(offersThreadModes
@@ -974,12 +941,12 @@ function TaskForm({
     setSaving(true);
     const result = await upsert({ environmentId, input });
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       failure(gt`Could not save task`, result);
       return;
     }
-    onSaved();
+    onSaved(result.value.task);
   };
 
   return (
@@ -1002,7 +969,7 @@ function TaskForm({
           </Text>
         ) : null}
         <SettingsSection>
-          <SelectRow
+          <SettingsSelectRow
             label={gt`Runs on`}
             value={environmentLabel}
             valueIcon={
@@ -1059,7 +1026,7 @@ function TaskForm({
               }
             />
           ) : (
-            <SelectRow
+            <SettingsSelectRow
               label={gt`Project`}
               value={
                 projects.find((project) => project.id === draft.projectId)?.title ??
@@ -1141,7 +1108,7 @@ function TaskForm({
             }
           >
             {offersThreadModes ? (
-              <SelectRow
+              <SettingsSelectRow
                 label={gt`Runs go to`}
                 value={m(THREAD_MODE_LABELS[multiProject ? "new_thread" : draft.threadMode])}
                 actions={
@@ -1189,7 +1156,7 @@ function TaskForm({
             title={gt`Thread`}
             footer={m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].description)}
           >
-            <SelectRow
+            <SettingsSelectRow
               label={gt({ context: "how a scheduled task sends its prompt" })`Delivery`}
               value={m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label)}
               actions={
@@ -1210,7 +1177,7 @@ function TaskForm({
         ) : null}
 
         <SettingsSection title={gt`Workspace`}>
-          <SelectRow
+          <SettingsSelectRow
             label={gt`Run in`}
             value={
               draft.workspace === "worktree"
@@ -1364,7 +1331,7 @@ function TaskForm({
                   }}
                 />
               ) : null}
-              <SelectRow
+              <SettingsSelectRow
                 label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
                 value={repeatLabel(draft.schedule.weekdays, m, locale)}
                 borderTop
@@ -1582,8 +1549,7 @@ function TaskForm({
               <FormField
                 label={gt`Gate script (optional)`}
                 value={draft.gateScript}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                placeholder='test -n "$(git status --porcelain)"'
+                placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
                 disabled={saving}
                 borderTop
                 onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}

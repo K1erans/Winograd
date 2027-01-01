@@ -1,9 +1,7 @@
-import {
-  findCustomOpenProfile,
-  type EditorId,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { findCustomOpenProfile } from "@t3tools/contracts/customOpenProfile";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -15,7 +13,7 @@ import { announce } from "../../lib/announce";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { resolveOpenInAvailableEditors, useOpenInDispatch } from "../../openInDispatch";
 import { registerCommands } from "../../shortcuts/dispatcher";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";

@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { EnvironmentId, isLiveSubagentShell } from "@t3tools/contracts";
-import { Equal } from "effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isLiveSubagentShell } from "@t3tools/contracts/orchestrationV2";
+import * as Equal from "effect/Equal";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 

@@ -26,7 +26,7 @@ t3code://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 
 ## How links open
 
-A `t3code://` link opens the desktop app directly. A link on a builder-hosted web app asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time).
+A `t3code://` link opens the desktop app directly. A link on a builder-hosted web app asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
 
 - **No `repo`**: Opens a chat draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).

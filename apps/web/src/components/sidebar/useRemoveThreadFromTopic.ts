@@ -3,8 +3,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Predicate } from "effect";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Predicate from "effect/Predicate";
 import { msg, useMessages } from "gt-react";
 
 import { threadEnvironment } from "../../state/threads";

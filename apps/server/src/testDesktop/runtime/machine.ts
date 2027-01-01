@@ -1,5 +1,5 @@
 import { rfb } from "./rfb.ts";
-import type { DesktopMachine } from "@t3tools/contracts";
+import type { DesktopMachine } from "@t3tools/contracts/testDesktop";
 
 // Machine desktops boot an installer image under UEFI. QEMU draws the screen,
 // so a bridge beside it speaks the guest helper's protocol instead of the guest.

@@ -1,8 +1,8 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
   type LocalMirrorFilterOverrides,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/localMirror";
 import { normalizeLocalMirrorFilterOverrides } from "@t3tools/shared/localMirrorFilter";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";

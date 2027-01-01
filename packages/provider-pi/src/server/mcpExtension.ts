@@ -367,15 +367,30 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
+  // Mentions in inline handoff history are history, not this turn's skill. The boundary is for the
+  // next input only, and only if no other extension changed its length, or it could hide a skill.
+  let inlineContext: { length: number; promptLength: number } | undefined;
+  pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
+    description: "Tell Winograd's skill loader how much of the next prompt is earlier conversation",
+    handler: async (args) => {
+      const [length = 0, promptLength = 0] = args.trim().split(" ").map(Number);
+      inlineContext = { length, promptLength };
+    },
+  });
+
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!/\p{Sc}/u.test(event.text)) return;
+    const context = inlineContext;
+    inlineContext = undefined;
+    const ownText =
+      context?.promptLength === event.text.length ? event.text.slice(context.length) : event.text;
+    if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
@@ -682,7 +697,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
   const ALIAS_PREFIX = "mcp__t3_code__";
-  let deferOptionalTools = supportsExposure;
+  // A captain has few tools and must speak through one of them, so all of them load up front.
+  const canDefer = env(piMcpConfig.CAPTAIN_ENV) !== "1";
+  let deferOptionalTools = supportsExposure && canDefer;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
@@ -792,7 +809,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
-    const hasToolSearch = hasBuiltinToolSearch();
+    const hasToolSearch = canDefer && hasBuiltinToolSearch();
     const exposureChanged = deferOptionalTools !== hasToolSearch;
     deferOptionalTools = hasToolSearch;
     if (exposureChanged) registerTools();
@@ -862,6 +879,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    if (env(piMcpConfig.CAPTAIN_ENV) === "1") return undefined;
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;

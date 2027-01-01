@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createOrganizeEnvironmentAtoms } from "@t3tools/client-runtime/state/organize";
-import type { EnvironmentId, OrganizeBoard } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrganizeBoard } from "@t3tools/contracts/organize";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";

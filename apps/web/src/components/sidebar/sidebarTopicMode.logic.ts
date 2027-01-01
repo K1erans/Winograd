@@ -1,13 +1,8 @@
 import { type CollisionDetection, pointerWithin } from "@dnd-kit/core";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  type ThreadId,
-  type ThreadTopicJoinInput,
-  TOPIC_NAME_MAX_LENGTH,
-  type TopicId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadTopicJoinInput, TOPIC_NAME_MAX_LENGTH } from "@t3tools/contracts/threadTopics";
 import {
   buildSidebarTopicList,
   type SidebarTopicListItem,

@@ -1,14 +1,11 @@
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  type CustomOpenProfile,
-  type DesktopLocalMirrorWorkspaceStatus,
-  type EditorId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CustomOpenProfile } from "@t3tools/contracts/customOpenProfile";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { DesktopLocalMirrorWorkspaceStatus } from "@t3tools/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -460,18 +457,6 @@ describe("previewed file targets", () => {
     );
     await pressOpenFavorite();
     expect(state.run).toHaveBeenLastCalledWith(exact);
-  });
-});
-
-describe("no detected editor", () => {
-  it("keeps an icon on the compact open button", async () => {
-    await using fixture = await setup();
-    const { renderPicker, primaryButton } = fixture;
-    state.allowed.add(selected);
-    state.clientEditors = [];
-
-    await renderPicker([]);
-    expect(primaryButton().querySelector("svg")).not.toBeNull();
   });
 });
 

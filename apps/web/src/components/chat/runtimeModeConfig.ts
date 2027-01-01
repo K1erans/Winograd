@@ -2,14 +2,14 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
-  type ProjectId,
-  type ProviderRuntimeModeLimit,
-  type RuntimeMode,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";

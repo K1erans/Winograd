@@ -3,7 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Ipc from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import { compressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as FsT from "@t3tools/shared/localMirrorFsTranslation";
@@ -35,7 +37,7 @@ const isRemoteDel = (k: string) => k.startsWith("delete-remote-");
 const isRemoteMut = (k: string) => k.includes("-remote") || k.startsWith("push-");
 const opt = <T>(v?: T): T | undefined => v;
 const nul = <T>(): T | null => null;
-const initState = (): C.DesktopLocalMirrorFileSyncState => "syncing";
+const initState = (): Ipc.DesktopLocalMirrorFileSyncState => "syncing";
 
 const SYMLINKS_NOTICE =
   "Symlinks were skipped because this filesystem does not permit unprivileged symlink creation (enable Windows Developer Mode to sync symlinks).";
@@ -49,7 +51,7 @@ const byRel = <T extends { readonly relativePath: string }>(m: Map<string, T>) =
 const decodeConflictMeta = S.decJson(
   Schema.Struct({
     relativePath: Schema.String,
-    reason: C.DesktopLocalMirrorWorkspaceConflictReason,
+    reason: Ipc.DesktopLocalMirrorWorkspaceConflictReason,
     ancestor: Schema.NullOr(S.LocalMirrorEntrySchema),
     remote: Schema.NullOr(S.LocalMirrorEntrySchema),
     collidingPaths: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -61,9 +63,9 @@ export type LocalMirrorWorkspaceEngineOptions = S.MirrorEngineBaseOptions & {
   readonly watcher?: Watch.WorkspaceWatcher | undefined;
   readonly treeScanner?: Watch.TreeScanner | undefined;
   readonly onMirrorStateChange?:
-    | ((m: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void)
+    | ((m: readonly Ipc.DesktopLocalMirrorWorkspaceStatus[]) => void)
     | undefined;
-  readonly onOpenProgress?: ((p: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
+  readonly onOpenProgress?: ((p: Ipc.DesktopLocalMirrorOpenProgress) => void) | undefined;
   readonly diagnostics?: LocalMirrorDiagnostics | undefined;
   readonly wsReconnectBaseDelayMs?: number | undefined;
   readonly standbyPool?: ReturnType<typeof SB.createLocalMirrorStandbyPool> | undefined;
@@ -73,7 +75,7 @@ type Snap = Rec.LocalMirrorEntrySnapshot;
 
 type LocalFile = NonNullable<Awaited<ReturnType<typeof S.readLocalFile>>>;
 
-type WsRef = { readonly environmentId: C.EnvironmentId; readonly workspaceRoot: string };
+type WsRef = { readonly environmentId: EnvironmentId; readonly workspaceRoot: string };
 
 type ChildOk = { readonly ok: true; readonly rel: string; readonly abs: string };
 
@@ -95,7 +97,7 @@ const toSnap = (r: RemoteOk): Rec.LocalMirrorFileSnapshot => ({
 
 const mkMirror = (
   p: ReturnType<typeof S.resolveWorkspaceMirrorCachePaths>,
-  i: C.DesktopLocalMirrorOpenWorkspaceInput,
+  i: Ipc.DesktopLocalMirrorOpenWorkspaceInput,
   anc: Map<string, Snap>,
   readOnly: boolean,
 ) => ({
@@ -112,7 +114,7 @@ const mkMirror = (
   commitSha: opt(i.baseCommitSha),
   manifestRev: opt<number>(),
   anc,
-  cf: new Map<string, C.DesktopLocalMirrorWorkspaceConflict>(),
+  cf: new Map<string, Ipc.DesktopLocalMirrorWorkspaceConflict>(),
   sl: new Map<string, C.LocalMirrorSkippedSymlink>(),
   lg: new Map<string, C.LocalMirrorSkippedLargeFile>(),
   notices: new Set<string>(),
@@ -128,7 +130,7 @@ const mkMirror = (
   explicitFilter: i.filterOverrides !== undefined,
   readOnly,
   pendingLocalChanges: 0,
-  breaker: nul<C.DesktopLocalMirrorCircuitBreaker>(),
+  breaker: nul<Ipc.DesktopLocalMirrorCircuitBreaker>(),
   breakerDel: nul<ReadonlySet<string>>(),
   state: initState(),
   lastError: opt<string>(),
@@ -146,7 +148,7 @@ const isClean = (m: Mirror) => !m.stopped && !m.pendingLocalChanges && !m.cf.siz
 const setClean = (m: Mirror) =>
   void (!m.cf.size && !m.breaker && ([m.state, m.lastError] = ["synced", undefined]));
 
-const clearBr = (m: Mirror, s: C.DesktopLocalMirrorFileSyncState) =>
+const clearBr = (m: Mirror, s: Ipc.DesktopLocalMirrorFileSyncState) =>
   void ([m.breaker, m.breakerDel, m.state, m.lastError] = [null, null, s, undefined]);
 
 const applyFilter = (m: Mirror, f?: C.LocalMirrorFilterOverrides) =>
@@ -164,8 +166,8 @@ const chOk = (m: Mirror, rel: string): ChildOk | null => {
   return c.ok ? c : null;
 };
 
-const toStatus = (m: Mirror): C.DesktopLocalMirrorWorkspaceStatus =>
-  assignDefined<Types.Mutable<C.DesktopLocalMirrorWorkspaceStatus>>(
+const toStatus = (m: Mirror): Ipc.DesktopLocalMirrorWorkspaceStatus =>
+  assignDefined<Types.Mutable<Ipc.DesktopLocalMirrorWorkspaceStatus>>(
     {
       environmentId: m.environmentId,
       workspaceRoot: m.root,
@@ -282,7 +284,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   };
 
   const postJson = (
-    e: C.EnvironmentId,
+    e: EnvironmentId,
     path: string,
     body: C.LocalMirrorOpsRequest | C.LocalMirrorWorktreeDeltaRequest,
   ) => authedFetch(e, "POST", path, { headers: JSON_HDR, body: JSON.stringify(body) });
@@ -492,7 +494,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       nowFn: rt.now,
     });
 
-  const findCleanSibling = (envId: C.EnvironmentId, projectId: string, excludeKey?: string) => {
+  const findCleanSibling = (envId: EnvironmentId, projectId: string, excludeKey?: string) => {
     let best: SB.StandbySiblingSource | undefined;
 
     for (const m of mirrors.values())
@@ -590,7 +592,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     });
     m.cf.set(
       c.rel,
-      assignDefined<Types.Mutable<C.DesktopLocalMirrorWorkspaceConflict>>(
+      assignDefined<Types.Mutable<Ipc.DesktopLocalMirrorWorkspaceConflict>>(
         { ...base, localPath: c.abs, conflictDirPath: dir },
         { collidingPaths: cols ? [...cols] : undefined },
       ),
@@ -958,8 +960,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   const reconcileManifest = async (
     m: Mirror,
     confirmed?: {
-      kind: C.DesktopLocalMirrorCircuitBreakerKind;
-      direction: C.DesktopLocalMirrorCircuitBreakerDirection;
+      kind: Ipc.DesktopLocalMirrorCircuitBreakerKind;
+      direction: Ipc.DesktopLocalMirrorCircuitBreakerDirection;
       deletedPaths: ReadonlySet<string>;
     },
   ) => {
@@ -1360,8 +1362,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   };
 
   const openWorkspace = async (
-    input: C.DesktopLocalMirrorOpenWorkspaceInput,
-  ): Promise<C.DesktopLocalMirrorOpenWorkspaceResult> => {
+    input: Ipc.DesktopLocalMirrorOpenWorkspaceInput,
+  ): Promise<Ipc.DesktopLocalMirrorOpenWorkspaceResult> => {
     if (!cacheDirsEnsured)
       void (
         await S.ensureLocalMirrorCacheDirectories(options.cacheRoot, rt.platform),
@@ -1435,7 +1437,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         c &&
         m.cf.set(
           c.rel,
-          assignDefined<Types.Mutable<C.DesktopLocalMirrorWorkspaceConflict>>(
+          assignDefined<Types.Mutable<Ipc.DesktopLocalMirrorWorkspaceConflict>>(
             {
               relativePath: c.rel,
               reason: meta.reason,
@@ -1661,7 +1663,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   };
 
   // Audit 3 M5: cancel hydrator, mark stopped, drain queue, THEN remove files.
-  const stopMirror = async (input: C.DesktopLocalMirrorStopMirrorInput) => {
+  const stopMirror = async (input: Ipc.DesktopLocalMirrorStopMirrorInput) => {
     const key = KEY(input.environmentId, input.workspaceRoot);
     const m = mirrors.get(key);
 
@@ -1682,19 +1684,19 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
   };
 
   const withBreaker = (
-    i: C.DesktopLocalMirrorCircuitBreakerActionInput,
+    i: Ipc.DesktopLocalMirrorCircuitBreakerActionInput,
     verb: string,
     fn: (
       m: Mirror,
-      active: C.DesktopLocalMirrorCircuitBreaker,
-    ) => Promise<C.DesktopLocalMirrorCircuitBreakerActionResult>,
+      active: Ipc.DesktopLocalMirrorCircuitBreaker,
+    ) => Promise<Ipc.DesktopLocalMirrorCircuitBreakerActionResult>,
   ) => {
     const m = getM(i);
     const none = () => fail("not-found" as const, `No active circuit breaker to ${verb}.`);
 
     return !m?.breaker
       ? Promise.resolve(none())
-      : runQueued<C.DesktopLocalMirrorCircuitBreakerActionResult>(
+      : runQueued<Ipc.DesktopLocalMirrorCircuitBreakerActionResult>(
           m,
           fail("sync-failed", `Mass delete ${verb} failed.`),
           async () => (m.breaker ? fn(m, m.breaker) : none()),
@@ -1733,8 +1735,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
     cancelOpenWorkspace: packHydrator.cancel,
     openWorkspaceNow: packHydrator.openNow,
     resolveFileInActiveMirror: async (
-      i: C.DesktopLocalMirrorMaterializeFileInput,
-    ): Promise<C.DesktopLocalMirrorMaterializeFileResult | null> => {
+      i: Ipc.DesktopLocalMirrorMaterializeFileInput,
+    ): Promise<Ipc.DesktopLocalMirrorMaterializeFileResult | null> => {
       const m = getM(i);
 
       if (!m) return null;
@@ -1757,8 +1759,8 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       return f.ok ? matFile(m, c, f) : f;
     },
     downloadSkippedFile: async (
-      i: C.DesktopLocalMirrorDownloadSkippedFileInput,
-    ): Promise<C.DesktopLocalMirrorMaterializeFileResult> => {
+      i: Ipc.DesktopLocalMirrorDownloadSkippedFileInput,
+    ): Promise<Ipc.DesktopLocalMirrorMaterializeFileResult> => {
       const m = getM(i);
 
       if (!m) return fail("not-found", "No active Local Mirror exists.");
@@ -1770,7 +1772,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
       return f.ok ? matFile(m, c, f) : f;
     },
     stopMirror,
-    pauseMirror: async (i: C.DesktopLocalMirrorPauseMirrorInput) => {
+    pauseMirror: async (i: Ipc.DesktopLocalMirrorPauseMirrorInput) => {
       const m = getM(i);
 
       if (!m || m.paused) return Boolean(m);
@@ -1784,7 +1786,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         true
       );
     },
-    resumeMirror: async (i: C.DesktopLocalMirrorResumeMirrorInput) => {
+    resumeMirror: async (i: Ipc.DesktopLocalMirrorResumeMirrorInput) => {
       const m = getM(i);
 
       if (!m || !m.paused) return Boolean(m);
@@ -1806,15 +1808,17 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
 
       return true;
     },
-    getMirrorState: (i: C.DesktopLocalMirrorGetMirrorStateInput) => {
+    getMirrorState: (i: Ipc.DesktopLocalMirrorGetMirrorStateInput) => {
       const m = getM(i);
 
       return m ? toStatus(m) : null;
     },
     listMirrors,
     ...bridge.lifecycle,
-    listConflicts: (i: C.DesktopLocalMirrorListConflictsInput) => [...(getM(i)?.cf.values() ?? [])],
-    getConflictDiff: async (i: C.DesktopLocalMirrorConflictDiffInput) => {
+    listConflicts: (i: Ipc.DesktopLocalMirrorListConflictsInput) => [
+      ...(getM(i)?.cf.values() ?? []),
+    ],
+    getConflictDiff: async (i: Ipc.DesktopLocalMirrorConflictDiffInput) => {
       const found = findConflict(i);
 
       if (!found.ok) return found;
@@ -1864,12 +1868,12 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         ancestorSha256: sha(aB, ancE),
       };
     },
-    resolveConflict: async (i: C.DesktopLocalMirrorResolveConflictInput) => {
+    resolveConflict: async (i: Ipc.DesktopLocalMirrorResolveConflictInput) => {
       const m = getM(i);
 
       if (!m) return fail("not-found" as const, "No active Local Mirror found.");
 
-      return runQueued<C.DesktopLocalMirrorResolveConflictResult>(
+      return runQueued<Ipc.DesktopLocalMirrorResolveConflictResult>(
         m,
         fail("sync-failed", "Conflict resolution failed."),
         async () => {
@@ -1934,7 +1938,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         },
       );
     },
-    confirmMassDelete: (i: C.DesktopLocalMirrorCircuitBreakerActionInput) =>
+    confirmMassDelete: (i: Ipc.DesktopLocalMirrorCircuitBreakerActionInput) =>
       withBreaker(i, "confirm", async (m, active) => {
         const deletedPaths = m.breakerDel ?? new Set(active.sampleDeletedPaths);
         void (clearBr(m, "syncing"), emit());
@@ -1950,7 +1954,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
               m.lastError ?? "Failed to propagate deletions.",
             );
       }),
-    abortMassDelete: (i: C.DesktopLocalMirrorCircuitBreakerActionInput) =>
+    abortMassDelete: (i: Ipc.DesktopLocalMirrorCircuitBreakerActionInput) =>
       withBreaker(i, "abort", async (m, active) => {
         const loaded = await loadManifest(m);
 
@@ -1990,7 +1994,7 @@ export function createLocalMirrorWorkspaceEngine(options: LocalMirrorWorkspaceEn
         return { ok: true };
       }),
     authedFetch,
-    hasActiveMirror: (envId: C.EnvironmentId, root: string) => mirrors.has(KEY(envId, root)),
+    hasActiveMirror: (envId: EnvironmentId, root: string) => mirrors.has(KEY(envId, root)),
     findCleanSiblingForProject: findCleanSibling,
     flushPending: async () => {
       do {

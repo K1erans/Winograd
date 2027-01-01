@@ -1,21 +1,19 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   scheduledTaskProjectIds,
   scheduledTaskThreadMode,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskSendMode,
   type ScheduledTaskThreadMode,
-  type ServerProviderModel,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { normalizeScheduledTaskDraftProjectIds } from "@t3tools/client-runtime/scheduled-task-projects";
 import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -349,7 +347,6 @@ function rebaseSchedule(
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   return sameValue(base, local) ? { base: remote, local: remote } : { base, local };
 }
-
 /** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
 export function rebaseScheduledTaskEditorSession(
   session: ScheduledTaskEditorSession,

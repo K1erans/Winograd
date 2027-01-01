@@ -11,14 +11,10 @@ import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import {
-  AuthTerminalReadScope,
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-  type ProjectScript,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
@@ -29,6 +25,7 @@ import { MAX_TERMINALS_PER_GROUP } from "../../types";
 import {
   selectThreadRightPanelState,
   type RightPanelSurface,
+  startPanelOpen,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { openUrlInPreview } from "../../browser/openFileInPreview";
@@ -36,6 +33,9 @@ import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { uncoverTerminalDrawer } from "../../lib/revealThreadTerminal";
+import { readRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
 import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
@@ -56,7 +56,8 @@ import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
-import { Predicate, type Types } from "effect";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
@@ -160,7 +161,20 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   };
 
   const setTerminalOpenStable = useStableCallback(setTerminalOpen);
-
+  const uncoverDrawer = () => {
+    if (
+      !activeThreadRef ||
+      !uncoverTerminalDrawer(activeThreadRef, { sheetLayout: readRightPanelSheetLayout(view) })
+    )
+      return false;
+    // A closing sheet hands focus back to the message box, which drops the terminal's own waiting
+    // request while the drawer still loads.
+    requestWorkspaceFocus(
+      { area: "terminal", selector: "[data-active-terminal] textarea" },
+      view.document,
+    );
+    return true;
+  };
   const toggleTerminalVisibility = () => {
     if (!activeThreadRef) return;
     const nextOpen = !terminalUiState.terminalOpen;
@@ -171,7 +185,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         (!readEnvironmentScope(environmentId, AuthTerminalReadScope) && !hasTerminalWriteAccess()))
     )
       return;
-
+    // An open drawer behind the panel is shown, not closed unseen.
+    if (uncoverDrawer() && !nextOpen) {
+      focusActiveDrawerTerminal(activeThreadRef);
+      return;
+    }
     if (nextOpen && hasTerminalWriteAccess() && terminalUiState.terminalIds.length === 0) {
       // Server-created setup terminals exist before this client's drawer mounts.
       // Reuse them before allocating a shell from the still-empty UI state.
@@ -293,6 +311,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
+    const openPanel = startPanelOpen();
     const launchInput: Types.Mutable<Parameters<typeof terminalActions.launchTerminal>[0]> = {
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
@@ -311,6 +330,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const launched = terminalActions.launchTerminal(launchInput);
 
     if (!launched) return;
+    uncoverDrawer();
     const targetTerminalId = launched.terminalId;
     focusTerminal(activeThreadRef, targetTerminalId);
     const reportFailure = (error?: unknown) =>
@@ -349,6 +369,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         threadRef: activeThreadRef,
         url: resolveDiscoveredServerUrl(activeThreadRef.environmentId, script.previewUrl),
         openPreview,
+        openPanel,
       });
 
       if (
@@ -482,6 +503,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const requestClosePanelTerminalStable = useStableCallback(requestClosePanelTerminal);
 
   const openTerminalIfClosed = () => {
+    uncoverDrawer();
     if (!terminalUiState.terminalOpen) setTerminalOpen(true);
   };
 

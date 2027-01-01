@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createMobileDesktop } from "@t3tools/client-runtime/test-desktop/mobile";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";

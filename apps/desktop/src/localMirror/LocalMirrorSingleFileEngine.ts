@@ -2,8 +2,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { LOCAL_MIRROR_EXECUTABLE_HEADER, type EnvironmentId } from "@t3tools/contracts";
-import type * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { LOCAL_MIRROR_EXECUTABLE_HEADER } from "@t3tools/contracts/localMirror";
+import type * as C from "@t3tools/contracts/ipc";
 import * as FsT from "@t3tools/shared/localMirrorFsTranslation";
 import { createNativeOrFallbackWorkspaceWatcher } from "@t3tools/shared/localMirrorNativeHelper";
 import { isIgnoredLocalMirrorFileName } from "@t3tools/shared/localMirrorPath";

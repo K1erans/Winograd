@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses NodeFSP.lstat for watch event inspection alongside fenced file handles.
 import * as NodeFSP from "node:fs/promises";
 
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import { compressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as FsT from "@t3tools/shared/localMirrorFsTranslation";

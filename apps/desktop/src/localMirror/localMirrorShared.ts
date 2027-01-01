@@ -6,7 +6,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as Ipc from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decompressZstd, decompressZstdWithDictionary } from "@t3tools/shared/localMirrorDictDelta";
 import {
@@ -83,7 +86,7 @@ export interface LocalMirrorWebSocketLike {
 }
 
 export interface LocalMirrorAccessRequest {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
   readonly path: string;
   readonly forceRefresh?: boolean | undefined;
@@ -314,7 +317,7 @@ const nul = <T>(): T | null => null;
 export function createLocalMirrorConnectionManager(opts: {
   readonly requestAccess: (
     r: LocalMirrorAccessRequest,
-  ) => Promise<C.DesktopLocalMirrorAccessCredentials | null>;
+  ) => Promise<Ipc.DesktopLocalMirrorAccessCredentials | null>;
   readonly fetchFn: (input: string | URL, init?: RequestInit) => Promise<Response>;
   readonly now?: (() => number) | undefined;
   readonly cacheRoot?: string | undefined;
@@ -329,7 +332,7 @@ export function createLocalMirrorConnectionManager(opts: {
     expMs: nul<number>(),
   });
 
-  const states = new Map<C.EnvironmentId, ReturnType<typeof mkS>>();
+  const states = new Map<EnvironmentId, ReturnType<typeof mkS>>();
   const [verified, tlsEnvs] = [new Set<string>(), new Set<string>()];
   const tlsPath = opts.cacheRoot ? join(opts.cacheRoot, ".meta", "tls-origins.json") : null;
   let tlsChain = Promise.resolve();
@@ -342,7 +345,7 @@ export function createLocalMirrorConnectionManager(opts: {
     } catch {}
   }
 
-  const getS = (envId: C.EnvironmentId) => {
+  const getS = (envId: EnvironmentId) => {
     let s = states.get(envId);
 
     if (!s) states.set(envId, (s = mkS(tlsEnvs.has(envId))));
@@ -350,7 +353,7 @@ export function createLocalMirrorConnectionManager(opts: {
     return s;
   };
 
-  const recordTls = (envId: C.EnvironmentId, s: ReturnType<typeof mkS>) => {
+  const recordTls = (envId: EnvironmentId, s: ReturnType<typeof mkS>) => {
     s.tls = true;
 
     if (tlsEnvs.has(envId) || (tlsEnvs.add(envId), !tlsPath)) return;
@@ -366,10 +369,10 @@ export function createLocalMirrorConnectionManager(opts: {
   };
 
   const validateOrigin = (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     s: ReturnType<typeof mkS>,
     raw: string,
-    reported?: C.EnvironmentId,
+    reported?: EnvironmentId,
   ) => {
     if (reported !== undefined && reported !== envId)
       return reject("environment-id-mismatch", `Mismatched env '${reported}'.`);
@@ -396,7 +399,7 @@ export function createLocalMirrorConnectionManager(opts: {
   };
 
   const reqAccess = async (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     method: HttpMethod | "WS",
     path: string,
     force: boolean,
@@ -423,7 +426,7 @@ export function createLocalMirrorConnectionManager(opts: {
   };
 
   const runFetch = async (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     method: HttpMethod,
     path: string,
     i: FetchInit | undefined,
@@ -488,13 +491,13 @@ export function createLocalMirrorConnectionManager(opts: {
     return (
       Option.isSome(d) &&
       d.value.code === undefined &&
-      (d.value.requiredPermission === C.AuthFilesystemWriteScope ||
-        d.value.requiredScope === C.AuthFilesystemWriteScope)
+      (d.value.requiredPermission === AuthFilesystemWriteScope ||
+        d.value.requiredScope === AuthFilesystemWriteScope)
     );
   };
 
   return {
-    applyRouteUpdate: (i: C.DesktopLocalMirrorRouteUpdateInput) => {
+    applyRouteUpdate: (i: Ipc.DesktopLocalMirrorRouteUpdateInput) => {
       const s = getS(i.environmentId);
       void (i.readOnly !== undefined && (s.readOnly = i.readOnly));
 
@@ -516,12 +519,7 @@ export function createLocalMirrorConnectionManager(opts: {
 
       return { ok: true as const, changed, origin: v.normalized, offline: false as const };
     },
-    authedFetch: async (
-      envId: C.EnvironmentId,
-      method: HttpMethod,
-      path: string,
-      i?: FetchInit,
-    ) => {
+    authedFetch: async (envId: EnvironmentId, method: HttpMethod, path: string, i?: FetchInit) => {
       const first = await runFetch(envId, method, path, i, false);
 
       return !first.ok || first.response.status !== 401
@@ -529,7 +527,7 @@ export function createLocalMirrorConnectionManager(opts: {
         : runFetch(envId, method, path, i, true);
     },
     resolveWebSocketUrl: async (
-      envId: C.EnvironmentId,
+      envId: EnvironmentId,
       wsOpts?: { readonly forceRefresh?: boolean },
     ) => {
       const a = await reqAccess(
@@ -554,13 +552,13 @@ export function createLocalMirrorConnectionManager(opts: {
       };
     },
     inspectForbiddenScopeNarrowing,
-    checkScopeNarrowed: async (envId: C.EnvironmentId, r: Response) =>
+    checkScopeNarrowed: async (envId: EnvironmentId, r: Response) =>
       (await inspectForbiddenScopeNarrowing(r)) ? ((getS(envId).readOnly = true), true) : false,
     flushPersistedTlsState: () => tlsChain,
-    isReadOnly: (e: C.EnvironmentId) => states.get(e)?.readOnly === true,
-    isOffline: (e: C.EnvironmentId) => states.get(e)?.offline === true,
-    markOffline: (e: C.EnvironmentId) => void ([getS(e).offline, getS(e).expMs] = [true, null]),
-    invalidateTicket: (e: C.EnvironmentId) => {
+    isReadOnly: (e: EnvironmentId) => states.get(e)?.readOnly === true,
+    isOffline: (e: EnvironmentId) => states.get(e)?.offline === true,
+    markOffline: (e: EnvironmentId) => void ([getS(e).offline, getS(e).expMs] = [true, null]),
+    invalidateTicket: (e: EnvironmentId) => {
       const s = states.get(e);
       void (s && (s.expMs = null));
     },
@@ -568,7 +566,7 @@ export function createLocalMirrorConnectionManager(opts: {
 }
 
 export type RawFetchFn = (
-  envId: C.EnvironmentId,
+  envId: EnvironmentId,
   method: HttpMethod,
   path: string,
   i?: FetchInit,
@@ -884,10 +882,10 @@ export interface MirrorEngineBaseOptions {
   readonly cacheRoot: string;
   readonly requestAccess: (
     r: LocalMirrorAccessRequest,
-  ) => Promise<C.DesktopLocalMirrorAccessCredentials | null>;
+  ) => Promise<Ipc.DesktopLocalMirrorAccessCredentials | null>;
   readonly fetchFn?: ((input: string | URL, init?: RequestInit) => Promise<Response>) | undefined;
   readonly createWebSocket?: ((url: string) => LocalMirrorWebSocketLike) | undefined;
-  readonly onSessionRevoked?: ((environmentId: C.EnvironmentId) => void) | undefined;
+  readonly onSessionRevoked?: ((environmentId: EnvironmentId) => void) | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   readonly fsCapabilities?: FsT.LocalMirrorFsCapabilities | undefined;
   readonly renameOptions?: FsT.RenameWithRetryOptions | undefined;
@@ -953,7 +951,7 @@ export function createMirrorRuntime(o: MirrorEngineBaseOptions) {
 
 export function createEngineBridge<
   TItem extends {
-    readonly environmentId: C.EnvironmentId;
+    readonly environmentId: EnvironmentId;
     readonly watchId: string;
     readonly state: string;
     readonly pendingLocalChanges: number;
@@ -967,11 +965,11 @@ export function createEngineBridge<
   readonly listItems: () => readonly TItem[];
   readonly buildSubscribe: (item: TItem) => string;
   readonly onMessage: (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     subs: ReadonlyMap<string, TItem>,
     msg: C.LocalMirrorWatchServerMessage,
   ) => void;
-  readonly onAccessFailed?: (envId: C.EnvironmentId, reason: string, message: string) => void;
+  readonly onAccessFailed?: (envId: EnvironmentId, reason: string, message: string) => void;
   readonly markDisconnected: (item: TItem) => Promise<void>;
   readonly reconcileItem: (item: TItem, sleepWake: boolean) => Promise<boolean>;
   readonly isDisposed: () => boolean;
@@ -992,7 +990,7 @@ export function createEngineBridge<
 
   type EnvSock = ReturnType<typeof mkSock>;
 
-  const sockets = new Map<C.EnvironmentId, EnvSock>();
+  const sockets = new Map<EnvironmentId, EnvSock>();
   const intentional = new WeakSet<LocalMirrorWebSocketLike>();
   let disposed = false;
 
@@ -1001,12 +999,12 @@ export function createEngineBridge<
 
   const clearTm = (s: EnvSock) => void (s.tm && (clearTimeout(s.tm), (s.tm = null)));
 
-  const syncRO = (envId: C.EnvironmentId) => {
+  const syncRO = (envId: EnvironmentId) => {
     const ro = rt.conn.isReadOnly(envId);
     cfg.listItems().forEach((item) => void (item.environmentId === envId && (item.readOnly = ro)));
   };
 
-  const scheduleReconnect = (envId: C.EnvironmentId, s: EnvSock) => {
+  const scheduleReconnect = (envId: EnvironmentId, s: EnvSock) => {
     if (disposed || !cfg.autoReconnect || !s.subs.size || s.tm) return;
     const exp = Math.min(30_000, (cfg.reconnectBaseDelayMs ?? 500) * 2 ** s.att);
     const jitter = 0.8 + ((NodeCrypto.randomBytes(1)[0] ?? 128) / 255) * 0.4;
@@ -1035,7 +1033,7 @@ export function createEngineBridge<
   };
 
   const ensureSocket = async (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     wsOpts?: { readonly forceRefresh?: boolean },
   ) => {
     let s = sockets.get(envId);
@@ -1102,9 +1100,9 @@ export function createEngineBridge<
   };
 
   const ws = {
-    isConnected: (envId: C.EnvironmentId) => sockets.get(envId)?.ws?.readyState === 1,
+    isConnected: (envId: EnvironmentId) => sockets.get(envId)?.ws?.readyState === 1,
     subscribe: async (
-      envId: C.EnvironmentId,
+      envId: EnvironmentId,
       watchId: string,
       sub: TItem,
       wsOpts?: { readonly forceRefresh?: boolean },
@@ -1112,14 +1110,14 @@ export function createEngineBridge<
       const s = await ensureSocket(envId, wsOpts);
       void (s.subs.set(watchId, sub), s.ws?.readyState === 1 && s.ws.send(cfg.buildSubscribe(sub)));
     },
-    subscribeFastIfOpen: (envId: C.EnvironmentId, watchId: string, sub: TItem) => {
+    subscribeFastIfOpen: (envId: EnvironmentId, watchId: string, sub: TItem) => {
       const s = sockets.get(envId);
 
       return s?.ws?.readyState === 1
         ? (s.subs.set(watchId, sub), s.ws.send(cfg.buildSubscribe(sub)), true)
         : false;
     },
-    unsubscribe: (envId: C.EnvironmentId, watchId: string, closeIfEmpty: boolean) => {
+    unsubscribe: (envId: EnvironmentId, watchId: string, closeIfEmpty: boolean) => {
       const s = sockets.get(envId);
 
       if (!s) return;
@@ -1129,7 +1127,7 @@ export function createEngineBridge<
       );
       void (closeIfEmpty && !s.subs.size && (clearTm(s), closeWs(s.ws), sockets.delete(envId)));
     },
-    closeEnv: (envId: C.EnvironmentId) => {
+    closeEnv: (envId: EnvironmentId) => {
       const s = sockets.get(envId);
       void (s && (clearTm(s), closeWs(s.ws), (s.ws = null)));
     },
@@ -1141,7 +1139,7 @@ export function createEngineBridge<
       ),
   };
 
-  const reconnectEnv = async (envId: C.EnvironmentId, sleepWake: boolean): Promise<boolean> => {
+  const reconnectEnv = async (envId: EnvironmentId, sleepWake: boolean): Promise<boolean> => {
     if (cfg.isDisposed()) return false;
     const list = cfg.listItems().filter((x) => x.environmentId === envId && !x.stopped);
 
@@ -1162,7 +1160,7 @@ export function createEngineBridge<
     ws,
     syncRO,
     lifecycle: {
-      handleRouteChange: async (i: C.DesktopLocalMirrorRouteUpdateInput) => {
+      handleRouteChange: async (i: Ipc.DesktopLocalMirrorRouteUpdateInput) => {
         const dec = rt.conn.applyRouteUpdate(i);
         syncRO(i.environmentId);
 

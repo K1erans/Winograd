@@ -1,11 +1,8 @@
 import { dedupeProviderSkillsByName } from "@t3tools/client-runtime/providerSkills";
-import type {
-  ProjectId,
-  ProviderInstanceId,
-  ServerProviderSkill,
-  ServerSettings,
-  ServerSettingsPatch,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 export type SkillChoice = "inherit" | "on" | "off";
 

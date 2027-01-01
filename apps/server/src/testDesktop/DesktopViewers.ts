@@ -5,10 +5,10 @@ import type { GuestOutput } from "./runtime/protocol.ts";
 import { DesktopMedia, type DesktopPong } from "@t3tools/contracts/desktop-media";
 import { encoderFactories, type EncoderFactory } from "./DesktopEncoder.ts";
 import { DesktopVideo } from "./DesktopVideo.ts";
-import { DesktopInput } from "@t3tools/contracts";
+import { DesktopInput } from "@t3tools/contracts/testDesktop";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 type Transfer =
   | { type: "clipboard"; text: string }

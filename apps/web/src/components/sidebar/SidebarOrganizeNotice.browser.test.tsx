@@ -1,11 +1,10 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   OrganizeGroupId,
-  ThreadId,
   type OrganizeBoard,
   type OrganizeGroup,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/organize";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi, type Mock } from "vite-plus/test";
 
 import "~/index.css";

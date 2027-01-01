@@ -2,11 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import {
-  EnvironmentId,
-  LOCAL_MIRROR_FILE_ROUTE,
-  LOCAL_MIRROR_PACK_ROUTE,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { LOCAL_MIRROR_FILE_ROUTE, LOCAL_MIRROR_PACK_ROUTE } from "@t3tools/contracts/localMirror";
 import type { TreeScanner } from "@t3tools/shared/localMirrorWatcher";
 import { describe, expect, it } from "vite-plus/test";
 import { createLocalMirrorStandbyPool } from "./LocalMirrorStandbyPool.ts";

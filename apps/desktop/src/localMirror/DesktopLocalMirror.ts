@@ -2,8 +2,9 @@
 import * as NodePath from "node:path";
 
 import Electron from "electron";
-import { DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES } from "@t3tools/contracts";
-import type * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as C from "@t3tools/contracts/ipc";
+import { DEFAULT_LOCAL_MIRROR_MAX_CACHE_BYTES } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -101,7 +102,7 @@ export type LocalMirrorWorkerToMainMessage =
   | {
       readonly type: "access-request";
       readonly requestId: string;
-      readonly environmentId: C.EnvironmentId;
+      readonly environmentId: EnvironmentId;
       readonly method: "GET" | "PUT" | "POST" | "DELETE" | "WS";
       readonly path: string;
       readonly forceRefresh?: boolean | undefined;
@@ -451,7 +452,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const findLast = (i: { environmentId: C.EnvironmentId; workspaceRoot: string }) =>
+  const findLast = (i: { environmentId: EnvironmentId; workspaceRoot: string }) =>
     lastMirrors.find(
       (m) => m.environmentId === i.environmentId && m.workspaceRoot === i.workspaceRoot,
     ) ?? null;

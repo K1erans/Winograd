@@ -4,7 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLocalMirrorOpenProgress } from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as FsT from "@t3tools/shared/localMirrorFsTranslation";
@@ -28,7 +30,7 @@ const decodeSuppressed = decJson(
 );
 
 const isAbort = (e: Error | string) => e instanceof Error && e.name === "AbortError";
-const wsKeyOf = (e: C.EnvironmentId, r: string) => `${e}\0${r}`;
+const wsKeyOf = (e: EnvironmentId, r: string) => `${e}\0${r}`;
 
 const mapErr = (resp: Response | null, cancelled: boolean) =>
   cancelled
@@ -72,7 +74,7 @@ type HydrateOpts = Opt<{
 export function createLocalMirrorPackHydrator(
   opts: { readonly authedFetch: S.RawFetchFn } & Opt<{
     maxConcurrentStreamsPerEnv: number;
-    onOpenProgress: (p: C.DesktopLocalMirrorOpenProgress) => void;
+    onOpenProgress: (p: DesktopLocalMirrorOpenProgress) => void;
     diagnostics: LocalMirrorDiagnostics;
     platform: NodeJS.Platform;
     nowMs: () => number;
@@ -86,8 +88,8 @@ export function createLocalMirrorPackHydrator(
   ];
 
   const [active, queues] = [
-    new Map<C.EnvironmentId, number>(),
-    new Map<C.EnvironmentId, Array<{ hi: boolean; resolve: () => void }>>(),
+    new Map<EnvironmentId, number>(),
+    new Map<EnvironmentId, Array<{ hi: boolean; resolve: () => void }>>(),
   ];
 
   const sessions = new Map<
@@ -107,7 +109,7 @@ export function createLocalMirrorPackHydrator(
     new Set<Promise<void>>(),
   ];
 
-  const acquire = async (envId: C.EnvironmentId, hi: boolean) => {
+  const acquire = async (envId: EnvironmentId, hi: boolean) => {
     const cur = active.get(envId) ?? 0;
 
     if (cur < cap) active.set(envId, cur + 1);
@@ -135,12 +137,12 @@ export function createLocalMirrorPackHydrator(
     void (s && !s.cancelled && ((s.cancelled = true), s.abort.abort(), s.onUpdate()));
   };
 
-  const preempt = (e: C.EnvironmentId, r: string, rel: string) =>
+  const preempt = (e: EnvironmentId, r: string, rel: string) =>
     void byWs.get(wsKeyOf(e, r))?.preempted.add(FsT.canonicalizeLocalMirrorPath(rel));
 
   const hydrateWorkspace = async (
     sid: string,
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     wsRoot: string,
     dir: string,
     stgRoot: string,
@@ -204,7 +206,7 @@ export function createLocalMirrorPackHydrator(
     );
 
     const emitProg = (
-      ph: C.DesktopLocalMirrorOpenProgress["phase"],
+      ph: DesktopLocalMirrorOpenProgress["phase"],
       etaMs: number | null,
       d?: Gate.LocalMirrorLaunchGateDecision,
     ) =>
@@ -805,7 +807,7 @@ export function createLocalMirrorPackHydrator(
     hydrateWorkspace,
     preempt,
     cancel,
-    cancelWorkspace: (e: C.EnvironmentId, r: string) => {
+    cancelWorkspace: (e: EnvironmentId, r: string) => {
       const s = byWs.get(wsKeyOf(e, r));
       void (s && cancel(s.id));
     },
@@ -813,12 +815,7 @@ export function createLocalMirrorPackHydrator(
       const s = sessions.get(id);
       void (s && !s.cancelled && ((s.openNow = true), s.onUpdate()));
     },
-    runPriorityFetch: async <T>(
-      e: C.EnvironmentId,
-      r: string,
-      rel: string,
-      fn: () => Promise<T>,
-    ) => {
+    runPriorityFetch: async <T>(e: EnvironmentId, r: string, rel: string, fn: () => Promise<T>) => {
       preempt(e, r, rel);
       const release = await acquire(e, true);
 

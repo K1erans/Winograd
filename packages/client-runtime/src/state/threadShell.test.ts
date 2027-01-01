@@ -4,14 +4,18 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -22,7 +26,10 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
+import { createCaptainRequestAtoms, pickCaptainRequest } from "./captain.ts";
+import { threadKey } from "./entities.ts";
+import type { PendingThreadRequests } from "./threadRequests.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -437,6 +444,132 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("gives a captain the first go at a thread's question, then keeps it with the user", () => {
+    vi.useFakeTimers({ now: DateTime.toEpochMillis(v2Now) });
+    try {
+      const { registry, threads, snapshotAtom } = makeHarness();
+      const running = { status: "running" as const, activityRunStatus: "running" as const };
+      const idle = { status: "completed" as const, activityRunStatus: null };
+      const captain = { ...v2ThreadShell, captain: { promotedAt: DateTime.formatIso(v2Now) } };
+      const worker = (
+        id: string,
+        request: OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+      ) => ({
+        ...v2ThreadShell,
+        ...running,
+        id: ThreadId.make(id),
+        lineage: {
+          ...v2ThreadShell.lineage,
+          parentThreadId: captain.id,
+          relationshipToParent: "subagent" as const,
+        },
+        pendingRuntimeRequest: request,
+      });
+      const ask = (id: string, kind: "user_input" | "command") => ({
+        id: RuntimeRequestId.make(id),
+        kind,
+        createdAt: v2Now,
+        blocking: false,
+      });
+      const show = (...shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+        registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [...shells] });
+      const detail = Atom.family((_threadId: string) =>
+        Atom.make<PendingThreadRequests | null>(null),
+      );
+      const ref = { environmentId, threadId: captain.id };
+      const atoms = createCaptainRequestAtoms({
+        captainThreadInputsAtom: threads.captainThreadInputsAtom,
+        threadShellAtom: threads.threadShellAtom,
+        pendingRequestsAtom: ({ threadId }) => detail(threadId),
+        quietThreadAtom: () => Atom.make(null),
+        assistantMessageTextAtom: () => Atom.make(null),
+      });
+      const asking = atoms.captainRequestThreadsAtom(ref);
+      const cards = atoms.captainRequestsAtom(ref);
+      const dispose = registry.mount(cards);
+      const ids = () => registry.get(asking).map((thread) => thread.id);
+      const shown = () => registry.get(cards).map(({ thread, kind }) => `${thread.id} ${kind}`);
+      const load = (threadId: string, ...kinds: ReadonlyArray<"approval" | "question">) =>
+        registry.set(detail(threadId), {
+          approvals: kinds.includes("approval")
+            ? [
+                {
+                  requestId: RuntimeRequestId.make(`${threadId}:approval`),
+                  requestKind: "command",
+                  createdAt: "2026-10-19T00:00:00Z",
+                  responseCapability: "live",
+                },
+              ]
+            : [],
+          userInputs: kinds.includes("question")
+            ? [
+                {
+                  requestId: RuntimeRequestId.make(`${threadId}:question`),
+                  createdAt: "2026-10-19T00:00:00Z",
+                  questions: [],
+                  dismissible: true,
+                  responseCapability: "message",
+                },
+              ]
+            : [],
+        });
+
+      const question = worker("question", ask("q", "user_input"));
+      const approval = worker("approval", ask("a", "command"));
+      show({ ...captain, ...running }, question, approval);
+      expect(ids()).toEqual(["approval"]);
+
+      vi.advanceTimersByTime(31_000);
+      expect(ids()).toEqual(["approval", "question"]);
+
+      // The card somebody answers stays in front: a slower one, or a second request of the same
+      // thread, joins behind it, and a detail that reloads takes nothing away.
+      load("question", "question");
+      expect(shown()).toEqual(["question question"]);
+      load("approval", "approval");
+      load("question", "approval", "question");
+      expect(shown()).toEqual(["question question", "approval approval", "question approval"]);
+      registry.set(detail("question"), null);
+      expect(shown()).toEqual(["question question", "approval approval", "question approval"]);
+
+      // "Answer there" shows that thread's request once; its next one does not take over.
+      const card = atoms.shownCaptainRequestAtom(ref);
+      const disposeCard = registry.mount(card);
+      const front = () => registry.get(card).request?.key.split("\u0000").at(-1);
+      expect(front()).toBe("question:question:question");
+      pickCaptainRequest(registry, ref, threadKey({ environmentId, threadId: approval.id }));
+      expect(front()).toBe("approval:approval:approval");
+      load("approval");
+      expect(front()).toBe("question:question:approval");
+      load("approval", "approval");
+      expect(front()).toBe("question:question:approval");
+      disposeCard();
+
+      // The summary names one request. A newer one must not hide a thread the user already sees,
+      // even while the captain could still answer it.
+      const early = (id: string, kind: "user_input" | "command") =>
+        worker("early", { ...ask(id, kind), createdAt: DateTime.nowUnsafe() });
+      show({ ...captain, ...running }, early("first", "user_input"));
+      expect(ids()).toEqual([]);
+      show({ ...captain, ...running }, early("approve", "command"));
+      show({ ...captain, ...running }, early("first", "user_input"));
+      expect(ids()).toEqual(["early"]);
+      show({ ...captain, ...running }, early("second", "user_input"));
+      expect(ids()).toEqual(["early"]);
+      show({ ...captain, ...running }, question);
+
+      // The captain's next turn must not take a card away, nor must the end of the asking run.
+      show({ ...captain, ...running }, { ...question, ...idle });
+      expect(ids()).toEqual(["question"]);
+
+      show({ ...captain, ...running }, { ...question, pendingRuntimeRequest: null });
+      expect(ids()).toEqual([]);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rolls a side chat's questions and approvals up to its parent row", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
@@ -549,6 +682,52 @@ describe("v2 thread shell lists", () => {
     const done = child(null);
     expect(done.runtime).toBeNull();
     expect(resolveThreadListStatus(done)).toBe("ready");
+  });
+
+  // regression: #18386
+  it("needs the user after the provider blocked tool calls, until they open the thread", () => {
+    const shell = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      latestRunId: RunId.make("denied-run"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
+      latestRunPermissionDenied: true,
+    };
+    // Neither background work nor a delegate on another machine hides it, and both show once seen.
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const pendingBackgroundTasks = [{ taskId: "build", kind: "subagent" as const }];
+    for (const [thread, seen] of [
+      [shell, "working"],
+      [{ ...shell, pendingBackgroundTasks }, "waiting"],
+    ] as const) {
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [
+          {
+            ...v2ThreadShell,
+            id: ThreadId.make("remote-child"),
+            status: "running",
+            latestRunId: RunId.make("remote-run"),
+            activityRunStatus: "running",
+            delegatedFrom: { environmentId, threadId: shell.id, title: "Parent" },
+          },
+        ],
+      });
+      for (const [visited, status] of [
+        [null, "action"],
+        ["2026-12-07T11:00:00.000Z", "action"],
+        ["2026-12-07T12:00:00.000Z", seen],
+      ] as const) {
+        const lastVisitedAt = visited === null ? null : DateTime.makeUnsafe(visited);
+        registry.set(snapshotAtom(environmentId), {
+          ...v2ShellSnapshot,
+          threads: [{ ...thread, lastVisitedAt }],
+        });
+        const row = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+        expect(resolveThreadListRowStatus(row)).toBe(status);
+        expect(isThreadWorking(row)).toBe(status !== "action");
+      }
+    }
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {
@@ -714,6 +893,24 @@ describe("v2 thread shell lists", () => {
     const asking = registry.get(inputs);
     expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
     expect(childThreadInputsTitle(asking)).toBe("Subagent needs approval");
+
+    // Its own background agent can ask after the helper's run ended.
+    const ended = {
+      ...grandchild,
+      status: "completed" as const,
+      activityRunStatus: null,
+      pendingRuntimeRequest: approval,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, { ...ended, runningSubagentCount: 1 }],
+    });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([grandchild.id]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, ended],
+    });
+    expect(registry.get(inputs)).toEqual([]);
 
     // A question stops at the running reviewer and reaches the root once the reviewer stops.
     const question = {
@@ -1287,6 +1484,17 @@ describe("filterVisibleThreadListThreads", () => {
       thread(there, "thread-continues"),
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // The source went offline before this client heard of the move, so only the continuation tells.
+    const stale = thread(here, "thread-stale");
+    const continued = {
+      ...thread(there, "thread-continued"),
+      movedFrom: { environmentId: here, threadId: stale.id },
+    };
+    const ids = (environmentId?: EnvironmentId) =>
+      filterVisibleThreadListThreads([stale, continued], { environmentId }).map(({ id }) => id);
+    expect(ids()).toEqual(["thread-continued"]);
+    expect(ids(here)).toEqual(["thread-stale"]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination

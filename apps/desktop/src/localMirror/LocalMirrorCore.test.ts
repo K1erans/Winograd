@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests CacheLayout, Diagnostics, ConnectionManager (Audit 3 M4), PrewarmCoordinator (Audit 4 M6), PackHydrator (Audit 1 H4/Audit 3 H2/M9), StandbyPool (Audit 3 C1/M9/Audit 4 H6), CacheManager (Audit 4 H5/H6/H7/M3/M4), and SingleFileEngine (Audit 1 H4/Audit 3 M6/L2).
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as C from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   compressZstdWithDictionary,
@@ -16,8 +17,8 @@ import * as S from "./localMirrorShared.ts";
 import * as F from "./testFixture.ts";
 
 const { join, dirname, basename } = NodePath;
-const ENV_A = C.EnvironmentId.make("env-a");
-const ENV_B = C.EnvironmentId.make("env-b");
+const ENV_A = EnvironmentId.make("env-a");
+const ENV_B = EnvironmentId.make("env-b");
 const GiB = 1024 ** 3;
 const DAY_MS = 86_400_000;
 const ebusy = () => Object.assign(new Error("EBUSY"), { code: "EBUSY" });

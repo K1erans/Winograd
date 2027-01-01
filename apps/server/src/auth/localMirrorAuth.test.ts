@@ -1,6 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as C from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
+} from "@t3tools/contracts/auth";
+import {
+  type LocalMirrorOperation,
+  localMirrorRequiredScope,
+} from "@t3tools/contracts/clientRpcPermissions";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -96,7 +106,7 @@ const testTicketVerification = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessions = yield* SessionStore.SessionStore;
 
-  const checkReq = (op: C.LocalMirrorOperation, req: HttpServerRequest.HttpServerRequest) =>
+  const checkReq = (op: LocalMirrorOperation, req: HttpServerRequest.HttpServerRequest) =>
     AuthHttp.authenticateLocalMirrorRequest(op).pipe(
       Effect.provideService(HttpServerRequest.HttpServerRequest, req),
     );
@@ -111,7 +121,7 @@ const testTicketVerification = Effect.gen(function* () {
     opts?: { readonly proofKeyThumbprint?: string },
   ) => auth.exchangeBootstrapCredentialForAccessToken(BOOTSTRAP, scopes, META, opts);
 
-  const ro = yield* exchange([C.AuthFilesystemReadScope]);
+  const ro = yield* exchange([AuthFilesystemReadScope]);
   const roSess = yield* sessions.verify(ro.access_token);
   const roTk = yield* auth.issueWebSocketTicket(roSess, { use: "local-mirror" });
   expect(roTk.expiresAt.epochMilliseconds - (yield* DateTime.now).epochMilliseconds).toBe(
@@ -127,10 +137,10 @@ const testTicketVerification = Effect.gen(function* () {
   );
 
   expect(Predicate.isTagged(wErr, "EnvironmentScopeRequiredError") && wErr.requiredPermission).toBe(
-    C.AuthFilesystemWriteScope,
+    AuthFilesystemWriteScope,
   );
 
-  const term = yield* exchange([C.AuthTerminalOperateScope]);
+  const term = yield* exchange([AuthTerminalOperateScope]);
 
   const mcp = yield* auth.issueMcpClientSession({
     label: "MCP",
@@ -160,7 +170,7 @@ const testTicketVerification = Effect.gen(function* () {
   const key = makeDpopKey();
   const other = makeDpopKey();
 
-  const rw = yield* exchange([C.AuthFilesystemReadScope, C.AuthFilesystemWriteScope], {
+  const rw = yield* exchange([AuthFilesystemReadScope, AuthFilesystemWriteScope], {
     proofKeyThumbprint: key.thumbprint,
   });
 
@@ -230,7 +240,7 @@ const testRevocation = Effect.gen(function* () {
 
   const tok = (yield* auth.exchangeBootstrapCredentialForAccessToken(
     BOOTSTRAP,
-    [C.AuthFilesystemReadScope],
+    [AuthFilesystemReadScope],
     META,
   )).access_token;
 
@@ -270,7 +280,7 @@ const testRevocation = Effect.gen(function* () {
 }).pipe(Effect.provide(makeAuthLayer()));
 
 const testHttpTicketEndpoint = Effect.gen(function* () {
-  class AuthTestApi extends HttpApi.make("environment").add(C.EnvironmentHttpApi.groups.auth) {}
+  class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
   const checkRoute = HttpRouter.add(
     "GET",
@@ -339,9 +349,9 @@ const testHttpTicketEndpoint = Effect.gen(function* () {
             headers: { authorization: `Bearer ${tok}`, ...extra },
           });
 
-        expect((await mint(await exch(C.AuthOrchestrationReadScope))).status).toBe(403);
+        expect((await mint(await exch(AuthOrchestrationReadScope))).status).toBe(403);
 
-        const mintedRes = await mint(await exch(C.AuthFilesystemReadScope), {
+        const mintedRes = await mint(await exch(AuthFilesystemReadScope), {
           "x-forwarded-proto": "https",
         });
 
@@ -364,11 +374,11 @@ const testHttpTicketEndpoint = Effect.gen(function* () {
 describe("local-mirror auth scopes & TLS trust", () => {
   it("gates reads/writes on filesystem scopes and trusts X-Forwarded-Proto only from loopback (Audit 1 M1)", () => {
     for (const [ops, scope] of [
-      [["pack", "worktreeDelta", "manifest", "readFile", "watch"], C.AuthFilesystemReadScope],
-      [["writeFile", "deleteFile", "applyOps"], C.AuthFilesystemWriteScope],
-    ] as const satisfies ReadonlyArray<readonly [readonly C.LocalMirrorOperation[], string]>) {
+      [["pack", "worktreeDelta", "manifest", "readFile", "watch"], AuthFilesystemReadScope],
+      [["writeFile", "deleteFile", "applyOps"], AuthFilesystemWriteScope],
+    ] as const satisfies ReadonlyArray<readonly [readonly LocalMirrorOperation[], string]>) {
       for (const op of ops) {
-        expect(C.localMirrorRequiredScope(op)).toBe(scope);
+        expect(localMirrorRequiredScope(op)).toBe(scope);
       }
     }
 

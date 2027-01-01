@@ -5,6 +5,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopError,
   DesktopIso,
@@ -16,9 +17,7 @@ import {
   type DesktopLaunch,
   type DesktopMachine,
   type DesktopState,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import * as Schema from "effect/Schema";
 import type { createDesktopRuntime } from "./runtime/index.ts";
 import { DesktopViewers } from "./DesktopViewers.ts";

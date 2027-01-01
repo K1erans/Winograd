@@ -1,6 +1,13 @@
-import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
+import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts/ipc";
+import type { ReactNode } from "react";
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
+
+type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
+  /** Scrolls between the question and the buttons. */
+  readonly details?: ReactNode;
+  readonly container?: HTMLElement | undefined;
+};
 
 type Confirmation = {
   readonly message: string;
@@ -8,15 +15,12 @@ type Confirmation = {
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   /** Another window's body when the request comes from UI shown there. */
   readonly container: HTMLElement | undefined;
+  readonly details: ReactNode;
 };
 
 type ConfirmDialogState =
   | { readonly status: "idle" }
   | (Confirmation & { readonly status: "confirming" | "closing" });
-
-type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
-  readonly container?: HTMLElement | undefined;
-};
 
 const idleState: ConfirmDialogState = { status: "idle" };
 
@@ -43,8 +47,8 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus, container } = next;
-    publish({ status: "confirming", message, variant, initialFocus, container });
+    const { message, variant, initialFocus, container, details } = next;
+    publish({ status: "confirming", message, variant, initialFocus, container, details });
   }
 
   function reset() {
@@ -69,6 +73,7 @@ function createConfirmDialogQueue() {
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
           container: options?.container,
+          details: options?.details,
           resolve,
         });
         if (state.status === "idle") showNext();

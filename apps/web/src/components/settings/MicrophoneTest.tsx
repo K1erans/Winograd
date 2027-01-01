@@ -13,7 +13,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const LOOPBACK_SECONDS = 10;
 

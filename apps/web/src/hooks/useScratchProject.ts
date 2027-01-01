@@ -13,8 +13,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { DraftProjectChoice } from "@t3tools/client-runtime/project-routing";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 
@@ -27,7 +27,7 @@ import {
 import { projectEnvironment } from "~/state/projects";
 import { draftProjectChoiceAtom } from "~/components/chat/chatViewSend";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 async function reportScratchFailure(error: unknown, title?: string) {
   const m = await getMessages();
