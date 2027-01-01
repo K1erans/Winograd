@@ -323,7 +323,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                         platform === "win32"
                           ? "t3code-task.xml"
                           : platform === "darwin"
-                            ? "com.t3tools.t3code.service.plist"
+                            ? BootService.BOOT_SERVICE_PLIST_FILE
                             : "t3code.service",
                     }
                   : {}),

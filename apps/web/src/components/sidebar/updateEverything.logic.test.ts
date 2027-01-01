@@ -246,7 +246,7 @@ describe("collectChannelSwitchTargets", () => {
         `its database has changes ${NIGHTLY} does not support yet; stay on Stable until Nightly has them`,
       ],
       ["old-desktop", "change the update track on that machine"],
-      ["behind-desktop", "update Winograd on that machine"],
+      ["behind-desktop", "update T3 Code on that machine"],
       [
         "no-nightly",
         "Example Corp manages Winograd updates. Only stable releases can be installed.",

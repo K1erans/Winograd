@@ -370,7 +370,7 @@ describe("ScheduledTasksSettings", () => {
 
     await screen.rerender(<ScheduledTasksSettings />);
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await page.getByRole("button", { name: "Model: GPT-5.4", exact: true }).click();
+    await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
     await page.getByRole("option", { name: /Plain model/ }).click();
     expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -385,12 +385,12 @@ describe("ScheduledTasksSettings", () => {
   });
 
   it.each([
-    { runs: "in new threads", threadId: null, hidden: "gpt-5.4", name: "Model: GPT-5.4" },
+    { runs: "in new threads", threadId: null, hidden: "gpt-5.4", name: "GPT-5.4" },
     {
       runs: "in one thread",
       threadId: task.threadId,
       hidden: "gpt-5.5",
-      name: "Model: Bound model",
+      name: "Bound model",
     },
   ])("names the hidden model of a task that runs $runs", async ({ threadId, hidden, name }) => {
     const selection = setupEffortTask();
@@ -402,7 +402,7 @@ describe("ScheduledTasksSettings", () => {
       },
     };
     await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(page.getByRole("button", { name: "Save task" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect
       .element(page.getByRole("button", { name, exact: true }), { timeout: 3_000 })
       .toBeVisible();
@@ -420,7 +420,7 @@ describe("ScheduledTasksSettings", () => {
     // Any task's run sends the whole list again.
     state.tasks = [{ ...live }];
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await page.getByRole("button", { name: "Save task" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
     // Fields left out of the request keep their stored value.
     expect({ ...live, ...state.upsert.mock.lastCall?.[1].input }).toMatchObject({

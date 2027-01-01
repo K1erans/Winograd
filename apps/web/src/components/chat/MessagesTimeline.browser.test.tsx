@@ -582,7 +582,7 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderElement(
       <MessagesTimeline {...props} timelineEntries={entries} />,
     );
-    await click(screen.button(/^Worked for/));
+    await click(screen.button(new RegExp(`^${workedTurnLabel(readRunId, null)}`)));
     expect(screen.text()).toContain("Interim findings");
 
     await screen.rerender(

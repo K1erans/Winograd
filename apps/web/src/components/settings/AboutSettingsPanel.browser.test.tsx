@@ -34,8 +34,15 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
     onUpdateState: () => () => {},
   } satisfies Partial<DesktopBridge>);
   // The app decides whether it runs on desktop when its modules load.
-  const { AboutSettingsPanel } = await import("./SettingsPanels");
-  await using screen = await render(<AboutSettingsPanel />);
+  const [{ AboutSettingsPanel }, { SettingsScopeProvider }] = await Promise.all([
+    import("./SettingsPanels"),
+    import("./SettingsScopeContext"),
+  ]);
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <AboutSettingsPanel />
+    </SettingsScopeProvider>,
+  );
 
   await expect
     .element(screen.getByRole("combobox", { name: "Update track" }))

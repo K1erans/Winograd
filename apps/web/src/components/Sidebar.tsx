@@ -4949,16 +4949,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       handleNewThread,
     });
 
-    if (projectRef === null && scratchTargetEnvironmentId !== null) {
+    const isCaptainModeEnabledFor = (environmentId: EnvironmentId) =>
+      serverConfigMap.get(environmentId)?.settings.captainModeEnabled === true;
+
+    const warnCaptainModeDisabled = () => {
+      toastManager.add({
+        type: "warning",
+        title: gt`Captain mode is turned off`,
+        description: gt`Turn on Captain mode in Labs settings on this server to launch bots.`,
+        actionProps: {
+          children: gt`Open Labs`,
+          onClick: () => {
+            void router.navigate({ to: "/settings/labs" });
+          },
+        },
+      });
+    };
+
+    const initialEnvironmentId = projectRef?.environmentId ?? scratchTargetEnvironmentId;
+    if (initialEnvironmentId != null && !isCaptainModeEnabledFor(initialEnvironmentId)) {
+      warnCaptainModeDisabled();
+
+      return;
+    }
+
+    if (projectRef == null && scratchTargetEnvironmentId != null) {
       const scratchProject = await openScratchProject(scratchTargetEnvironmentId);
 
-      if (scratchProject !== null) {
+      if (scratchProject != null) {
         projectRef = scopeProjectRef(scratchProject.environmentId, scratchProject.id);
       }
     }
 
-    if (projectRef === null) {
+    if (projectRef == null) {
       openCommandPalette({ open: "new-thread-in" });
+
+      return;
+    }
+
+    if (!isCaptainModeEnabledFor(projectRef.environmentId)) {
+      warnCaptainModeDisabled();
 
       return;
     }

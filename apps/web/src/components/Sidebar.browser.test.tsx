@@ -2399,6 +2399,7 @@ describe("sidebar thread group rows", () => {
         projectId: activeProject.id,
         id: ThreadId.make("grouped-thread"),
         title: "Grouped thread",
+        pinnedAt: "2026-03-01T00:00:00.000Z",
         group: { id: "icon-group", name: "Icon group" },
       }),
     ]);
@@ -2415,6 +2416,67 @@ describe("sidebar thread group rows", () => {
     await expect.poll(groupedRow).not.toBeNull();
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
+  });
+});
+
+describe("sidebar bots", () => {
+  it("refuses to launch a bot when captain mode is off and launches a captain draft when on", async () => {
+    const activeProject = project("active");
+    const handleNewThread = vi.fn().mockResolvedValue(null);
+    onTestFinished(() => {
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(activeProject.environmentId, activeProject.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { settings: { captainModeEnabled: false } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await screen.getByRole("button", { name: "Lead Engineer" }).click();
+    expect(handleNewThread).not.toHaveBeenCalled();
+
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { settings: { captainModeEnabled: true } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await screen.getByRole("button", { name: "Lead Engineer" }).click();
+    await vi.waitFor(() =>
+      expect(handleNewThread).toHaveBeenCalledWith(
+        scopeProjectRef(activeProject.environmentId, activeProject.id),
+        expect.objectContaining({ captain: true }),
+      ),
+    );
   });
 });
 

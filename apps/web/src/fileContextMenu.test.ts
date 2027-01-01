@@ -117,7 +117,7 @@ describe("fileContextMenu", () => {
       state.openInEditor.mockClear();
       const localMenu = useFileContextMenu(BASE.environmentId);
       expect(localMenu.buildItems(BASE).find((i) => i.id === "open-with")?.children).toEqual([
-        { id: "editor:cursor", label: "Cursor" },
+        { id: "editor:cursor", label: "Grok Build" },
         { id: "profile:emacs", label: "Emacs", icon: "terminal", separatorBefore: true },
       ]);
       await localMenu.activate("open", BASE);
