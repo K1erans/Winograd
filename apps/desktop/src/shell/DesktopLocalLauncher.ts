@@ -1,5 +1,10 @@
-import { CustomOpenProfileId, EDITORS, EditorId, findCustomOpenProfile } from "@t3tools/contracts";
-import type * as C from "@t3tools/contracts";
+import {
+  type CustomOpenProfile,
+  CustomOpenProfileId,
+  findCustomOpenProfile,
+} from "@t3tools/contracts/customOpenProfile";
+import { EDITORS, EditorId } from "@t3tools/contracts/editor";
+import type * as C from "@t3tools/contracts/ipc";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -253,7 +258,7 @@ export function buildLocalTerminalLaunchCommand(i: {
 }
 
 export const buildLocalProfileLaunchCommand = (i: {
-  readonly profile: C.CustomOpenProfile;
+  readonly profile: CustomOpenProfile;
   readonly resolvedCommand: string;
   readonly targetPath: string;
   readonly targetDirectory: string;

@@ -1,14 +1,10 @@
-import {
-  isRuntimeModeAbove,
-  managedRuntimeModeCeilingMessage,
-  ModelSelection,
-  OrchestrationV2AppThread,
-  ProjectId,
-  ProviderInstanceId,
-  resolveDisabledSkills,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { resolveDisabledSkills } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -268,7 +264,7 @@ export const layerFromProjectStore: Layer.Layer<
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
+        const readWorkspace = workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
@@ -280,7 +276,7 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        const settings = yield* serverSettings.getSettings.pipe(
+        const readSettings = serverSettings.getSettings.pipe(
           Effect.mapError(
             (cause) =>
               new RuntimePolicyResolveError({
@@ -291,19 +287,24 @@ export const layerFromProjectStore: Layer.Layer<
           ),
         );
 
-        const disabledSkills = resolveDisabledSkills(
-          settings,
-          input.thread.projectId,
-          input.modelSelection.instanceId,
-        );
-
-        const project = yield* projectContextFor(input.thread.projectId).pipe(
+        const readProject = projectContextFor(input.thread.projectId).pipe(
           Effect.provideService(ServerConfig.ServerConfig, serverConfig),
           Effect.catch((cause) =>
             Effect.logWarning("Could not read the project's instructions and context.", cause).pipe(
               Effect.as(undefined),
             ),
           ),
+        );
+
+        const [workspace, settings, project] = yield* Effect.all(
+          [readWorkspace, readSettings, readProject],
+          { concurrency: 3 },
+        );
+
+        const disabledSkills = resolveDisabledSkills(
+          settings,
+          input.thread.projectId,
+          input.modelSelection.instanceId,
         );
 
         const contextRoots = [

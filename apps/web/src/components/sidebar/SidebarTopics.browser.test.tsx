@@ -4,15 +4,10 @@ import {
   DEFAULT_THREAD_LIST_FILTER,
   ThreadListFilter,
 } from "@t3tools/client-runtime/state/thread-list-filter";
-import {
-  EnvironmentId,
-  type LocalApi,
-  ProjectId,
-  ThreadId,
-  TopicId,
-  type ThreadTopic,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
+import type { LocalApi } from "@t3tools/contracts/ipc";
+import type { ThreadTopic } from "@t3tools/contracts/threadTopics";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { type Locator, userEvent } from "vite-plus/test/browser";
 

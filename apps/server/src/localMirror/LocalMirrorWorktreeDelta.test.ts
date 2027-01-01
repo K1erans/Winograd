@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as C from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import * as C from "@t3tools/contracts/localMirror";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
@@ -85,7 +86,7 @@ const runGitDelta = (tmp: string) => {
     });
 
     const url = `${yield* H.getTestBaseUrl}${C.LOCAL_MIRROR_WORKTREE_DELTA_ROUTE}`;
-    const { ticket } = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+    const { ticket } = yield* H.mintTestTicket([AuthFilesystemReadScope]);
 
     const resp = yield* H.postJson(url, ticket, {
       workspaceRoot: wt,
@@ -163,7 +164,7 @@ const runSiblingDiff = (tmp: string, outside: string) => {
     yield* H.wf(baseDir, { ".env": baseText, "old.txt": "rm" });
     yield* H.wf(targetDir, { ".env": targetText, "new.txt": "add" });
     const url = `${yield* H.getTestBaseUrl}${C.LOCAL_MIRROR_WORKTREE_DELTA_ROUTE}`;
-    const { ticket } = yield* H.mintTestTicket([C.AuthFilesystemReadScope]);
+    const { ticket } = yield* H.mintTestTicket([AuthFilesystemReadScope]);
 
     const ok = yield* H.postJson(url, ticket, {
       workspaceRoot: targetDir,
@@ -209,10 +210,7 @@ const runLiveDict = (root: string) => {
     const packCache = yield* PackCache.LocalMirrorPackCache;
     const baseUrl = yield* H.getTestBaseUrl;
 
-    const { ticket } = yield* H.mintTestTicket([
-      C.AuthFilesystemReadScope,
-      C.AuthFilesystemWriteScope,
-    ]);
+    const { ticket } = yield* H.mintTestTicket([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
 
     yield* packCache.warmWorkspace({ workspaceRoot: root });
     const delta = yield* Effect.promise(() => Dict.compressZstdWithDictionary(v2, v1));

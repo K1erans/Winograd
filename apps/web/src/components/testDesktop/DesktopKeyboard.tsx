@@ -1,5 +1,5 @@
 import { pressDesktopKey } from "@t3tools/client-runtime/test-desktop/keys";
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import { useGT } from "gt-react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Keyboard } from "lucide-react";
 import { useState } from "react";

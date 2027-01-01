@@ -1,11 +1,20 @@
-import * as C from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopLocalMirrorBridge,
+  DesktopLocalMirrorOpenProgress,
+  DesktopLocalMirrorOpenWorkspaceInput,
+} from "@t3tools/contracts/ipc";
 import {
   LOCAL_MIRROR_PREWARM_DWELL_MS,
   type MeteredConnectionSnapshot,
 } from "@t3tools/shared/localMirrorPrewarm";
 import * as Cause from "effect/Cause";
-import { Predicate } from "effect";
-import { AsyncResult } from "effect/reactivity";
+import * as Predicate from "effect/Predicate";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 
 const rmMocks = vi.hoisted(() => ({
@@ -29,7 +38,7 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-const E = C.EnvironmentId.make("environment-1");
+const E = EnvironmentId.make("environment-1");
 const SSH = { kind: "ssh-alias", host: "box", username: "dev" } as const;
 const LOC: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: true };
 const UNR: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: false };
@@ -135,8 +144,8 @@ describe("openInDispatch", () => {
     expect(loc.openInServerEditor).toHaveBeenCalledWith({ environmentId: E, input: expIn });
     allow = false;
     const authErr = await fail(ed("/w/a.ts"), loc.executor);
-    expect(authErr).toBeInstanceOf(C.EnvironmentAuthorizationError);
-    expect(authErr).toMatchObject({ requiredScope: C.AuthOrchestrationOperateScope });
+    expect(authErr).toBeInstanceOf(EnvironmentAuthorizationError);
+    expect(authErr).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
 
     const ssh = mkEx({ remoteOpen: RSSH, checkHostScope: () => false });
     await ok(ed("/w/p/a.ts", { isFile: true }), ssh.executor);
@@ -220,7 +229,7 @@ describe("openInDispatch", () => {
 
     // Safety valve
     const runValve = async (d: LM.LocalMirrorSafetyValveDecision) => {
-      const calls: C.DesktopLocalMirrorOpenWorkspaceInput[] = [];
+      const calls: DesktopLocalMirrorOpenWorkspaceInput[] = [];
 
       const okRes = {
         ok: true as const,
@@ -273,7 +282,7 @@ describe("openInDispatch", () => {
     expect(Predicate.isTagged((await runValve({ action: "cancel" })).res, "Failure")).toBe(true);
 
     // Launch progress toast
-    const prog: C.DesktopLocalMirrorOpenProgress = {
+    const prog: DesktopLocalMirrorOpenProgress = {
       openSessionId: "s1",
       environmentId: E,
       workspaceRoot: "/srv/repo",
@@ -291,7 +300,7 @@ describe("openInDispatch", () => {
       canOpenNow: true,
     };
 
-    let cb: ((p: C.DesktopLocalMirrorOpenProgress) => void) | undefined;
+    let cb: ((p: DesktopLocalMirrorOpenProgress) => void) | undefined;
     const cancelOpenWorkspace = vi.fn(async (_i: { readonly openSessionId: string }) => undefined);
     const openWorkspaceNow = vi.fn(async (_i: { readonly openSessionId: string }) => undefined);
     const add = vi.fn((_o: Parameters<typeof toastManager.add>[0]) => "t1");
@@ -337,7 +346,7 @@ describe("openInDispatch", () => {
     };
 
     const removeMirror = vi
-      .fn<NonNullable<C.DesktopLocalMirrorBridge["removeMirror"]>>()
+      .fn<NonNullable<DesktopLocalMirrorBridge["removeMirror"]>>()
       .mockResolvedValueOnce({ removed: true, action: "trashed", reclaimedBytes: 2048 })
       .mockResolvedValueOnce(prot)
       .mockResolvedValueOnce(prot)

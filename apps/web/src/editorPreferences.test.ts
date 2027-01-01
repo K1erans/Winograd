@@ -1,14 +1,14 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentAuthorizationError,
-  EnvironmentId,
-  type CustomOpenProfile,
-  type DesktopLocalMirrorBridge,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CustomOpenProfile } from "@t3tools/contracts/customOpenProfile";
+import type { DesktopLocalMirrorBridge } from "@t3tools/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
@@ -66,7 +66,7 @@ vi.mock("./hooks/useLocalStorage", () => ({
 }));
 
 import { useOpenInPreferredEditor } from "./editorPreferences";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { makeMockLocalLauncher, makeMockLocalMirror, MOCK_SAFETY_VALVE } from "./test-localMirror";
 
 const primary = EnvironmentId.make("primary");

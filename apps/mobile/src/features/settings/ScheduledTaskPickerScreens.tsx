@@ -9,12 +9,12 @@ import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { scheduledTaskProjectIds } from "@t3tools/contracts/scheduledTask";
 import {
   resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
-  scheduledTaskProjectIds,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";

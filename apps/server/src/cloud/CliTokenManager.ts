@@ -36,7 +36,9 @@ import {
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
-import { Data, Predicate, Result } from "effect";
+import * as Data from "effect/Data";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
 const CLOUD_CLI_OAUTH_CALLBACK_TIMEOUT = Duration.minutes(10);

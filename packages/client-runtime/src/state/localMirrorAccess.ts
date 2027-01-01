@@ -1,12 +1,24 @@
-import * as C from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopLocalMirrorAccessCredentials,
+  DesktopLocalMirrorAccessRequest,
+  DesktopLocalMirrorRouteUpdateInput,
+} from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
-import type { HttpClient } from "effect/http";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
@@ -18,27 +30,25 @@ import { sessionDeniesScope } from "./session.ts";
 type AccessAtoms = {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly preparedConnectionAtom: (
-    id: C.EnvironmentId,
+    id: EnvironmentId,
   ) => Atom.Atom<Option.Option<PreparedConnection>>;
   readonly sessionStateAtom?: (
-    id: C.EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<C.AuthSessionState, unknown>>;
+    id: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
 };
 
-const readOnlyOf = (
-  res: AsyncResult.AsyncResult<C.AuthSessionState, unknown>,
-): boolean | undefined =>
-  sessionDeniesScope(res, C.AuthFilesystemWriteScope)
+const readOnlyOf = (res: AsyncResult.AsyncResult<AuthSessionState, unknown>): boolean | undefined =>
+  sessionDeniesScope(res, AuthFilesystemWriteScope)
     ? true
     : Predicate.isTagged(res, "Success")
-      ? !C.sessionGrantsScope(res.value, C.AuthFilesystemWriteScope)
+      ? !sessionGrantsScope(res.value, AuthFilesystemWriteScope)
       : undefined;
 
 /** Brokers short-lived `local-mirror` tickets and per-request DPoP proofs to the Desktop sync engine. */
 export function createLocalMirrorAccessReader<R, E>(
   i: AccessAtoms & { readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E> },
 ) {
-  const accessAtom = Atom.family((envId: C.EnvironmentId) =>
+  const accessAtom = Atom.family((envId: EnvironmentId) =>
     i.runtime
       .atom((get) => {
         const p = Option.getOrNull(get(i.preparedConnectionAtom(envId)));
@@ -81,10 +91,10 @@ export function createLocalMirrorAccessReader<R, E>(
 
   return (
     req: Pick<
-      C.DesktopLocalMirrorAccessRequest,
+      DesktopLocalMirrorAccessRequest,
       "environmentId" | "method" | "path" | "forceRefresh"
     >,
-  ): Promise<C.DesktopLocalMirrorAccessCredentials | null> =>
+  ): Promise<DesktopLocalMirrorAccessCredentials | null> =>
     Effect.runPromise(
       Effect.gen(function* () {
         const atom = accessAtom(req.environmentId);
@@ -147,12 +157,12 @@ export function createLocalMirrorAccessReader<R, E>(
 /** Pushes deduplicated LAN <-> Tailscale <-> T3 Connect route & write-scope updates to Desktop main. */
 export function createLocalMirrorRouteWatcher(
   i: AccessAtoms & {
-    readonly onRouteChange: (update: C.DesktopLocalMirrorRouteUpdateInput) => void;
+    readonly onRouteChange: (update: DesktopLocalMirrorRouteUpdateInput) => void;
   },
 ) {
-  const watched = new Map<C.EnvironmentId, () => void>();
+  const watched = new Map<EnvironmentId, () => void>();
 
-  const watchEnvironment = (environmentId: C.EnvironmentId) => {
+  const watchEnvironment = (environmentId: EnvironmentId) => {
     if (watched.has(environmentId)) return;
 
     const [pAtom, sAtom] = [
@@ -190,12 +200,12 @@ export function createLocalMirrorRouteWatcher(
     watched.set(environmentId, () => stops.forEach((s) => s()));
   };
 
-  const unwatchEnvironment = (id: C.EnvironmentId) => (watched.get(id)?.(), watched.delete(id));
+  const unwatchEnvironment = (id: EnvironmentId) => (watched.get(id)?.(), watched.delete(id));
 
   return {
     watchEnvironment,
     unwatchEnvironment,
-    syncWatchedEnvironments: (ids: ReadonlySet<C.EnvironmentId>) => {
+    syncWatchedEnvironments: (ids: ReadonlySet<EnvironmentId>) => {
       for (const id of ids) watchEnvironment(id);
 
       for (const id of watched.keys()) if (!ids.has(id)) unwatchEnvironment(id);

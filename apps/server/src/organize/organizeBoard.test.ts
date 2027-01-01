@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type OrchestrationV2ThreadShell,
-  OrganizeGroupId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrganizeGroupId } from "@t3tools/contracts/organize";
 import type { DeepPartial } from "@t3tools/shared/Struct";
 import * as DateTime from "effect/DateTime";
 

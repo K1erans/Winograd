@@ -1,5 +1,5 @@
 import { DEFAULT_THREAD_LIST_FILTER } from "@t3tools/client-runtime/state/thread-list-filter";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

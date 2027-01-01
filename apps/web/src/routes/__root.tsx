@@ -1,5 +1,6 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import { reportClientError } from "~/lib/clientErrorReporting";
+import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   Outlet,
@@ -18,7 +19,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -34,7 +35,7 @@ import { LocalMirrorSafetyValveDialogHost } from "../components/localMirror/Loca
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
+import { ConnectOnboardingDialogHost } from "../components/cloud/ConnectOnboardingDialogHost";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
@@ -76,7 +77,7 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
@@ -137,6 +138,7 @@ export const Route = createRootRoute({
   },
   component: RootRouteView,
   errorComponent: RootRouteErrorView,
+  onCatch: (error) => reportClientError("router.error", error),
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
     meta: [{ name: "title", content: APP_DISPLAY_NAME }],
@@ -217,7 +219,7 @@ function RootRouteBranch() {
       {isElectron ? <RunningThreadKeepAlive /> : null}
       {isElectron ? <AutoUpdateCoordinator /> : null}
       <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
+      <ConnectOnboardingDialogHost />
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />

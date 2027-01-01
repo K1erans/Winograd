@@ -1,9 +1,5 @@
-import {
-  scheduledTaskProjectIds,
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { scheduledTaskProjectIds, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { msg, part, plural, type Msg } from "gt-i18n";
 
 export function scheduledTaskProjectKey(

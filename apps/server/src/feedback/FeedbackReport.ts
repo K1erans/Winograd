@@ -1,4 +1,4 @@
-import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
+import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts/agentFeedback";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -173,6 +173,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "wino thread send",
   "wino thread show",
   "wino thread configure",
+  "wino thread settle",
+  "wino thread unsettle",
   "wino usage",
   "wino usage limits",
   "wino usage tokens",
@@ -216,6 +218,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "wino policy check",
   "wino policy templates",
   "wino policy settings",
+  "wino policy sign",
   "wino triage",
   "wino connect",
   "wino connect link",

@@ -5,7 +5,8 @@ import {
   disconnectedDesktop,
   type DesktopViewer,
 } from "@t3tools/client-runtime/test-desktop/viewer";
-import type { DesktopSession, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopSession } from "@t3tools/contracts/testDesktop";
 import { T, useGT, useMessages } from "gt-react";
 import {
   Camera,

@@ -3,16 +3,16 @@ import {
   type ConnectionRoute,
   type ConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
-  type EnvironmentId,
   type RemoteOpenTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";
@@ -22,7 +22,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];

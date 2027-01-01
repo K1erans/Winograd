@@ -1,4 +1,4 @@
-import { TOPIC_NAME_MAX_LENGTH } from "@t3tools/contracts";
+import { TOPIC_NAME_MAX_LENGTH } from "@t3tools/contracts/threadTopics";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

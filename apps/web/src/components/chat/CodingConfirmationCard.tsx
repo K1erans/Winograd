@@ -1,12 +1,13 @@
 import type {
   EnvironmentId,
-  OrchestrationV2CodingConfirmationRoute,
   ProjectId,
-  RuntimeMode,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
-import { Match, Predicate } from "effect";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CodingConfirmationRoute } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { memo, useState } from "react";
 

@@ -1,5 +1,6 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import { Effect, Schema } from "effect";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 

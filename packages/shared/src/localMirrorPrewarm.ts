@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Pure injectable-clock pre-warm scheduler & bandwidth pacer shared across web and desktop.
-import * as C from "@t3tools/contracts";
+import type { DesktopLocalMirrorPrewarmResult } from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 
 export const LOCAL_MIRROR_PREWARM_DWELL_MS = 3_000;
 export const LOCAL_MIRROR_PREWARM_MAX_BYTES_PER_SEC = 10 * 1024 * 1024;
@@ -159,10 +160,10 @@ export interface PrewarmScheduleInput {
   readonly projectId: string;
   readonly workspaceRoot: string;
   readonly dwellMs?: number;
-  readonly run: (signal: AbortSignal) => Promise<C.DesktopLocalMirrorPrewarmResult>;
+  readonly run: (signal: AbortSignal) => Promise<DesktopLocalMirrorPrewarmResult>;
 }
 
-type R = C.DesktopLocalMirrorPrewarmResult;
+type R = DesktopLocalMirrorPrewarmResult;
 
 type PrewarmCancelFilter = {
   readonly environmentId?: string | undefined;

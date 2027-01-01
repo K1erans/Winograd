@@ -2,13 +2,13 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   TopicId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

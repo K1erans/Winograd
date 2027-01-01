@@ -1,5 +1,5 @@
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import * as Data from "effect/Data";
 
 /** Keep TRIAGE_PLAYBOOK byte-identical to .github/triage/PLAYBOOK.md after unescaping backticks and backslashes. */

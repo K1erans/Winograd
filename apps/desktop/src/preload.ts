@@ -1,6 +1,4 @@
 import type {
-  ContextMenuItem,
-  ContextMenuSource,
   DesktopBridge,
   DesktopSshEnvironmentTarget,
   DesktopPreviewAnnotationVoiceEvent,
@@ -10,7 +8,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
@@ -122,12 +120,6 @@ interface EnsureSshEnvironmentRequest {
   options?: { issuePairingToken?: boolean };
 }
 
-interface ContextMenuRequest {
-  items: readonly ContextMenuItem<string>[];
-  position?: { x: number; y: number };
-  source?: ContextMenuSource;
-}
-
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (
     typeof result === "object" &&
@@ -183,6 +175,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
 
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  threadNotifications: {
+    show: (notification) =>
+      ipcRenderer.invoke(IpcChannels.SHOW_THREAD_NOTIFICATION_CHANNEL, notification),
+    close: (id) => ipcRenderer.invoke(IpcChannels.CLOSE_THREAD_NOTIFICATION_CHANNEL, id),
+    setReady: (ready) => ipcRenderer.invoke(IpcChannels.THREAD_NOTIFICATION_READY_CHANNEL, ready),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) =>
+        listener(event);
+      ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_EVENT_CHANNEL, handler);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.THREAD_NOTIFICATION_EVENT_CHANNEL, handler);
+    },
+  },
   onSystemResume: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
@@ -200,6 +205,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
 
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
+  flushLocalStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL),
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
@@ -226,8 +232,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     // SAFETY: the main process answers this channel with an array of local environment bootstraps.
     return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
   },
-  getLocalEnvironmentBearerToken: () =>
-    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  getLocalEnvironmentBearerToken: (rejectedToken) =>
+    ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL, rejectedToken),
   getLocalEnvironmentEnabled: () => {
     cachedLocalEnvironmentEnabled ??=
       ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
@@ -335,15 +341,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
-  showContextMenu: (items, position, source) => {
-    const request: ContextMenuRequest = { items };
-
-    if (position !== undefined) request.position = position;
-
-    if (source !== undefined) request.source = source;
-
-    return ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, request);
-  },
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>
@@ -356,6 +353,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     : {}),
   writeClipboardPng: (png: Uint8Array) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
+  copyFile: (input) => ipcRenderer.invoke(IpcChannels.COPY_FILE_CHANNEL, input),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
   appleSpeech: {
@@ -573,6 +571,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_CAPTURE_DRAWN_CHANNEL, { tabId, drawn }),
     openDevTools: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_OPEN_DEVTOOLS_CHANNEL, { tabId }),
+    closeDevTools: (tabId) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_CLOSE_DEVTOOLS_CHANNEL, { tabId }),
     listBrowserImportSources: () => ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_SOURCES_CHANNEL),
     importBrowserCookies: (input) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_COOKIES_CHANNEL, input),

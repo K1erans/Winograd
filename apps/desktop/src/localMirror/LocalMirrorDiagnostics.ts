@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- Runs inside the Electron UtilityProcess worker outside the Effect runtime.
-import type * as C from "@t3tools/contracts";
+import type * as C from "@t3tools/contracts/ipc";
 import type * as Types from "effect/Types";
 import { assignDefined } from "./localMirrorShared.ts";
 

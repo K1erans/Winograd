@@ -1,3 +1,4 @@
+import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
 import {
   CheckpointId,
   CheckpointRef,
@@ -8,20 +9,20 @@ import {
   NodeId,
   PlanId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
   TopicId,
   TurnItemId,
-  type ApplicationProjectEvent,
-  type ProviderDriverKind,
-  type OrchestrationV2DomainEvent,
-  type RepositoryIdentity,
-  type ThreadTopic,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadTopic } from "@t3tools/contracts/threadTopics";
 import * as DateTime from "effect/DateTime";
 import {
   diagnosticOutput,

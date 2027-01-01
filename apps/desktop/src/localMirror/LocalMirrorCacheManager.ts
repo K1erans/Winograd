@@ -3,8 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { EnvironmentId } from "@t3tools/contracts";
-import type * as C from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as C from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Evict from "@t3tools/shared/localMirrorEviction";
 import { isExcludedLocalMirrorPath } from "@t3tools/shared/localMirrorFilter";

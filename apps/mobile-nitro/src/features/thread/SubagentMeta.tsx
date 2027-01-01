@@ -9,18 +9,17 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ComponentProps, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -59,6 +58,8 @@ const HALO_LAYOUT = {
 
 export function toneColor(theme: Theme, tone: SubagentRowTone): string {
   switch (tone) {
+    case "needsYou":
+      return theme.warningForeground;
     case "working":
       return theme.working;
     case "completed":
@@ -117,9 +118,12 @@ export function MetaSeparator() {
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
 /** Elapsed time after a separator. Only active rows subscribe to the live clock. */
-export function MetaElapsed(props: { readonly timing: ElapsedTiming }) {
+export function MetaElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly timing: ElapsedTiming;
+}) {
   if (isActiveSubagentStatus(props.timing.status)) {
-    return <LiveMetaElapsed timing={props.timing} />;
+    return <LiveMetaElapsed environmentId={props.environmentId} timing={props.timing} />;
   }
   return <SettledMetaElapsed timing={props.timing} />;
 }
@@ -135,10 +139,16 @@ function SettledMetaElapsed(props: { readonly timing: ElapsedTiming }) {
   );
 }
 
-function LiveMetaElapsed(props: { readonly timing: ElapsedTiming }) {
+function LiveMetaElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly timing: ElapsedTiming;
+}) {
   const m = useMessages();
   const locale = useFormattingLocale();
-  const nowMs = useElapsedClock(props.timing.startedAt ? Date.parse(props.timing.startedAt) : null);
+  const nowMs = useElapsedClock(
+    props.environmentId,
+    props.timing.startedAt ? Date.parse(props.timing.startedAt) : null,
+  );
   const elapsedMs = deriveSubagentElapsedMs(props.timing, nowMs);
   return elapsedMs === null ? null : (
     <>
@@ -273,6 +283,8 @@ export interface HoistedSubagentMetadataContext {
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
+  /** The screen names the model once, for all its rows. The segments then bring their separator. */
+  readonly modelNamedOnce?: boolean;
 }
 
 /** Provider, model and workspace, as segments of a metadata line the caller lays out. */
@@ -292,6 +304,7 @@ export function SubagentMetadataSegments(props: {
     childProject: hoisted.childShell
       ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
       : null,
+    modelNamedOnce: hoisted.modelNamedOnce === true,
   };
   // A linked environment's task runs a provider of that environment, outside the screen's lookup.
   return subagent.remoteChild === undefined ? (
@@ -360,6 +373,7 @@ function ResolvedSubagentMetadataSegments(props: {
   readonly child: OrchestrationV2ThreadShell | undefined;
   readonly parentProject: OrchestrationProjectShell | null;
   readonly childProject: OrchestrationProjectShell | null;
+  readonly modelNamedOnce?: boolean;
 }) {
   const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
   const theme = useTheme();
@@ -382,10 +396,19 @@ function ResolvedSubagentMetadataSegments(props: {
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
     <>
-      <SubagentProviderSegment
-        provider={subagentProvider}
-        labels={[modelLabel, ...(effort ? [effort] : [])]}
-      />
+      {props.modelNamedOnce ? (
+        effort ? (
+          <>
+            <MetaSeparator />
+            <MetaText shrink>{effort}</MetaText>
+          </>
+        ) : null
+      ) : (
+        <SubagentProviderSegment
+          provider={subagentProvider}
+          labels={[modelLabel, ...(effort ? [effort] : [])]}
+        />
+      )}
       {workspace.map(({ label, value }) => (
         <View key={label} layout={SEGMENT_LAYOUT}>
           <MetaSeparator />

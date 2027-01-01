@@ -1,8 +1,6 @@
-import type {
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import {
   buildProjectGroups,
   buildProjectGroupTree,
@@ -14,7 +12,8 @@ import {
   type ProjectGroupingSettings,
   type ProjectGroupTreeNode,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { groupBy } from "effect/Array";
+import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
+import * as Array from "effect/Array";
 import { msg, mSource, type Msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -72,7 +71,7 @@ function matchingProjectRoots(
   roots: readonly SidebarProjectSnapshot[],
   settings: ProjectGroupingSettings,
 ) {
-  const byName = groupBy(
+  const byName = Array.groupBy(
     roots.filter((group) => !group.isScratch && group.displayName.trim()),
     (group) => group.displayName.trim().toLowerCase(),
   );
@@ -109,7 +108,7 @@ function matchingProjectRoots(
 function deviceFolderLabels(members: readonly SidebarProjectGroupMember[]) {
   const labels = new Map<EnvironmentId, string>();
 
-  const byLabel = groupBy(
+  const byLabel = Array.groupBy(
     members,
     (member) => member.environmentLabel?.trim() || member.environmentId,
   );
@@ -174,7 +173,7 @@ export function buildSidebarProjectFolders(
 
       if (labels) {
         for (const projects of Object.values(
-          groupBy(copy.memberProjects, (member) => member.environmentId),
+          Array.groupBy(copy.memberProjects, (member) => member.environmentId),
         )) {
           const { environmentId } = projects[0];
 
@@ -496,6 +495,8 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
 
@@ -520,15 +521,16 @@ export function buildSidebarProjectPickerEntries(input: {
           members.filter((project) => project.environmentId === preferredProjectRef.environmentId),
         ))
       : null;
-
-    const targetProject =
+    const defaultProject =
       preferredProject ??
       members.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
       members[0];
-
-    if (!targetProject) return [];
+    if (!defaultProject) return [];
+    const targetProject = input.hasReadyProvider
+      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      : defaultProject;
 
     return [{ group, targetProject, isPreferred, label: sidebarProjectLabel(group) }];
   });

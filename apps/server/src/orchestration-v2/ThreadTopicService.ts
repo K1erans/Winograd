@@ -1,22 +1,22 @@
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { CommandId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CommandId,
   isDelegatedAppThread,
   isListedThreadLineage,
-  type ModelSelection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   TOPIC_NAME_MAX_LENGTH,
   TOPIC_SUMMARY_MAX_LENGTH,
-  ThreadId,
   type ThreadTopic,
   type ThreadTopicCreateInput,
   type ThreadTopicJoinInput,
   type ThreadTopicRemoveThreadInput,
   type ThreadTopicRenameInput,
-  TopicId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadTopics";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  type ThreadId,
-  type ThreadWorkspaceDestination,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadWorkspaceDestination } from "@t3tools/contracts/rpc";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -23,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
+  UNFINISHED_WORK_RECORD_FILTER,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -177,7 +174,7 @@ const make = Effect.gen(function* () {
 
     for (const candidate of moveSet.values()) {
       const records = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
 
       if (threadHasUnfinishedWork(records)) {
@@ -409,6 +406,20 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
         return yield* new ThreadWorkspaceError({ reason: SIDE_CHAT_PROJECT_MOVE });
       }
+      const blocker = yield* threads
+        .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
+        .pipe(
+          Effect.flatMap(threads.getWorkspaceMoveBlocker),
+          Effect.mapError(fail("Could not read the thread's activity.")),
+        );
+      if (blocker !== null) {
+        return yield* new ThreadWorkspaceError({
+          reason:
+            blocker === "unfinished-work"
+              ? "Finish or stop the thread's current work before moving it."
+              : "This thread is still saving a checkpoint. Try again after it finishes.",
+        });
+      }
 
       const projectId = yield* Match.value(target).pipe(
         Match.when({ type: "scratch" }, () => scratchProjectId),
@@ -459,9 +470,11 @@ const make = Effect.gen(function* () {
           const candidateBlocker = yield* (
             candidate.archivedAt === null
               ? threads
-                  .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
-                    turnItemTypes: [],
-                  })
+                  .getThreadRecords(
+                    candidate.id,
+                    ["runs", "runtimeRequests"],
+                    UNFINISHED_WORK_RECORD_FILTER,
+                  )
                   .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker))
               : threads
                   .hasUnsettledCheckpointCapture(candidate.id)

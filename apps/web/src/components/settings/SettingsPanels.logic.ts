@@ -1,16 +1,13 @@
-import type {
-  BackgroundActivityProfile,
-  BackgroundActivitySettings,
-  ProviderInstanceConfig,
-  PreviewViewportSetting,
-  ProviderInstanceId,
-  ServerSettings,
-  SidebarProjectGroupingMode,
-  UnifiedSettings,
-} from "@t3tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
-  getBackgroundActivityBaseProfile,
+  type BackgroundActivityProfile,
+  type BackgroundActivitySettings,
+  type ServerSettings,
+  type SidebarProjectGroupingMode,
+  type UnifiedSettings,
+  DEFAULT_UNIFIED_SETTINGS,
+} from "@t3tools/contracts/settings";
+import {
   normalizeBackgroundActivitySettings,
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
@@ -226,33 +223,7 @@ export function backgroundActivitySharedPolicySettings(
   };
 }
 
-export function buildProviderInstanceUpdatePatch(input: {
-  readonly settings: Pick<ServerSettings, "providerInstances">;
-  readonly instanceId: ProviderInstanceId;
-  readonly instance: ProviderInstanceConfig;
-  readonly textGenerationModelSelection?:
-    | ServerSettings["textGenerationModelSelection"]
-    | undefined;
-}): Partial<UnifiedSettings> {
-  const patch: Partial<UnifiedSettings> = {
-    providerInstances: {
-      ...input.settings.providerInstances,
-      [input.instanceId]: input.instance,
-    },
-  };
-
-  return input.textGenerationModelSelection === undefined
-    ? patch
-    : { ...patch, textGenerationModelSelection: input.textGenerationModelSelection };
-}
-
 export const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
-
-type BackgroundActivityOverridePatch = Partial<{
-  [K in keyof BackgroundActivitySettings["overrides"]]:
-    | BackgroundActivitySettings["overrides"][K]
-    | undefined;
-}>;
 
 export function durationToSeconds(duration: Duration.Duration): number {
   return Math.round(Duration.toMillis(duration) / 1_000);
@@ -264,41 +235,6 @@ export function normalizeIntervalSeconds(value: number | null, minimum = 0): num
   }
 
   return Math.max(minimum, Math.round(value));
-}
-
-export function backgroundActivityOverrideSettings(
-  current: BackgroundActivitySettings,
-  resolved: ReturnType<typeof resolveServerBackgroundActivitySettings>,
-  overrides: BackgroundActivityOverridePatch,
-) {
-  const nextOverrides: BackgroundActivityOverridePatch = {
-    automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-    providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
-    hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
-    hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
-    pauseWhenHostLocked: resolved.pauseWhenHostLocked,
-    pauseWhenHostLowPower: resolved.pauseWhenHostLowPower,
-    pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
-    pauseWhenOnBattery: resolved.pauseWhenOnBattery,
-    ...overrides,
-  };
-
-  for (const [key, value] of Object.entries(nextOverrides)) {
-    if (value === undefined) {
-      // SAFETY: Object.entries over nextOverrides yields only its own keys.
-      delete nextOverrides[key as keyof typeof nextOverrides];
-    }
-  }
-
-  // SAFETY: undefined entries were deleted above, so every remaining value is a settled override.
-  return {
-    backgroundActivity: {
-      schemaVersion: 1 as const,
-      profile: "custom" as const,
-      baseProfile: getBackgroundActivityBaseProfile(current),
-      overrides: nextOverrides as BackgroundActivitySettings["overrides"],
-    },
-  };
 }
 
 /**

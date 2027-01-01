@@ -2,7 +2,8 @@
 import * as Schema from "effect/Schema";
 
 import { bootstrapMedianDifference, loadWarnings, MachineState, round } from "../core/report.ts";
-import { Predicate, Match } from "effect";
+import * as Predicate from "effect/Predicate";
+import * as Match from "effect/Match";
 
 const Window = Schema.Struct({
   cpuPct: Schema.Number,

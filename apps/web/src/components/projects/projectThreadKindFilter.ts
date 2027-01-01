@@ -2,8 +2,8 @@ import {
   DEFAULT_PROJECT_THREAD_KIND_FILTER,
   ProjectThreadKindFilter,
 } from "@t3tools/client-runtime/state/thread-kind";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Schema } from "effect";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 

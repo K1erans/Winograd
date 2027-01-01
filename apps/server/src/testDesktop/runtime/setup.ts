@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Virtual and device desktops drive local processes, sockets and files at the Node boundary.
 // A host hypervisor needs local disk files. A Podman machine uses volumes
 // to keep sparse files inside Linux without sharing a host directory.
-import type { DesktopHost } from "@t3tools/contracts";
+import type { DesktopHost } from "@t3tools/contracts/testDesktop";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

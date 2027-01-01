@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { EnvironmentId, type DesktopInput, type DesktopSession } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopInput, DesktopSession } from "@t3tools/contracts/testDesktop";
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import {
   releaseConfirmDialogContainer,

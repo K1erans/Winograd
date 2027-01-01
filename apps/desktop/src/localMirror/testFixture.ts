@@ -3,7 +3,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLocalMirrorAccessCredentials } from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as Pack from "@t3tools/shared/localMirrorPack";
@@ -102,7 +104,7 @@ export function packResp(
     readonly wave1Shards?: number;
     readonly waveCounts?: readonly [number, number, number, number];
     readonly includeMeta?: boolean;
-    readonly envId?: C.EnvironmentId;
+    readonly envId?: EnvironmentId;
   } = {},
 ) {
   const { LOCAL_MIRROR_PACK_FRAME_KIND: K, LOCAL_MIRROR_PACK_ENCODING: E } = Pack;
@@ -187,7 +189,7 @@ interface FakeWs extends S.LocalMirrorWebSocketLike {
   readonly emitClose: (code?: number) => void;
 }
 
-export function createMockRemote(envId: C.EnvironmentId) {
+export function createMockRemote(envId: EnvironmentId) {
   const files = new Map<string, { bytes: Uint8Array; executable: boolean }>();
   const symlinks = new Map<string, string>();
   const skippedLargeFiles = new Map<string, C.LocalMirrorSkippedLargeFile>();
@@ -357,7 +359,7 @@ export function createMockRemote(envId: C.EnvironmentId) {
     text: (rel: string) => Buffer.from(files.get(rel)!.bytes).toString(),
     requestAccess: async (
       req: S.LocalMirrorAccessRequest,
-    ): Promise<C.DesktopLocalMirrorAccessCredentials | null> => ({
+    ): Promise<DesktopLocalMirrorAccessCredentials | null> => ({
       environmentId: req.environmentId,
       httpBaseUrl: "https://remote.test",
       ticket: `t-${++ticket}`,

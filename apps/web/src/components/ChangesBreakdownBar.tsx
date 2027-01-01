@@ -1,4 +1,5 @@
-import type { EnvironmentId, PullRequestChangeBreakdown } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

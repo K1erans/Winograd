@@ -14,6 +14,7 @@ Skip are defined in the root [GLOSSARY.md](../../GLOSSARY.md).
 | Workspace root | The project's base filesystem directory on the environment.                                       |
 | Worktree       | A separate Git checkout a thread can use instead of the project's main checkout.                  |
 | Thread         | The durable conversation and work history for a project. Survives provider process exits.         |
+| Captain        | A thread that delegates its work and reaches the user only through `message_user`. Labs feature.  |
 | Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles.   |
 | Topic          | Two or more threads in one environment working toward the same goal, regardless of project.       |
 | Chat           | A thread with no project. Not a project thread that happens to only talk.                         |
@@ -36,7 +37,7 @@ Skip are defined in the root [GLOSSARY.md](../../GLOSSARY.md).
 | ----------------------- | --------------------------------------------------------------------------------------------------------- |
 | Command                 | A request to change domain state. Accepting it means intent committed, not that side effects finished.    |
 | Event                   | A persisted fact produced by a command.                                                                   |
-| Orchestrator            | The service that serializes commands and decides their events from current state, without I/O.            |
+| Orchestrator            | The service that serializes commands and decides their events from current state.                         |
 | Projection / read model | A persisted view of current state, committed in the same transaction as the events that change it.        |
 | Command receipt         | A durable record of a command's result, used to make retries idempotent.                                  |
 | Outbox effect           | Side-effect intent committed with the events, such as starting a provider turn or capturing a checkpoint. |

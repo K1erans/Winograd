@@ -1,6 +1,11 @@
 import "~/index.css";
 
-import * as C from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopLocalMirrorBridge,
+  DesktopLocalMirrorWorkspaceStatus,
+} from "@t3tools/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -53,11 +58,11 @@ vi.mock(import("../settings/SettingsScopeContext"), async (o) => ({
 // SAFETY: implements selector overload with fixed server defaults.
 vi.mock(import("../settings/useScopedSettings"), async (o) => ({
   ...(await o()),
-  useScopedSettings: (<TV = typeof C.DEFAULT_SERVER_SETTINGS,>(
-    sel?: (s: typeof C.DEFAULT_SERVER_SETTINGS) => TV,
+  useScopedSettings: (<TV = typeof DEFAULT_SERVER_SETTINGS,>(
+    sel?: (s: typeof DEFAULT_SERVER_SETTINGS) => TV,
   ) => {
     const v = {
-      ...C.DEFAULT_SERVER_SETTINGS,
+      ...DEFAULT_SERVER_SETTINGS,
       localMirrorFilter: { includeGlobs: ["dist/public/**"], excludeGlobs: ["datasets/**"] },
     };
 
@@ -69,20 +74,20 @@ vi.mock(import("../settings/useScopedSettings"), async (o) => ({
 const GIB = 1024 ** 3;
 
 it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, settings (H1), custom profiles, and command palette items", async () => {
-  const [envId, root, sha] = [C.EnvironmentId.make("env-ui-1"), "/srv/secret-repo", "a".repeat(64)];
+  const [envId, root, sha] = [EnvironmentId.make("env-ui-1"), "/srv/secret-repo", "a".repeat(64)];
   const id = { environmentId: envId, workspaceRoot: root };
   await Settings.ensureClientSettingsHydrated();
-  await Settings.persistClientSettingsPatch({ ...C.DEFAULT_CLIENT_SETTINGS });
+  await Settings.persistClientSettingsPatch({ ...DEFAULT_CLIENT_SETTINGS });
   st.dispatch.mockClear();
 
-  const listeners = new Set<(m: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void>();
-  let cur: C.DesktopLocalMirrorWorkspaceStatus | null = null;
-  let resolveHydration!: (s: C.DesktopLocalMirrorWorkspaceStatus | null) => void;
+  const listeners = new Set<(m: readonly DesktopLocalMirrorWorkspaceStatus[]) => void>();
+  let cur: DesktopLocalMirrorWorkspaceStatus | null = null;
+  let resolveHydration!: (s: DesktopLocalMirrorWorkspaceStatus | null) => void;
 
-  const ms = (ov: Partial<C.DesktopLocalMirrorWorkspaceStatus>) =>
+  const ms = (ov: Partial<DesktopLocalMirrorWorkspaceStatus>) =>
     T.makeMirrorStatus({ ...id, circuitBreaker: null, ...ov });
 
-  const emit = (next: C.DesktopLocalMirrorWorkspaceStatus) => (
+  const emit = (next: DesktopLocalMirrorWorkspaceStatus) => (
     (cur = next),
     listeners.forEach((l) => l([next]))
   );
@@ -170,7 +175,7 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
 
   const lm = T.makeMockLocalMirror({
     getMirrorState: vi.fn(
-      () => new Promise<C.DesktopLocalMirrorWorkspaceStatus | null>((r) => (resolveHydration = r)),
+      () => new Promise<DesktopLocalMirrorWorkspaceStatus | null>((r) => (resolveHydration = r)),
     ),
     listMirrors: vi.fn(async () => (cur ? [cur] : [])),
     getConflictDiff: vi.fn(async () => diffRes),
@@ -183,7 +188,7 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
     downloadSkippedFile: vi.fn(async () => dlRes),
     pinMirror: vi.fn(async ({ pinned }: { pinned: boolean }) => pinned),
     removeMirror: vi
-      .fn<NonNullable<C.DesktopLocalMirrorBridge["removeMirror"]>>()
+      .fn<NonNullable<DesktopLocalMirrorBridge["removeMirror"]>>()
       .mockRejectedValueOnce(new Error("transient"))
       .mockResolvedValue({ removed: true, action: "trashed" as const, reclaimedBytes: 500e6 }),
     clearCache: vi.fn(async () => ({
@@ -404,6 +409,6 @@ it("covers conflict panel (L5), breaker, safety valve, skipped files, filters, s
     expect(Settings.getClientSettings().customOpenProfiles.map((p) => p.name)).toEqual(["Neovim"]);
   } finally {
     clipSpy.mockRestore();
-    await Settings.persistClientSettingsPatch({ ...C.DEFAULT_CLIENT_SETTINGS });
+    await Settings.persistClientSettingsPatch({ ...DEFAULT_CLIENT_SETTINGS });
   }
 });

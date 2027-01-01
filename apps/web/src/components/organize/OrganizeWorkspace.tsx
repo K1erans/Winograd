@@ -14,15 +14,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrganizeChat,
   OrganizeEditInput,
   OrganizeGroup,
   OrganizeGroupId,
-} from "@t3tools/contracts";
-import { Predicate } from "effect";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/organize";
+import * as Predicate from "effect/Predicate";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 

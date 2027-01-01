@@ -1,4 +1,5 @@
-import { ORGANIZE_SWEEP_CAP, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORGANIZE_SWEEP_CAP } from "@t3tools/contracts/organize";
 import { projectRouteMessage } from "@t3tools/shared/projectRouteMessage";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

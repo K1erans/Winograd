@@ -1,10 +1,11 @@
-import {
-  EnvironmentId,
-  type WorkflowDefinitionFiles,
-  type WorkflowDefinitionProblem,
-} from "@t3tools/contracts";
-import { Cause } from "effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkflowDefinitionFiles,
+  WorkflowDefinitionProblem,
+} from "@t3tools/contracts/workflow";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";

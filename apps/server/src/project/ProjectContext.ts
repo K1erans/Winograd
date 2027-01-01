@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lstat, symlinks and cross-device moves are filesystem boundaries missing from Effect's API.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProjectContextAddTextInput,
   type ProjectContextAddUploadsInput,
@@ -9,8 +10,7 @@ import {
   type ProjectContextLinkFolderInput,
   type ProjectContextListResult,
   type ProjectContextRemoveInput,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectContext";
 import * as Effect from "effect/Effect";
 
 import {

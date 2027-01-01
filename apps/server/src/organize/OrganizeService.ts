@@ -1,8 +1,10 @@
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
   type OrganizeAcceptInput,
   type OrganizeAcceptResult,
   type OrganizeBoard,
@@ -15,10 +17,8 @@ import {
   type OrganizeSweepStatus,
   type OrganizeUndoInput,
   type OrganizeUndoResult,
-  type ProjectId,
-  type ProjectRouteSkipReason,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/organize";
+import type { ProjectRouteSkipReason } from "@t3tools/contracts/project";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

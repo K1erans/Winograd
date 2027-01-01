@@ -1,4 +1,4 @@
-import { ORGANIZE_SWEEP_CAP, type OrganizePreview } from "@t3tools/contracts";
+import { ORGANIZE_SWEEP_CAP, type OrganizePreview } from "@t3tools/contracts/organize";
 import { Link } from "@tanstack/react-router";
 import { part, plural, T, useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";

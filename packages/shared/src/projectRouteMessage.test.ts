@@ -1,4 +1,4 @@
-import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH } from "@t3tools/contracts";
+import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH } from "@t3tools/contracts/project";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectRouteMessage } from "./projectRouteMessage.ts";

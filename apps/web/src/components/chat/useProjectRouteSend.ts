@@ -1,14 +1,10 @@
 import { type M, msg, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationV2CodingConfirmation,
-  type ProjectId,
-  type ProjectRouteResult,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2CodingConfirmation } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectRouteResult } from "@t3tools/contracts/project";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectRouteNotice,
@@ -18,7 +14,7 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import {

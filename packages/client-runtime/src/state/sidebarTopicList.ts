@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId, TopicId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 

@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   WINDOWS_POLICY_KEY,
   WINDOWS_POLICY_GROUPS,
@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/managedPolicyFile";
 
 import { knownDriverLabels } from "./managedProviders.ts";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import * as Data from "effect/Data";
 
 type ValueName = keyof typeof WINDOWS_POLICY_VALUES;
@@ -139,6 +139,12 @@ const policies = (): ReadonlyArray<Policy> => [
     title: "Allow linked environments",
     help: "Disabled stops this machine from linking to other environments and from accepting links. Existing links stop working but can still be unlinked.",
     toggle: "LinkedEnvironments",
+  },
+  {
+    id: "McpGateway",
+    title: "Allow the MCP gateway",
+    help: "Disabled stops T3 Code from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",
+    toggle: "McpGateway",
   },
   {
     id: "Telemetry",

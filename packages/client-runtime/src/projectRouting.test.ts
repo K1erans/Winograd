@@ -1,4 +1,5 @@
-import { ComposerContextId, GuestMessageId, ProjectId } from "@t3tools/contracts";
+import { GuestMessageId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

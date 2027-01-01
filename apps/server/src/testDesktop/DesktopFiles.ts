@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
-import { DesktopError, type DesktopLaunch } from "@t3tools/contracts";
+import { DesktopError, type DesktopLaunch } from "@t3tools/contracts/testDesktop";
 
 const privateName =
   /^(?:\.codex|\.claude|\.gemini|\.azure|\.gcloud|\.local|\.cache|\.op|\.password-store|\.gnupg|\.yarnrc(?:\.yml)?|\.envrc|\.cargo|\.gradle|\.m2|\.git|\.hg|\.svn|\.t3|\.ssh|\.aws|\.config|\.kube|\.docker|\.npmrc|\.netrc|\.pypirc|\.env(?:\..*)?|\.git-credentials|auth\.json|credentials(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ed25519|ecdsa).*|.*\.(?:key|pem|pfx|p12|jks|keystore|kdbx))$/i;

@@ -1,4 +1,4 @@
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import * as DD from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import { dedupeLeafDirectories } from "@t3tools/shared/localMirrorPack";

@@ -1,12 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type EnvironmentId,
-  AuthSettingsWriteScope,
-  type ProjectId,
-  type ProviderInstanceId,
-  resolveSkillEnabled,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import { resolveSkillEnabled } from "@t3tools/contracts/settings";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   type ProviderSkillSourceKind,

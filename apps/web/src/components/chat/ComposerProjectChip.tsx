@@ -4,7 +4,7 @@ import {
   effectiveDraftProjectChoice,
 } from "@t3tools/client-runtime/project-routing";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { buildProjectTree, PROJECT_PATH_SEPARATOR } from "@t3tools/shared/projectTree";
 import { useGT } from "gt-react";
 import { FolderIcon, MessageCircleIcon, RouteIcon } from "lucide-react";

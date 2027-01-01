@@ -4,12 +4,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ThreadTopicCreateInput,
-  ThreadTopicJoinInput,
-} from "@t3tools/contracts";
-import { Predicate } from "effect";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadTopicCreateInput, ThreadTopicJoinInput } from "@t3tools/contracts/threadTopics";
+import * as Predicate from "effect/Predicate";
 import { msg, useMessages } from "gt-react";
 
 import { threadEnvironment } from "../../state/threads";

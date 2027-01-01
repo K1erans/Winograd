@@ -5,12 +5,11 @@ import {
   type AuthMcpApprovalDetails,
   type AuthMcpApprovalRedirect,
   AuthStandardClientScopes,
-  type AuthCreatePairingCredentialInput,
-  EnvironmentHttpApi,
-  EnvironmentId,
   MCP_PEER_LINK_SOFTWARE_ID,
-  ThreadId,
-} from "@t3tools/contracts";
+  type AuthCreatePairingCredentialInput,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -38,7 +37,7 @@ import * as AuthHttp from "./http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)

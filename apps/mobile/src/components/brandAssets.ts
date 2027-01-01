@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { Match } from "effect";
+import * as Match from "effect/Match";
 
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 

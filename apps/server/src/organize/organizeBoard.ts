@@ -1,16 +1,17 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   isListedThreadLineage,
-  type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
-  type OrganizeChat,
-  type OrganizeEditInput,
-  type OrganizeGroup,
-  type OrganizeGroupId,
-  type OrganizeSweepStatus,
-  type OrganizeTarget,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrganizeChat,
+  OrganizeEditInput,
+  OrganizeGroup,
+  OrganizeGroupId,
+  OrganizeSweepStatus,
+  OrganizeTarget,
+} from "@t3tools/contracts/organize";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

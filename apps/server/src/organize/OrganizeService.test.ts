@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { OrganizeGroupId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrganizeGroupId } from "@t3tools/contracts/organize";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 

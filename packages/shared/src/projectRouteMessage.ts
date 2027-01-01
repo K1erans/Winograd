@@ -1,4 +1,4 @@
-import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH } from "@t3tools/contracts";
+import { PROJECT_ROUTE_MESSAGE_MAX_LENGTH } from "@t3tools/contracts/project";
 
 /** The text Jev reads: the message trimmed and cut to the limit, or null when there is none to read. */
 export function projectRouteMessage(text: string): string | null {

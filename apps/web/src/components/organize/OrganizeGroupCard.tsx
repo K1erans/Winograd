@@ -1,5 +1,6 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import type { OrganizeChat, OrganizeGroup, OrganizeGroupId, ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrganizeChat, OrganizeGroup, OrganizeGroupId } from "@t3tools/contracts/organize";
 import { plural, part, T, useGT } from "gt-react";
 import { ArrowRightLeftIcon, FolderIcon, FolderPlusIcon, GripVerticalIcon } from "lucide-react";
 import { useRef, useState, type ReactNode, type Ref } from "react";

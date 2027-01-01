@@ -2,7 +2,17 @@ import {
   createLocalMirrorAccessReader,
   createLocalMirrorRouteWatcher,
 } from "@t3tools/client-runtime/state/localMirrorAccess";
-import type * as C from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopLocalMirrorBridge,
+  DesktopLocalMirrorFileStatus,
+  DesktopLocalMirrorRouteUpdateInput,
+  DesktopLocalMirrorWorkspaceStatus,
+} from "@t3tools/contracts/ipc";
+import type {
+  LocalMirrorFilterOverrides,
+  LocalMirrorSafetyValveSummary,
+} from "@t3tools/contracts/localMirror";
 import * as PW from "@t3tools/shared/localMirrorPrewarm";
 import { getMessages, msg } from "gt-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -18,8 +28,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
 
 export type LocalMirrorSnapshot = {
-  readonly mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[];
-  readonly files: readonly C.DesktopLocalMirrorFileStatus[];
+  readonly mirrors: readonly DesktopLocalMirrorWorkspaceStatus[];
+  readonly files: readonly DesktopLocalMirrorFileStatus[];
 };
 
 const EMPTY: LocalMirrorSnapshot = { mirrors: [], files: [] };
@@ -36,8 +46,8 @@ export const normalizeWorkspaceRoot = (v: string) => {
 };
 
 export const findLocalMirror = (
-  mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[],
-  envId: C.EnvironmentId | null,
+  mirrors: readonly DesktopLocalMirrorWorkspaceStatus[],
+  envId: EnvironmentId | null,
   root: string | null,
 ) => {
   const t = envId !== null ? root?.trim() : "";
@@ -59,15 +69,15 @@ type BridgeStore = {
   fVer: number;
 };
 
-const stores = new WeakMap<C.DesktopLocalMirrorBridge, BridgeStore>();
+const stores = new WeakMap<DesktopLocalMirrorBridge, BridgeStore>();
 
-const getStore = (b: C.DesktopLocalMirrorBridge) =>
+const getStore = (b: DesktopLocalMirrorBridge) =>
   stores.get(b) ??
   stores
     .set(b, { snapshot: EMPTY, listeners: new Set(), stops: [], hydrated: false, mVer: 0, fVer: 0 })
     .get(b)!;
 
-function subscribeToBridge(bridge: C.DesktopLocalMirrorBridge | undefined, listener: () => void) {
+function subscribeToBridge(bridge: DesktopLocalMirrorBridge | undefined, listener: () => void) {
   if (!bridge) return noop;
   const s = getStore(bridge);
   const emit = () => s.listeners.forEach((fn) => fn());
@@ -121,7 +131,7 @@ export function useLocalMirrorSnapshot(): LocalMirrorSnapshot {
   );
 }
 
-export const useLocalMirrorWorkspaceStatus = (envId: C.EnvironmentId | null, root: string | null) =>
+export const useLocalMirrorWorkspaceStatus = (envId: EnvironmentId | null, root: string | null) =>
   findLocalMirror(useLocalMirrorSnapshot().mirrors, envId, root);
 
 const sessionAtoms = {
@@ -140,11 +150,11 @@ export function startDesktopLocalMirrorHost(): () => void {
 
   if (!lm) return noop;
 
-  const onRouteChange = (u: C.DesktopLocalMirrorRouteUpdateInput) =>
+  const onRouteChange = (u: DesktopLocalMirrorRouteUpdateInput) =>
     void lm.notifyRouteChange?.(u).catch(noop);
 
   const watcher = createLocalMirrorRouteWatcher({ ...sessionAtoms, onRouteChange });
-  let [mEnvs, fEnvs] = [new Set<C.EnvironmentId>(), new Set<C.EnvironmentId>()];
+  let [mEnvs, fEnvs] = [new Set<EnvironmentId>(), new Set<EnvironmentId>()];
   const sync = () => watcher.syncWatchedEnvironments(new Set([...mEnvs, ...fEnvs]));
 
   const stops = [
@@ -166,15 +176,15 @@ export type LocalMirrorSafetyValveDecision =
   | {
       readonly action: "exclude-directory";
       readonly directoryPath: string;
-      readonly nextFilter: C.LocalMirrorFilterOverrides;
+      readonly nextFilter: LocalMirrorFilterOverrides;
     };
 
 export type LocalMirrorSafetyValveRequest = {
   readonly id: number;
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly environmentLabel: string | null;
   readonly workspaceRoot: string;
-  readonly safetyValve: C.LocalMirrorSafetyValveSummary;
+  readonly safetyValve: LocalMirrorSafetyValveSummary;
   readonly excludedDirectories: readonly string[];
 };
 
@@ -232,7 +242,7 @@ export async function copyLocalMirrorPath(localPath: string): Promise<void> {
 }
 
 export async function downloadSkippedLocalMirrorFile(i: {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
   readonly relativePath: string;
   readonly environmentLabel?: string | null;
@@ -276,7 +286,7 @@ export async function downloadSkippedLocalMirrorFile(i: {
 
 /** Attempts guarded (`force: false`) removal first, prompts destructive confirm on dirty/conflicted mirrors, retries `force: true` only on confirm. */
 export async function removeLocalMirror(i: {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
   readonly pendingLocalChanges?: number;
   readonly conflictCount?: number;
@@ -341,7 +351,7 @@ export async function removeLocalMirror(i: {
   }
 }
 
-export const removeMirrorStatus = (ms: C.DesktopLocalMirrorWorkspaceStatus) =>
+export const removeMirrorStatus = (ms: DesktopLocalMirrorWorkspaceStatus) =>
   removeLocalMirror({
     environmentId: ms.environmentId,
     workspaceRoot: ms.workspaceRoot,
@@ -350,12 +360,12 @@ export const removeMirrorStatus = (ms: C.DesktopLocalMirrorWorkspaceStatus) =>
   });
 
 type PrewarmBridge = Pick<
-  C.DesktopLocalMirrorBridge,
+  DesktopLocalMirrorBridge,
   "prewarmProject" | "prewarmWorktree" | "cancelPrewarm" | "setPrewarmEnabled"
 >;
 
 type PrewarmTarget = {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly projectId: string;
   readonly workspaceRoot: string;
   readonly environmentLabel?: string | null | undefined;
@@ -486,7 +496,7 @@ export function createWebLocalMirrorPrewarmController(opts: {
 
 export function useLocalMirrorPrewarm(p: {
   readonly enabled: boolean;
-  readonly environmentId: C.EnvironmentId | null;
+  readonly environmentId: EnvironmentId | null;
   readonly environmentLabel?: string | null;
   readonly projectId: string | null;
   readonly projectWorkspaceRoot: string | null;
@@ -541,7 +551,7 @@ export function useLocalMirrorPrewarm(p: {
 
 export function useOpenInPrewarmHover(p: {
   readonly enabled: boolean;
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly environmentLabel?: string | null;
   readonly projectId?: string | null;
   readonly workspaceRoot: string | null;

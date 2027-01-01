@@ -1,13 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EDITORS,
   findCustomOpenProfile,
-  type ContextMenuItem,
   type CustomOpenProfile,
   type CustomOpenProfileId,
-  type EditorId,
-  type EnvironmentId,
-  type ContextMenuSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customOpenProfile";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
@@ -16,6 +14,8 @@ import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
+import { useFileCopy } from "./components/files/useFileCopy";
+import { editorDisplayName } from "./editorLabels";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
@@ -29,7 +29,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 export type FileContextMenuAction =
   | "reveal-in-folder"
@@ -65,8 +65,6 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
 
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
-
-const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
 
 export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
@@ -109,17 +107,11 @@ function buildFileContextMenuItems(input: {
       children: [
         ...editorIds.map((editorId) => {
           const iconImage = input.editorIcons.get(editorId);
-
-          return iconImage === undefined
-            ? {
-                id: `editor:${editorId}` as const,
-                label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-              }
-            : {
-                id: `editor:${editorId}` as const,
-                label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-                iconImage,
-              };
+          return {
+            id: `editor:${editorId}` as FileContextMenuAction,
+            label: editorDisplayName(editorId, input.resolve),
+            ...(iconImage === undefined ? {} : { iconImage }),
+          };
         }),
         ...input.capabilities.customProfiles.map((p, i) => ({
           id: `profile:${p.id}` as const,
@@ -193,6 +185,8 @@ export function useFileContextMenu(
   const editorFailureTitle = (label: string) =>
     resolve(msg`Could not open in ${{ editor: label }}`);
 
+  const copyFile = useFileCopy(environmentId);
+
   const activate = async (
     action: FileContextMenuAction,
     target: FileContextMenuTarget,
@@ -261,7 +255,7 @@ export function useFileContextMenu(
           ? resolve(msg("Could not open file"))
           : reveal
             ? resolve(msg("Unable to reveal file"))
-            : editorFailureTitle(EDITOR_LABEL_BY_ID.get(editor) ?? editor),
+            : editorFailureTitle(editorDisplayName(editor, resolve)),
       description: absolutePath,
     });
   };
@@ -283,11 +277,19 @@ export function useFileContextMenu(
   ): Promise<void> => {
     const api = readLocalApi();
     const items = buildItems(target);
-
-    if (items.length === 0 || api === undefined) return;
-    const clicked = await api.contextMenu.show(items, position, source);
-
+    const absolutePath = resolveFileContextMenuAbsolutePath(target);
+    const canCopy = copyFile !== null && absolutePath !== null && target.isDirectory !== true;
+    const menu = [
+      ...items,
+      ...(canCopy ? [{ id: "copy-file" as const, label: resolve(msg("Copy file")) }] : []),
+    ];
+    if (menu.length === 0 || api === undefined) return;
+    const clicked = await api.contextMenu.show(menu, position, source);
     if (clicked === null) return;
+    if (clicked === "copy-file") {
+      if (canCopy) copyFile(target.workspaceRoot ?? absolutePath, absolutePath);
+      return;
+    }
     await activate(clicked, target);
   };
 

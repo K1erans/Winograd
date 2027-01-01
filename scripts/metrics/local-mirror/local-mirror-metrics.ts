@@ -12,7 +12,9 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import * as Esbuild from "esbuild";
-import * as C from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLocalMirrorWorkspaceStatus } from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import { resolveLocalMirrorFsBinary } from "@t3tools/shared/localMirrorNativeHelper";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -230,12 +232,12 @@ type EngMod = {
     o: BaseOpt & {
       standbyPool: Pool;
       diagnostics: object;
-      onMirrorStateChange?: (mirrors: readonly C.DesktopLocalMirrorWorkspaceStatus[]) => void;
+      onMirrorStateChange?: (mirrors: readonly DesktopLocalMirrorWorkspaceStatus[]) => void;
     },
   ) => {
     openWorkspace(i: Record<string, string>): Promise<OkRes>;
     stopMirror(i: {
-      environmentId: C.EnvironmentId;
+      environmentId: EnvironmentId;
       workspaceRoot: string;
       removeFiles: boolean;
     }): Promise<boolean>;
@@ -340,7 +342,7 @@ async function mintTicket(origin: string, token: string) {
   return { ticket, expiresAtMillis: Number.isFinite(exp) ? exp : Date.now() + 240_000 };
 }
 
-function makeTicketBroker(origin: string, token: string, envId: C.EnvironmentId) {
+function makeTicketBroker(origin: string, token: string, envId: EnvironmentId) {
   let cached: { ticket: string; expiresAtMillis: number } | null = null;
 
   return async (req?: { forceRefresh?: boolean }) => {
@@ -698,7 +700,7 @@ async function runOnce(
     const rawEnvId = probe.headers.get(C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER);
 
     if (!rawEnvId) throw new Error(`Missing ${C.LOCAL_MIRROR_ENVIRONMENT_ID_HEADER}`);
-    const envId = C.EnvironmentId.make(rawEnvId);
+    const envId = EnvironmentId.make(rawEnvId);
     const packWarmUrl = `${origin}${C.LOCAL_MIRROR_PACK_ROUTE}?${new URLSearchParams({ workspaceRoot: fx.primaryRoot, encoding: "zstd", wave: "0", shards: "4" })}`;
 
     const measure = async (kind: "lan" | "relay", rttMs: number, mbps?: number) => {

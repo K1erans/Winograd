@@ -1,4 +1,6 @@
-import * as C from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { EditorId } from "@t3tools/contracts/editor";
+import * as C from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -51,7 +53,7 @@ export const LOCAL_LAUNCHER_IPC_METHODS = [
   DesktopIpc.makeIpcMethod({
     channel: Ch.LOCAL_LAUNCHER_PROBE_EDITORS_CHANNEL,
     payload: Schema.Undefined,
-    result: Schema.Array(C.EditorId),
+    result: Schema.Array(EditorId),
     handler: Effect.fn("desktop.ipc.localLauncher.probeEditors")(function* () {
       return yield* (yield* DesktopLocalLauncher.DesktopLocalLauncher).probeEditors;
     }),
@@ -65,7 +67,7 @@ export const LOCAL_LAUNCHER_IPC_METHODS = [
     C.DesktopOpenLocalProfileInputSchema,
     (l, i) => l.openProfile(i),
   ),
-  m(Ch.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, "copyPath", C.TrimmedNonEmptyString, (l, p) =>
+  m(Ch.LOCAL_LAUNCHER_COPY_PATH_CHANNEL, "copyPath", TrimmedNonEmptyString, (l, p) =>
     l.copyPath(p),
   ),
   m(

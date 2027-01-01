@@ -1,12 +1,11 @@
-import {
-  EnvironmentId,
-  SourceControlProviderKind,
-  ThreadId,
-  type ReviewDiffLineBreakdownInput,
-  type ReviewDiffLineBreakdownResult,
-  type ReviewDiffPreviewResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  ReviewDiffLineBreakdownInput,
+  ReviewDiffLineBreakdownResult,
+  ReviewDiffPreviewResult,
+} from "@t3tools/contracts/review";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";

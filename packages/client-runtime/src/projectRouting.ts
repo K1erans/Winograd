@@ -1,10 +1,7 @@
-import {
-  type OrchestrationMessageContext,
-  type OrchestrationV2CodingConfirmationRoute,
-  type ProjectId,
-  type ProjectRouteResult,
-  type ProjectRouteSkipReason,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2CodingConfirmationRoute } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectRouteResult, ProjectRouteSkipReason } from "@t3tools/contracts/project";
 
 /** Why an Auto first send went out as a chat without Jev's decision. */
 export type ProjectRouteNotice = ProjectRouteSkipReason;

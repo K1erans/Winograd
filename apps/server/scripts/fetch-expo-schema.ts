@@ -4,7 +4,7 @@
  * without a credential. eas-cli generates its own client from the same
  * endpoint. Run `vp run generate` afterwards to regenerate the operations.
  */
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   buildClientSchema,
   getIntrospectionQuery,
@@ -39,11 +42,11 @@ const program = Effect.gen(function* () {
   );
 
   // Sorted so a refresh diffs by what Expo changed, not by its declaration order.
-  // SAFETY: the body answers getIntrospectionQuery(), so `__schema` is an introspection schema.
-  const introspection = response.data as IntrospectionQuery;
-
-  const sdl = pipe(buildClientSchema(introspection), lexicographicSortSchema, printSchema);
-
+  const sdl = Function.pipe(
+    buildClientSchema(response.data as unknown as IntrospectionQuery),
+    lexicographicSortSchema,
+    printSchema,
+  );
   const target = path.join(import.meta.dirname, "..", "schema", "expo.graphql");
   yield* fs.makeDirectory(path.dirname(target), { recursive: true });
   yield* fs.writeFileString(target, `${sdl}\n`);

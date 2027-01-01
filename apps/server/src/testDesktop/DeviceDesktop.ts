@@ -5,13 +5,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
-  AuthStandardClientScopes,
   DesktopError,
   type DesktopAction,
   type DesktopCommandResult,
   type DeviceDesktopStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { DesktopViewers } from "./DesktopViewers.ts";
 import { DeviceGrant, pairingCode, type askHost } from "./DevicePermissions.ts";

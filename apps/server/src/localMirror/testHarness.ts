@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as C from "@t3tools/contracts";
+import * as C from "@t3tools/contracts/localMirror";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
 import * as Pack from "@t3tools/shared/localMirrorPack";
 import type { WorkspaceWatchEvent, WorkspaceWatcher } from "@t3tools/shared/localMirrorWatcher";

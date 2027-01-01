@@ -8,15 +8,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  scheduledTaskProjectIds,
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
-import { Match, Predicate } from "effect";
-import { AsyncResult } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { scheduledTaskProjectIds, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowUpDownIcon,

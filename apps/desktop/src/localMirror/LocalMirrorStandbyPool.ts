@@ -4,7 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as C from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as Ipc from "@t3tools/contracts/ipc";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Dict from "@t3tools/shared/localMirrorDictDelta";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
@@ -37,7 +39,7 @@ type Snap = LocalMirrorEntrySnapshot;
 const StandbyMetaSchema = Schema.Struct({
   version: Schema.Literal(1),
   projectId: Schema.String,
-  environmentId: C.EnvironmentId,
+  environmentId: EnvironmentId,
   sourceWorkspaceRoot: Schema.String,
   baseCommitSha: Schema.optionalKey(Schema.String),
   baseManifestRev: Schema.optionalKey(Schema.Number),
@@ -123,7 +125,7 @@ async function scanAncestor(root: string, plat: NodeJS.Platform) {
 export async function writeRecycledStandbySlotMetadata(
   cacheRoot: string,
   projectId: string,
-  environmentId: C.EnvironmentId,
+  environmentId: EnvironmentId,
   sourceWorkspaceRoot: string,
   slotPath: string,
   estimatedBytes: number,
@@ -432,7 +434,7 @@ export function createLocalMirrorStandbyPool(
 
   const warmStandby = async (
     projectId: string,
-    environmentId: C.EnvironmentId,
+    environmentId: EnvironmentId,
     sourceWorkspaceRoot: string,
     sourceLocalPath: string,
     ancestor: ReadonlyMap<string, Snap>,
@@ -491,7 +493,7 @@ export function createLocalMirrorStandbyPool(
 
   const scheduleReplenish = (
     projectId: string,
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     srcRoot: string,
     srcDir: string,
     anc: ReadonlyMap<string, Snap>,
@@ -516,7 +518,7 @@ export function createLocalMirrorStandbyPool(
     void (replenishments.add(p), p.finally(() => replenishments.delete(p)));
   };
 
-  const inspectValidSlot = async (id: string, envId: C.EnvironmentId) => {
+  const inspectValidSlot = async (id: string, envId: EnvironmentId) => {
     const slotPath = slotPathOf(id);
 
     if (!(await S.pathExists(slotPath))) return null;
@@ -620,7 +622,7 @@ export function createLocalMirrorStandbyPool(
     scheduleReplenish,
     hydrateWorktree: async (
       projectId: string,
-      envId: C.EnvironmentId,
+      envId: EnvironmentId,
       wsRoot: string,
       targetDir: string,
       anc: Map<string, Snap>,
@@ -713,7 +715,7 @@ export function createLocalMirrorStandbyPool(
     },
     prewarmWorktreeDelta: async (
       projectId: string,
-      envId: C.EnvironmentId,
+      envId: EnvironmentId,
       wsRoot: string,
       fetchDelta: (
         r: C.LocalMirrorWorktreeDeltaRequest,
@@ -818,15 +820,15 @@ export function createLocalMirrorPrewarmCoordinator(
     readonly authedFetch: S.RawFetchFn;
     readonly standbyPool: ReturnType<typeof createLocalMirrorStandbyPool>;
   } & Opt<{
-    hasActiveMirror: (envId: C.EnvironmentId, root: string) => boolean;
+    hasActiveMirror: (envId: EnvironmentId, root: string) => boolean;
     findCleanSiblingForProject: (
-      envId: C.EnvironmentId,
+      envId: EnvironmentId,
       projectId: string,
     ) => StandbySiblingSource | undefined;
     onProjectPrewarmed: (
       i: {
         readonly projectId: string;
-        readonly environmentId: C.EnvironmentId;
+        readonly environmentId: EnvironmentId;
         readonly workspaceRoot: string;
         readonly localPath: string;
         readonly ancestorMetaPath: string;
@@ -865,7 +867,7 @@ export function createLocalMirrorPrewarmCoordinator(
     platform: plat,
   });
 
-  const postJson = <T>(envId: C.EnvironmentId, path: string, body: T, signal?: AbortSignal) =>
+  const postJson = <T>(envId: EnvironmentId, path: string, body: T, signal?: AbortSignal) =>
     opts.authedFetch(envId, "POST", path, {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -873,7 +875,7 @@ export function createLocalMirrorPrewarmCoordinator(
     });
 
   const alreadyWarm = async (
-    envId: C.EnvironmentId,
+    envId: EnvironmentId,
     root: string,
     paths: { ancestorDbPath: string; localPath: string },
   ) =>
@@ -882,7 +884,7 @@ export function createLocalMirrorPrewarmCoordinator(
     );
 
   const checkSkip = async (
-    i: { readonly environmentId: C.EnvironmentId; readonly workspaceRoot: string } & Opt<{
+    i: { readonly environmentId: EnvironmentId; readonly workspaceRoot: string } & Opt<{
       environmentLabel: string;
       workspaceLabel: string;
     }>,
@@ -899,7 +901,7 @@ export function createLocalMirrorPrewarmCoordinator(
     void (scheduler.setEnabled(enabled), !enabled && hydrator.cancelAll());
 
   return {
-    prewarmProject: async (i: C.DesktopLocalMirrorPrewarmProjectInput) => {
+    prewarmProject: async (i: Ipc.DesktopLocalMirrorPrewarmProjectInput) => {
       const check = await checkSkip(i);
 
       if ("skip" in check) return check.skip;
@@ -1000,7 +1002,7 @@ export function createLocalMirrorPrewarmCoordinator(
         },
       });
     },
-    prewarmWorktree: async (i: C.DesktopLocalMirrorPrewarmWorktreeInput) => {
+    prewarmWorktree: async (i: Ipc.DesktopLocalMirrorPrewarmWorktreeInput) => {
       const check = await checkSkip(i);
 
       if ("skip" in check) return check.skip;
@@ -1028,7 +1030,7 @@ export function createLocalMirrorPrewarmCoordinator(
         },
       });
     },
-    cancelPrewarm: (i?: C.DesktopLocalMirrorCancelPrewarmInput) =>
+    cancelPrewarm: (i?: Ipc.DesktopLocalMirrorCancelPrewarmInput) =>
       scheduler.cancel(i ? { ...i } : { kind: "all" }),
     setEnabled,
     isEnabled: () => scheduler.isEnabled(),

@@ -1,12 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  TOPIC_NAME_MAX_LENGTH,
-  TopicId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, TopicId } from "@t3tools/contracts/baseSchemas";
+import { TOPIC_NAME_MAX_LENGTH } from "@t3tools/contracts/threadTopics";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";

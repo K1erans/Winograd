@@ -1,5 +1,5 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
@@ -16,7 +16,10 @@ export function isAppModalPage(pathname: string) {
 }
 
 export function isSidebarUtilityPage(pathname: string) {
-  return /^\/(pull-requests|issues|workflows)\/?$/.test(pathname);
+  return (
+    pathname.startsWith("/projects/") ||
+    /^\/(pull-requests|issues|workflows|wrapped)\/?$/.test(pathname)
+  );
 }
 
 // Pages the root route always renders without the app shell, so they are never

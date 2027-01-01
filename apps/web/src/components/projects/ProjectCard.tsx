@@ -1,6 +1,6 @@
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { useNavigate } from "@tanstack/react-router";
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, useGT, useLocale } from "gt-react";
 import { Clock3Icon, MessagesSquareIcon, MonitorIcon } from "lucide-react";
 

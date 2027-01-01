@@ -17,7 +17,7 @@ vi.mock("electron", () => ({
 import { captureNiriWindow } from "./NiriSnapShot.ts";
 import { captureLinuxWindow, getLinuxCaptureSupport } from "./LinuxSnapShot.ts";
 import * as Schema from "effect/Schema";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
 

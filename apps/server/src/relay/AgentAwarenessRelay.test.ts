@@ -6,16 +6,18 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type Project,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -392,6 +394,53 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("an approval follows its thread to a captain", () =>
+    Effect.gen(function* () {
+      const captainId = ThreadId.make("relay-captain");
+      const approval = { status: "completed" as const };
+      const own = { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null };
+      const under = {
+        rootThreadId: captainId,
+        parentThreadId: captainId,
+        relationshipToParent: "subagent" as const,
+      };
+      const shells = yield* Ref.make(
+        new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [THREAD_ID, shell(approval)],
+          [CHILD_THREAD_ID, waitingChild()],
+          [
+            captainId,
+            shell({
+              ...approval,
+              id: captainId,
+              lineage: { ...own, rootThreadId: captainId },
+              captain: { promotedAt: NOW },
+            }),
+          ],
+        ]),
+      );
+      const setShell = (next: OrchestrationV2ThreadShell) =>
+        Ref.update(shells, (current) => new Map(current).set(next.id, next));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) =>
+          Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      });
+      const last = (id: ThreadId) =>
+        publications.findLast(({ url }) => url.includes(`/threads/${id}/`))?.state?.phase ?? null;
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      assert.equal(last(THREAD_ID), "waiting_for_approval");
+      const child = waitingChild();
+      yield* setShell(shell({ ...approval, lineage: under }));
+      yield* setShell({ ...child, lineage: { ...child.lineage, rootThreadId: captainId } });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(last(captainId), "waiting_for_approval");
+    }),
+  );
+
   it.effect("alerts once while a finished subagent waits on the user to act", () =>
     Effect.gen(function* () {
       const login = { taskId: "login", kind: "command" as const, awaited: true as const };
@@ -522,6 +571,48 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 1);
       assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+    }),
+  );
+
+  it.effect("asks the user what a captain left open once its turn is over", () =>
+    Effect.gen(function* () {
+      const captain = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+        shell({ captain: { promotedAt: NOW }, ...overrides });
+      const child = waitingChild({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("child-question"),
+          kind: "user_input",
+          createdAt: DateTime.makeUnsafe(NOW),
+          blocking: true,
+        },
+      });
+      const parent = yield* Ref.make(captain({ activityRunStatus: "running" }));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) => (threadId === child.id ? Effect.succeed(child) : Ref.get(parent)),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase),
+        ["running"],
+      );
+
+      yield* Ref.set(
+        parent,
+        captain({
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+          latestRunQuiet: true,
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.isTrue(publications.at(-1)?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
+      assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
+
+      // The captain's next turn does not take the question back, or its end would ring again.
+      yield* Ref.set(parent, captain({ activityRunStatus: "running" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 2);
     }),
   );
 
@@ -721,11 +812,15 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
         const before = publications.length;
-        // A later thread event moves the thread's time without changing the wait.
+        // A model pick moves the thread's time without changing the wait.
         yield* Ref.update(currentShell, (thread) =>
           thread === null
             ? null
-            : { ...thread, updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z") },
+            : {
+                ...thread,
+                modelSelection: { ...thread.modelSelection, model: "new-model" },
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:00.013Z"),
+              },
         );
         yield* TestClock.adjust("12 minutes");
         yield* relay.drain;
@@ -808,6 +903,50 @@ describe("AgentAwarenessRelay", () => {
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase),
         ["running", "completed"],
+      );
+    }),
+  );
+
+  it.effect("publishes a side chat's result but not its running state", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const sideChat = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
+        shell({
+          lineage: {
+            rootThreadId: SECOND_THREAD_ID,
+            parentThreadId: SECOND_THREAD_ID,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+          ...overrides,
+        });
+      const latestRunCompletedAt = DateTime.makeUnsafe(NOW);
+      const publish = Effect.fnUntraced(function* (next: OrchestrationV2ThreadShell) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      const completed = sideChat({ status: "completed", latestRunCompletedAt });
+      const resumed = sideChat({ activeRunId: RunId.make("next-run") });
+      const resumeDuringHold = Effect.gen(function* () {
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        yield* publish(resumed);
+      });
+      yield* publish(sideChat());
+      // The relay never saw a result that is still held, so its next run has nothing to clear.
+      yield* resumeDuringHold;
+      assert.equal(publications.length, 0);
+      yield* publish(completed);
+      // Its next run clears the result at once, so even a quick one alerts again.
+      yield* Ref.set(currentShell, resumed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* resumeDuringHold;
+      yield* publish(sideChat({ status: "failed", latestRunCompletedAt }));
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["completed", null, "failed"],
       );
     }),
   );
@@ -906,6 +1045,35 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
     }),
+  );
+
+  it.effect.each(["completed", "failed"] as const)(
+    "alerts once per %s run when the thread's model changes",
+    (status) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const publish = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell) {
+          yield* Ref.set(currentShell, thread);
+          yield* relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* relay.drain;
+        });
+        yield* relay.publishThread(THREAD_ID);
+        const finished = shell({ status, latestRunId: RunId.make("first") });
+        yield* publish(finished);
+        const switched = {
+          ...finished,
+          modelSelection: { ...finished.modelSelection, model: "new-model" },
+        };
+        yield* publish(switched);
+        const results = () => publications.filter((p) => p.state?.phase === status);
+        assert.equal(results().length, 1);
+
+        // The next run can finish before the relay observes its running phase.
+        yield* publish({ ...switched, latestRunId: RunId.make("second") });
+        assert.equal(results().length, 2);
+        assert.equal(results()[1]?.state?.modelTitle, "new-model");
+      }),
   );
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>

@@ -1,10 +1,25 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import * as C from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type {
+  DesktopLocalMirrorConflictDiffResult,
+  DesktopLocalMirrorConflictResolutionAction,
+  DesktopLocalMirrorFileStatus,
+  DesktopLocalMirrorWorkspaceConflict,
+  DesktopLocalMirrorWorkspaceStatus,
+} from "@t3tools/contracts/ipc";
+import {
+  DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES,
+  LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES,
+  type LocalMirrorSkippedLargeFile,
+} from "@t3tools/contracts/localMirror";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { addDirectoryExclusionGlob } from "@t3tools/shared/localMirrorFilter";
 import { relativePathWithinWorkspace } from "@t3tools/shared/localMirrorPath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 import { T, part, plural, useGT, useMessages, Var } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -74,7 +89,7 @@ import { toastManager } from "../ui/toast";
 
 export const LOCAL_MIRROR_FOCUS_CONFLICTS_EVENT = "t3-local-mirror-focus-conflicts" as const;
 
-type FocusDetail = { readonly environmentId: C.EnvironmentId; readonly workspaceRoot: string };
+type FocusDetail = { readonly environmentId: EnvironmentId; readonly workspaceRoot: string };
 
 type BadgeVariant = "outline" | "error" | "warning" | "secondary" | "info" | "success";
 
@@ -92,8 +107,8 @@ function focusConflicts(detail: FocusDetail) {
 }
 
 function presentStatus(
-  mirror: C.DesktopLocalMirrorWorkspaceStatus | null,
-  file: C.DesktopLocalMirrorFileStatus | null,
+  mirror: DesktopLocalMirrorWorkspaceStatus | null,
+  file: DesktopLocalMirrorFileStatus | null,
   writeDenied: boolean,
   gt: Gt,
   compact = false,
@@ -170,7 +185,7 @@ function presentStatus(
 }
 
 export function describeMirrorBadge(
-  mirror: C.DesktopLocalMirrorWorkspaceStatus | null,
+  mirror: DesktopLocalMirrorWorkspaceStatus | null,
   gt: Gt,
   dirty = false,
 ): readonly [BadgeVariant, string] {
@@ -184,14 +199,14 @@ export function describeMirrorBadge(
 }
 
 export function LocalMirrorStatusBadge(props: {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly targetPath: string | null;
   readonly workspaceRoot: string | null;
   readonly isFile: boolean;
 }) {
   const { environmentId: envId, targetPath, workspaceRoot, isFile } = props;
   const gt = useGT();
-  const writeDenied = useEnvironmentScopeDenied(envId, C.AuthFilesystemWriteScope);
+  const writeDenied = useEnvironmentScopeDenied(envId, AuthFilesystemWriteScope);
   const { mirrors, files } = LM.useLocalMirrorSnapshot();
   const root = targetPath ? workspaceRoot || (!isFile ? targetPath : null) : null;
   const mirror = LM.findLocalMirror(mirrors, envId, root);
@@ -229,7 +244,7 @@ export function LocalMirrorStatusBadge(props: {
 }
 
 export function LocalMirrorDropdownItems(p: {
-  readonly mirror: C.DesktopLocalMirrorWorkspaceStatus;
+  readonly mirror: DesktopLocalMirrorWorkspaceStatus;
   readonly density?: "default" | "touch";
 }) {
   const { mirror, density = "default" } = p;
@@ -305,10 +320,10 @@ export function LocalMirrorDropdownItems(p: {
 }
 
 export function LocalMirrorSkippedFilesControl(p: {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly environmentLabel?: string | null;
   readonly workspaceRoot: string;
-  readonly skippedFiles: readonly C.LocalMirrorSkippedLargeFile[];
+  readonly skippedFiles: readonly LocalMirrorSkippedLargeFile[];
 }) {
   const gt = useGT();
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -360,7 +375,7 @@ export function LocalMirrorSkippedFilesControl(p: {
           </p>
           <ul className="max-h-64 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70">
             {p.skippedFiles.map((f) => {
-              const big = f.sizeBytes > C.LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES;
+              const big = f.sizeBytes > LOCAL_MIRROR_MAX_SINGLE_FILE_BYTES;
               const size = formatBytes(f.sizeBytes);
               const busy = downloading === f.relativePath;
 
@@ -405,24 +420,22 @@ const diffLineClass = (l: string) =>
         : "text-foreground";
 
 export function LocalMirrorConflictPanel(p: {
-  readonly environmentId: C.EnvironmentId;
+  readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string | null;
 }) {
   const { environmentId, workspaceRoot } = p;
   const gt = useGT();
 
-  const [mirrorStatus, setMirrorStatus] = useState<C.DesktopLocalMirrorWorkspaceStatus | null>(
-    null,
-  );
+  const [mirrorStatus, setMirrorStatus] = useState<DesktopLocalMirrorWorkspaceStatus | null>(null);
 
   const [expanded, setExpanded] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [dm, setDm] = useState<{
-    conflict: C.DesktopLocalMirrorWorkspaceConflict;
+    conflict: DesktopLocalMirrorWorkspaceConflict;
     loading: boolean;
-    result: C.DesktopLocalMirrorConflictDiffResult | null;
+    result: DesktopLocalMirrorConflictDiffResult | null;
   } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Desktop IPC mirror status and focus-conflicts event for active workspace
@@ -469,7 +482,7 @@ export function LocalMirrorConflictPanel(p: {
 
   if (!workspaceRoot || (conflicts.length === 0 && breaker === null)) return null;
 
-  const reasonLabel: Record<C.DesktopLocalMirrorWorkspaceConflict["reason"], string> = {
+  const reasonLabel: Record<DesktopLocalMirrorWorkspaceConflict["reason"], string> = {
     "modify-delete-local": gt`Deleted remotely`,
     "modify-delete-remote": gt`Deleted locally`,
     "type-mismatch": gt`Type mismatch`,
@@ -497,7 +510,7 @@ export function LocalMirrorConflictPanel(p: {
     else if (res?.ok) onOk?.();
   };
 
-  const openDiff = (c: C.DesktopLocalMirrorWorkspaceConflict) => {
+  const openDiff = (c: DesktopLocalMirrorWorkspaceConflict) => {
     if (!lm?.getConflictDiff) return;
     setDm({ conflict: c, loading: true, result: null });
     void lm
@@ -505,11 +518,11 @@ export function LocalMirrorConflictPanel(p: {
       .then((result) => setDm({ conflict: c, loading: false, result }));
   };
 
-  const renderActions = (c: C.DesktopLocalMirrorWorkspaceConflict) => {
+  const renderActions = (c: DesktopLocalMirrorWorkspaceConflict) => {
     const md = c.reason.startsWith("modify-delete");
     const busy = busyKey === c.relativePath;
 
-    const act = (action: C.DesktopLocalMirrorConflictResolutionAction) =>
+    const act = (action: DesktopLocalMirrorConflictResolutionAction) =>
       void runAction(
         c.relativePath,
         () => lm?.resolveConflict?.({ ...id, relativePath: c.relativePath, action }),
@@ -753,11 +766,11 @@ export function LocalMirrorSafetyValveDialogHost() {
 
     const curF = settings
       ? resolveProjectSettings(settings, projId).settings.localMirrorFilter
-      : C.DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
+      : DEFAULT_LOCAL_MIRROR_FILTER_OVERRIDES;
 
     const nextFilter = addDirectoryExclusionGlob(curF, directoryPath);
 
-    const patch: C.ServerSettingsPatch =
+    const patch: ServerSettingsPatch =
       projId !== null
         ? {
             projectSettingsOverrides: {
@@ -769,7 +782,7 @@ export function LocalMirrorSafetyValveDialogHost() {
           }
         : { localMirrorFilter: nextFilter };
 
-    const canWrite = readEnvironmentScope(environmentId, C.AuthSettingsWriteScope);
+    const canWrite = readEnvironmentScope(environmentId, AuthSettingsWriteScope);
 
     const res = canWrite
       ? await runAtomCommand(
@@ -892,7 +905,7 @@ export function useCommandPaletteLocalMirrorItems({
   activeWorkspace: ws,
 }: {
   readonly activeWorkspace: {
-    readonly environmentId: C.EnvironmentId;
+    readonly environmentId: EnvironmentId;
     readonly workspaceRoot: string;
   } | null;
 }) {
@@ -909,7 +922,7 @@ export function useCommandPaletteLocalMirrorItems({
   const openIn = useOpenInDispatch(ws?.environmentId ?? null, "open workspace locally");
   const [preferredEditor] = usePreferredEditor(openIn.desktopLocalEditors);
   const lm = typeof window !== "undefined" ? window.desktopBridge?.localMirror : undefined;
-  const editor: C.EditorId = preferredEditor ?? openIn.desktopLocalEditors[0] ?? "file-manager";
+  const editor: EditorId = preferredEditor ?? openIn.desktopLocalEditors[0] ?? "file-manager";
   const wsDesc = ws ? { description: fileDisplayName(ws.workspaceRoot) } : undefined;
 
   const copyToast = async (p: string, title: string) => {
@@ -965,7 +978,7 @@ export function useCommandPaletteLocalMirrorItems({
   if (!lm || (mirrors.length === 0 && localMirrorActions.length === 0))
     return { localMirrorItem: null, localMirrorActions };
 
-  const toSubmenu = (m: C.DesktopLocalMirrorWorkspaceStatus): CP.CommandPaletteSubmenuItem => {
+  const toSubmenu = (m: DesktopLocalMirrorWorkspaceStatus): CP.CommandPaletteSubmenuItem => {
     const name = fileDisplayName(m.workspaceRoot);
 
     const env =

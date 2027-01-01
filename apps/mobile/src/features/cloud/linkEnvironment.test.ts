@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Layer from "effect/Layer";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RelayMobileClientId } from "@t3tools/contracts/relay";
 import {
   EnvironmentSupervisor,
@@ -15,7 +15,7 @@ import {
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t3tools/client-runtime/rpc";
 import * as Data from "effect/Data";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 const { Bearer: bearerAuthorization } =
   Data.taggedEnum<NonNullable<PreparedConnection["httpAuthorization"]>>();

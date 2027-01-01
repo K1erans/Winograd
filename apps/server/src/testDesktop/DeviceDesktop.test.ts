@@ -3,7 +3,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { AuthSessionId, AuthStandardClientScopes, type DesktopInput } from "@t3tools/contracts";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import { expect, it } from "vite-plus/test";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { DeviceDesktop, connectKey } from "./DeviceDesktop.ts";

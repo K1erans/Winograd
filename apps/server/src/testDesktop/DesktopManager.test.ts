@@ -4,7 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { ProjectId, ThreadId, type DesktopAction } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopAction } from "@t3tools/contracts/testDesktop";
 import { expect, it } from "vite-plus/test";
 import { DesktopManager } from "./DesktopManager.ts";
 

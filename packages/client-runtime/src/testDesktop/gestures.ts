@@ -1,4 +1,4 @@
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 
 /** CSS px from the top left of the canvas's untransformed box. */
 export type Point = { x: number; y: number };

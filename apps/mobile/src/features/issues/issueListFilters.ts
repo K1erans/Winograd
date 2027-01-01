@@ -1,5 +1,5 @@
 import type { IssueListFilters, IssueProjectFilter } from "@t3tools/client-runtime/issue-list";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 export { issueSearchQuery } from "@t3tools/client-runtime/issue-list";
 

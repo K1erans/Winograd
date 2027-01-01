@@ -10,10 +10,11 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import type { DevicePlatform } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { Predicate, Match } from "effect";
+import * as Predicate from "effect/Predicate";
+import * as Match from "effect/Match";
 
 import { avcCodecString, scanAccessUnit } from "./avc.ts";
 

@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as C from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as C from "@t3tools/contracts/localMirror";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { LOCAL_MIRROR_PACK_FRAME_KIND as K } from "@t3tools/shared/localMirrorPack";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -134,10 +135,10 @@ const runSafetyValve = (svRoot: string) =>
   }).pipe(Effect.provide(H.makeMirrorServicesLayer([svRoot], { maxSingleFileBytes: 4096 })));
 
 const runFilterResolverCheck = (rootA: string, rootB: string) => {
-  const pA = C.ProjectId.make("project-a");
-  const pB = C.ProjectId.make("project-b");
+  const pA = ProjectId.make("project-a");
+  const pB = ProjectId.make("project-b");
 
-  const sh = (id: C.ProjectId, title: string, workspaceRoot: string) => ({
+  const sh = (id: ProjectId, title: string, workspaceRoot: string) => ({
     id,
     title,
     workspaceRoot,

@@ -1,4 +1,4 @@
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import {
   DesktopMedia,
   type DesktopPing,

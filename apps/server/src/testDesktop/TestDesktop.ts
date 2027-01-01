@@ -1,12 +1,12 @@
 import * as Schema from "effect/Schema";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopError,
   type DesktopCommandInput,
   type DesktopCommandResult,
   type DesktopState,
   type DesktopInventory,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/testDesktop";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

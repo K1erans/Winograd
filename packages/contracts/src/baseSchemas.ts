@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { Predicate } from "effect";
+import * as Predicate from "effect/Predicate";
 
 // Hermes copies the string on every `trim()`, even when nothing changes.
 // Returning the original keeps repeated IDs shared after decode.

@@ -2,11 +2,14 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, type SourceControlDiscoveryResult } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { SourceControlDiscoveryResult } from "@t3tools/contracts/sourceControl";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette } from "./CommandPaletteHost";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
@@ -14,7 +17,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 const createdProject = AsyncResult.success({
   projectId: "project-created",
@@ -29,6 +32,7 @@ const scopes = vi.hoisted(() => ({
   lookupRepository: vi.fn(),
   hasRemote: false,
   projects: [] as EnvironmentProject[],
+  remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
@@ -57,6 +61,7 @@ const setup = (
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
   scopes.projects = [];
+  scopes.remoteProviders = [];
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
@@ -73,12 +78,15 @@ vi.mock("@effect/atom-react", async (original) => ({
   useAtomValue: <TAtom,>(atom: TAtom) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
-
 vi.mock("../remoteOpen", async (original) => ({
   ...(await original<typeof import("../remoteOpen")>()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }),
 }));
 
+vi.mock("./ProjectFavicon", async (original) => ({
+  ...(await original<typeof import("./ProjectFavicon")>()),
+  ProjectFavicon: () => null,
+}));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
@@ -132,63 +140,46 @@ vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: <TFamily,>(family: TFamily) =>
     family === sourceControlEnvironment.repository ? scopes.lookupRepository : scopes.browse,
 }));
-
-vi.mock("../state/environments", async (original) => {
-  const { BearerConnectionTarget, PrimaryConnectionTarget } =
-    await import("@t3tools/client-runtime/connection");
-
-  return {
-    ...(await original<typeof import("../state/environments")>()),
-    useEnvironments: () => ({
-      environments: [
-        {
-          environmentId: "local",
-          label: "Local",
-          connection: { phase: "connected" },
-          entry: {
-            target: new PrimaryConnectionTarget({
-              environmentId: EnvironmentId.make("local"),
-              label: "Local",
-              httpBaseUrl: "http://localhost:1",
-              wsBaseUrl: "ws://localhost:1",
-            }),
-          },
-          serverConfig: {
-            environment: {
-              platform: { os: "linux" },
-              capabilities: { projectCloneTracking: true },
-            },
-            settings: { addProjectBaseDirectory: "/workspace/" },
-            newProjectsRoot: "/workspace/",
-          },
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  useEnvironments: () => ({
+    environments: [
+      {
+        environmentId: "local",
+        label: "Local",
+        connection: { phase: "connected" },
+        entry: { target: { _tag: "PrimaryConnectionTarget" } },
+        serverConfig: {
+          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          settings: { addProjectBaseDirectory: "/workspace/" },
+          newProjectsRoot: "/workspace/",
+          providers: [],
         },
-        ...(scopes.hasRemote
-          ? [
-              {
-                environmentId: "remote",
-                label: "Build machine",
-                connection: { phase: "connected" },
-                entry: {
-                  target: new BearerConnectionTarget({
-                    environmentId: EnvironmentId.make("remote"),
-                    label: "Build machine",
-                    connectionId: "saved:remote",
-                  }),
-                },
-                serverConfig: {
-                  environment: { platform: { os: "linux" }, capabilities: {} },
-                  settings: { addProjectBaseDirectory: "/remote/" },
-                },
+      },
+      ...(scopes.hasRemote
+        ? [
+            {
+              environmentId: "remote",
+              label: "Build machine",
+              connection: { phase: "connected" },
+              entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
+              serverConfig: {
+                environment: { platform: { os: "linux" }, capabilities: {} },
+                settings: { addProjectBaseDirectory: "/remote/" },
+                providers: scopes.remoteProviders,
               },
-            ]
-          : []),
-      ],
-    }),
-    usePrimaryEnvironmentId: () => "local",
-    useEnvironmentProviders: () => new Map(),
-  };
-});
-
+            },
+          ]
+        : []),
+    ],
+  }),
+  usePrimaryEnvironmentId: () => "local",
+  useEnvironmentProviders: () =>
+    new Map([
+      ["local", []],
+      ["remote", scopes.remoteProviders],
+    ]),
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => scopes.projects,
@@ -348,4 +339,55 @@ it.each([
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
   );
+});
+
+it("starts a grouped project's thread on the checkout whose machine has a usable provider", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.remoteProviders = [
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-13T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  const checkout = {
+    id: ProjectId.make("demo-local"),
+    environmentId,
+    title: "demo",
+    workspaceRoot: "/workspace/demo",
+    repositoryIdentity: {
+      canonicalKey: "github.com/example/demo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/demo.git",
+      },
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-12-13T00:00:00.000Z",
+    updatedAt: "2026-12-13T00:00:00.000Z",
+  } satisfies EnvironmentProject;
+  const usable = {
+    ...checkout,
+    id: ProjectId.make("demo-remote"),
+    environmentId: EnvironmentId.make("remote"),
+    workspaceRoot: "/remote/demo",
+  };
+  scopes.projects = [checkout, usable];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("option", { name: /demo/ }).click();
+
+  await vi.waitFor(() => expect(scopes.openDraft).toHaveBeenCalledOnce());
+  expect(scopes.openDraft).toHaveBeenCalledWith(scopeProjectRef(usable.environmentId, usable.id));
 });

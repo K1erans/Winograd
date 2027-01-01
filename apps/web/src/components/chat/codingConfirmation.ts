@@ -1,13 +1,14 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type OrchestrationV2CodingConfirmation,
-  type OrchestrationV2CodingConfirmationRoute,
-  type ProjectId,
-  type ProjectSettingsOverrides,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2CodingConfirmation,
+  OrchestrationV2CodingConfirmationRoute,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ProjectSettingsOverrides,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

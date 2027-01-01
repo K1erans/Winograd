@@ -6,14 +6,16 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Checkpoint,
-  OrchestrationV2ThreadShellJson,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Checkpoint,
+  OrchestrationV2ThreadShellJson,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -187,7 +189,7 @@ const changedFilesOnEveryPath = Effect.fn("changedFilesOnEveryPath")(function* (
   });
 });
 
-const everyPath = <A>(value: A) => [value, value, value, value];
+const everyPath = <const A>(value: A) => [value, value, value, value];
 
 it.effect("a thread without file changes leaves hasChangedFiles off the wire", () =>
   Effect.gen(function* () {

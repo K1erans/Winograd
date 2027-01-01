@@ -1,4 +1,4 @@
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import { expect, test } from "vite-plus/test";
 import { createGestures, type GestureEvent } from "./gestures.ts";
 

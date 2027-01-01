@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- Browser and mobile WebView media run outside the Effect runtime.
 import * as Predicate from "effect/Predicate";
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 import type { DesktopServerStats } from "@t3tools/contracts/desktop-media";
 import { supportsDesktopAV1 } from "./decoder.ts";
 import { bindDesktopInput } from "./input.ts";

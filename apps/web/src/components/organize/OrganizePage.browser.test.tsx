@@ -1,18 +1,17 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   OrganizeGroupId,
-  ProjectId,
-  ThreadId,
   type OrganizeBoard,
   type OrganizeChat,
   type OrganizeGroup,
   type OrganizePreview,
   type OrganizeSweepStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/organize";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi, type Mock } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 

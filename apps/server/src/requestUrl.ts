@@ -2,7 +2,7 @@ import * as NodeNet from "node:net";
 
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import { HttpServerRequest } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 function normalizePeerIp(raw: string | null | undefined): string | undefined {
   if (!raw) return undefined;

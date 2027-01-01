@@ -1,4 +1,4 @@
-import type { DesktopInput } from "@t3tools/contracts";
+import type { DesktopInput } from "@t3tools/contracts/testDesktop";
 
 /** Presses `code` with sticky `modifiers` held, releasing them in reverse order. */
 export function pressDesktopKey(

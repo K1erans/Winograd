@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type * as C from "@t3tools/contracts";
+import type * as C from "@t3tools/contracts/localMirror";
 import * as Filter from "@t3tools/shared/localMirrorFilter";
 import * as FsTr from "@t3tools/shared/localMirrorFsTranslation";
 import { errnoCode } from "@t3tools/shared/localMirrorPath";
