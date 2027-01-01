@@ -122,6 +122,7 @@ import {
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
+import { contextMenuSourceOf } from "../contextMenuSource";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -2214,9 +2215,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
+  const captainThreadKeys = new Set(captainThreads.map(threadShellKey));
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
-  if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
+  if (
+    renamingThreadKey !== null &&
+    !orderedThreadKeys.includes(renamingThreadKey) &&
+    !captainThreadKeys.has(renamingThreadKey)
+  ) {
     setRenamingThreadRef(null);
   }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
@@ -2361,6 +2367,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const captainThreadsRef = useRef(captainThreads);
+  const pinnedSectionThreadKeys = new Set([
+    ...visiblePinnedThreads.map(threadShellKey),
+    ...folders.flatMap((folder) =>
+      folder.root.pinned && !folder.root.archived ? folder.threads.map(threadShellKey) : [],
+    ),
+  ]);
+  const pinnedSectionThreadKeysRef = useRef(pinnedSectionThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -2645,28 +2659,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     wrap = true,
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
-    const shell = threadByKeyRef.current.get(threadKey);
+    const captainThreadsSnapshot = captainThreadsRef.current;
+    const captainThreadByKey = new Map(
+      captainThreadsSnapshot.map((thread) => [threadShellKey(thread), thread] as const),
+    );
+    const shell = threadByKeyRef.current.get(threadKey) ?? captainThreadByKey.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
-
-    const nextCardRefs =
-      currentIndex === -1
-        ? []
+    const targetKey = anchorKey ?? threadKey;
+    const currentIndex = orderedKeys.indexOf(targetKey);
+    const captainKeys = captainThreadsSnapshot.map(threadShellKey);
+    const captainIndex = currentIndex === -1 ? captainKeys.indexOf(targetKey) : -1;
+    const pinnedSectionKeys = pinnedSectionThreadKeysRef.current;
+    const firstNonPinnedIndex = orderedKeys.findIndex((key) => !pinnedSectionKeys.has(key));
+    const botsInsertIndex = firstNonPinnedIndex === -1 ? orderedKeys.length : firstNonPinnedIndex;
+    const displayedOrder =
+      captainIndex === -1
+        ? orderedKeys
         : [
+            ...orderedKeys.slice(0, botsInsertIndex),
+            ...captainKeys,
+            ...orderedKeys.slice(botsInsertIndex),
+          ];
+
+    const candidateKeys =
+      currentIndex !== -1
+        ? [
             ...orderedKeys.slice(currentIndex + 1),
             ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
-          ].flatMap((key) => {
-            const thread = threadByKeyRef.current.get(key);
-            return thread &&
-              !settledKeys.has(key) &&
-              !snoozedKeys.has(key) &&
-              !coParkingKeys?.has(key)
-              ? [scopeThreadRef(thread.environmentId, thread.id)]
-              : [];
-          });
+          ]
+        : captainIndex !== -1
+          ? [
+              ...displayedOrder.slice(botsInsertIndex + captainIndex + 1),
+              ...(wrap ? displayedOrder.slice(0, botsInsertIndex + captainIndex) : []),
+            ]
+          : [];
+
+    const nextCardRefs = candidateKeys.flatMap((key) => {
+      const thread = threadByKeyRef.current.get(key) ?? captainThreadByKey.get(key);
+      return thread && !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key)
+        ? [scopeThreadRef(thread.environmentId, thread.id)]
+        : [];
+    });
     return () => {
       // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
@@ -3105,6 +3141,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
+    captainThreadsRef.current = captainThreads;
+    pinnedSectionThreadKeysRef.current = pinnedSectionThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
@@ -4445,7 +4483,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          captainThreadsRef.current.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          readThreadShell(threadRef);
 
         if (!thread) return;
 
@@ -4704,6 +4744,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
 
             return;
+          case "project-settings": {
+            const projectGroup = projectGroupsRef.current.find((group) =>
+              group.memberProjectRefs.some(
+                (ref) =>
+                  ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+              ),
+            );
+            if (projectGroup) {
+              openProjectSettings(
+                projectGroup,
+                scopeProjectRef(thread.environmentId, thread.projectId),
+              );
+            }
+
+            return;
+          }
           case "archive": {
             if (confirmThreadArchive) {
               const confirmed = await settlePromise(() =>
@@ -5124,6 +5180,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
 
+  const showBotsSection = sidebarLens === "threads" && !isSearchingThreads && !showRecentSearches;
+  const renderBotsSectionInList = showBotsSection && showThreadList && sidebarListItems.length > 0;
+  const botsSectionElement = showBotsSection ? (
+    <SidebarBotsSection
+      captainThreads={captainThreads}
+      projectDisplayNameByKey={projectDisplayNameByKey}
+      scratchProjectKeys={scratchProjectKeys}
+      routeThreadKey={routeRowThreadKey}
+      renamingThreadKey={renamingThreadKey}
+      renamingTitle={renamingTitle}
+      disabled={captainProjectOptions.length === 0}
+      onRequestNewCaptain={() => {
+        const scopedGroup = scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined;
+        const scopedProjectKey =
+          scopedGroup === undefined
+            ? null
+            : (() => {
+                const [entry] = buildSidebarProjectPickerEntries({
+                  groups: [scopedGroup],
+                  preferredProjectRef: preferredCaptainProjectRef,
+                });
+                const target = entry?.targetProject ?? scopedGroup;
+                return `${target.environmentId}:${target.id}`;
+              })();
+        setNewCaptainDialog({ initialProjectKey: scopedProjectKey });
+      }}
+      onSelectCaptain={(thread) => {
+        if (isMobile) setOpenMobile(false);
+        navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
+      }}
+      onStartRename={startThreadRename}
+      onRenameTitleChange={setRenamingTitle}
+      onCommitRename={commitThreadRename}
+      onCancelRename={cancelThreadRename}
+      onCaptainContextMenu={(thread, event) => {
+        event.preventDefault();
+        handleThreadContextMenu(
+          scopeThreadRef(thread.environmentId, thread.id),
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        );
+      }}
+    />
+  ) : null;
+
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -5374,43 +5475,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </p>
             )
           ) : null}
-          {sidebarLens === "threads" && !isSearchingThreads && !showRecentSearches ? (
-            <SidebarBotsSection
-              captainThreads={captainThreads}
-              projectDisplayNameByKey={projectDisplayNameByKey}
-              scratchProjectKeys={scratchProjectKeys}
-              routeThreadKey={routeRowThreadKey}
-              disabled={captainProjectOptions.length === 0}
-              onRequestNewCaptain={() => {
-                const scopedGroup =
-                  scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined;
-                const scopedProjectKey =
-                  scopedGroup === undefined
-                    ? null
-                    : (() => {
-                        const [entry] = buildSidebarProjectPickerEntries({
-                          groups: [scopedGroup],
-                          preferredProjectRef: preferredCaptainProjectRef,
-                        });
-                        const target = entry?.targetProject ?? scopedGroup;
-                        return `${target.environmentId}:${target.id}`;
-                      })();
-                setNewCaptainDialog({ initialProjectKey: scopedProjectKey });
-              }}
-              onSelectCaptain={(thread) => {
-                if (isMobile) setOpenMobile(false);
-                navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
-              }}
-              onCaptainContextMenu={(thread, event) => {
-                event.preventDefault();
-                handleThreadContextMenu(
-                  scopeThreadRef(thread.environmentId, thread.id),
-                  { x: event.clientX, y: event.clientY },
-                  "mouse",
-                );
-              }}
-            />
-          ) : null}
+          {!renderBotsSectionInList ? botsSectionElement : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
@@ -5463,14 +5528,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) : (
                 <T>No threads yet</T>
               )}
-            </div>
-          ) : null}
-          {sidebarLens === "threads" &&
-          !isSearchingThreads &&
-          !showRecentSearches &&
-          showThreadList ? (
-            <div className="px-(--sidebar-row-content-inset) py-1 text-xs font-medium text-sidebar-muted-foreground">
-              <T>Threads</T>
             </div>
           ) : null}
           {sidebarLens === "threads" && showThreadList ? (
@@ -5786,7 +5843,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
 
                       if (item.marker === "active-placeholder") {
+                        let botsInserted = !renderBotsSectionInList;
                         let recentsLabelled = !hasPinnedSection;
+                        let threadsLabelled = hasPinnedSection;
+                        const pushBotsSection = () => {
+                          if (botsInserted || botsSectionElement === null) return;
+                          botsInserted = true;
+                          items.push(
+                            <li
+                              key="sidebar-bots"
+                              className={cn("list-none", hasPinnedSection && "mt-2")}
+                            >
+                              {botsSectionElement}
+                            </li>,
+                          );
+                        };
+                        const pushThreadsLabel = () => {
+                          if (threadsLabelled) return;
+                          threadsLabelled = true;
+                          items.push(
+                            <li
+                              key="threads-label"
+                              className="list-none px-(--sidebar-row-content-inset) py-1 text-xs font-medium text-sidebar-muted-foreground"
+                            >
+                              <T>Threads</T>
+                            </li>,
+                          );
+                        };
                         const { topLevelZone } = projectNesting;
 
                         if (topLevelZone !== null) {
@@ -5800,14 +5883,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const { group, fold, depth } = folder;
                           const showMore = folder.hiddenCount > 0;
 
-                          if (!recentsLabelled && !(folder.root.pinned && !folder.root.archived)) {
-                            recentsLabelled = true;
-                            items.push(
-                              <SidebarSectionLabel
-                                key="recents-label"
-                                label={gt({ context: "sidebar section" })`Recents`}
-                              />,
-                            );
+                          if (!(folder.root.pinned && !folder.root.archived)) {
+                            pushBotsSection();
+
+                            if (!recentsLabelled) {
+                              recentsLabelled = true;
+                              items.push(
+                                <SidebarSectionLabel
+                                  key="recents-label"
+                                  label={gt({ context: "sidebar section" })`Recents`}
+                                />,
+                              );
+                            } else {
+                              pushThreadsLabel();
+                            }
                           }
 
                           items.push(
@@ -5906,6 +5995,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
+                        }
+
+                        pushBotsSection();
+
+                        if (!hasPinnedSection && topicItems.length > 0) {
+                          pushThreadsLabel();
                         }
 
                         items.push(
