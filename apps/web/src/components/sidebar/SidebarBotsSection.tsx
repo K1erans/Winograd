@@ -320,17 +320,15 @@ export function SidebarNewCaptainDialog({
     if (submitting || selectedProject === null || !selectedProject.captainModeEnabled) return;
 
     setSubmitting(true);
-    try {
-      const created = await onCreate({
-        projectOption: selectedProject,
-        avatar,
-        prompt,
-        interactionMode,
-      });
-      if (created) onClose();
-    } finally {
-      setSubmitting(false);
-    }
+    const created = await onCreate({
+      projectOption: selectedProject,
+      avatar,
+      prompt,
+      interactionMode,
+    }).catch(() => false);
+    setSubmitting(false);
+
+    if (created) onClose();
   };
 
   return (
