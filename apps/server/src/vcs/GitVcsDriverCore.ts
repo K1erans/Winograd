@@ -76,7 +76,8 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
-  serverGitConfigEnv,
+  gitConfigEnvWithBase,
+  serverGitConfigEnvWithBase,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
@@ -1700,9 +1701,12 @@ const collectOutput = Effect.fnUntraced(function* (
 /** Windows Git needs core.longpaths beyond MAX_PATH (260); OS LongPathsEnabled alone is insufficient. */
 const windowsLongPathConfigEnv = (
   platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
+  baseEnv: NodeJS.ProcessEnv,
+  overrideEnv: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv =>
-  platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
+  platform === "win32"
+    ? gitConfigEnvWithBase(baseEnv, overrideEnv, "core.longpaths", "true", platform)
+    : {};
 
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -2056,28 +2060,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
         );
         const hostEnv = yield* HostProcess.Environment;
-        const baseEnv = {
-          ...hostEnv,
+        const useExtendEnv = hostEnv === process.env;
+        const envOverrides: NodeJS.ProcessEnv = {
           ...unsetInheritedRepositoryEnv(hostEnv, hostPlatform),
           // Concurrent status polls must not take index.lock to save refreshed indexes.
           GIT_OPTIONAL_LOCKS: "0",
           ...input.env,
           ...trace2Monitor.env,
         };
-        const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        Object.assign(
+          envOverrides,
+          serverGitConfigEnvWithBase(hostEnv, envOverrides, hostPlatform),
+        );
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
-        const env = { ...serverEnv };
         for (const name of limits?.off ?? []) {
-          Object.assign(env, gitConfigEnv(env, `hook.${name}.enabled`, "false", hostPlatform));
+          Object.assign(
+            envOverrides,
+            gitConfigEnvWithBase(
+              hostEnv,
+              envOverrides,
+              `hook.${name}.enabled`,
+              "false",
+              hostPlatform,
+            ),
+          );
         }
         // On the command line, which every Git reads and which wins over all other configuration.
         const spawnArgs =
           limits === undefined
             ? commandInput.args
             : ["-c", `core.hooksPath=${limits.hooksPath}`, ...commandInput.args];
-        const spawnEnv = { ...env, ...windowsLongPathConfigEnv(hostPlatform, env) };
-        const resolved = yield* resolveSpawnCommand("git", [], { env: spawnEnv });
+        if (hostPlatform === "win32") {
+          Object.assign(
+            envOverrides,
+            windowsLongPathConfigEnv(hostPlatform, hostEnv, envOverrides),
+          );
+        }
+        const spawnEnvOptions = useExtendEnv
+          ? { env: envOverrides, extendEnv: true as const }
+          : { env: Object.assign({}, hostEnv, envOverrides) };
+        const resolved = yield* resolveSpawnCommand("git", [], spawnEnvOptions);
         const spawnError = (cause: unknown) =>
           new GitCommandError({
             ...gitCommandContext(commandInput),
@@ -2098,7 +2121,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .spawn(
             ChildProcess.make(spawnCommand, spawnCommandArgs, {
               cwd: commandInput.cwd,
-              env: spawnEnv,
+              ...spawnEnvOptions,
               // SIGTERM first lets git remove its lock files; SIGKILL ends one that ignores it.
               forceKillAfter: "1 second",
               ...(runsGitWithoutConsole(hostPlatform, executable, commandInput.args)
@@ -12364,22 +12387,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
     const hostEnv = yield* HostProcess.Environment;
-    const lowSpeedLimitEnv = gitConfigEnv(
-      { ...hostEnv, ...options.env },
+    const lowSpeedLimitEnv = gitConfigEnvWithBase(
+      hostEnv,
+      options.env,
       "http.lowSpeedLimit",
       FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
       hostPlatform,
     );
-    const stallBoundedEnv = {
+    const stallBoundedEnv: NodeJS.ProcessEnv = {
       ...options.env,
       ...lowSpeedLimitEnv,
-      ...gitConfigEnv(
-        { ...hostEnv, ...options.env, ...lowSpeedLimitEnv },
+    };
+    Object.assign(
+      stallBoundedEnv,
+      gitConfigEnvWithBase(
+        hostEnv,
+        stallBoundedEnv,
         "http.lowSpeedTime",
         FETCH_REMOTE_LOW_SPEED_SECONDS,
         hostPlatform,
       ),
-    };
+    );
     const runFetch = (fetchArgs: readonly string[]) => {
       const run = (env: NodeJS.ProcessEnv) =>
         executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {

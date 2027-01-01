@@ -7,6 +7,7 @@ import type {
   ServerTraceDiagnosticsSpanOccurrence,
   ServerTraceDiagnosticsSpanSummary,
 } from "@t3tools/contracts/server";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { STREAMING_RPC_METHODS } from "../observability/RpcInstrumentation.ts";
@@ -63,6 +65,18 @@ interface TraceDiagnosticsErrorSummary {
 const DEFAULT_SLOW_SPAN_THRESHOLD_MS = 1_000;
 const TOP_LIMIT = 10;
 const RECENT_LIMIT = 20;
+const MAX_ARCHIVE_CACHE_ENTRIES = 64;
+const MAX_ACTIVE_CACHE_ENTRIES = 16;
+
+function splitDirAndBase(filePath: string): { readonly dir: string; readonly base: string } {
+  const lastSlash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  if (lastSlash === -1) return { dir: ".", base: filePath };
+  if (lastSlash === 0) return { dir: filePath.slice(0, 1), base: filePath.slice(1) };
+  if (lastSlash === 2 && filePath[1] === ":") {
+    return { dir: filePath.slice(0, 3), base: filePath.slice(3) };
+  }
+  return { dir: filePath.slice(0, lastSlash), base: filePath.slice(lastSlash + 1) };
+}
 
 export function toRotatedTracePaths(
   traceFilePath: string,
@@ -202,26 +216,43 @@ const latestSeenFirst = (
   right: ServerTraceDiagnosticsLogEvent,
 ) => DateTime.toEpochMillis(right.seenAt) - DateTime.toEpochMillis(left.seenAt);
 
+interface TraceDiagnosticsState {
+  parseErrorCount: number;
+  recordCount: number;
+  failureCount: number;
+  interruptionCount: number;
+  slowSpanCount: number;
+  firstSpanAtMs: number | null;
+  lastSpanAtMs: number | null;
+  readonly spansByName: Map<
+    string,
+    { count: number; failureCount: number; totalDurationMs: number; maxDurationMs: number }
+  >;
+  readonly failuresByKey: Map<string, ServerTraceDiagnosticsFailureSummary>;
+  readonly latestFailures: ServerTraceDiagnosticsRecentFailure[];
+  readonly slowestSpans: ServerTraceDiagnosticsSpanOccurrence[];
+  readonly latestWarningAndErrorLogs: ServerTraceDiagnosticsLogEvent[];
+  readonly logLevelCounts: Record<string, number>;
+}
+
 export function makeTraceDiagnosticsAggregator(
   slowSpanThresholdMs = DEFAULT_SLOW_SPAN_THRESHOLD_MS,
 ) {
-  let parseErrorCount = 0;
-  let recordCount = 0;
-  let failureCount = 0;
-  let interruptionCount = 0;
-  let slowSpanCount = 0;
-  let firstSpanAtMs: number | null = null;
-  let lastSpanAtMs: number | null = null;
-
-  const spansByName = new Map<
-    string,
-    { count: number; failureCount: number; totalDurationMs: number; maxDurationMs: number }
-  >();
-  const failuresByKey = new Map<string, ServerTraceDiagnosticsFailureSummary>();
-  const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
-  const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
-  const latestWarningAndErrorLogs: ServerTraceDiagnosticsLogEvent[] = [];
-  const logLevelCounts: Record<string, number> = {};
+  const state: TraceDiagnosticsState = {
+    parseErrorCount: 0,
+    recordCount: 0,
+    failureCount: 0,
+    interruptionCount: 0,
+    slowSpanCount: 0,
+    firstSpanAtMs: null,
+    lastSpanAtMs: null,
+    spansByName: new Map(),
+    failuresByKey: new Map(),
+    latestFailures: [],
+    slowestSpans: [],
+    latestWarningAndErrorLogs: [],
+    logLevelCounts: {},
+  };
 
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
@@ -230,12 +261,12 @@ export function makeTraceDiagnosticsAggregator(
     try {
       parsed = JSON.parse(line);
     } catch {
-      parseErrorCount += 1;
+      state.parseErrorCount += 1;
       return;
     }
 
     if (!isRecordObject(parsed)) {
-      parseErrorCount += 1;
+      state.parseErrorCount += 1;
       return;
     }
 
@@ -246,17 +277,20 @@ export function makeTraceDiagnosticsAggregator(
     const endedAtMs = unixNanoToEpochMillis(parsed.endTimeUnixNano);
 
     if (!name || !traceId || !spanId || durationMs === null || endedAtMs === null) {
-      parseErrorCount += 1;
+      state.parseErrorCount += 1;
       return;
     }
 
-    recordCount += 1;
+    state.recordCount += 1;
     const startedAtMs = unixNanoToEpochMillis(parsed.startTimeUnixNano);
-    if (startedAtMs !== null && (firstSpanAtMs === null || startedAtMs < firstSpanAtMs)) {
-      firstSpanAtMs = startedAtMs;
+    if (
+      startedAtMs !== null &&
+      (state.firstSpanAtMs === null || startedAtMs < state.firstSpanAtMs)
+    ) {
+      state.firstSpanAtMs = startedAtMs;
     }
-    if (lastSpanAtMs === null || endedAtMs > lastSpanAtMs) {
-      lastSpanAtMs = endedAtMs;
+    if (state.lastSpanAtMs === null || endedAtMs > state.lastSpanAtMs) {
+      state.lastSpanAtMs = endedAtMs;
     }
     // Most rows only feed counters, so their end date is built on first use.
     let endedAt: DateTime.Utc | null = null;
@@ -269,10 +303,10 @@ export function makeTraceDiagnosticsAggregator(
       exitTag === "Interrupted" ||
       attributes["effect.fiber.interrupted"] === true ||
       (status.code === "1" && status.message === "Interrupted");
-    if (isFailure) failureCount += 1;
-    if (isInterrupted) interruptionCount += 1;
+    if (isFailure) state.failureCount += 1;
+    if (isInterrupted) state.interruptionCount += 1;
 
-    const spanSummary = spansByName.get(name) ?? {
+    const spanSummary = state.spansByName.get(name) ?? {
       count: 0,
       failureCount: 0,
       totalDurationMs: 0,
@@ -282,22 +316,22 @@ export function makeTraceDiagnosticsAggregator(
     spanSummary.totalDurationMs += durationMs;
     spanSummary.maxDurationMs = Math.max(spanSummary.maxDurationMs, durationMs);
     if (isFailure) spanSummary.failureCount += 1;
-    spansByName.set(name, spanSummary);
+    state.spansByName.set(name, spanSummary);
 
     // A subscription's span lasts until the client unsubscribes, so its duration is not latency.
     const isClosedSubscription =
       isInterrupted && STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "");
     if (!isClosedSubscription) {
       if (durationMs >= slowSpanThresholdMs) {
-        slowSpanCount += 1;
+        state.slowSpanCount += 1;
       }
       if (
-        slowestSpans.length < TOP_LIMIT ||
-        durationMs > slowestSpans[slowestSpans.length - 1]!.durationMs
+        state.slowestSpans.length < TOP_LIMIT ||
+        durationMs > state.slowestSpans[state.slowestSpans.length - 1]!.durationMs
       ) {
         endedAt ??= DateTime.makeUnsafe(endedAtMs);
         insertBounded(
-          slowestSpans,
+          state.slowestSpans,
           { name, durationMs, endedAt, traceId, spanId },
           TOP_LIMIT,
           slowestFirst,
@@ -312,16 +346,16 @@ export function makeTraceDiagnosticsAggregator(
           ? readExitCause(parsed.exit)
           : (toStringValue(status.message)?.trim() ?? "Failure");
       insertBounded(
-        latestFailures,
+        state.latestFailures,
         { name, durationMs, endedAt, traceId, spanId, cause },
         RECENT_LIMIT,
         latestEndedFirst,
       );
 
       const failureKey = `${name}\0${cause}`;
-      const existing = failuresByKey.get(failureKey);
+      const existing = state.failuresByKey.get(failureKey);
       const isLatestFailure = !existing || endedAtMs > DateTime.toEpochMillis(existing.lastSeenAt);
-      failuresByKey.set(failureKey, {
+      state.failuresByKey.set(failureKey, {
         name,
         cause,
         count: (existing?.count ?? 0) + 1,
@@ -334,11 +368,11 @@ export function makeTraceDiagnosticsAggregator(
     if (Array.isArray(parsed.events)) {
       for (const rawEvent of parsed.events) {
         if (!isTraceEvent(rawEvent)) continue;
-        const attributes = readEventAttributes(rawEvent);
-        const level = toStringValue(attributes["effect.logLevel"]);
+        const eventAttributes = readEventAttributes(rawEvent);
+        const level = toStringValue(eventAttributes["effect.logLevel"]);
         if (!level) continue;
 
-        logLevelCounts[level] = (logLevelCounts[level] ?? 0) + 1;
+        state.logLevelCounts[level] = (state.logLevelCounts[level] ?? 0) + 1;
         const normalizedLevel = level.toLowerCase();
         if (
           normalizedLevel !== "warning" &&
@@ -356,12 +390,69 @@ export function makeTraceDiagnosticsAggregator(
             : DateTime.makeUnsafe(seenAtMs);
         const message = toStringValue(rawEvent.name)?.trim() ?? "Log event";
         insertBounded(
-          latestWarningAndErrorLogs,
+          state.latestWarningAndErrorLogs,
           { spanName: name, level, message, seenAt, traceId, spanId },
           RECENT_LIMIT,
           latestSeenFirst,
         );
       }
+    }
+  };
+
+  const merge = (other: TraceDiagnosticsState) => {
+    state.parseErrorCount += other.parseErrorCount;
+    state.recordCount += other.recordCount;
+    state.failureCount += other.failureCount;
+    state.interruptionCount += other.interruptionCount;
+    state.slowSpanCount += other.slowSpanCount;
+    if (
+      other.firstSpanAtMs !== null &&
+      (state.firstSpanAtMs === null || other.firstSpanAtMs < state.firstSpanAtMs)
+    ) {
+      state.firstSpanAtMs = other.firstSpanAtMs;
+    }
+    if (
+      other.lastSpanAtMs !== null &&
+      (state.lastSpanAtMs === null || other.lastSpanAtMs > state.lastSpanAtMs)
+    ) {
+      state.lastSpanAtMs = other.lastSpanAtMs;
+    }
+    for (const [name, span] of other.spansByName) {
+      const existing = state.spansByName.get(name);
+      if (existing === undefined) {
+        state.spansByName.set(name, { ...span });
+      } else {
+        existing.count += span.count;
+        existing.failureCount += span.failureCount;
+        existing.totalDurationMs += span.totalDurationMs;
+        existing.maxDurationMs = Math.max(existing.maxDurationMs, span.maxDurationMs);
+      }
+    }
+    for (const [failureKey, failure] of other.failuresByKey) {
+      const existing = state.failuresByKey.get(failureKey);
+      const isLatestFailure =
+        !existing ||
+        DateTime.toEpochMillis(failure.lastSeenAt) > DateTime.toEpochMillis(existing.lastSeenAt);
+      state.failuresByKey.set(failureKey, {
+        name: failure.name,
+        cause: failure.cause,
+        count: (existing?.count ?? 0) + failure.count,
+        lastSeenAt: isLatestFailure ? failure.lastSeenAt : existing.lastSeenAt,
+        traceId: isLatestFailure ? failure.traceId : existing.traceId,
+        spanId: isLatestFailure ? failure.spanId : existing.spanId,
+      });
+    }
+    for (const item of other.slowestSpans) {
+      insertBounded(state.slowestSpans, item, TOP_LIMIT, slowestFirst);
+    }
+    for (const item of other.latestFailures) {
+      insertBounded(state.latestFailures, item, RECENT_LIMIT, latestEndedFirst);
+    }
+    for (const item of other.latestWarningAndErrorLogs) {
+      insertBounded(state.latestWarningAndErrorLogs, item, RECENT_LIMIT, latestSeenFirst);
+    }
+    for (const [level, count] of Object.entries(other.logLevelCounts)) {
+      state.logLevelCounts[level] = (state.logLevelCounts[level] ?? 0) + count;
     }
   };
 
@@ -372,7 +463,7 @@ export function makeTraceDiagnosticsAggregator(
     readonly error?: TraceDiagnosticsErrorSummary;
     readonly partialFailure?: boolean;
   }): ServerTraceDiagnosticsResult => {
-    const topSpansByCount: ServerTraceDiagnosticsSpanSummary[] = [...spansByName.entries()]
+    const topSpansByCount: ServerTraceDiagnosticsSpanSummary[] = [...state.spansByName.entries()]
       .map(([name, span]) => ({
         name,
         count: span.count,
@@ -390,34 +481,163 @@ export function makeTraceDiagnosticsAggregator(
       traceFilePath: input.traceFilePath,
       scannedFilePaths: input.scannedFilePaths,
       readAt: input.readAt,
-      recordCount,
-      parseErrorCount,
+      recordCount: state.recordCount,
+      parseErrorCount: state.parseErrorCount,
       firstSpanAt:
-        firstSpanAtMs === null ? Option.none() : Option.some(DateTime.makeUnsafe(firstSpanAtMs)),
+        state.firstSpanAtMs === null
+          ? Option.none()
+          : Option.some(DateTime.makeUnsafe(state.firstSpanAtMs)),
       lastSpanAt:
-        lastSpanAtMs === null ? Option.none() : Option.some(DateTime.makeUnsafe(lastSpanAtMs)),
-      failureCount,
-      interruptionCount,
+        state.lastSpanAtMs === null
+          ? Option.none()
+          : Option.some(DateTime.makeUnsafe(state.lastSpanAtMs)),
+      failureCount: state.failureCount,
+      interruptionCount: state.interruptionCount,
       slowSpanThresholdMs,
-      slowSpanCount,
-      logLevelCounts,
+      slowSpanCount: state.slowSpanCount,
+      logLevelCounts: { ...state.logLevelCounts },
       topSpansByCount,
-      slowestSpans,
-      commonFailures: [...failuresByKey.values()]
+      slowestSpans: [...state.slowestSpans],
+      commonFailures: [...state.failuresByKey.values()]
         .toSorted(
           (left, right) =>
             right.count - left.count ||
             DateTime.toEpochMillis(right.lastSeenAt) - DateTime.toEpochMillis(left.lastSeenAt),
         )
         .slice(0, TOP_LIMIT),
-      latestFailures,
-      latestWarningAndErrorLogs,
+      latestFailures: [...state.latestFailures],
+      latestWarningAndErrorLogs: [...state.latestWarningAndErrorLogs],
       partialFailure: input.partialFailure ? Option.some(true) : Option.none(),
       error: Option.fromNullishOr(input.error),
     };
   };
 
-  return { addLine, finish };
+  return { addLine, merge, finish, state };
+}
+
+type TraceDiagnosticsAggregator = ReturnType<typeof makeTraceDiagnosticsAggregator>;
+
+const READ_CHUNK_BYTES = 64 * 1024;
+
+interface OpenFileRangeResult {
+  readonly bytesRead: bigint;
+  readonly committedOffset: bigint;
+  readonly trailingLine: string | undefined;
+}
+
+function concatUint8Arrays(chunks: ReadonlyArray<Uint8Array>, totalLength: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!;
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+/**
+ * Reads a byte range from an already-open trace file handle, emitting every newline-terminated line
+ * to `onLine` and returning the byte offset immediately after the last newline plus any
+ * unterminated trailing line.
+ */
+function readOpenTraceFileRange(
+  file: FileSystem.File,
+  path: string,
+  offset: bigint,
+  bytesToRead: bigint,
+  onLine: (line: string) => void,
+): Effect.Effect<OpenFileRangeResult, TraceFileReadError> {
+  if (bytesToRead <= 0n) {
+    return Effect.succeed({
+      bytesRead: 0n,
+      committedOffset: offset,
+      trailingLine: undefined,
+    });
+  }
+
+  return Effect.gen(function* () {
+    if (offset > 0n) {
+      yield* file.seek(offset, "start");
+    }
+
+    const decoder = new TextDecoder("utf-8");
+    let pendingChunks: Array<Uint8Array> = [];
+    let pendingBytes = 0;
+    let totalBytesRead = 0n;
+    let committedBytes = 0n;
+
+    const emitPendingWithTail = (tail: Uint8Array) => {
+      if (tail.byteLength > 0) {
+        pendingChunks.push(tail);
+        pendingBytes += tail.byteLength;
+      }
+      const lineBytes = concatUint8Arrays(pendingChunks, pendingBytes);
+      pendingChunks = [];
+      pendingBytes = 0;
+      const end =
+        lineBytes.byteLength > 0 && lineBytes[lineBytes.byteLength - 1] === 0x0d
+          ? lineBytes.byteLength - 1
+          : lineBytes.byteLength;
+      onLine(decoder.decode(end === lineBytes.byteLength ? lineBytes : lineBytes.subarray(0, end)));
+    };
+
+    const handleChunk = (chunk: Uint8Array) => {
+      if (chunk.byteLength === 0) return;
+      const chunkStartByte = totalBytesRead;
+      totalBytesRead += BigInt(chunk.byteLength);
+
+      let lineStart = 0;
+      while (lineStart < chunk.byteLength) {
+        const newlineIndex = chunk.indexOf(0x0a, lineStart);
+        if (newlineIndex === -1) break;
+        if (pendingBytes > 0) {
+          emitPendingWithTail(chunk.subarray(lineStart, newlineIndex));
+        } else {
+          const lineEnd =
+            newlineIndex > lineStart && chunk[newlineIndex - 1] === 0x0d
+              ? newlineIndex - 1
+              : newlineIndex;
+          onLine(decoder.decode(chunk.subarray(lineStart, lineEnd)));
+        }
+        lineStart = newlineIndex + 1;
+        committedBytes = chunkStartByte + BigInt(lineStart);
+      }
+
+      if (lineStart < chunk.byteLength) {
+        const remainder = chunk.slice(lineStart);
+        pendingChunks.push(remainder);
+        pendingBytes += remainder.byteLength;
+      }
+    };
+
+    while (totalBytesRead < bytesToRead) {
+      const remaining = bytesToRead - totalBytesRead;
+      const nextSize = remaining < BigInt(READ_CHUNK_BYTES) ? Number(remaining) : READ_CHUNK_BYTES;
+      const maybeChunk = yield* file.readAlloc(nextSize);
+      if (Option.isNone(maybeChunk)) break;
+      handleChunk(maybeChunk.value);
+    }
+
+    const trailingLine =
+      pendingBytes > 0 ? decoder.decode(concatUint8Arrays(pendingChunks, pendingBytes)) : undefined;
+    return {
+      bytesRead: totalBytesRead,
+      committedOffset: offset + committedBytes,
+      trailingLine,
+    };
+  }).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.fail(
+          new TraceFileReadError({
+            traceFilePath: path,
+            causeTag: cause.reason._tag,
+            cause,
+          }),
+        ),
+    }),
+  );
 }
 
 /** Succeeds with false if the file is absent. */
@@ -446,63 +666,441 @@ export function streamTraceFileLines(
   );
 }
 
+interface ArchiveCacheEntry {
+  readonly traceFilePath: string;
+  readonly slowSpanThresholdMs: number;
+  readonly state: TraceDiagnosticsState;
+}
+
+interface ActiveCacheEntry {
+  readonly dev: bigint;
+  readonly ino: bigint | undefined;
+  size: bigint;
+  mtimeMs: number;
+  committedOffset: bigint;
+  readonly aggregator: TraceDiagnosticsAggregator;
+  trailingLine: string | undefined;
+}
+
+interface FileFingerprint {
+  readonly dev: bigint;
+  readonly ino: bigint | undefined;
+  readonly size: bigint;
+  readonly mtimeMs: number | undefined;
+}
+
+function toFileFingerprint(info: FileSystem.File.Info): FileFingerprint {
+  return {
+    dev: info.dev,
+    ino: Option.getOrUndefined(info.ino),
+    size: ByteSize.toBigInt(info.size),
+    mtimeMs: Option.match(info.mtime, {
+      onNone: () => undefined,
+      onSome: (mtime) => mtime.getTime(),
+    }),
+  };
+}
+
+function hasStableInode(fingerprint: FileFingerprint): boolean {
+  return fingerprint.ino !== undefined && fingerprint.ino !== 0n;
+}
+
+function archiveCacheKey(
+  path: string,
+  fingerprint: FileFingerprint,
+  slowSpanThresholdMs: number,
+): string | undefined {
+  if (fingerprint.mtimeMs === undefined) return undefined;
+  if (hasStableInode(fingerprint)) {
+    return `ino:${fingerprint.dev}:${fingerprint.ino}:${fingerprint.size}:${fingerprint.mtimeMs}:${slowSpanThresholdMs}`;
+  }
+  return `path:${path}\0${fingerprint.size}:${fingerprint.mtimeMs}:${slowSpanThresholdMs}`;
+}
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+  const readLock = Semaphore.makeUnsafe(1);
+  const archiveCache = new Map<string, ArchiveCacheEntry>();
+  const activeCache = new Map<string, ActiveCacheEntry>();
+
+  const readFileInto = Effect.fnUntraced(function* (input: {
+    readonly traceFilePath: string;
+    readonly path: string;
+    readonly isActive: boolean;
+    readonly slowSpanThresholdMs: number;
+    readonly merged: TraceDiagnosticsAggregator;
+    readonly seenArchiveKeys: Set<string>;
+  }) {
+    const statResult = yield* fileSystem.stat(input.path).pipe(
+      Effect.map((info): FileFingerprint | "not-found" => toFileFingerprint(info)),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          isNotFoundError(cause)
+            ? Effect.succeed("not-found" as const)
+            : Effect.fail(
+                new TraceFileReadError({
+                  traceFilePath: input.path,
+                  causeTag: cause.reason._tag,
+                  cause,
+                }),
+              ),
+      }),
+    );
+
+    if (statResult === "not-found") {
+      if (input.isActive) {
+        activeCache.delete(`${input.path}\0${input.slowSpanThresholdMs}`);
+      }
+      return false;
+    }
+
+    const fingerprint = statResult;
+
+    if (!input.isActive) {
+      const preOpenKey = archiveCacheKey(input.path, fingerprint, input.slowSpanThresholdMs);
+      if (preOpenKey !== undefined) {
+        const cached = archiveCache.get(preOpenKey);
+        if (cached !== undefined) {
+          input.seenArchiveKeys.add(preOpenKey);
+          setBoundedMapEntry(archiveCache, preOpenKey, cached, MAX_ARCHIVE_CACHE_ENTRIES);
+          input.merged.merge(cached.state);
+          return true;
+        }
+      }
+
+      // Open once and fstat the handle so rotation between stat() and open() never caches a
+      // replacement file's summary under the rotated file's inode identity.
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(input.path, { flag: "r" });
+          const openFingerprint = toFileFingerprint(yield* file.stat);
+          const openKey = archiveCacheKey(input.path, openFingerprint, input.slowSpanThresholdMs);
+          if (openKey !== undefined) {
+            const cached = archiveCache.get(openKey);
+            if (cached !== undefined) {
+              input.seenArchiveKeys.add(openKey);
+              setBoundedMapEntry(archiveCache, openKey, cached, MAX_ARCHIVE_CACHE_ENTRIES);
+              input.merged.merge(cached.state);
+              return true;
+            }
+          }
+
+          const fileAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+          const readResult = yield* readOpenTraceFileRange(
+            file,
+            input.path,
+            0n,
+            openFingerprint.size,
+            fileAggregator.addLine,
+          );
+          if (readResult.trailingLine !== undefined) {
+            fileAggregator.addLine(readResult.trailingLine);
+          }
+          if (openKey !== undefined && readResult.bytesRead === openFingerprint.size) {
+            input.seenArchiveKeys.add(openKey);
+            setBoundedMapEntry(
+              archiveCache,
+              openKey,
+              {
+                traceFilePath: input.traceFilePath,
+                slowSpanThresholdMs: input.slowSpanThresholdMs,
+                state: fileAggregator.state,
+              },
+              MAX_ARCHIVE_CACHE_ENTRIES,
+            );
+          }
+          input.merged.merge(fileAggregator.state);
+          return true;
+        }),
+      ).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            isNotFoundError(cause)
+              ? Effect.succeed(false)
+              : Effect.fail(
+                  new TraceFileReadError({
+                    traceFilePath: input.path,
+                    causeTag: cause.reason._tag,
+                    cause,
+                  }),
+                ),
+        }),
+      );
+    }
+
+    const activeKey = `${input.path}\0${input.slowSpanThresholdMs}`;
+    const cachedActive = activeCache.get(activeKey);
+
+    if (
+      cachedActive !== undefined &&
+      fingerprint.mtimeMs !== undefined &&
+      cachedActive.dev === fingerprint.dev &&
+      cachedActive.ino === fingerprint.ino &&
+      cachedActive.size === fingerprint.size &&
+      cachedActive.mtimeMs === fingerprint.mtimeMs
+    ) {
+      setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
+      input.merged.merge(cachedActive.aggregator.state);
+      if (cachedActive.trailingLine !== undefined) {
+        input.merged.addLine(cachedActive.trailingLine);
+      }
+      return true;
+    }
+
+    // Open once and fstat the handle so incremental tailing and active-file caching always match
+    // the exact inode being read.
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(input.path, { flag: "r" });
+        const openFingerprint = toFileFingerprint(yield* file.stat);
+
+        if (
+          cachedActive !== undefined &&
+          openFingerprint.mtimeMs !== undefined &&
+          cachedActive.dev === openFingerprint.dev &&
+          cachedActive.ino === openFingerprint.ino &&
+          cachedActive.size === openFingerprint.size &&
+          cachedActive.mtimeMs === openFingerprint.mtimeMs
+        ) {
+          setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
+          input.merged.merge(cachedActive.aggregator.state);
+          if (cachedActive.trailingLine !== undefined) {
+            input.merged.addLine(cachedActive.trailingLine);
+          }
+          return true;
+        }
+
+        if (
+          cachedActive !== undefined &&
+          openFingerprint.mtimeMs !== undefined &&
+          hasStableInode(openFingerprint) &&
+          cachedActive.dev === openFingerprint.dev &&
+          cachedActive.ino === openFingerprint.ino &&
+          openFingerprint.size > cachedActive.size &&
+          cachedActive.committedOffset <= openFingerprint.size
+        ) {
+          const expectedBytes = openFingerprint.size - cachedActive.committedOffset;
+          const delta = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+          const incrementalResult = yield* readOpenTraceFileRange(
+            file,
+            input.path,
+            cachedActive.committedOffset,
+            expectedBytes,
+            delta.addLine,
+          ).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                activeCache.delete(activeKey);
+              }),
+            ),
+          );
+          if (incrementalResult.bytesRead === expectedBytes) {
+            cachedActive.aggregator.merge(delta.state);
+            cachedActive.size = openFingerprint.size;
+            cachedActive.mtimeMs = openFingerprint.mtimeMs;
+            cachedActive.committedOffset = incrementalResult.committedOffset;
+            cachedActive.trailingLine = incrementalResult.trailingLine;
+            setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
+            input.merged.merge(cachedActive.aggregator.state);
+            if (cachedActive.trailingLine !== undefined) {
+              input.merged.addLine(cachedActive.trailingLine);
+            }
+            return true;
+          }
+          // File shrank during the read; drop the stale offset and re-scan from byte 0.
+          activeCache.delete(activeKey);
+          yield* file.seek(0n, "start");
+        }
+
+        const fullAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+        const fullResult = yield* readOpenTraceFileRange(
+          file,
+          input.path,
+          0n,
+          openFingerprint.size,
+          fullAggregator.addLine,
+        );
+        if (
+          openFingerprint.mtimeMs !== undefined &&
+          fullResult.bytesRead === openFingerprint.size
+        ) {
+          setBoundedMapEntry(
+            activeCache,
+            activeKey,
+            {
+              dev: openFingerprint.dev,
+              ino: openFingerprint.ino,
+              size: openFingerprint.size,
+              mtimeMs: openFingerprint.mtimeMs,
+              committedOffset: fullResult.committedOffset,
+              aggregator: fullAggregator,
+              trailingLine: fullResult.trailingLine,
+            },
+            MAX_ACTIVE_CACHE_ENTRIES,
+          );
+        } else {
+          activeCache.delete(activeKey);
+        }
+        input.merged.merge(fullAggregator.state);
+        if (fullResult.trailingLine !== undefined) {
+          input.merged.addLine(fullResult.trailingLine);
+        }
+        return true;
+      }),
+    ).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          isNotFoundError(cause)
+            ? Effect.sync(() => {
+                activeCache.delete(activeKey);
+                return false;
+              })
+            : Effect.fail(
+                new TraceFileReadError({
+                  traceFilePath: input.path,
+                  causeTag: cause.reason._tag,
+                  cause,
+                }),
+              ),
+      }),
+    );
+  });
 
   const read: TraceDiagnostics["Service"]["read"] = Effect.fn("TraceDiagnostics.read")(
     function* (options) {
-      const readAt = options.readAt ?? (yield* DateTime.now);
-      const slowSpanThresholdMs = options.slowSpanThresholdMs ?? DEFAULT_SLOW_SPAN_THRESHOLD_MS;
-      const paths = toRotatedTracePaths(options.traceFilePath, options.maxFiles);
-      const aggregator = makeTraceDiagnosticsAggregator(slowSpanThresholdMs);
-      const results = yield* Effect.forEach(
-        paths,
-        (path) =>
-          streamTraceFileLines(fileSystem, path, aggregator.addLine).pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("Failed to read local trace file.").pipe(
-                Effect.annotateLogs({
-                  traceFilePath: cause.traceFilePath,
-                  errorTag: cause._tag,
-                  causeTag: cause.causeTag,
-                }),
-              ),
+      return yield* readLock.withPermits(1)(
+        Effect.gen(function* () {
+          const readAt = options.readAt ?? (yield* DateTime.now);
+          const slowSpanThresholdMs = options.slowSpanThresholdMs ?? DEFAULT_SLOW_SPAN_THRESHOLD_MS;
+          const paths = toRotatedTracePaths(options.traceFilePath, options.maxFiles);
+          const { dir } = splitDirAndBase(options.traceFilePath);
+          const directoryEntries = yield* fileSystem.readDirectory(dir).pipe(
+            Effect.map(
+              (entries): ReadonlySet<string> | "not-found" | "fallback" => new Set(entries),
             ),
-            Effect.result,
-          ),
-        { concurrency: 1 },
+            Effect.catchTags({
+              PlatformError: (cause) =>
+                Effect.succeed(
+                  isNotFoundError(cause) ? ("not-found" as const) : ("fallback" as const),
+                ),
+            }),
+          );
+
+          const activeKey = `${options.traceFilePath}\0${slowSpanThresholdMs}`;
+          if (directoryEntries === "not-found") {
+            activeCache.delete(activeKey);
+            for (const [key, entry] of archiveCache) {
+              if (entry.traceFilePath === options.traceFilePath) {
+                archiveCache.delete(key);
+              }
+            }
+            return makeEmptyDiagnostics({
+              traceFilePath: options.traceFilePath,
+              scannedFilePaths: paths,
+              readAt,
+              slowSpanThresholdMs,
+              error: {
+                kind: "trace-file-not-found",
+                message: "No local trace files were found.",
+              },
+            });
+          }
+
+          const candidatePaths =
+            directoryEntries === "fallback"
+              ? paths
+              : paths.filter((candidatePath) =>
+                  directoryEntries.has(splitDirAndBase(candidatePath).base),
+                );
+
+          if (
+            directoryEntries !== "fallback" &&
+            !directoryEntries.has(splitDirAndBase(options.traceFilePath).base)
+          ) {
+            activeCache.delete(activeKey);
+          }
+
+          const aggregator = makeTraceDiagnosticsAggregator(slowSpanThresholdMs);
+          const seenArchiveKeys = new Set<string>();
+          const results = yield* Effect.forEach(
+            candidatePaths,
+            (path) =>
+              readFileInto({
+                traceFilePath: options.traceFilePath,
+                path,
+                isActive: path === options.traceFilePath,
+                slowSpanThresholdMs,
+                merged: aggregator,
+                seenArchiveKeys,
+              }).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to read local trace file.").pipe(
+                    Effect.annotateLogs({
+                      traceFilePath: cause.traceFilePath,
+                      errorTag: cause._tag,
+                      causeTag: cause.causeTag,
+                    }),
+                  ),
+                ),
+                Effect.result,
+              ),
+            { concurrency: 1 },
+          );
+
+          // Evict stale rotated archive entries for this trace path when files rotate out or vanish.
+          for (const [key, entry] of archiveCache) {
+            if (
+              entry.traceFilePath === options.traceFilePath &&
+              entry.slowSpanThresholdMs === slowSpanThresholdMs &&
+              !seenArchiveKeys.has(key)
+            ) {
+              archiveCache.delete(key);
+            }
+          }
+
+          const foundFile = results.some((result) => Result.isSuccess(result) && result.success);
+          const readFailure = results.find(Result.isFailure);
+          const readFailureError = readFailure
+            ? ({
+                kind: "trace-file-read-failed",
+                message: readFailure.failure.message,
+              } satisfies TraceDiagnosticsErrorSummary)
+            : undefined;
+
+          if (!foundFile) {
+            return makeEmptyDiagnostics({
+              traceFilePath: options.traceFilePath,
+              scannedFilePaths: paths,
+              readAt,
+              slowSpanThresholdMs,
+              error:
+                readFailureError ??
+                ({
+                  kind: "trace-file-not-found",
+                  message: "No local trace files were found.",
+                } satisfies TraceDiagnosticsErrorSummary),
+            });
+          }
+
+          return aggregator.finish({
+            traceFilePath: options.traceFilePath,
+            scannedFilePaths: paths,
+            readAt,
+            ...(readFailureError ? { partialFailure: true, error: readFailureError } : {}),
+          });
+        }),
       );
-      const foundFile = results.some((result) => Result.isSuccess(result) && result.success);
-      const readFailure = results.find(Result.isFailure);
-      const readFailureError = readFailure
-        ? ({
-            kind: "trace-file-read-failed",
-            message: readFailure.failure.message,
-          } satisfies TraceDiagnosticsErrorSummary)
-        : undefined;
-
-      if (!foundFile) {
-        return makeEmptyDiagnostics({
-          traceFilePath: options.traceFilePath,
-          scannedFilePaths: paths,
-          readAt,
-          slowSpanThresholdMs,
-          error:
-            readFailureError ??
-            ({
-              kind: "trace-file-not-found",
-              message: "No local trace files were found.",
-            } satisfies TraceDiagnosticsErrorSummary),
-        });
-      }
-
-      return aggregator.finish({
-        traceFilePath: options.traceFilePath,
-        scannedFilePaths: paths,
-        readAt,
-        ...(readFailureError ? { partialFailure: true, error: readFailureError } : {}),
-      });
     },
   );
 

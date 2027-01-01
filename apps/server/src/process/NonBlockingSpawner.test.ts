@@ -307,6 +307,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         expect(probed).not.toContain(stale);
         expect(probed).not.toContain(binary);
 
+        // Native ELF binaries on an all-absolute PATH reuse the cached entry across different cwds.
+        const otherCwd = `${root}/other-cwd`;
+        yield* fileSystem.makeDirectory(otherCwd);
+        probed.length = 0;
+        expect(
+          yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+            spawner.exitCode(
+              ChildProcess.make("true", [], {
+                cwd: otherCwd,
+                env: { PATH: `${root}/stale:${root}/bin` },
+              }),
+            ),
+          ),
+        ).toBe(0);
+        expect(probed).not.toContain(stale);
+        expect(probed).not.toContain(binary);
+
         yield* fileSystem.chmod(binary, 0o644);
         expect(yield* outcome(command)).toMatchObject({ reason: "PermissionDenied" });
         yield* fileSystem.remove(binary);
@@ -495,6 +512,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       expect(launches).toBe(1);
       release.resolve();
       yield* Fiber.interrupt(hung);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("skips redundant process-group SIGTERM after a detached child exits cleanly", () =>
+    Effect.gen(function* () {
+      const originalKill = process.kill;
+      const groupSignals: Array<NodeJS.Signals | number | undefined> = [];
+      process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
+        if (pid < 0) groupSignals.push(signal);
+        return originalKill.call(process, pid, signal);
+      }) as typeof process.kill;
+      try {
+        const code = yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.exitCode(ChildProcess.make("true", [], { extendEnv: true, env: { FOO: "1" } })),
+        ).pipe(Effect.provide(wrapped));
+        expect(code).toBe(0);
+        // Only the exit probe (signal 0) runs; scope teardown must not send SIGTERM to an empty group.
+        expect(groupSignals).toEqual([0]);
+      } finally {
+        process.kill = originalKill;
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

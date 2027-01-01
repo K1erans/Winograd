@@ -32,7 +32,7 @@ index 8326d81..2a3c3cf 100644
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 61de16b..49d090f 100644
+index 61de16b82a..31a9d6a51f 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -149,14 +149,30 @@ const isProcessAlive = (command, childProcess) => {
@@ -87,6 +87,34 @@ index 61de16b..49d090f 100644
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
+@@ -486,11 +502,11 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+     poll();
+     return Effect.sync(stop);
+   });
+-  const terminateProcessGroup = Effect.fnUntraced(function* (command, childProcess, exitSignal, options) {
++  const terminateProcessGroup = Effect.fnUntraced(function* (command, childProcess, exitSignal, options, ignoreAlreadyExited = false) {
+     // `taskkill /T` stops the whole process tree on Windows, detached or not.
+     const signalGroup = signal => globalThis.process.platform === "win32" || ownsProcessGroup(command) ? killProcessGroup(command, childProcess, signal).pipe(
+     // Only zombies remain in the exited leader's group, so nothing is left to signal.
+-    Effect.catch(error => Effect.succeed(hasExited(childProcess) && isUnsignallableProcessGroup(error.cause))), Effect.flatMap(signalled => signalled ? Effect.void : killProcess(command, childProcess, signal))) : killProcess(command, childProcess, signal);
++    Effect.catch(error => Effect.succeed(hasExited(childProcess) && isUnsignallableProcessGroup(error.cause))), Effect.flatMap(signalled => signalled ? Effect.void : ignoreAlreadyExited && emptyProcessGroups.has(childProcess) ? Effect.void : killProcess(command, childProcess, signal))) : ignoreAlreadyExited && hasExited(childProcess) ? Effect.void : killProcess(command, childProcess, signal);
+     yield* signalGroup(options?.killSignal ?? "SIGTERM");
+     if (Predicate.isUndefined(options?.forceKillAfter)) {
+       yield* Deferred.await(exitSignal);
+@@ -552,11 +568,11 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+             if (Deferred.isDoneUnsafe(exitSignal)) {
+               // Only a lost child fails its exit signal
+               const [code] = yield* Effect.orDie(Deferred.await(exitSignal));
+-              if ((code === 0 || Predicate.isNull(code)) && !ownsProcessGroup(cmd)) {
++              if (emptyProcessGroups.has(childProcess) || !isProcessAlive(cmd, childProcess) || (code === 0 || Predicate.isNull(code)) && !ownsProcessGroup(cmd)) {
+                 return;
+               }
+             }
+-            yield* Effect.ignore(terminateProcessGroup(cmd, childProcess, exitSignal, cmd.options));
++            yield* Effect.ignore(terminateProcessGroup(cmd, childProcess, exitSignal, cmd.options, true));
+           });
+           // The group is signalled, or else probed, as soon as the leader has
+           // exited, before anything waiting for the exit can run. A group found
 @@ -881,6 +897,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
