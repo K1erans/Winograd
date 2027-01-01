@@ -27,6 +27,7 @@ import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
+import type { profileCommand } from "./cli/profile.ts";
 import type { projectCommand } from "./cli/project.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
@@ -147,6 +148,7 @@ type LoadedCliSubcommand =
   | typeof sshHelperCommand
   | typeof servicePreflightCommand
   | typeof themeCommand
+  | typeof profileCommand
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
@@ -310,6 +312,11 @@ function makeSubcommandEntries(
       name: "theme",
       description: "Inspect and set environment-wide theme defaults.",
       load: () => import("./cli/theme.ts").then((m) => m.themeCommand),
+    },
+    {
+      name: "profile",
+      description: "Inspect continuous CPU profile snapshots.",
+      load: () => import("./cli/profile.ts").then((m) => m.profileCommand),
     },
     {
       name: "trace",

@@ -141,6 +141,7 @@ export function makeReplayServerConfig(
       browserArtifactsDir: path.join(stateDir, "browser-artifacts"),
       environmentThemesDir,
       logsDir,
+      cpuProfilesDir: path.join(logsDir, "cpu-profiles"),
       serverLogPath: path.join(logsDir, "server.log"),
       serverTracePath: path.join(logsDir, "server.trace.ndjson"),
       providerLogsDir,
