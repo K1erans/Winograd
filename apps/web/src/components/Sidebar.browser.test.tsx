@@ -2420,19 +2420,53 @@ describe("sidebar thread group rows", () => {
 });
 
 describe("sidebar bots", () => {
-  it("refuses to launch a bot when captain mode is off and launches a captain draft when on", async () => {
-    const activeProject = project("active");
-    const handleNewThread = vi.fn().mockResolvedValue(null);
-    onTestFinished(() => {
-      vi.mocked(useServerConfigs).mockReset();
-      vi.mocked(useHandleNewThread).mockReset();
+  it("lists active captain threads 1:1 with their project name and no static presets", async () => {
+    const activeProject = project("alpha");
+    const captainThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("captain-1"),
+      projectId: activeProject.id,
+      title: "Release Captain",
+      captain: { promotedAt: "2026-01-01T00:00:00.000Z" },
     });
     vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([captainThread]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const botsSection = screen.getByTestId("sidebar-bots-section");
+    await expect.element(botsSection.getByText("Release Captain")).toBeVisible();
+    await expect.element(botsSection.getByText("alpha")).toBeVisible();
+    expect(botsSection.element().textContent).not.toContain("Lead Engineer");
+  });
+
+  it("blocks creating a captain when captain mode is off and creates one in the chosen project when on", async () => {
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    const alphaProject = project("alpha");
+    const betaProject = project("beta");
+    const createdThreadId = ThreadId.make("captain-beta");
+    const handleNewThread = vi.fn().mockResolvedValue({
+      draftId: DraftId.make("draft-captain-beta"),
+      threadId: createdThreadId,
+    });
+    onTestFinished(() => {
+      style.remove();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+      window.localStorage.removeItem("t3code:sidebar-bot-thread-avatars:v1");
+    });
+    vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([]);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
-      defaultProjectRef: scopeProjectRef(activeProject.environmentId, activeProject.id),
+      defaultProjectRef: scopeProjectRef(alphaProject.environmentId, alphaProject.id),
       defaultProjectFallbackReady: true,
       handleNewThread,
       routeDraftId: null,
@@ -2441,7 +2475,7 @@ describe("sidebar bots", () => {
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
-          activeProject.environmentId,
+          alphaProject.environmentId,
           { settings: { captainModeEnabled: false } } as unknown as EnvironmentServerConfig,
         ],
       ]),
@@ -2453,13 +2487,20 @@ describe("sidebar bots", () => {
       </SidebarProvider>,
     );
 
-    await screen.getByRole("button", { name: "Lead Engineer" }).click();
+    const botsSection = screen.getByTestId("sidebar-bots-section");
+    await botsSection.getByRole("button", { name: "New bot" }).first().click();
+    await expect.element(page.getByRole("button", { name: "Create bot" })).toBeDisabled();
+    await expect
+      .element(
+        page.getByText("Captain mode is turned off on this server. Turn it on in Labs settings."),
+      )
+      .toBeVisible();
     expect(handleNewThread).not.toHaveBeenCalled();
 
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
-          activeProject.environmentId,
+          alphaProject.environmentId,
           { settings: { captainModeEnabled: true } } as unknown as EnvironmentServerConfig,
         ],
       ]),
@@ -2470,13 +2511,22 @@ describe("sidebar bots", () => {
       </SidebarProvider>,
     );
 
-    await screen.getByRole("button", { name: "Lead Engineer" }).click();
+    await page.getByRole("combobox", { name: "Project" }).click();
+    await page.getByRole("option", { name: "beta" }).click();
+    await page.getByRole("radio", { name: "Reviewer" }).click();
+    await page.getByRole("button", { name: "Create bot" }).click();
+
     await vi.waitFor(() =>
       expect(handleNewThread).toHaveBeenCalledWith(
-        scopeProjectRef(activeProject.environmentId, activeProject.id),
-        expect.objectContaining({ captain: true }),
+        scopeProjectRef(betaProject.environmentId, betaProject.id),
+        { captain: true },
       ),
     );
+    expect(
+      JSON.parse(window.localStorage.getItem("t3code:sidebar-bot-thread-avatars:v1") ?? "{}"),
+    ).toMatchObject({
+      [scopedThreadKey(scopeThreadRef(betaProject.environmentId, createdThreadId))]: "reviewer",
+    });
   });
 });
 
