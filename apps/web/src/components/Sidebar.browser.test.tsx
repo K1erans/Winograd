@@ -2448,17 +2448,26 @@ describe("sidebar bots", () => {
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
+    const initialComposerState = useComposerDraftStore.getState();
     const alphaProject = project("alpha");
     const betaProject = project("beta");
+    const createdDraftId = DraftId.make("draft-captain-beta");
     const createdThreadId = ThreadId.make("captain-beta");
-    const handleNewThread = vi.fn().mockResolvedValue({
-      draftId: DraftId.make("draft-captain-beta"),
-      threadId: createdThreadId,
+    const handleNewThread = vi.fn().mockImplementation(async (projectRef) => {
+      useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, createdDraftId, {
+        threadId: createdThreadId,
+        interactionMode: "plan",
+      });
+      return {
+        draftId: createdDraftId,
+        threadId: createdThreadId,
+      };
     });
     onTestFinished(() => {
       style.remove();
       vi.mocked(useServerConfigs).mockReset();
       vi.mocked(useHandleNewThread).mockReset();
+      useComposerDraftStore.setState(initialComposerState, true);
       window.localStorage.removeItem("t3code:sidebar-bot-thread-avatars:v1");
     });
     vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
@@ -2519,14 +2528,110 @@ describe("sidebar bots", () => {
     await vi.waitFor(() =>
       expect(handleNewThread).toHaveBeenCalledWith(
         scopeProjectRef(betaProject.environmentId, betaProject.id),
-        { captain: true },
+        {
+          captain: true,
+          environmentSelection: "manual",
+          manualEnvironment: true,
+        },
       ),
+    );
+    expect(useComposerDraftStore.getState().getDraftThread(createdDraftId)?.interactionMode).toBe(
+      "default",
     );
     expect(
       JSON.parse(window.localStorage.getItem("t3code:sidebar-bot-thread-avatars:v1") ?? "{}"),
     ).toMatchObject({
       [scopedThreadKey(scopeThreadRef(betaProject.environmentId, createdThreadId))]: "reviewer",
     });
+  });
+
+  it("lists every machine copy of a merged project so a bot can target a remote machine", async () => {
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    const localEnvId = EnvironmentId.make("local");
+    const remoteEnvId = EnvironmentId.make("remote");
+    const sharedRepo = {
+      canonicalKey: "github.com/acme/shared",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/shared.git",
+      },
+      rootPath: "/projects/shared",
+      owner: "acme",
+      name: "shared",
+      displayName: "acme/shared",
+    };
+    const localProject: Project = {
+      ...project("shared-local"),
+      environmentId: localEnvId,
+      title: "shared",
+      repositoryIdentity: sharedRepo,
+    };
+    const remoteProject: Project = {
+      ...project("shared-remote"),
+      environmentId: remoteEnvId,
+      title: "shared",
+      repositoryIdentity: sharedRepo,
+    };
+    const handleNewThread = vi.fn().mockResolvedValue(null);
+    onTestFinished(() => {
+      style.remove();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+      vi.mocked(useEnvironmentIdentities).mockRestore();
+    });
+    vi.mocked(useProjects).mockReturnValue([localProject, remoteProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: localEnvId, label: "Local Mac" },
+      { environmentId: remoteEnvId, label: "Remote Box" },
+    ]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(localProject.environmentId, localProject.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          localEnvId,
+          { settings: { captainModeEnabled: true } } as unknown as EnvironmentServerConfig,
+        ],
+        [
+          remoteEnvId,
+          { settings: { captainModeEnabled: true } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const botsSection = screen.getByTestId("sidebar-bots-section");
+    await botsSection.getByRole("button", { name: "New bot" }).first().click();
+    await page.getByRole("combobox", { name: "Project" }).click();
+    await page.getByRole("option", { name: /Remote Box/ }).click();
+    await page.getByRole("button", { name: "Create bot" }).click();
+
+    await vi.waitFor(() =>
+      expect(handleNewThread).toHaveBeenCalledWith(
+        scopeProjectRef(remoteProject.environmentId, remoteProject.id),
+        {
+          captain: true,
+          environmentSelection: "manual",
+          manualEnvironment: true,
+        },
+      ),
+    );
   });
 });
 

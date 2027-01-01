@@ -2009,13 +2009,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
       if (!api) return;
       const nestable = projectNesting.canMove(group);
-      const [pickerEntry] = buildSidebarProjectPickerEntries({
-        groups: [group],
-        preferredProjectRef: resolveThreadActionProjectRef({
-          ...newThreadContext,
-          activeThread: newThreadContext.activeThread ?? undefined,
-        }),
-      });
+      const [pickerEntry] = group.device
+        ? []
+        : buildSidebarProjectPickerEntries({
+            groups: [group],
+            preferredProjectRef: resolveThreadActionProjectRef({
+              ...newThreadContext,
+              activeThread: newThreadContext.activeThread ?? undefined,
+            }),
+          });
       const captainTarget = pickerEntry?.targetProject ?? group;
       const canStartCaptainInFolder =
         serverConfigMap.get(captainTarget.environmentId)?.settings?.captainModeEnabled === true;
@@ -2065,11 +2067,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
             return;
           case "new-captain": {
-            const targetRef = readNewThreadProjectRef(
-              scopeProjectRef(captainTarget.environmentId, captainTarget.id),
-            );
             setNewCaptainDialog({
-              initialProjectKey: `${targetRef.environmentId}:${targetRef.projectId}`,
+              initialProjectKey: `${captainTarget.environmentId}:${captainTarget.id}`,
             });
 
             return;
@@ -4983,24 +4982,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     preferredProjectRef: preferredCaptainProjectRef,
   });
 
+  const seenCaptainProjectKeys = new Set<string>();
   const captainProjectOptions: SidebarCaptainProjectOption[] = [
-    ...captainProjectEntries.map(({ targetProject, label }) => {
-      const projectRef = readNewThreadProjectRef(
-        scopeProjectRef(targetProject.environmentId, targetProject.id),
-      );
-      const key = `${projectRef.environmentId}:${projectRef.projectId}`;
-      return {
-        key,
-        projectRef,
-        environmentId: projectRef.environmentId,
-        label: projectDisplayNameByKey.get(key) ?? label,
-        environmentLabel:
-          environmentLabelById.size > 1
-            ? (environmentLabelById.get(projectRef.environmentId) ?? null)
-            : null,
-        captainModeEnabled:
-          serverConfigMap.get(projectRef.environmentId)?.settings?.captainModeEnabled === true,
-      };
+    ...captainProjectEntries.flatMap(({ group, targetProject, label }) => {
+      const members = [
+        targetProject,
+        ...group.memberProjects.filter(
+          (member) =>
+            member.isScratch !== true &&
+            member.archivedAt == null &&
+            !(
+              member.environmentId === targetProject.environmentId && member.id === targetProject.id
+            ),
+        ),
+      ];
+
+      return members.flatMap((member) => {
+        const projectRef = scopeProjectRef(member.environmentId, member.id);
+        const key = `${projectRef.environmentId}:${projectRef.projectId}`;
+        if (seenCaptainProjectKeys.has(key)) return [];
+        seenCaptainProjectKeys.add(key);
+
+        return [
+          {
+            key,
+            projectRef,
+            environmentId: projectRef.environmentId,
+            label: projectDisplayNameByKey.get(key) ?? label,
+            environmentLabel:
+              environmentLabelById.size > 1
+                ? (environmentLabelById.get(projectRef.environmentId) ?? null)
+                : null,
+            captainModeEnabled:
+              serverConfigMap.get(projectRef.environmentId)?.settings?.captainModeEnabled === true,
+          },
+        ];
+      });
     }),
     ...(scratchTargetEnvironmentId !== null
       ? [
@@ -5067,15 +5084,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const trimmedPrompt = request.prompt.trim();
     const opened = await handleNewThread(projectRef, {
       ...(trimmedPrompt.length > 0 ? { prompt: request.prompt } : {}),
+      ...(!request.projectOption.isScratch
+        ? { environmentSelection: "manual", manualEnvironment: true }
+        : {}),
       captain: true,
     });
 
     if (opened !== null) {
-      if (request.interactionMode !== "default") {
-        useComposerDraftStore.getState().setDraftThreadContext(opened.draftId, {
-          interactionMode: request.interactionMode,
-        });
-      }
+      useComposerDraftStore.getState().setDraftThreadContext(opened.draftId, {
+        interactionMode: request.interactionMode,
+      });
 
       const threadKey = scopedThreadKey(scopeThreadRef(projectRef.environmentId, opened.threadId));
       writeLocalStorageValue<Record<string, SidebarBotAvatar>, Record<string, SidebarBotAvatar>>(
@@ -5356,10 +5374,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           preferredProjectRef: preferredCaptainProjectRef,
                         });
                         const target = entry?.targetProject ?? scopedGroup;
-                        const ref = readNewThreadProjectRef(
-                          scopeProjectRef(target.environmentId, target.id),
-                        );
-                        return `${ref.environmentId}:${ref.projectId}`;
+                        return `${target.environmentId}:${target.id}`;
                       })();
                 setNewCaptainDialog({ initialProjectKey: scopedProjectKey });
               }}
