@@ -16,12 +16,46 @@ import {
   summarizeCpuProfileDirectory,
 } from "../observability/CpuProfileSummary.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 
 const DEFAULT_SINCE_DURATION = Duration.minutes(60);
+const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 const encodePrettyJson = Schema.encodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown, { space: 2 }),
 );
+
+const hasLiveServer = (statePath: string) =>
+  readPersistedServerRuntimeState(statePath).pipe(
+    Effect.map((state) => Option.isSome(state) && isProcessAlive(state.value.pid)),
+    Effect.orElseSucceed(() => false),
+  );
+
+const resolveDefaultCpuProfilesDir = Effect.fn("cli.profile.resolveDefaultDir")(function* (
+  explicitBaseDir: Option.Option<string>,
+) {
+  const envHome = Option.filter(
+    yield* Config.String("T3CODE_HOME").pipe(Config.option),
+    (value) => value.trim().length > 0,
+  );
+  const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
+  const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
+  const userdataPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
+    baseDirIsExplicit: Option.isSome(configuredBaseDir),
+  });
+  // A dev server with an implicit home stores captures under `dev`; follow it unless a
+  // `userdata` server is running too, matching `resolveSettingsPaths`.
+  if (
+    Option.isNone(configuredBaseDir) &&
+    !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))
+  ) {
+    const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
+    if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) {
+      return devPaths.cpuProfilesDir;
+    }
+  }
+  return userdataPaths.cpuProfilesDir;
+});
 
 const profileSummaryCommand = Command.make("summary", {
   baseDir: baseDirFlag,
@@ -51,7 +85,6 @@ const profileSummaryCommand = Command.make("summary", {
   ),
   Command.withHandler(
     Effect.fn("cli.profile.summary")(function* (flags) {
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
       const envProfileDir = yield* cpuProfileDirConfig;
       const explicitDir = Option.getOrUndefined(flags.dir)?.trim();
       const configuredDir =
@@ -61,13 +94,7 @@ const profileSummaryCommand = Command.make("summary", {
             ? envProfileDir.trim()
             : undefined;
 
-      const directory =
-        configuredDir ??
-        (yield* ServerConfig.deriveServerPaths(
-          yield* resolveBaseDir(Option.getOrUndefined(Option.orElse(flags.baseDir, () => envHome))),
-          undefined,
-          { baseDirIsExplicit: Option.isSome(flags.baseDir) || Option.isSome(envHome) },
-        )).cpuProfilesDir;
+      const directory = configuredDir ?? (yield* resolveDefaultCpuProfilesDir(flags.baseDir));
 
       const nowMs = yield* Clock.currentTimeMillis;
       const summary = yield* summarizeCpuProfileDirectory({

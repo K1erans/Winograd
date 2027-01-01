@@ -210,6 +210,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "wino theme set",
   "wino theme clear",
   "wino theme show",
+  "wino profile",
+  "wino profile summary",
   "wino trace",
   "wino trace summary",
   "wino doctor",

@@ -468,6 +468,15 @@ describe("CpuProfileSummary", () => {
     assert.include(serializeRow.topCallPaths[0]?.path ?? "", "handleRequest");
     assert.include(serializeRow.topCallPaths[0]?.path ?? "", "serializeRow");
 
+    // Recursive walkTree must still credit its external caller handleRequest.
+    const walkTree = summary.topBySelf[1]!;
+    const walkTreeExternalCaller = walkTree.topCallers.find(
+      (caller) => caller.functionName === "handleRequest",
+    );
+    assert.isDefined(walkTreeExternalCaller);
+    assert.strictEqual(walkTreeExternalCaller.totalMs, 20);
+    assert.strictEqual(walkTreeExternalCaller.percentOfFunction, 100);
+
     // Human-readable formatter includes coverage, breakdown, and both tables.
     const formatted = formatCpuProfileSummary(summary, 10);
     assert.include(formatted, "2 windows covering");

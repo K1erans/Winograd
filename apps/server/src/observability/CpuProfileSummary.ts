@@ -455,28 +455,35 @@ export function makeCpuProfileAggregator(options?: {
         .join(" -> ");
       leafStats.callPaths.set(callPath, (leafStats.callPaths.get(callPath) ?? 0) + selfUs);
 
-      // Deduplicate ancestors by function key so recursive calls do not double-count inclusive time.
+      // Deduplicate inclusive totals and caller edges separately so recursive functions
+      // do not double-count total time while still crediting external callers.
       const seenKeys = new Set<string>();
+      const seenCallerEdges = new Set<string>();
       for (let idx = 0; idx < stack.length; idx += 1) {
         const frame = stack[idx]!;
-        if (seenKeys.has(frame.key)) continue;
-        seenKeys.add(frame.key);
         const stats = getOrCreateFunction(frame);
-        stats.totalTimeUs += selfUs;
-        stats.totalSamples += sampleCount;
+        if (!seenKeys.has(frame.key)) {
+          seenKeys.add(frame.key);
+          stats.totalTimeUs += selfUs;
+          stats.totalSamples += sampleCount;
+        }
 
         const caller = stack[idx + 1];
         if (caller !== undefined) {
-          const existingCaller = stats.callers.get(caller.key);
-          if (existingCaller) {
-            existingCaller.totalTimeUs += selfUs;
-          } else {
-            stats.callers.set(caller.key, {
-              functionName: caller.functionName,
-              url: caller.url,
-              line: caller.line,
-              totalTimeUs: selfUs,
-            });
+          const edgeKey = `${frame.key}\0${caller.key}`;
+          if (!seenCallerEdges.has(edgeKey)) {
+            seenCallerEdges.add(edgeKey);
+            const existingCaller = stats.callers.get(caller.key);
+            if (existingCaller) {
+              existingCaller.totalTimeUs += selfUs;
+            } else {
+              stats.callers.set(caller.key, {
+                functionName: caller.functionName,
+                url: caller.url,
+                line: caller.line,
+                totalTimeUs: selfUs,
+              });
+            }
           }
         }
       }

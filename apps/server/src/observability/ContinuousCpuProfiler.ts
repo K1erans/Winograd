@@ -358,6 +358,8 @@ const make = Effect.fn("ContinuousCpuProfiler.make")(function* (
             const startMs = windowStartMs;
             const nextSequence = sequence + 1;
             sequence = nextSequence;
+            // Prune expired windows before flushing so a full disk cannot block cleanup.
+            yield* pruneExpired(endMs);
             yield* instance.stop.pipe(
               Effect.flatMap((profile) =>
                 writeWindow({
@@ -367,7 +369,6 @@ const make = Effect.fn("ContinuousCpuProfiler.make")(function* (
                   sequence: nextSequence,
                 }),
               ),
-              Effect.tap(() => pruneExpired(endMs)),
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to flush final continuous CPU profile window.", {
                   directory: options.directory,
@@ -392,28 +393,32 @@ const make = Effect.fn("ContinuousCpuProfiler.make")(function* (
     return makeDisabledService(options.directory);
   }
 
-  const rotateNow = Effect.gen(function* () {
-    if (!active) return undefined;
-    const profile = yield* driver.restart;
-    const nowMs = yield* Clock.currentTimeMillis;
-    const startMs = windowStartMs;
-    const endMs = Math.max(startMs, nowMs);
-    windowStartMs = endMs;
-    const nextSequence = sequence + 1;
-    sequence = nextSequence;
-    const writtenPath = yield* writeWindow({
-      profile,
-      startMs,
-      endMs,
-      sequence: nextSequence,
-    });
-    yield* pruneExpired(endMs);
-    yield* Effect.logDebug("Rotated continuous CPU profile window.", {
-      path: writtenPath,
-      sequence: nextSequence,
-    });
-    return writtenPath;
-  }).pipe(Effect.withSpan("ContinuousCpuProfiler.rotate"), gate.withPermits(1));
+  // Once rotation begins, protect restart + state advance + write from shutdown interruption
+  // so an in-flight completed window is never dropped; prune before writing to free space first.
+  const rotateNow = Effect.uninterruptible(
+    Effect.gen(function* () {
+      if (!active) return undefined;
+      const profile = yield* driver.restart;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const startMs = windowStartMs;
+      const endMs = Math.max(startMs, nowMs);
+      windowStartMs = endMs;
+      const nextSequence = sequence + 1;
+      sequence = nextSequence;
+      yield* pruneExpired(endMs);
+      const writtenPath = yield* writeWindow({
+        profile,
+        startMs,
+        endMs,
+        sequence: nextSequence,
+      });
+      yield* Effect.logDebug("Rotated continuous CPU profile window.", {
+        path: writtenPath,
+        sequence: nextSequence,
+      });
+      return writtenPath;
+    }),
+  ).pipe(Effect.withSpan("ContinuousCpuProfiler.rotate"), gate.withPermits(1));
 
   // Clean any stale windows left over from a previous run outside the retention period.
   yield* pruneExpired(windowStartMs);
