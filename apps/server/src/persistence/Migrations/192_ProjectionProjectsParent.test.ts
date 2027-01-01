@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
-import Migration0174 from "./174_ProjectionProjectsParent.ts";
+import Migration0192 from "./192_ProjectionProjectsParent.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("174_ProjectionProjectsParent", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("192_ProjectionProjectsParent", (it) => {
   it.effect("keeps existing projects at the top level and indexes the parent", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -25,7 +25,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("174_ProjectionProjec
 
       assert.deepStrictEqual(rows, [{ parentProjectId: null }]);
       // A database that already has the column takes the migration again unharmed.
-      yield* Migration0174;
+      yield* Migration0192;
 
       const indexes = yield* sql<{ readonly name: string }>`
         PRAGMA index_list(projection_projects)

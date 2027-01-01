@@ -21,8 +21,8 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import Migration0174 from "./Migrations/174_ProjectionProjectsParent.ts";
-import Migration0175 from "./Migrations/175_Organize.ts";
+import Migration0174 from "./Migrations/192_ProjectionProjectsParent.ts";
+import Migration0175 from "./Migrations/193_Organize.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;

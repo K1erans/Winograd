@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
-import Migration0175 from "./175_Organize.ts";
+import Migration0193 from "./193_Organize.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("175_Organize", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("193_Organize", (it) => {
   it.effect("creates an empty board that a second run leaves alone", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -15,7 +15,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("175_Organize", (it) 
         INSERT INTO organize_groups (group_id, position, kind, project_id, status, unseen)
         VALUES ('group-1', 0, 'project', 'college', 'proposed', 0)
       `;
-      yield* Migration0175;
+      yield* Migration0193;
 
       const groups = yield* sql<{ readonly groupId: string }>`
         SELECT group_id AS "groupId" FROM organize_groups

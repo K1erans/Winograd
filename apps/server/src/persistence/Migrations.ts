@@ -549,13 +549,13 @@ const migrationEntries = [
   ],
   [190, "LaunchNotices", () => import("./Migrations/190_LaunchNotices.ts")],
   [191, "SubagentThreadIndex", () => import("./Migrations/191_SubagentThreadIndex.ts")],
-  [192, "ProjectionProjectsParent", () => import("./Migrations/174_ProjectionProjectsParent.ts")],
-  [193, "Organize", () => import("./Migrations/175_Organize.ts")],
+  [192, "ProjectionProjectsParent", () => import("./Migrations/192_ProjectionProjectsParent.ts")],
+  [193, "Organize", () => import("./Migrations/193_Organize.ts")],
   [
     194,
     "ScheduledTaskProjectIds",
     async () => {
-      const mod = await import("./Migrations/176_ScheduledTaskProjectIds.ts");
+      const mod = await import("./Migrations/194_ScheduledTaskProjectIds.ts");
       return {
         default: Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
