@@ -1,4 +1,4 @@
-import * as NodeInspectorPromises from "node:inspector/promises";
+import type * as NodeInspectorPromises from "node:inspector/promises";
 
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -169,7 +169,8 @@ const makeNodeInspectorDriver = Effect.sync((): CpuProfilerDriver => {
   ) {
     yield* Effect.tryPromise({
       try: async () => {
-        const next = new NodeInspectorPromises.Session();
+        const { Session } = await import("node:inspector/promises");
+        const next = new Session();
         session = next;
         next.connect();
         await next.post("Profiler.enable");
