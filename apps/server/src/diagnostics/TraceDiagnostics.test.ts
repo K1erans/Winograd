@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Stream from "effect/Stream";
 
 import * as TraceDiagnostics from "./TraceDiagnostics.ts";
 
@@ -203,42 +202,67 @@ describe("TraceDiagnostics", () => {
       const encodedFiles = new Map(
         [...files.entries()].map(([filePath, content]) => [filePath, encoder.encode(content)]),
       );
+      const fileInfo = (filePath: string, bytes: Uint8Array): FileSystem.File.Info => ({
+        type: "File",
+        mtime: Option.some(DateTime.toDateUtc(readAt)),
+        atime: Option.none(),
+        birthtime: Option.none(),
+        dev: 1n,
+        ino: Option.some(filePath.endsWith(".1") ? 101n : 102n),
+        mode: 0o644,
+        nlink: Option.some(1n),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        size: ByteSize.bytes(bytes.byteLength),
+        blksize: Option.none(),
+        blocks: Option.none(),
+      });
+      const notFound = (method: string, filePath: string) =>
+        PlatformError.systemError({
+          _tag: "NotFound",
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: filePath,
+        });
 
       const diagnostics = yield* readTraces({
         readDirectory: () => Effect.succeed(["server.trace.ndjson.1", "server.trace.ndjson"]),
         stat: (filePath) => {
           const bytes = encodedFiles.get(filePath);
-          if (bytes === undefined) {
-            return Effect.fail(
-              PlatformError.systemError({
-                _tag: "NotFound",
-                module: "FileSystem",
-                method: "stat",
-                pathOrDescriptor: filePath,
-              }),
-            );
-          }
-          return Effect.succeed({
-            type: "File",
-            mtime: Option.some(DateTime.toDateUtc(readAt)),
-            atime: Option.none(),
-            birthtime: Option.none(),
-            dev: 1n,
-            ino: Option.some(filePath.endsWith(".1") ? 101n : 102n),
-            mode: 0o644,
-            nlink: Option.some(1n),
-            uid: Option.none(),
-            gid: Option.none(),
-            rdev: Option.none(),
-            size: ByteSize.bytes(bytes.byteLength),
-            blksize: Option.none(),
-            blocks: Option.none(),
-          });
+          return bytes === undefined
+            ? Effect.fail(notFound("stat", filePath))
+            : Effect.succeed(fileInfo(filePath, bytes));
         },
-        stream: (path) =>
-          Stream.fromIterable(
-            Array.from(encodedFiles.get(path) ?? [], (byte) => Uint8Array.of(byte)),
-          ),
+        open: (filePath) => {
+          const bytes = encodedFiles.get(filePath);
+          if (bytes === undefined) {
+            return Effect.fail(notFound("open", filePath));
+          }
+          let cursor = 0;
+          const file: FileSystem.File = {
+            [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+            stat: Effect.succeed(fileInfo(filePath, bytes)),
+            seek: (offset) =>
+              Effect.sync(() => {
+                cursor = Number(offset);
+                return offset;
+              }),
+            sync: Effect.void,
+            read: () => Effect.succeed(0),
+            readAlloc: () =>
+              Effect.sync(() => {
+                if (cursor >= bytes.byteLength) return Option.none();
+                const chunk = Uint8Array.of(bytes[cursor]!);
+                cursor += 1;
+                return Option.some(chunk);
+              }),
+            truncate: () => Effect.void,
+            write: () => Effect.succeed(0),
+            writeAll: () => Effect.void,
+          };
+          return Effect.succeed(file);
+        },
       });
 
       assert.equal(diagnostics.recordCount, 4);
@@ -315,16 +339,16 @@ describe("TraceDiagnostics", () => {
         );
 
         const statted: Array<string> = [];
-        const streamed: Array<{ readonly path: string; readonly offset: unknown }> = [];
+        const opened: Array<string> = [];
         const trackedFs = FileSystem.FileSystem.of({
           ...realFs,
           stat: (target) => {
             statted.push(target);
             return realFs.stat(target);
           },
-          stream: (target, options) => {
-            streamed.push({ path: target, offset: options?.offset });
-            return realFs.stream(target, options);
+          open: (target, options) => {
+            opened.push(target);
+            return realFs.open(target, options);
           },
         });
 
@@ -341,14 +365,11 @@ describe("TraceDiagnostics", () => {
         assert.equal(first.slowSpanCount, 1);
         // Absent .2-.9 backups must never be statted or opened.
         assert.deepStrictEqual(statted, [backup1Path, activePath]);
-        assert.deepStrictEqual(
-          streamed.map((entry) => entry.path),
-          [backup1Path, activePath],
-        );
+        assert.deepStrictEqual(opened, [backup1Path, activePath]);
 
         // Second read with no changes must reuse both the rotated archive and active file caches.
         statted.length = 0;
-        streamed.length = 0;
+        opened.length = 0;
         const second = yield* diagnosticsService.read({
           traceFilePath: activePath,
           maxFiles: 9,
@@ -356,7 +377,7 @@ describe("TraceDiagnostics", () => {
         });
         assert.deepStrictEqual(second, first);
         assert.deepStrictEqual(statted, [backup1Path, activePath]);
-        assert.deepStrictEqual(streamed, []);
+        assert.deepStrictEqual(opened, []);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -371,16 +392,39 @@ describe("TraceDiagnostics", () => {
         const backup1Path = `${activePath}.1`;
         const backup2Path = `${activePath}.2`;
 
-        const streamed: Array<{
+        const reads: Array<{
           readonly path: string;
-          readonly offset: ByteSize.Input | undefined;
+          seekOffset: bigint | undefined;
         }> = [];
         const trackedFs = FileSystem.FileSystem.of({
           ...realFs,
-          stream: (target, options) => {
-            streamed.push({ path: target, offset: options?.offset });
-            return realFs.stream(target, options);
-          },
+          open: (target, options) =>
+            realFs.open(target, options).pipe(
+              Effect.map((file) => {
+                const entry: { readonly path: string; seekOffset: bigint | undefined } = {
+                  path: target,
+                  seekOffset: undefined,
+                };
+                reads.push(entry);
+                const wrappedFile: FileSystem.File = {
+                  [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+                  get stat() {
+                    return file.stat;
+                  },
+                  seek: (offset, from) => {
+                    entry.seekOffset = offset;
+                    return file.seek(offset, from);
+                  },
+                  sync: file.sync,
+                  read: (buffer, readOptions) => file.read(buffer, readOptions),
+                  readAlloc: (size, readOptions) => file.readAlloc(size, readOptions),
+                  truncate: (length) => file.truncate(length),
+                  write: (buffer) => file.write(buffer),
+                  writeAll: (buffer) => file.writeAll(buffer),
+                };
+                return wrappedFile;
+              }),
+            ),
         });
 
         const cachedService = yield* TraceDiagnostics.make.pipe(
@@ -440,7 +484,7 @@ describe("TraceDiagnostics", () => {
         assert.equal(read1.parseErrorCount, 1);
 
         // Complete line2 and append line3 (without trailing newline).
-        streamed.length = 0;
+        reads.length = 0;
         const fd = yield* realFs.open(activePath, { flag: "a" });
         yield* fd.writeAll(new TextEncoder().encode(`${line2.slice(splitAt)}\n${line3}`));
 
@@ -455,12 +499,12 @@ describe("TraceDiagnostics", () => {
         assert.equal(read2.commonFailures[0]?.count, 2);
         assert.equal(read2.slowestSpans[0]?.spanId, "s-3");
         // Must have read incrementally starting at the byte offset right after line1's newline.
-        assert.deepStrictEqual(streamed, [
-          { path: activePath, offset: ByteSize.bytes(Buffer.byteLength(line1WithNewline)) },
+        assert.deepStrictEqual(reads, [
+          { path: activePath, seekOffset: BigInt(Buffer.byteLength(line1WithNewline)) },
         ]);
 
         // Rotate: active -> .1, create new active with new inode.
-        streamed.length = 0;
+        reads.length = 0;
         yield* realFs.rename(activePath, backup1Path);
         const line4 = record({
           name: "server.getConfig",
@@ -480,8 +524,8 @@ describe("TraceDiagnostics", () => {
         assert.equal(read3.recordCount, 4);
 
         // Rotate again: .1 -> .2 (same inode!), active -> .1, create new active.
-        // .2 must be served from archive cache without re-streaming!
-        streamed.length = 0;
+        // .2 must be served from archive cache without re-opening!
+        reads.length = 0;
         yield* realFs.rename(backup1Path, backup2Path);
         yield* realFs.rename(activePath, backup1Path);
         const line5 = record({
@@ -501,12 +545,12 @@ describe("TraceDiagnostics", () => {
         assert.deepStrictEqual(read4, yield* readUncached());
         assert.equal(read4.recordCount, 5);
         assert.notInclude(
-          streamed.map((entry) => entry.path),
+          reads.map((entry) => entry.path),
           backup2Path,
         );
 
         // Truncate active file in place (same inode, smaller size).
-        streamed.length = 0;
+        reads.length = 0;
         const truncatedLine = record({
           name: "trunc",
           traceId: "t-6",
@@ -524,7 +568,91 @@ describe("TraceDiagnostics", () => {
         });
         assert.deepStrictEqual(read5, yield* readUncached());
         assert.equal(read5.recordCount, 5);
-        assert.deepStrictEqual(streamed, [{ path: activePath, offset: undefined }]);
+        assert.deepStrictEqual(reads, [{ path: activePath, seekOffset: undefined }]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not poison the archive cache when rotation occurs between stat and open", () =>
+    Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-trace-diag-race-" });
+      const activePath = path.join(dir, "server.trace.ndjson");
+      const backup1Path = `${activePath}.1`;
+      const backup2Path = `${activePath}.2`;
+
+      // Original .1 has a failure; replacement .1 (rotated from active) is at least as large and has no failures.
+      const originalBackup1 = `${record({
+        name: "old.archive.failure",
+        traceId: "t-old",
+        spanId: "s-old",
+        startMs: 1_000,
+        durationMs: 2_000,
+        exit: { _tag: "Failure", cause: "old-archive-boom" },
+      })}\n`;
+      const replacementBackup1 = `${[
+        record({
+          name: "new.archive.ok",
+          traceId: "t-new-1",
+          spanId: "s-new-1",
+          startMs: 2_000,
+          durationMs: 10,
+        }),
+        record({
+          name: "new.archive.ok",
+          traceId: "t-new-2",
+          spanId: "s-new-2",
+          startMs: 3_000,
+          durationMs: 15,
+        }),
+      ].join("\n")}\n`;
+      const newActive = `${record({
+        name: "active.ok",
+        traceId: "t-active",
+        spanId: "s-active",
+        startMs: 4_000,
+        durationMs: 5,
+      })}\n`;
+
+      yield* realFs.writeFileString(backup1Path, originalBackup1);
+      yield* realFs.writeFileString(activePath, replacementBackup1);
+
+      // Rotate .1 -> .2 and active -> .1 right before open(.1) runs (after stat(.1) saw originalBackup1).
+      let rotated = false;
+      const racingFs = FileSystem.FileSystem.of({
+        ...realFs,
+        open: (target, options) =>
+          Effect.gen(function* () {
+            if (!rotated && target === backup1Path) {
+              rotated = true;
+              yield* realFs.rename(backup1Path, backup2Path);
+              yield* realFs.rename(activePath, backup1Path);
+              yield* realFs.writeFileString(activePath, newActive);
+            }
+            return yield* realFs.open(target, options);
+          }),
+      });
+
+      const cachedService = yield* TraceDiagnostics.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, racingFs),
+      );
+      const readUncached = () =>
+        TraceDiagnostics.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, realFs),
+          Effect.flatMap((fresh) => fresh.read({ traceFilePath: activePath, maxFiles: 3, readAt })),
+        );
+
+      // First read experiences the rotation between stat(.1) and open(.1).
+      yield* cachedService.read({ traceFilePath: activePath, maxFiles: 3, readAt });
+      assert.isTrue(rotated);
+
+      // Second read now sees .2 (originalBackup1), .1 (replacementBackup1), and active (newActive).
+      // Because open(.1) fstat'd the opened handle, .2's inode was NOT poisoned by replacementBackup1.
+      const second = yield* cachedService.read({ traceFilePath: activePath, maxFiles: 3, readAt });
+      assert.deepStrictEqual(second, yield* readUncached());
+      assert.equal(second.recordCount, 4);
+      assert.equal(second.failureCount, 1);
+      assert.equal(second.commonFailures[0]?.name, "old.archive.failure");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

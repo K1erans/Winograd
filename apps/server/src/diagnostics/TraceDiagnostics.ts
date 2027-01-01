@@ -517,8 +517,9 @@ export function makeTraceDiagnosticsAggregator(
 
 type TraceDiagnosticsAggregator = ReturnType<typeof makeTraceDiagnosticsAggregator>;
 
-interface TraceFileRangeResult {
-  readonly found: boolean;
+const READ_CHUNK_BYTES = 64 * 1024;
+
+interface OpenFileRangeResult {
   readonly bytesRead: bigint;
   readonly committedOffset: bigint;
   readonly trailingLine: string | undefined;
@@ -536,26 +537,30 @@ function concatUint8Arrays(chunks: ReadonlyArray<Uint8Array>, totalLength: numbe
 }
 
 /**
- * Streams a byte range of a trace file, emitting every newline-terminated line to `onLine` and
- * returning the byte offset immediately after the last newline plus any unterminated trailing line.
+ * Reads a byte range from an already-open trace file handle, emitting every newline-terminated line
+ * to `onLine` and returning the byte offset immediately after the last newline plus any
+ * unterminated trailing line.
  */
-function readTraceFileRange(
-  fileSystem: FileSystem.FileSystem,
+function readOpenTraceFileRange(
+  file: FileSystem.File,
   path: string,
   offset: bigint,
-  bytesToRead: bigint | undefined,
+  bytesToRead: bigint,
   onLine: (line: string) => void,
-): Effect.Effect<TraceFileRangeResult, TraceFileReadError> {
-  if (bytesToRead === 0n) {
+): Effect.Effect<OpenFileRangeResult, TraceFileReadError> {
+  if (bytesToRead <= 0n) {
     return Effect.succeed({
-      found: true,
       bytesRead: 0n,
       committedOffset: offset,
       trailingLine: undefined,
     });
   }
 
-  return Effect.suspend(() => {
+  return Effect.gen(function* () {
+    if (offset > 0n) {
+      yield* file.seek(offset, "start");
+    }
+
     const decoder = new TextDecoder("utf-8");
     let pendingChunks: Array<Uint8Array> = [];
     let pendingBytes = 0;
@@ -606,53 +611,33 @@ function readTraceFileRange(
       }
     };
 
-    const streamOptions: {
-      readonly offset?: ByteSize.Input;
-      readonly bytesToRead?: ByteSize.Input;
-    } = {
-      ...(offset > 0n ? { offset: ByteSize.bytes(offset) } : {}),
-      ...(bytesToRead !== undefined ? { bytesToRead: ByteSize.bytes(bytesToRead) } : {}),
-    };
+    while (totalBytesRead < bytesToRead) {
+      const remaining = bytesToRead - totalBytesRead;
+      const nextSize = remaining < BigInt(READ_CHUNK_BYTES) ? Number(remaining) : READ_CHUNK_BYTES;
+      const maybeChunk = yield* file.readAlloc(nextSize);
+      if (Option.isNone(maybeChunk)) break;
+      handleChunk(maybeChunk.value);
+    }
 
-    return fileSystem.stream(path, streamOptions).pipe(
-      Stream.runForEachArray((chunks) =>
-        Effect.sync(() => {
-          for (const chunk of chunks) {
-            handleChunk(chunk);
-          }
-        }),
-      ),
-      Effect.map((): TraceFileRangeResult => {
-        const trailingLine =
-          pendingBytes > 0
-            ? decoder.decode(concatUint8Arrays(pendingChunks, pendingBytes))
-            : undefined;
-        return {
-          found: true,
-          bytesRead: totalBytesRead,
-          committedOffset: offset + committedBytes,
-          trailingLine,
-        };
-      }),
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          isNotFoundError(cause)
-            ? Effect.succeed<TraceFileRangeResult>({
-                found: false,
-                bytesRead: 0n,
-                committedOffset: offset,
-                trailingLine: undefined,
-              })
-            : Effect.fail(
-                new TraceFileReadError({
-                  traceFilePath: path,
-                  causeTag: cause.reason._tag,
-                  cause,
-                }),
-              ),
-      }),
-    );
-  });
+    const trailingLine =
+      pendingBytes > 0 ? decoder.decode(concatUint8Arrays(pendingChunks, pendingBytes)) : undefined;
+    return {
+      bytesRead: totalBytesRead,
+      committedOffset: offset + committedBytes,
+      trailingLine,
+    };
+  }).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.fail(
+          new TraceFileReadError({
+            traceFilePath: path,
+            causeTag: cause.reason._tag,
+            cause,
+          }),
+        ),
+    }),
+  );
 }
 
 /** Succeeds with false if the file is absent. */
@@ -783,44 +768,75 @@ export const make = Effect.gen(function* () {
     const fingerprint = statResult;
 
     if (!input.isActive) {
-      const key = archiveCacheKey(input.path, fingerprint, input.slowSpanThresholdMs);
-      if (key !== undefined) {
-        const cached = archiveCache.get(key);
+      const preOpenKey = archiveCacheKey(input.path, fingerprint, input.slowSpanThresholdMs);
+      if (preOpenKey !== undefined) {
+        const cached = archiveCache.get(preOpenKey);
         if (cached !== undefined) {
-          input.seenArchiveKeys.add(key);
-          setBoundedMapEntry(archiveCache, key, cached, MAX_ARCHIVE_CACHE_ENTRIES);
+          input.seenArchiveKeys.add(preOpenKey);
+          setBoundedMapEntry(archiveCache, preOpenKey, cached, MAX_ARCHIVE_CACHE_ENTRIES);
           input.merged.merge(cached.state);
           return true;
         }
       }
 
-      const fileAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
-      const readResult = yield* readTraceFileRange(
-        fileSystem,
-        input.path,
-        0n,
-        fingerprint.size,
-        fileAggregator.addLine,
+      // Open once and fstat the handle so rotation between stat() and open() never caches a
+      // replacement file's summary under the rotated file's inode identity.
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(input.path, { flag: "r" });
+          const openFingerprint = toFileFingerprint(yield* file.stat);
+          const openKey = archiveCacheKey(input.path, openFingerprint, input.slowSpanThresholdMs);
+          if (openKey !== undefined) {
+            const cached = archiveCache.get(openKey);
+            if (cached !== undefined) {
+              input.seenArchiveKeys.add(openKey);
+              setBoundedMapEntry(archiveCache, openKey, cached, MAX_ARCHIVE_CACHE_ENTRIES);
+              input.merged.merge(cached.state);
+              return true;
+            }
+          }
+
+          const fileAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+          const readResult = yield* readOpenTraceFileRange(
+            file,
+            input.path,
+            0n,
+            openFingerprint.size,
+            fileAggregator.addLine,
+          );
+          if (readResult.trailingLine !== undefined) {
+            fileAggregator.addLine(readResult.trailingLine);
+          }
+          if (openKey !== undefined && readResult.bytesRead === openFingerprint.size) {
+            input.seenArchiveKeys.add(openKey);
+            setBoundedMapEntry(
+              archiveCache,
+              openKey,
+              {
+                traceFilePath: input.traceFilePath,
+                slowSpanThresholdMs: input.slowSpanThresholdMs,
+                state: fileAggregator.state,
+              },
+              MAX_ARCHIVE_CACHE_ENTRIES,
+            );
+          }
+          input.merged.merge(fileAggregator.state);
+          return true;
+        }),
+      ).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            isNotFoundError(cause)
+              ? Effect.succeed(false)
+              : Effect.fail(
+                  new TraceFileReadError({
+                    traceFilePath: input.path,
+                    causeTag: cause.reason._tag,
+                    cause,
+                  }),
+                ),
+        }),
       );
-      if (!readResult.found) return false;
-      if (readResult.trailingLine !== undefined) {
-        fileAggregator.addLine(readResult.trailingLine);
-      }
-      if (key !== undefined && readResult.bytesRead === fingerprint.size) {
-        input.seenArchiveKeys.add(key);
-        setBoundedMapEntry(
-          archiveCache,
-          key,
-          {
-            traceFilePath: input.traceFilePath,
-            slowSpanThresholdMs: input.slowSpanThresholdMs,
-            state: fileAggregator.state,
-          },
-          MAX_ARCHIVE_CACHE_ENTRIES,
-        );
-      }
-      input.merged.merge(fileAggregator.state);
-      return true;
     }
 
     const activeKey = `${input.path}\0${input.slowSpanThresholdMs}`;
@@ -842,86 +858,123 @@ export const make = Effect.gen(function* () {
       return true;
     }
 
-    if (
-      cachedActive !== undefined &&
-      fingerprint.mtimeMs !== undefined &&
-      hasStableInode(fingerprint) &&
-      cachedActive.dev === fingerprint.dev &&
-      cachedActive.ino === fingerprint.ino &&
-      fingerprint.size > cachedActive.size &&
-      cachedActive.committedOffset <= fingerprint.size
-    ) {
-      const expectedBytes = fingerprint.size - cachedActive.committedOffset;
-      const delta = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
-      const incrementalResult = yield* readTraceFileRange(
-        fileSystem,
-        input.path,
-        cachedActive.committedOffset,
-        expectedBytes,
-        delta.addLine,
-      ).pipe(
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            activeCache.delete(activeKey);
-          }),
-        ),
-      );
-      if (!incrementalResult.found) {
-        activeCache.delete(activeKey);
-        return false;
-      }
-      if (incrementalResult.bytesRead === expectedBytes) {
-        cachedActive.aggregator.merge(delta.state);
-        cachedActive.size = fingerprint.size;
-        cachedActive.mtimeMs = fingerprint.mtimeMs;
-        cachedActive.committedOffset = incrementalResult.committedOffset;
-        cachedActive.trailingLine = incrementalResult.trailingLine;
-        setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
-        input.merged.merge(cachedActive.aggregator.state);
-        if (cachedActive.trailingLine !== undefined) {
-          input.merged.addLine(cachedActive.trailingLine);
+    // Open once and fstat the handle so incremental tailing and active-file caching always match
+    // the exact inode being read.
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(input.path, { flag: "r" });
+        const openFingerprint = toFileFingerprint(yield* file.stat);
+
+        if (
+          cachedActive !== undefined &&
+          openFingerprint.mtimeMs !== undefined &&
+          cachedActive.dev === openFingerprint.dev &&
+          cachedActive.ino === openFingerprint.ino &&
+          cachedActive.size === openFingerprint.size &&
+          cachedActive.mtimeMs === openFingerprint.mtimeMs
+        ) {
+          setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
+          input.merged.merge(cachedActive.aggregator.state);
+          if (cachedActive.trailingLine !== undefined) {
+            input.merged.addLine(cachedActive.trailingLine);
+          }
+          return true;
+        }
+
+        if (
+          cachedActive !== undefined &&
+          openFingerprint.mtimeMs !== undefined &&
+          hasStableInode(openFingerprint) &&
+          cachedActive.dev === openFingerprint.dev &&
+          cachedActive.ino === openFingerprint.ino &&
+          openFingerprint.size > cachedActive.size &&
+          cachedActive.committedOffset <= openFingerprint.size
+        ) {
+          const expectedBytes = openFingerprint.size - cachedActive.committedOffset;
+          const delta = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+          const incrementalResult = yield* readOpenTraceFileRange(
+            file,
+            input.path,
+            cachedActive.committedOffset,
+            expectedBytes,
+            delta.addLine,
+          ).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                activeCache.delete(activeKey);
+              }),
+            ),
+          );
+          if (incrementalResult.bytesRead === expectedBytes) {
+            cachedActive.aggregator.merge(delta.state);
+            cachedActive.size = openFingerprint.size;
+            cachedActive.mtimeMs = openFingerprint.mtimeMs;
+            cachedActive.committedOffset = incrementalResult.committedOffset;
+            cachedActive.trailingLine = incrementalResult.trailingLine;
+            setBoundedMapEntry(activeCache, activeKey, cachedActive, MAX_ACTIVE_CACHE_ENTRIES);
+            input.merged.merge(cachedActive.aggregator.state);
+            if (cachedActive.trailingLine !== undefined) {
+              input.merged.addLine(cachedActive.trailingLine);
+            }
+            return true;
+          }
+          // File shrank during the read; drop the stale offset and re-scan from byte 0.
+          activeCache.delete(activeKey);
+          yield* file.seek(0n, "start");
+        }
+
+        const fullAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
+        const fullResult = yield* readOpenTraceFileRange(
+          file,
+          input.path,
+          0n,
+          openFingerprint.size,
+          fullAggregator.addLine,
+        );
+        if (
+          openFingerprint.mtimeMs !== undefined &&
+          fullResult.bytesRead === openFingerprint.size
+        ) {
+          setBoundedMapEntry(
+            activeCache,
+            activeKey,
+            {
+              dev: openFingerprint.dev,
+              ino: openFingerprint.ino,
+              size: openFingerprint.size,
+              mtimeMs: openFingerprint.mtimeMs,
+              committedOffset: fullResult.committedOffset,
+              aggregator: fullAggregator,
+              trailingLine: fullResult.trailingLine,
+            },
+            MAX_ACTIVE_CACHE_ENTRIES,
+          );
+        } else {
+          activeCache.delete(activeKey);
+        }
+        input.merged.merge(fullAggregator.state);
+        if (fullResult.trailingLine !== undefined) {
+          input.merged.addLine(fullResult.trailingLine);
         }
         return true;
-      }
-      // File shrank or rotated between stat and read; drop the stale offset and re-scan cleanly.
-      activeCache.delete(activeKey);
-    }
-
-    const fullAggregator = makeTraceDiagnosticsAggregator(input.slowSpanThresholdMs);
-    const fullResult = yield* readTraceFileRange(
-      fileSystem,
-      input.path,
-      0n,
-      fingerprint.size,
-      fullAggregator.addLine,
+      }),
+    ).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          isNotFoundError(cause)
+            ? Effect.sync(() => {
+                activeCache.delete(activeKey);
+                return false;
+              })
+            : Effect.fail(
+                new TraceFileReadError({
+                  traceFilePath: input.path,
+                  causeTag: cause.reason._tag,
+                  cause,
+                }),
+              ),
+      }),
     );
-    if (!fullResult.found) {
-      activeCache.delete(activeKey);
-      return false;
-    }
-    if (fingerprint.mtimeMs !== undefined && fullResult.bytesRead === fingerprint.size) {
-      setBoundedMapEntry(
-        activeCache,
-        activeKey,
-        {
-          dev: fingerprint.dev,
-          ino: fingerprint.ino,
-          size: fingerprint.size,
-          mtimeMs: fingerprint.mtimeMs,
-          committedOffset: fullResult.committedOffset,
-          aggregator: fullAggregator,
-          trailingLine: fullResult.trailingLine,
-        },
-        MAX_ACTIVE_CACHE_ENTRIES,
-      );
-    } else {
-      activeCache.delete(activeKey);
-    }
-    input.merged.merge(fullAggregator.state);
-    if (fullResult.trailingLine !== undefined) {
-      input.merged.addLine(fullResult.trailingLine);
-    }
-    return true;
   });
 
   const read: TraceDiagnostics["Service"]["read"] = Effect.fn("TraceDiagnostics.read")(

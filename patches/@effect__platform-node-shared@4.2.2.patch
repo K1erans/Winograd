@@ -32,7 +32,7 @@ index 8326d81..2a3c3cf 100644
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 61de16b..49d090f 100644
+index 61de16b82a..31a9d6a51f 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -149,14 +149,30 @@ const isProcessAlive = (command, childProcess) => {
@@ -88,7 +88,6 @@ index 61de16b..49d090f 100644
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
 @@ -486,11 +502,11 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
-     childProcess.on("lost", poll);
      poll();
      return Effect.sync(stop);
    });
@@ -102,7 +101,7 @@ index 61de16b..49d090f 100644
      yield* signalGroup(options?.killSignal ?? "SIGTERM");
      if (Predicate.isUndefined(options?.forceKillAfter)) {
        yield* Deferred.await(exitSignal);
-@@ -551,12 +567,12 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+@@ -552,11 +568,11 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
              if (Deferred.isDoneUnsafe(exitSignal)) {
                // Only a lost child fails its exit signal
                const [code] = yield* Effect.orDie(Deferred.await(exitSignal));
