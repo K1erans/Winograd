@@ -55,6 +55,7 @@ import {
   useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { readLocalApi } from "../localApi";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -2420,17 +2421,27 @@ describe("sidebar thread group rows", () => {
 });
 
 describe("sidebar bots", () => {
-  it("lists active captain threads 1:1 with their project name and no static presets", async () => {
+  it("lists active captain threads 1:1 with project name as primary title and full-width status", async () => {
     const activeProject = project("alpha");
+    const scratchProject: Project = { ...project("scratch"), isScratch: true };
     const captainThread = makeThreadFixture({
       environmentId: activeProject.environmentId,
       id: ThreadId.make("captain-1"),
       projectId: activeProject.id,
-      title: "Release Captain",
+      title: "How do bots work",
+      pinnedAt: "2026-01-02T00:00:00.000Z",
+      note: "Watching release queue",
+      captain: { promotedAt: "2026-01-01T00:00:00.000Z", status: "Building continuous profiler" },
+    });
+    const scratchCaptain = makeThreadFixture({
+      environmentId: scratchProject.environmentId,
+      id: ThreadId.make("captain-scratch"),
+      projectId: scratchProject.id,
+      title: "Scratch Bot",
       captain: { promotedAt: "2026-01-01T00:00:00.000Z" },
     });
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([captainThread]);
+    vi.mocked(useProjects).mockReturnValue([activeProject, scratchProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([captainThread, scratchCaptain]);
 
     await using screen = await render(
       <SidebarProvider>
@@ -2439,9 +2450,116 @@ describe("sidebar bots", () => {
     );
 
     const botsSection = screen.getByTestId("sidebar-bots-section");
-    await expect.element(botsSection.getByText("Release Captain")).toBeVisible();
-    await expect.element(botsSection.getByText("alpha")).toBeVisible();
+    const projectBotRow = botsSection
+      .element()
+      .querySelector(
+        `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(activeProject.environmentId, captainThread.id))}"]`,
+      );
+    expect(projectBotRow).not.toBeNull();
+    // Primary title is the project name, not the thread title, and the status line does not duplicate it.
+    expect(projectBotRow!.textContent).toContain("alpha");
+    expect(projectBotRow!.textContent).toContain("Building continuous profiler");
+    expect(projectBotRow!.textContent).not.toContain("How do bots work");
+    expect(projectBotRow!.textContent).not.toContain("alpha ·");
+    expect(projectBotRow!.textContent).toContain("Watching release queue");
+    expect(projectBotRow!.querySelector('[aria-label="Pinned"]')).not.toBeNull();
+    await expect.element(botsSection.getByText("Scratch Bot")).toBeVisible();
     expect(botsSection.element().textContent).not.toContain("Lead Engineer");
+  });
+
+  it("handles right-click rename and project settings on bot cards", async () => {
+    const activeProject = project("alpha");
+    const captainThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("captain-ctx"),
+      projectId: activeProject.id,
+      title: "Release Captain",
+      captain: { promotedAt: "2026-01-01T00:00:00.000Z" },
+    });
+    const showMenu = vi
+      .fn()
+      .mockResolvedValueOnce("rename")
+      .mockResolvedValueOnce("project-settings");
+    const commandRun = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    onTestFinished(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readLocalApi).mockRestore();
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([captainThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(commandRun);
+    // SAFETY: handleThreadContextMenu only reads contextMenu/dialogs from LocalApi in this test.
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: showMenu, close: vi.fn().mockResolvedValue(undefined) },
+      dialogs: { confirm: vi.fn().mockResolvedValue(true), pickFolder: vi.fn() },
+      shell: { openExternal: vi.fn(), openSystemSettings: vi.fn() },
+      persistence: { getClientSettings: vi.fn(), setClientSettings: vi.fn() },
+    } as unknown as NonNullable<ReturnType<typeof readLocalApi>>);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const botRowSelector = `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(activeProject.environmentId, captainThread.id))}"]`;
+    const botRow = screen.container.querySelector<HTMLElement>(botRowSelector);
+    expect(botRow).not.toBeNull();
+
+    await act(() => {
+      botRow!.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+
+    const renameInput = screen.getByRole("textbox", { name: "Thread title" });
+    await expect.element(renameInput).toBeVisible();
+    await userEvent.fill(renameInput, "Ops Captain");
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() =>
+      expect(commandRun).toHaveBeenCalledWith({
+        environmentId: activeProject.environmentId,
+        input: { threadId: captainThread.id, title: "Ops Captain" },
+      }),
+    );
+
+    const botRowAfterRename = screen.container.querySelector<HTMLElement>(botRowSelector);
+    await act(() => {
+      botRowAfterRename!.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "/projects/$projectKey",
+        }),
+      ),
+    );
   });
 
   it("blocks creating a captain when captain mode is off and creates one in the chosen project when on", async () => {

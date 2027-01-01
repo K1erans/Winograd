@@ -18,11 +18,17 @@ import {
 } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { memo, type MouseEvent as ReactMouseEvent, useId, useState } from "react";
+import { ChevronDownIcon, PinIcon, PlusIcon, StickyNoteIcon } from "lucide-react";
+import {
+  memo,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useId,
+  useState,
+} from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
@@ -30,7 +36,7 @@ import { captainRequestThreadsAtom, environmentThreadShells } from "../../state/
 import { textDirection } from "../../textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { resolveSidebarThreadStatus } from "./SidebarThreadRow";
+import { resolveSidebarThreadStatus, ThreadRenameInput } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -148,14 +154,26 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
   avatar,
   projectLabel,
   isActive,
+  isRenaming,
+  renamingTitle,
   onSelect,
+  onStartRename,
+  onRenameTitleChange,
+  onCommitRename,
+  onCancelRename,
   onContextMenu,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly avatar: SidebarBotAvatar;
   readonly projectLabel: string | null;
   readonly isActive: boolean;
+  readonly isRenaming: boolean;
+  readonly renamingTitle: string;
   readonly onSelect: (thread: EnvironmentThreadShell) => void;
+  readonly onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
+  readonly onRenameTitleChange: (title: string) => void;
+  readonly onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
+  readonly onCancelRename: () => void;
   readonly onContextMenu: (
     thread: EnvironmentThreadShell,
     event: ReactMouseEvent<HTMLElement>,
@@ -181,6 +199,8 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
   const captainLine = captainRowLine(thread, captainNeeds, messages);
   const counts = captainCounts(thread, captainNeeds);
   const workingCount = (captainLine ?? counts).working;
+  const isPinned = thread.pinnedAt != null;
+  const isRegeneratingTitle = thread.titleRegeneration != null;
 
   const statusDotKind =
     status === "approval" ||
@@ -197,80 +217,141 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
             ? "unread"
             : null;
 
-  return (
-    <li className="list-none">
-      <button
-        type="button"
-        data-sidebar-row={threadKey}
-        aria-current={isActive ? "page" : undefined}
-        onClick={() => onSelect(thread)}
-        onContextMenu={(event) => onContextMenu(thread, event)}
-        className={cn(
-          "flex w-full cursor-pointer items-start gap-2.5 rounded-md px-(--sidebar-row-content-inset) py-1.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[thread-move-over]:bg-sidebar-row-selected data-[thread-move-over]:ring-2 data-[thread-move-over]:ring-inset data-[thread-move-over]:ring-ring",
-          isActive && "bg-sidebar-row-selected",
-        )}
-      >
-        <span className="relative mt-0.5 flex shrink-0">
-          <SidebarBotAvatarIcon avatar={avatar} />
-          {statusDotKind !== null ? (
+  const primaryTitle = projectLabel ?? thread.title;
+  const idleThreadSubtitle =
+    projectLabel !== null &&
+    captainLine === null &&
+    thread.title.trim().length > 0 &&
+    thread.title !== projectLabel
+      ? thread.title
+      : null;
+
+  const rowClassName = cn(
+    "flex w-full cursor-pointer items-start gap-2.5 rounded-md px-(--sidebar-row-content-inset) py-1.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[thread-move-over]:bg-sidebar-row-selected data-[thread-move-over]:ring-2 data-[thread-move-over]:ring-inset data-[thread-move-over]:ring-ring",
+    isActive && "bg-sidebar-row-selected",
+  );
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "F2" && !isRenaming) {
+      event.preventDefault();
+      event.stopPropagation();
+      onStartRename(threadRef, thread.title);
+    }
+  };
+
+  const renameInput = (
+    <ThreadRenameInput
+      title={renamingTitle}
+      onTitleChange={onRenameTitleChange}
+      onCommit={() => onCommitRename(threadRef, renamingTitle)}
+      onCancel={onCancelRename}
+      className={projectLabel !== null ? "mt-0.5 text-xs" : undefined}
+    />
+  );
+
+  const rowContent = (
+    <>
+      <span className="relative mt-0.5 flex shrink-0">
+        <SidebarBotAvatarIcon avatar={avatar} />
+        {statusDotKind !== null ? (
+          <span
+            aria-hidden
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
+              CAPTAIN_STATUS_DOT_CLASS[statusDotKind],
+            )}
+          />
+        ) : null}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          {isRenaming && projectLabel === null ? (
+            renameInput
+          ) : (
             <span
-              aria-hidden
               className={cn(
-                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
-                CAPTAIN_STATUS_DOT_CLASS[statusDotKind],
+                "min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground",
+                projectLabel === null && isRegeneratingTitle && "opacity-70",
               )}
+              dir={textDirection(primaryTitle)}
+            >
+              {primaryTitle}
+            </span>
+          )}
+          {isPinned ? (
+            <PinIcon
+              aria-label={gt`Pinned`}
+              className="size-3 shrink-0 text-sidebar-muted-foreground"
             />
           ) : null}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
-              {thread.title}
-            </span>
-            {workingCount > 0 ? (
-              <span className="shrink-0 rounded-full bg-sidebar-control-surface px-1.5 py-0.5 text-2xs font-medium text-sidebar-muted-foreground tabular-nums">
-                {workingCount}
-              </span>
-            ) : null}
-          </span>
-          {projectLabel !== null && captainLine !== null ? (
-            <span className="flex items-center gap-1 text-xs text-sidebar-muted-foreground">
-              <bdi className="truncate" dir={textDirection(projectLabel)}>
-                {projectLabel}
-              </bdi>
-              <span aria-hidden className="shrink-0">
-                ·
-              </span>
-              <span
-                className={cn(
-                  "truncate",
-                  statusDotKind === "attention" && "text-warning-foreground",
-                )}
-              >
-                {captainLine.text}
-              </span>
-            </span>
-          ) : captainLine !== null ? (
-            <span
-              className={cn(
-                "block truncate text-xs",
-                statusDotKind === "attention"
-                  ? "text-warning-foreground"
-                  : "text-sidebar-muted-foreground",
-              )}
-            >
-              {captainLine.text}
-            </span>
-          ) : projectLabel !== null ? (
-            <span
-              className="block truncate text-xs text-sidebar-muted-foreground"
-              dir={textDirection(projectLabel)}
-            >
-              {projectLabel}
+          {workingCount > 0 ? (
+            <span className="shrink-0 rounded-full bg-sidebar-control-surface px-1.5 py-0.5 text-2xs font-medium text-sidebar-muted-foreground tabular-nums">
+              {workingCount}
             </span>
           ) : null}
         </span>
-      </button>
+        {isRenaming && projectLabel !== null ? (
+          <span className="flex min-w-0">{renameInput}</span>
+        ) : captainLine !== null ? (
+          <span
+            className={cn(
+              "block truncate text-xs",
+              statusDotKind === "attention"
+                ? "text-warning-foreground"
+                : "text-sidebar-muted-foreground",
+            )}
+            dir={textDirection(captainLine.text)}
+          >
+            {captainLine.text}
+          </span>
+        ) : idleThreadSubtitle !== null ? (
+          <span
+            className={cn(
+              "block truncate text-xs text-sidebar-muted-foreground",
+              isRegeneratingTitle && "opacity-70",
+            )}
+            dir={textDirection(idleThreadSubtitle)}
+          >
+            {idleThreadSubtitle}
+          </span>
+        ) : null}
+        {thread.note ? (
+          <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-sidebar-muted-foreground">
+            <StickyNoteIcon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate" dir={textDirection(thread.note)}>
+              {thread.note}
+            </span>
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  return (
+    <li className="list-none">
+      {isRenaming ? (
+        <div
+          data-sidebar-row={threadKey}
+          aria-current={isActive ? "page" : undefined}
+          onContextMenu={(event) => onContextMenu(thread, event)}
+          className={rowClassName}
+        >
+          {rowContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-sidebar-row={threadKey}
+          aria-current={isActive ? "page" : undefined}
+          onClick={() => onSelect(thread)}
+          onKeyDown={handleKeyDown}
+          onContextMenu={(event) => onContextMenu(thread, event)}
+          className={rowClassName}
+        >
+          {rowContent}
+        </button>
+      )}
     </li>
   );
 });
@@ -540,18 +621,30 @@ export const SidebarBotsSection = memo(function SidebarBotsSection({
   projectDisplayNameByKey,
   scratchProjectKeys,
   routeThreadKey,
+  renamingThreadKey,
+  renamingTitle,
   disabled,
   onRequestNewCaptain,
   onSelectCaptain,
+  onStartRename,
+  onRenameTitleChange,
+  onCommitRename,
+  onCancelRename,
   onCaptainContextMenu,
 }: {
   readonly captainThreads: readonly EnvironmentThreadShell[];
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly scratchProjectKeys: ReadonlySet<string>;
   readonly routeThreadKey: string | null;
+  readonly renamingThreadKey: string | null;
+  readonly renamingTitle: string;
   readonly disabled: boolean;
   readonly onRequestNewCaptain: () => void;
   readonly onSelectCaptain: (thread: EnvironmentThreadShell) => void;
+  readonly onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
+  readonly onRenameTitleChange: (title: string) => void;
+  readonly onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
+  readonly onCancelRename: () => void;
   readonly onCaptainContextMenu: (
     thread: EnvironmentThreadShell,
     event: ReactMouseEvent<HTMLElement>,
@@ -624,7 +717,13 @@ export const SidebarBotsSection = memo(function SidebarBotsSection({
                   avatar={avatarsByThreadKey[threadKey] ?? "engineer"}
                   projectLabel={projectLabel}
                   isActive={routeThreadKey === threadKey}
+                  isRenaming={renamingThreadKey === threadKey}
+                  renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                   onSelect={onSelectCaptain}
+                  onStartRename={onStartRename}
+                  onRenameTitleChange={onRenameTitleChange}
+                  onCommitRename={onCommitRename}
+                  onCancelRename={onCancelRename}
                   onContextMenu={onCaptainContextMenu}
                 />
               );

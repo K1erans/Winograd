@@ -122,6 +122,7 @@ import {
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
+import { contextMenuSourceOf } from "../contextMenuSource";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -2214,9 +2215,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
+  const captainThreadKeys = new Set(captainThreads.map(threadShellKey));
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
-  if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
+  if (
+    renamingThreadKey !== null &&
+    !orderedThreadKeys.includes(renamingThreadKey) &&
+    !captainThreadKeys.has(renamingThreadKey)
+  ) {
     setRenamingThreadRef(null);
   }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
@@ -2361,6 +2367,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const captainThreadsRef = useRef(captainThreads);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -2645,28 +2652,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     wrap = true,
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
-    const shell = threadByKeyRef.current.get(threadKey);
+    const captainThreadsSnapshot = captainThreadsRef.current;
+    const captainThreadByKey = new Map(
+      captainThreadsSnapshot.map((thread) => [threadShellKey(thread), thread] as const),
+    );
+    const shell = threadByKeyRef.current.get(threadKey) ?? captainThreadByKey.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
+    const targetKey = anchorKey ?? threadKey;
+    const currentIndex = orderedKeys.indexOf(targetKey);
+    const captainKeys = captainThreadsSnapshot.map(threadShellKey);
+    const captainIndex = currentIndex === -1 ? captainKeys.indexOf(targetKey) : -1;
 
-    const nextCardRefs =
-      currentIndex === -1
-        ? []
-        : [
+    const candidateKeys =
+      currentIndex !== -1
+        ? [
             ...orderedKeys.slice(currentIndex + 1),
             ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
-          ].flatMap((key) => {
-            const thread = threadByKeyRef.current.get(key);
-            return thread &&
-              !settledKeys.has(key) &&
-              !snoozedKeys.has(key) &&
-              !coParkingKeys?.has(key)
-              ? [scopeThreadRef(thread.environmentId, thread.id)]
-              : [];
-          });
+          ]
+        : captainIndex !== -1
+          ? [
+              ...captainKeys.slice(captainIndex + 1),
+              ...(wrap ? captainKeys.slice(0, captainIndex) : []),
+              ...orderedKeys,
+            ]
+          : [];
+
+    const nextCardRefs = candidateKeys.flatMap((key) => {
+      const thread = threadByKeyRef.current.get(key) ?? captainThreadByKey.get(key);
+      return thread && !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key)
+        ? [scopeThreadRef(thread.environmentId, thread.id)]
+        : [];
+    });
     return () => {
       // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
@@ -3105,6 +3124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
+    captainThreadsRef.current = captainThreads;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
@@ -4445,7 +4465,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          captainThreadsRef.current.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          readThreadShell(threadRef);
 
         if (!thread) return;
 
@@ -4704,6 +4726,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
 
             return;
+          case "project-settings": {
+            const projectGroup = projectGroupsRef.current.find((group) =>
+              group.memberProjectRefs.some(
+                (ref) =>
+                  ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+              ),
+            );
+            if (projectGroup) {
+              openProjectSettings(
+                projectGroup,
+                scopeProjectRef(thread.environmentId, thread.projectId),
+              );
+            }
+
+            return;
+          }
           case "archive": {
             if (confirmThreadArchive) {
               const confirmed = await settlePromise(() =>
@@ -5380,6 +5418,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               projectDisplayNameByKey={projectDisplayNameByKey}
               scratchProjectKeys={scratchProjectKeys}
               routeThreadKey={routeRowThreadKey}
+              renamingThreadKey={renamingThreadKey}
+              renamingTitle={renamingTitle}
               disabled={captainProjectOptions.length === 0}
               onRequestNewCaptain={() => {
                 const scopedGroup =
@@ -5401,12 +5441,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 if (isMobile) setOpenMobile(false);
                 navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
               }}
+              onStartRename={startThreadRename}
+              onRenameTitleChange={setRenamingTitle}
+              onCommitRename={commitThreadRename}
+              onCancelRename={cancelThreadRename}
               onCaptainContextMenu={(thread, event) => {
                 event.preventDefault();
                 handleThreadContextMenu(
                   scopeThreadRef(thread.environmentId, thread.id),
                   { x: event.clientX, y: event.clientY },
-                  "mouse",
+                  contextMenuSourceOf(event),
                 );
               }}
             />
