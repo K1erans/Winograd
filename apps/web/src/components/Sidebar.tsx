@@ -4964,10 +4964,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void startScratchThread(scratchTargetEnvironmentId, { kind: "auto" });
   };
 
-  const openCaptainLabsSettings = () => {
+  const openCaptainLabsSettings = (environmentId: EnvironmentId) => {
     if (isMobile) setOpenMobile(false);
     void updateClientSettings({ hiddenSettingsUnlocked: true });
-    void router.navigate({ to: "/settings/labs" });
+    void router.navigate({
+      to: "/settings/labs",
+      search: { machine: environmentId, project: undefined, checkout: undefined },
+    });
   };
 
   const preferredCaptainProjectRef = resolveThreadActionProjectRef({
@@ -5039,28 +5042,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : []),
   ];
 
-  const handleCreateCaptain = async (request: CreateCaptainRequest) => {
-    if (isMobile) setOpenMobile(false);
-
+  const handleCreateCaptain = async (request: CreateCaptainRequest): Promise<boolean> => {
     const isCaptainModeEnabledFor = (environmentId: EnvironmentId) =>
       serverConfigMap.get(environmentId)?.settings?.captainModeEnabled === true;
 
-    const warnCaptainModeDisabled = () => {
+    const warnCaptainModeDisabled = (environmentId: EnvironmentId) => {
       toastManager.add({
         type: "warning",
         title: gt`Captain mode is turned off`,
         description: gt`Turn on Captain mode in Labs settings on this server to start a bot.`,
         actionProps: {
           children: gt`Open Labs`,
-          onClick: openCaptainLabsSettings,
+          onClick: () => openCaptainLabsSettings(environmentId),
         },
       });
     };
 
     if (!isCaptainModeEnabledFor(request.projectOption.environmentId)) {
-      warnCaptainModeDisabled();
+      warnCaptainModeDisabled(request.projectOption.environmentId);
 
-      return;
+      return false;
     }
 
     let projectRef = request.projectOption.projectRef;
@@ -5073,36 +5074,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     }
 
-    if (projectRef === null) return;
+    if (projectRef === null) return false;
 
     if (!isCaptainModeEnabledFor(projectRef.environmentId)) {
-      warnCaptainModeDisabled();
+      warnCaptainModeDisabled(projectRef.environmentId);
 
-      return;
+      return false;
     }
 
     const trimmedPrompt = request.prompt.trim();
-    const opened = await handleNewThread(projectRef, {
-      ...(trimmedPrompt.length > 0 ? { prompt: request.prompt } : {}),
-      ...(!request.projectOption.isScratch
-        ? { environmentSelection: "manual", manualEnvironment: true }
-        : {}),
-      captain: true,
-    });
+    const openedResult = await settlePromise(() =>
+      handleNewThread(projectRef, {
+        ...(trimmedPrompt.length > 0 ? { prompt: request.prompt } : {}),
+        ...(!request.projectOption.isScratch
+          ? { environmentSelection: "manual", manualEnvironment: true }
+          : {}),
+        captain: true,
+      }),
+    );
 
-    if (opened !== null) {
-      useComposerDraftStore.getState().setDraftThreadContext(opened.draftId, {
-        interactionMode: request.interactionMode,
+    if (Predicate.isTagged(openedResult, "Failure")) {
+      const error = squashAtomCommandFailure(openedResult);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not create bot`,
+        description: error instanceof Error ? error.message : undefined,
       });
 
-      const threadKey = scopedThreadKey(scopeThreadRef(projectRef.environmentId, opened.threadId));
-      writeLocalStorageValue<Record<string, SidebarBotAvatar>, Record<string, SidebarBotAvatar>>(
-        SIDEBAR_BOT_THREAD_AVATARS_STORAGE_KEY,
-        (existing) => ({ ...existing, [threadKey]: request.avatar }),
-        {},
-        SidebarBotThreadAvatarsSchema,
-      );
+      return false;
     }
+
+    const opened = openedResult.value;
+    if (opened === null) return false;
+
+    if (isMobile) setOpenMobile(false);
+
+    useComposerDraftStore.getState().setDraftThreadContext(opened.draftId, {
+      interactionMode: request.interactionMode,
+    });
+
+    const threadKey = scopedThreadKey(scopeThreadRef(projectRef.environmentId, opened.threadId));
+    writeLocalStorageValue<Record<string, SidebarBotAvatar>, Record<string, SidebarBotAvatar>>(
+      SIDEBAR_BOT_THREAD_AVATARS_STORAGE_KEY,
+      (existing) => ({ ...existing, [threadKey]: request.avatar }),
+      {},
+      SidebarBotThreadAvatarsSchema,
+    );
+
+    return true;
   };
 
   return (
@@ -6085,7 +6104,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           key={newCaptainDialog.initialProjectKey ?? "default"}
           projectOptions={captainProjectOptions}
           initialProjectKey={newCaptainDialog.initialProjectKey}
-          onCreate={(request) => void handleCreateCaptain(request)}
+          onCreate={handleCreateCaptain}
           onOpenLabs={openCaptainLabsSettings}
           onAddProject={openAddProjectCommandPalette}
           onClose={() => setNewCaptainDialog(null)}

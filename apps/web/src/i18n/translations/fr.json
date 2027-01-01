@@ -3807,6 +3807,7 @@
   "666e67fc43970550": "Le mode Captain est désactivé",
   "8b7f843a1ddaa16d": "Activez le mode Capitaine dans les paramètres Labs de ce serveur pour démarrer un bot.",
   "544d8e2fecce4e33": "Ouvrir Labs",
+  "5204cbcfccabf024": "Impossible de créer le bot",
   "2a75a0477e58f02c": ["Projets : ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Rechercher des projets",

@@ -27,6 +27,7 @@ import { memo, type MouseEvent as ReactMouseEvent, useId, useState } from "react
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { captainRequestThreadsAtom, environmentThreadShells } from "../../state/threads";
+import { textDirection } from "../../textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { resolveSidebarThreadStatus } from "./SidebarThreadRow";
@@ -234,7 +235,9 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
           </span>
           {projectLabel !== null && captainLine !== null ? (
             <span className="flex items-center gap-1 text-xs text-sidebar-muted-foreground">
-              <span className="truncate">{projectLabel}</span>
+              <bdi className="truncate" dir={textDirection(projectLabel)}>
+                {projectLabel}
+              </bdi>
               <span aria-hidden className="shrink-0">
                 ·
               </span>
@@ -259,7 +262,10 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
               {captainLine.text}
             </span>
           ) : projectLabel !== null ? (
-            <span className="block truncate text-xs text-sidebar-muted-foreground">
+            <span
+              className="block truncate text-xs text-sidebar-muted-foreground"
+              dir={textDirection(projectLabel)}
+            >
               {projectLabel}
             </span>
           ) : null}
@@ -279,8 +285,8 @@ export function SidebarNewCaptainDialog({
 }: {
   readonly projectOptions: readonly SidebarCaptainProjectOption[];
   readonly initialProjectKey: string | null;
-  readonly onCreate: (request: CreateCaptainRequest) => void;
-  readonly onOpenLabs: () => void;
+  readonly onCreate: (request: CreateCaptainRequest) => Promise<boolean>;
+  readonly onOpenLabs: (environmentId: EnvironmentId) => void;
   readonly onAddProject: () => void;
   readonly onClose: () => void;
 }) {
@@ -303,22 +309,28 @@ export function SidebarNewCaptainDialog({
   const [avatar, setAvatar] = useState<SidebarBotAvatar>("engineer");
   const [prompt, setPrompt] = useState("");
   const [interactionMode, setInteractionMode] = useState<SidebarBotInteractionMode>("default");
+  const [submitting, setSubmitting] = useState(false);
 
   const selectedProject =
     projectOptions.find((option) => option.key === selectedProjectKey) ?? projectOptions[0] ?? null;
 
-  const canSubmit = selectedProject !== null && selectedProject.captainModeEnabled;
+  const canSubmit = !submitting && selectedProject !== null && selectedProject.captainModeEnabled;
 
-  const handleSubmit = () => {
-    if (selectedProject === null || !selectedProject.captainModeEnabled) return;
+  const handleSubmit = async () => {
+    if (submitting || selectedProject === null || !selectedProject.captainModeEnabled) return;
 
-    onCreate({
-      projectOption: selectedProject,
-      avatar,
-      prompt,
-      interactionMode,
-    });
-    onClose();
+    setSubmitting(true);
+    try {
+      const created = await onCreate({
+        projectOption: selectedProject,
+        avatar,
+        prompt,
+        interactionMode,
+      });
+      if (created) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -346,7 +358,7 @@ export function SidebarNewCaptainDialog({
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
-              handleSubmit();
+              void handleSubmit();
             }}
           >
             <div className="space-y-1.5">
@@ -364,11 +376,16 @@ export function SidebarNewCaptainDialog({
                     <SelectValue>
                       {selectedProject ? (
                         <span className="flex min-w-0 items-center gap-1.5 truncate">
-                          <span className="truncate">{selectedProject.label}</span>
+                          <bdi className="truncate" dir={textDirection(selectedProject.label)}>
+                            {selectedProject.label}
+                          </bdi>
                           {selectedProject.environmentLabel ? (
-                            <span className="shrink-0 text-xs text-muted-foreground">
+                            <bdi
+                              className="shrink-0 text-xs text-muted-foreground"
+                              dir={textDirection(selectedProject.environmentLabel)}
+                            >
                               {selectedProject.environmentLabel}
-                            </span>
+                            </bdi>
                           ) : null}
                         </span>
                       ) : (
@@ -380,11 +397,16 @@ export function SidebarNewCaptainDialog({
                     {projectOptions.map((option) => (
                       <SelectItem key={option.key} value={option.key}>
                         <span className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="truncate">{option.label}</span>
+                          <bdi className="truncate" dir={textDirection(option.label)}>
+                            {option.label}
+                          </bdi>
                           {option.environmentLabel ? (
-                            <span className="shrink-0 text-xs text-muted-foreground">
+                            <bdi
+                              className="shrink-0 text-xs text-muted-foreground"
+                              dir={textDirection(option.environmentLabel)}
+                            >
                               {option.environmentLabel}
-                            </span>
+                            </bdi>
                           ) : null}
                         </span>
                       </SelectItem>
@@ -414,18 +436,19 @@ export function SidebarNewCaptainDialog({
                   <span>
                     <T>Captain mode is turned off on this server. Turn it on in Labs settings.</T>
                   </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => {
-                      onClose();
-                      onOpenLabs();
-                    }}
-                  >
-                    <T>Open Labs</T>
-                  </Button>
+                  <span className="shrink-0">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        onClose();
+                        onOpenLabs(selectedProject.environmentId);
+                      }}
+                    >
+                      <T>Open Labs</T>
+                    </Button>
+                  </span>
                 </div>
               ) : null}
             </div>

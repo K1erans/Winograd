@@ -3305,6 +3305,7 @@
   "666e67fc43970550": "Captain mode is turned off",
   "8b7f843a1ddaa16d": "Turn on Captain mode in Labs settings on this server to start a bot.",
   "544d8e2fecce4e33": "Open Labs",
+  "5204cbcfccabf024": "Could not create bot",
   "2a75a0477e58f02c": ["Projects: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Search projects",

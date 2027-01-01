@@ -2575,7 +2575,10 @@ describe("sidebar bots", () => {
       title: "shared",
       repositoryIdentity: sharedRepo,
     };
-    const handleNewThread = vi.fn().mockResolvedValue(null);
+    const handleNewThread = vi.fn().mockResolvedValue({
+      draftId: DraftId.make("draft-captain-remote"),
+      threadId: ThreadId.make("captain-remote"),
+    });
     onTestFinished(() => {
       style.remove();
       vi.mocked(useServerConfigs).mockReset();
