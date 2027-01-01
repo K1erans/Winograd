@@ -5162,6 +5162,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
 
+  const showBotsSection = sidebarLens === "threads" && !isSearchingThreads && !showRecentSearches;
+  const renderBotsSectionInList = showBotsSection && showThreadList && sidebarListItems.length > 0;
+  const botsSectionElement = showBotsSection ? (
+    <SidebarBotsSection
+      captainThreads={captainThreads}
+      projectDisplayNameByKey={projectDisplayNameByKey}
+      scratchProjectKeys={scratchProjectKeys}
+      routeThreadKey={routeRowThreadKey}
+      renamingThreadKey={renamingThreadKey}
+      renamingTitle={renamingTitle}
+      disabled={captainProjectOptions.length === 0}
+      onRequestNewCaptain={() => {
+        const scopedGroup = scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined;
+        const scopedProjectKey =
+          scopedGroup === undefined
+            ? null
+            : (() => {
+                const [entry] = buildSidebarProjectPickerEntries({
+                  groups: [scopedGroup],
+                  preferredProjectRef: preferredCaptainProjectRef,
+                });
+                const target = entry?.targetProject ?? scopedGroup;
+                return `${target.environmentId}:${target.id}`;
+              })();
+        setNewCaptainDialog({ initialProjectKey: scopedProjectKey });
+      }}
+      onSelectCaptain={(thread) => {
+        if (isMobile) setOpenMobile(false);
+        navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
+      }}
+      onStartRename={startThreadRename}
+      onRenameTitleChange={setRenamingTitle}
+      onCommitRename={commitThreadRename}
+      onCancelRename={cancelThreadRename}
+      onCaptainContextMenu={(thread, event) => {
+        event.preventDefault();
+        handleThreadContextMenu(
+          scopeThreadRef(thread.environmentId, thread.id),
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        );
+      }}
+    />
+  ) : null;
+
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -5412,49 +5457,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </p>
             )
           ) : null}
-          {sidebarLens === "threads" && !isSearchingThreads && !showRecentSearches ? (
-            <SidebarBotsSection
-              captainThreads={captainThreads}
-              projectDisplayNameByKey={projectDisplayNameByKey}
-              scratchProjectKeys={scratchProjectKeys}
-              routeThreadKey={routeRowThreadKey}
-              renamingThreadKey={renamingThreadKey}
-              renamingTitle={renamingTitle}
-              disabled={captainProjectOptions.length === 0}
-              onRequestNewCaptain={() => {
-                const scopedGroup =
-                  scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined;
-                const scopedProjectKey =
-                  scopedGroup === undefined
-                    ? null
-                    : (() => {
-                        const [entry] = buildSidebarProjectPickerEntries({
-                          groups: [scopedGroup],
-                          preferredProjectRef: preferredCaptainProjectRef,
-                        });
-                        const target = entry?.targetProject ?? scopedGroup;
-                        return `${target.environmentId}:${target.id}`;
-                      })();
-                setNewCaptainDialog({ initialProjectKey: scopedProjectKey });
-              }}
-              onSelectCaptain={(thread) => {
-                if (isMobile) setOpenMobile(false);
-                navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
-              }}
-              onStartRename={startThreadRename}
-              onRenameTitleChange={setRenamingTitle}
-              onCommitRename={commitThreadRename}
-              onCancelRename={cancelThreadRename}
-              onCaptainContextMenu={(thread, event) => {
-                event.preventDefault();
-                handleThreadContextMenu(
-                  scopeThreadRef(thread.environmentId, thread.id),
-                  { x: event.clientX, y: event.clientY },
-                  contextMenuSourceOf(event),
-                );
-              }}
-            />
-          ) : null}
+          {!renderBotsSectionInList ? botsSectionElement : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
@@ -5507,14 +5510,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) : (
                 <T>No threads yet</T>
               )}
-            </div>
-          ) : null}
-          {sidebarLens === "threads" &&
-          !isSearchingThreads &&
-          !showRecentSearches &&
-          showThreadList ? (
-            <div className="px-(--sidebar-row-content-inset) py-1 text-xs font-medium text-sidebar-muted-foreground">
-              <T>Threads</T>
             </div>
           ) : null}
           {sidebarLens === "threads" && showThreadList ? (
@@ -5830,7 +5825,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
 
                       if (item.marker === "active-placeholder") {
+                        let botsInserted = !renderBotsSectionInList;
                         let recentsLabelled = !hasPinnedSection;
+                        let threadsLabelled = hasPinnedSection;
+                        const pushBotsSection = () => {
+                          if (botsInserted || botsSectionElement === null) return;
+                          botsInserted = true;
+                          items.push(
+                            <li
+                              key="sidebar-bots"
+                              className={cn("list-none", hasPinnedSection && "mt-2")}
+                            >
+                              {botsSectionElement}
+                            </li>,
+                          );
+                        };
+                        const pushThreadsLabel = () => {
+                          if (threadsLabelled) return;
+                          threadsLabelled = true;
+                          items.push(
+                            <li
+                              key="threads-label"
+                              className="list-none px-(--sidebar-row-content-inset) py-1 text-xs font-medium text-sidebar-muted-foreground"
+                            >
+                              <T>Threads</T>
+                            </li>,
+                          );
+                        };
                         const { topLevelZone } = projectNesting;
 
                         if (topLevelZone !== null) {
@@ -5844,14 +5865,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const { group, fold, depth } = folder;
                           const showMore = folder.hiddenCount > 0;
 
-                          if (!recentsLabelled && !(folder.root.pinned && !folder.root.archived)) {
-                            recentsLabelled = true;
-                            items.push(
-                              <SidebarSectionLabel
-                                key="recents-label"
-                                label={gt({ context: "sidebar section" })`Recents`}
-                              />,
-                            );
+                          if (!(folder.root.pinned && !folder.root.archived)) {
+                            pushBotsSection();
+
+                            if (!recentsLabelled) {
+                              recentsLabelled = true;
+                              items.push(
+                                <SidebarSectionLabel
+                                  key="recents-label"
+                                  label={gt({ context: "sidebar section" })`Recents`}
+                                />,
+                              );
+                            } else {
+                              pushThreadsLabel();
+                            }
                           }
 
                           items.push(
@@ -5950,6 +5977,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
+                        }
+
+                        pushBotsSection();
+
+                        if (!hasPinnedSection && topicItems.length > 0) {
+                          pushThreadsLabel();
                         }
 
                         items.push(

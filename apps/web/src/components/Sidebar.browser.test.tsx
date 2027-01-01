@@ -2562,6 +2562,72 @@ describe("sidebar bots", () => {
     );
   });
 
+  it("renders the Pinned section above the Bots section", async () => {
+    const activeProject = project("alpha");
+    const pinnedThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("pinned-1"),
+      projectId: activeProject.id,
+      title: "Pinned Thread",
+      pinnedAt: "2026-01-02T00:00:00.000Z",
+    });
+    const captainThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("captain-1"),
+      projectId: activeProject.id,
+      title: "Release Captain",
+      captain: { promotedAt: "2026-01-01T00:00:00.000Z" },
+    });
+    const activeThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("active-1"),
+      projectId: activeProject.id,
+      title: "Recent Thread",
+    });
+    onTestFinished(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([pinnedThread, captainThread, activeThread]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const pinnedHeader = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-pinned-header"]',
+    );
+    const pinnedRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(activeProject.environmentId, pinnedThread.id))}"]`,
+    );
+    const botsSection = screen.getByTestId("sidebar-bots-section").element();
+    const recentsLabel = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-section-label"]',
+    );
+
+    expect(pinnedHeader).not.toBeNull();
+    expect(pinnedRow).not.toBeNull();
+    expect(recentsLabel).not.toBeNull();
+    expect(
+      pinnedHeader!.compareDocumentPosition(pinnedRow!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      pinnedRow!.compareDocumentPosition(botsSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      botsSection.compareDocumentPosition(recentsLabel!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(pinnedHeader!.getBoundingClientRect().top).toBeLessThan(
+      botsSection.getBoundingClientRect().top,
+    );
+    expect(pinnedRow!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      botsSection.getBoundingClientRect().top,
+    );
+  });
+
   it("blocks creating a captain when captain mode is off and creates one in the chosen project when on", async () => {
     const style = document.createElement("style");
     style.textContent = appCss;
