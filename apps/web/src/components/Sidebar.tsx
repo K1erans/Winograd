@@ -196,7 +196,7 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import {
   getLocalStorageItem,
@@ -4960,6 +4960,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         actionProps: {
           children: gt`Open Labs`,
           onClick: () => {
+            void updateClientSettings({ hiddenSettingsUnlocked: true });
             void router.navigate({ to: "/settings/labs" });
           },
         },
