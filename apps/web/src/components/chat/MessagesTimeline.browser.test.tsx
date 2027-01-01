@@ -521,6 +521,53 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("shimmers a live thread read row with the overlay without background-clip text duplication", async () => {
+    setup();
+    const runId = RunId.make("live-run");
+
+    const projectedItem = v2Item("dynamic_tool", {
+      runId,
+      status: "completed",
+      toolName: "mcp__t3-code__t3_thread_read",
+      input: { threadId: "older-thread" },
+      output: {
+        thread: {
+          threadId: "older-thread",
+          title: "Sidebar UI for my game",
+          link: `[Sidebar UI for my game](t3-thread://v2/${ENVIRONMENT_ID}/older-thread)`,
+        },
+      },
+      outputOmitted: true,
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    });
+
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [projectedItem],
+      optimisticMessages: [],
+    });
+
+    await using screen = await render(
+      <MessagesTimeline
+        {...baseProps()}
+        isWorking
+        runningRunId={runId}
+        timelineEntries={entries}
+      />,
+    );
+
+    const shine = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>(".live-tool-shine");
+      expect(element).not.toBeNull();
+
+      return element!;
+    });
+
+    const style = getComputedStyle(shine);
+    expect(style.backgroundClip).not.toContain("text");
+    expect(style.animationName).toBe("none");
+    expect(shine.querySelector(".live-activity-focus")).not.toBeNull();
+  });
+
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
