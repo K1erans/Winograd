@@ -291,11 +291,13 @@ const findExecutable = Effect.fnUntraced(function* (
   // Joined as text: the kernel resolves `..` after a symlink differently from a normalized path.
   const fromCwd = (path: string) =>
     cwd === undefined || path.startsWith("/") ? path : `${cwd}/${path}`;
+  let hasRelativeCandidate = false;
   const candidates = command.command.includes("/")
-    ? [fromCwd(command.command)]
-    : (childPath(command.options) ?? DEFAULT_PATH)
-        .split(":")
-        .map((entry) => `${fromCwd(entry || ".")}/${command.command}`);
+    ? ((hasRelativeCandidate = !command.command.startsWith("/")), [fromCwd(command.command)])
+    : (childPath(command.options) ?? DEFAULT_PATH).split(":").map((entry) => {
+        if (!entry.startsWith("/")) hasRelativeCandidate = true;
+        return `${fromCwd(entry || ".")}/${command.command}`;
+      });
   const checkCandidate = (candidate: string) =>
     check(
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
@@ -303,12 +305,19 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
       cwd,
     );
-  // A script skipped on the way can have an interpreter relative to the cwd.
-  const search = [cwd ?? "", ...candidates].join("\0");
-  const found = searches.get(search);
+  // Native ELF binaries on an all-absolute PATH don't depend on cwd, so every worktree shares one
+  // entry. Scripts with relative shebangs or relative PATH entries stay scoped to cwd.
+  const sharedSearch = hasRelativeCandidate ? undefined : ["", ...candidates].join("\0");
+  const cwdSearch = [cwd ?? "", ...candidates].join("\0");
+  const sharedFound = sharedSearch === undefined ? undefined : searches.get(sharedSearch);
+  if (sharedFound !== undefined) {
+    if ((yield* checkCandidate(sharedFound)) === undefined) return;
+    searches.delete(sharedSearch!);
+  }
+  const found = sharedSearch === cwdSearch ? undefined : searches.get(cwdSearch);
   if (found !== undefined) {
     if ((yield* checkCandidate(found)) === undefined) return;
-    searches.delete(search);
+    searches.delete(cwdSearch);
   }
   let failure: "ENOENT" | "EACCES" | "ENOTDIR" = "ENOENT";
   for (const candidate of candidates) {
@@ -317,7 +326,13 @@ const findExecutable = Effect.fnUntraced(function* (
     if (code === "ELOOP") return yield* thrownSpawnFailure(command, "ELOOP");
     // Any other errno is left for `env` to report through its exit code.
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") {
-      if (error === undefined && candidate !== candidates[0]) remember(searches, search, candidate);
+      if (error === undefined && candidate !== candidates[0]) {
+        remember(
+          searches,
+          sharedSearch !== undefined && nativeBinaries.has(candidate) ? sharedSearch : cwdSearch,
+          candidate,
+        );
+      }
       return;
     }
     if (failure !== "EACCES") failure = code;
@@ -330,11 +345,18 @@ const hasNul = (value: string | Redacted.Redacted<string>) =>
   (Redacted.isRedacted(value) ? Redacted.value(value) : value).includes("\0");
 
 // Effect deletes undefined env entries before Node validates keys or values.
-const hasEnvNul = (env: ChildProcess.CommandOptions["env"]) =>
-  env !== undefined &&
-  Object.entries(env).some(
-    ([key, value]) => value !== undefined && (key.includes("\0") || hasNul(value)),
-  );
+// Inherited process.env entries from the OS cannot contain NUL bytes.
+const hasEnvNul = (env: ChildProcess.CommandOptions["env"]) => {
+  if (env === undefined || env === process.env) return false;
+  for (const key in env) {
+    if (!Object.hasOwn(env, key)) continue;
+    const value = env[key];
+    if (value !== undefined && (key.includes("\0") || hasNul(value))) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const make = Effect.gen(function* () {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;

@@ -1,6 +1,7 @@
 import * as NodeV8 from "node:v8";
 
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 
@@ -39,9 +40,17 @@ export const make = (tracer: Tracer.Tracer, heapUsed: () => number = readHeapUse
       ...(tracer.context === undefined ? {} : { context: tracer.context }),
       span(options) {
         const span = tracer.span(options);
+        // Sample only root/top-level spans (including remote-parented ExternalSpan entries);
+        // nested spans are covered by their enclosing root span without querying V8 heap stats.
+        if (
+          (Option.isSome(options.parent) && options.parent.value._tag === "Span") ||
+          options.name === "server.heap.spike"
+        ) {
+          return span;
+        }
         const startHeap = heapUsed();
         open.set(span, { name: options.name, startHeap, startTick: tick });
-        const end = span.end.bind(span);
+        const end = span.end;
         span.end = (endTime, exit) => {
           open.delete(span);
           const growthBytes = heapUsed() - startHeap;
@@ -50,7 +59,7 @@ export const make = (tracer: Tracer.Tracer, heapUsed: () => number = readHeapUse
             recent.push({ name: options.name, growthBytes, endTick: tick });
             if (recent.length > RECENT_SPANS) recent.shift();
           }
-          end(endTime, exit);
+          end.call(span, endTime, exit);
         };
         return span;
       },

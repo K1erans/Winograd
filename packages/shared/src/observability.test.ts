@@ -19,6 +19,7 @@ import {
   errorTag,
   makeLocalFileTracer,
   makeTraceSink,
+  redactCauseCredentials,
   type TraceRecord,
   OtlpHeadersFromString,
 } from "./observability.ts";
@@ -166,6 +167,94 @@ describe("observability", () => {
         set: ["[Circular]"],
       },
     );
+  });
+
+  it.effect(
+    "fuses attribute compaction and truncation and short-circuits dropped routine spans",
+    () =>
+      Effect.gen(function* () {
+        const records: Array<TraceRecord> = [];
+        let getterCalls = 0;
+        const tracer = yield* makeLocalFileTracer({
+          filePath: "unused",
+          maxBytes: 1024 * 1024,
+          maxFiles: 1,
+          batchWindowMs: 1000,
+          sampleRoutineSpans: true,
+          sink: {
+            filePath: "unused",
+            push: (record) => records.push(record),
+            flush: Effect.void,
+            flushSync: () => {},
+            close: () => Effect.void,
+          },
+        });
+
+        // Dropped routine span: custom object getter inside attributes must never be touched during end().
+        const dropped = yield* Effect.makeSpan("sqlite.query").pipe(
+          Effect.provideService(Tracer.Tracer, tracer),
+        );
+        (dropped as Tracer.NativeSpan)._spanId = "1".repeat(14) + "01";
+        dropped.attribute("db.system.name", "sqlite");
+        dropped.attribute("lazy", {
+          get expensive() {
+            getterCalls += 1;
+            return "value";
+          },
+        });
+        dropped.end(dropped.status.startTime + 1_000_000n, Exit.void);
+        assert.equal(records.length, 0);
+        assert.equal(getterCalls, 0);
+
+        // Kept span: compacts and truncates db.query.text (200 chars), long strings (500 chars), and nested values in one pass.
+        const kept = yield* Effect.makeSpan("db.slow").pipe(
+          Effect.provideService(Tracer.Tracer, tracer),
+        );
+        const longSql = `SELECT ${"x".repeat(250)}`;
+        const longNested = `${"a".repeat(499)}🔥tail`;
+        kept.attribute("db.query.text", longSql);
+        kept.attribute("nested", { text: longNested, count: 42n, omit: undefined });
+        kept.attribute("undef", undefined);
+        kept.end(kept.status.startTime + 20_000_000n, Exit.void);
+
+        assert.equal(records.length, 1);
+        const recorded = records[0]!;
+        assert.equal(recorded.attributes["db.query.text"], `${longSql.slice(0, 200)}…[truncated]`);
+        assert.equal("undef" in recorded.attributes, false);
+        assert.deepStrictEqual(recorded.attributes.nested, {
+          // High surrogate at index 499 must not be split when clamping to 500 code units.
+          text: `${"a".repeat(499)}…[truncated]`,
+          count: "42",
+          omit: null,
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("redacts all wsTicket and dpop URL credential forms identically with fast-path guard", () => {
+    const cases = [
+      "plain message with no credentials",
+      "wsTicket without equals or dpop without equals",
+      "wsTicket=secret-start",
+      "dpop=proof-start",
+      "GET /ws?wsTicket=abc&dpop=def#frag",
+      '{"url":"https://host/ws?foo=1&wsTicket=tok1&dpop=tok2"}',
+      "Error wsTicket=tok\\nnext dpop=proof value",
+    ];
+    const referenceRegex = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
+    for (const text of cases) {
+      const expected = text.replace(referenceRegex, "$1$2=<redacted>");
+      const cause = Cause.die(new Error(text));
+      const redacted = redactCauseCredentials(cause);
+      if (expected === text) {
+        assert.strictEqual(redacted, cause);
+      } else {
+        assert.include(Cause.pretty(redacted), expected);
+        assert.notInclude(Cause.pretty(redacted), "secret-start");
+        assert.notInclude(Cause.pretty(redacted), "proof-start");
+        assert.notInclude(Cause.pretty(redacted), "tok1");
+        assert.notInclude(Cause.pretty(redacted), "tok2");
+      }
+    }
   });
 
   nodeServicesIt("node services", (it) => {

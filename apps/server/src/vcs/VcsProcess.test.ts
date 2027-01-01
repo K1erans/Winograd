@@ -174,6 +174,30 @@ describe("VcsProcess.run", () => {
       GIT_CONFIG_VALUE_4: "worktrees",
     });
     expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+
+    // Base + override helpers match merging base and override without copying base.
+    expect(
+      VcsProcess.serverGitConfigEnvWithBase(
+        { GIT_CONFIG_COUNT: "1" },
+        { GIT_CONFIG_COUNT: "2" },
+        "linux",
+      ),
+    ).toEqual(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "2" }, "linux"));
+    expect(
+      VcsProcess.serverGitConfigEnvWithBase(
+        { Git_Config_Count: "1" },
+        { GIT_CONFIG_COUNT: "2" },
+        "win32",
+      ),
+    ).toEqual(
+      VcsProcess.serverGitConfigEnv({ Git_Config_Count: "1", GIT_CONFIG_COUNT: "2" }, "win32"),
+    );
+    expect(
+      VcsProcess.unsetInheritedRepositoryEnv(
+        { PATH: "/usr/bin", GIT_DIR: "/tmp/hook.git", GIT_WORK_TREE: "/tmp/work" },
+        "linux",
+      ),
+    ).toEqual({ GIT_DIR: undefined, GIT_WORK_TREE: undefined });
   });
 
   it.effect("runs glab without usage telemetry", () =>

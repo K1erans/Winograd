@@ -196,21 +196,6 @@ type OtlpSpanLink = OtlpSpan["links"][number];
 type OtlpSpanStatus = OtlpSpan["status"];
 type OtlpScope = OtlpTracer.ScopeSpan["scope"];
 
-interface SerializableSpan {
-  readonly name: string;
-  readonly traceId: string;
-  readonly spanId: string;
-  readonly parent: Option.Option<Tracer.AnySpan>;
-  readonly status: Tracer.SpanStatus;
-  readonly sampled: boolean;
-  readonly kind: Tracer.SpanKind;
-  readonly attributes: ReadonlyMap<string, unknown>;
-  readonly links: ReadonlyArray<Tracer.SpanLink>;
-  readonly events: ReadonlyArray<
-    readonly [name: string, startTime: bigint, attributes: Record<string, unknown>]
-  >;
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -236,35 +221,80 @@ function enterNode(value: object, state: NormalizeState): string | undefined {
   return undefined;
 }
 
-function normalizeJsonValue(value: unknown, state: NormalizeState): unknown {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value ?? null;
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  } else {
+    target[key] = value;
+  }
+}
+
+const TRACE_ATTRIBUTE_MAX_LENGTH = 500;
+const TRACE_ATTRIBUTE_TRUNCATED_LENGTH = 200;
+const TRACE_ATTRIBUTE_TRUNCATION_SUFFIX = "…[truncated]";
+const ALWAYS_TRUNCATED_TRACE_ATTRIBUTES: ReadonlySet<string> = new Set(["db.query.text"]);
+
+function truncateTraceString(value: string, length: number): string {
+  const last = value.charCodeAt(length - 1);
+  const end = length - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  return `${value.slice(0, end)}${TRACE_ATTRIBUTE_TRUNCATION_SUFFIX}`;
+}
+
+function normalizeJsonValue(
+  value: unknown,
+  state: NormalizeState,
+  truncate: boolean,
+  stringLimit = TRACE_ATTRIBUTE_MAX_LENGTH,
+): unknown {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string") {
+    return truncate && value.length > stringLimit ? truncateTraceString(value, stringLimit) : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return value;
   }
   if (typeof value === "bigint") {
-    return value.toString();
+    const text = value.toString();
+    return truncate && text.length > stringLimit ? truncateTraceString(text, stringLimit) : text;
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+    const text = Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+    return truncate && text.length > stringLimit ? truncateTraceString(text, stringLimit) : text;
   }
   if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-      ...(value.stack ? { stack: value.stack } : {}),
-    };
+    const name =
+      truncate && value.name.length > TRACE_ATTRIBUTE_MAX_LENGTH
+        ? truncateTraceString(value.name, TRACE_ATTRIBUTE_MAX_LENGTH)
+        : value.name;
+    const message =
+      truncate && value.message.length > TRACE_ATTRIBUTE_MAX_LENGTH
+        ? truncateTraceString(value.message, TRACE_ATTRIBUTE_MAX_LENGTH)
+        : value.message;
+    if (!value.stack) {
+      return { name, message };
+    }
+    const stack =
+      truncate && value.stack.length > TRACE_ATTRIBUTE_MAX_LENGTH
+        ? truncateTraceString(value.stack, TRACE_ATTRIBUTE_MAX_LENGTH)
+        : value.stack;
+    return { name, message, stack };
   }
   if (Array.isArray(value)) {
     const marker = enterNode(value, state);
     if (marker) {
       return marker;
     }
-    const normalized = value.map((entry) => normalizeJsonValue(entry, state));
+    const normalized = new Array<unknown>(value.length);
+    for (let index = 0; index < value.length; index++) {
+      normalized[index] = normalizeJsonValue(value[index], state, truncate);
+    }
     state.seen.delete(value);
     return normalized;
   }
@@ -273,12 +303,10 @@ function normalizeJsonValue(value: unknown, state: NormalizeState): unknown {
     if (marker) {
       return marker;
     }
-    const normalized = Object.fromEntries(
-      Array.from(value.entries(), ([key, entryValue]) => [
-        String(key),
-        normalizeJsonValue(entryValue, state),
-      ]),
-    );
+    const normalized: Record<string, unknown> = {};
+    for (const [key, entryValue] of value) {
+      setOwnProperty(normalized, String(key), normalizeJsonValue(entryValue, state, truncate));
+    }
     state.seen.delete(value);
     return normalized;
   }
@@ -287,35 +315,94 @@ function normalizeJsonValue(value: unknown, state: NormalizeState): unknown {
     if (marker) {
       return marker;
     }
-    const normalized = Array.from(value.values(), (entry) => normalizeJsonValue(entry, state));
+    const normalized: Array<unknown> = [];
+    for (const entry of value) {
+      normalized.push(normalizeJsonValue(entry, state, truncate));
+    }
     state.seen.delete(value);
     return normalized;
   }
   if (!isPlainObject(value)) {
-    return String(value);
+    const text = String(value);
+    return truncate && text.length > stringLimit ? truncateTraceString(text, stringLimit) : text;
   }
   const marker = enterNode(value, state);
   if (marker) {
     return marker;
   }
-  const normalized = Object.fromEntries(
-    Object.entries(value).map(([key, entryValue]) => [key, normalizeJsonValue(entryValue, state)]),
-  );
+  const normalized: Record<string, unknown> = {};
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) {
+      setOwnProperty(normalized, key, normalizeJsonValue(value[key], state, truncate));
+    }
+  }
   state.seen.delete(value);
   return normalized;
+}
+
+function formatTraceAttributesFromRecord(
+  attributes: Readonly<Record<string, unknown>>,
+  truncate: boolean,
+): TraceAttributes {
+  let state: NormalizeState | undefined;
+  const result: Record<string, unknown> = {};
+  for (const key in attributes) {
+    if (!Object.hasOwn(attributes, key)) continue;
+    const value = attributes[key];
+    if (value === undefined) continue;
+    const stringLimit =
+      truncate && ALWAYS_TRUNCATED_TRACE_ATTRIBUTES.has(key)
+        ? TRACE_ATTRIBUTE_TRUNCATED_LENGTH
+        : TRACE_ATTRIBUTE_MAX_LENGTH;
+    if (typeof value === "string") {
+      setOwnProperty(
+        result,
+        key,
+        truncate && value.length > stringLimit ? truncateTraceString(value, stringLimit) : value,
+      );
+    } else if (value === null || typeof value === "number" || typeof value === "boolean") {
+      setOwnProperty(result, key, value);
+    } else {
+      state ??= { seen: new WeakSet(), remainingNodes: TRACE_ATTRIBUTE_MAX_NODES };
+      setOwnProperty(result, key, normalizeJsonValue(value, state, truncate, stringLimit));
+    }
+  }
+  return result;
+}
+
+function formatTraceAttributesFromMap(
+  attributes: ReadonlyMap<string, unknown> | undefined,
+  truncate: boolean,
+): TraceAttributes {
+  if (attributes === undefined || attributes.size === 0) return {};
+  let state: NormalizeState | undefined;
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of attributes) {
+    if (value === undefined) continue;
+    const stringLimit =
+      truncate && ALWAYS_TRUNCATED_TRACE_ATTRIBUTES.has(key)
+        ? TRACE_ATTRIBUTE_TRUNCATED_LENGTH
+        : TRACE_ATTRIBUTE_MAX_LENGTH;
+    if (typeof value === "string") {
+      setOwnProperty(
+        result,
+        key,
+        truncate && value.length > stringLimit ? truncateTraceString(value, stringLimit) : value,
+      );
+    } else if (value === null || typeof value === "number" || typeof value === "boolean") {
+      setOwnProperty(result, key, value);
+    } else {
+      state ??= { seen: new WeakSet(), remainingNodes: TRACE_ATTRIBUTE_MAX_NODES };
+      setOwnProperty(result, key, normalizeJsonValue(value, state, truncate, stringLimit));
+    }
+  }
+  return result;
 }
 
 export function compactTraceAttributes(
   attributes: Readonly<Record<string, unknown>>,
 ): TraceAttributes {
-  const state: NormalizeState = { seen: new WeakSet(), remainingNodes: TRACE_ATTRIBUTE_MAX_NODES };
-  const entries: Array<[string, unknown]> = [];
-  for (const [key, value] of Object.entries(attributes)) {
-    if (value !== undefined) {
-      entries.push([key, normalizeJsonValue(value, state)]);
-    }
-  }
-  return Object.fromEntries(entries);
+  return formatTraceAttributesFromRecord(attributes, false);
 }
 
 function formatTraceExit(exit: Exit.Exit<unknown, unknown>): EffectTraceRecord["exit"] {
@@ -334,59 +421,7 @@ function formatTraceExit(exit: Exit.Exit<unknown, unknown>): EffectTraceRecord["
   };
 }
 
-const TRACE_ATTRIBUTE_MAX_LENGTH = 500;
-const TRACE_ATTRIBUTE_TRUNCATED_LENGTH = 200;
-const TRACE_ATTRIBUTE_TRUNCATION_SUFFIX = "…[truncated]";
-const ALWAYS_TRUNCATED_TRACE_ATTRIBUTES: ReadonlySet<string> = new Set(["db.query.text"]);
-
-function truncateTraceString(value: string, length: number): string {
-  const last = value.charCodeAt(length - 1);
-  const end = length - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  return `${value.slice(0, end)}${TRACE_ATTRIBUTE_TRUNCATION_SUFFIX}`;
-}
-
-function truncateNestedValue(value: unknown): unknown {
-  if (typeof value === "string") {
-    return value.length <= TRACE_ATTRIBUTE_MAX_LENGTH
-      ? value
-      : truncateTraceString(value, TRACE_ATTRIBUTE_MAX_LENGTH);
-  }
-  if (Array.isArray(value)) {
-    const truncated = value.map(truncateNestedValue);
-    return truncated.some((entry, index) => entry !== value[index]) ? truncated : value;
-  }
-  if (isPlainObject(value)) {
-    let truncated: Record<string, unknown> | undefined;
-    for (const [key, entry] of Object.entries(value)) {
-      const next = truncateNestedValue(entry);
-      if (next === entry) continue;
-      truncated ??= { ...value };
-      truncated[key] = next;
-    }
-    return truncated ?? value;
-  }
-  return value;
-}
-
-/** Clones only when clamping; never mutates attributes shared with other tracers. */
-function truncateTraceAttributes(attributes: TraceAttributes): TraceAttributes {
-  let truncated: Record<string, unknown> | undefined;
-  for (const [key, value] of Object.entries(attributes)) {
-    if (typeof value === "string" && ALWAYS_TRUNCATED_TRACE_ATTRIBUTES.has(key)) {
-      if (value.length <= TRACE_ATTRIBUTE_TRUNCATED_LENGTH) continue;
-      truncated ??= { ...attributes };
-      truncated[key] = truncateTraceString(value, TRACE_ATTRIBUTE_TRUNCATED_LENGTH);
-      continue;
-    }
-    const next = truncateNestedValue(value);
-    if (next === value) continue;
-    truncated ??= { ...attributes };
-    truncated[key] = next;
-  }
-  return truncated ?? attributes;
-}
-
-function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
+function spanToTraceRecord(span: LocalFileSpan): EffectTraceRecord {
   const status = span.status as Extract<Tracer.SpanStatus, { _tag: "Ended" }>;
   const parentSpanId = Option.getOrUndefined(span.parent)?.spanId;
 
@@ -401,19 +436,23 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
     startTimeUnixNano: String(status.startTime),
     endTimeUnixNano: String(status.endTime),
     durationMs: Number(status.endTime - status.startTime) / 1_000_000,
-    attributes: truncateTraceAttributes(
-      compactTraceAttributes(Object.fromEntries(span.attributes)),
-    ),
-    events: span.events.map(([name, startTime, attributes]) => ({
-      name,
-      timeUnixNano: String(startTime),
-      attributes: truncateTraceAttributes(compactTraceAttributes(attributes)),
-    })),
-    links: span.links.map((link) => ({
-      traceId: link.span.traceId,
-      spanId: link.span.spanId,
-      attributes: truncateTraceAttributes(compactTraceAttributes(link.attributes)),
-    })),
+    attributes: formatTraceAttributesFromMap(span._attributes, true),
+    events:
+      span._events === undefined || span._events.length === 0
+        ? []
+        : span._events.map(([name, startTime, attributes]) => ({
+            name,
+            timeUnixNano: String(startTime),
+            attributes: formatTraceAttributesFromRecord(attributes, true),
+          })),
+    links:
+      span.links.length === 0
+        ? []
+        : span.links.map((link) => ({
+            traceId: link.span.traceId,
+            spanId: link.span.spanId,
+            attributes: formatTraceAttributesFromRecord(link.attributes, true),
+          })),
     exit: formatTraceExit(status.exit),
   };
 }
@@ -422,7 +461,9 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
 const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
 
 const redactUrlCredentials = (text: string) =>
-  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
+  text.includes("wsTicket=") || text.includes("dpop=")
+    ? text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>")
+    : text;
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
@@ -625,99 +666,101 @@ export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
   );
 }
 
-class LocalFileSpan implements Tracer.Span {
-  readonly _tag = "Span";
-  readonly name: string;
-  readonly spanId: string;
-  readonly traceId: string;
-  readonly parent: Option.Option<Tracer.AnySpan>;
-  readonly annotations: Tracer.Span["annotations"];
-  readonly links: Array<Tracer.SpanLink>;
-  readonly sampled: boolean;
-  readonly kind: Tracer.SpanKind;
-
-  status: Tracer.SpanStatus;
-  attributes: Map<string, unknown>;
-  events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]>;
-  private readonly delegate: Tracer.Span;
+class LocalFileSpan extends Tracer.NativeSpan {
+  private readonly delegate: Tracer.Span | undefined;
   private readonly sampleRoutineSpans: boolean;
   private readonly push: (record: EffectTraceRecord) => void;
+  private isSqlite = false;
+  private isRoutine = false;
 
   constructor(
     options: Parameters<Tracer.Tracer["span"]>[0],
-    delegate: Tracer.Span,
+    delegate: Tracer.Span | undefined,
     push: (record: EffectTraceRecord) => void,
     sampleRoutineSpans: boolean,
   ) {
+    super(
+      delegate === undefined
+        ? { ...options, links: options.links.length === 0 ? [] : [...options.links] }
+        : {
+            ...options,
+            name: delegate.name,
+            sampled: delegate.sampled,
+            kind: delegate.kind,
+            links: options.links.length === 0 ? [] : [...options.links],
+          },
+    );
     this.delegate = delegate;
     this.sampleRoutineSpans = sampleRoutineSpans;
     this.push = push;
-    this.name = delegate.name;
-    this.spanId = delegate.spanId;
-    this.traceId = delegate.traceId;
-    this.parent = options.parent;
-    this.annotations = options.annotations;
-    this.links = [...options.links];
-    this.sampled = delegate.sampled;
-    this.kind = delegate.kind;
-    this.status = {
-      _tag: "Started",
-      startTime: options.startTime,
-    };
-    this.attributes = new Map();
-    this.events = [];
   }
 
-  end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
+  override get traceId(): string {
+    return this.delegate !== undefined ? this.delegate.traceId : super.traceId;
+  }
+
+  override get spanId(): string {
+    return this.delegate !== undefined ? this.delegate.spanId : super.spanId;
+  }
+
+  override end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
     // Cached lookup fibers retain parent spans. Traces need success status, not result payloads.
-    const traceExit = ExitRuntime.isSuccess(exit) ? ExitRuntime.void : exit;
+    const isSuccess = ExitRuntime.isSuccess(exit);
+    const traceExit = isSuccess ? ExitRuntime.void : exit;
     this.status = {
       _tag: "Ended",
       startTime: this.status.startTime,
       endTime,
       exit: traceExit,
     };
-    this.delegate.end(endTime, redactExitCredentials(traceExit));
+    if (this.delegate !== undefined) {
+      this.delegate.end(endTime, isSuccess ? traceExit : redactExitCredentials(traceExit));
+    }
 
-    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
+    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, isSuccess))) {
       this.push(spanToTraceRecord(this));
     }
   }
 
   // Keyed per span: background fibers share the boot trace, and recurring ticks reuse one parent span.
-  private isDroppableRoutine(endTime: bigint, exit: Exit.Exit<unknown, unknown>): boolean {
+  private isDroppableRoutine(endTime: bigint, isSuccess: boolean): boolean {
     return (
-      (this.attributes.get("db.system.name") === "sqlite" ||
-        this.attributes.get(ROUTINE_ATTRIBUTE) === true) &&
-      ExitRuntime.isSuccess(exit) &&
-      this.events.length === 0 &&
+      isSuccess &&
+      (this.isSqlite || this.isRoutine) &&
+      (this._events === undefined || this._events.length === 0) &&
       endTime - this.status.startTime < SLOW_ROUTINE_SPAN_NANOS &&
       !keepRoutineSample(this.spanId)
     );
   }
 
-  attribute(key: string, value: unknown): void {
+  override attribute(key: string, value: unknown): void {
+    if (key === "db.system.name") {
+      this.isSqlite = value === "sqlite";
+    } else if (key === ROUTINE_ATTRIBUTE) {
+      this.isRoutine = value === true;
+    }
     const recorded =
       (key === "url.full" || key === "url.query") && typeof value === "string"
         ? redactUrlCredentials(value)
         : value;
     this.attributes.set(key, recorded);
-    this.delegate.attribute(key, recorded);
+    this.delegate?.attribute(key, recorded);
   }
 
-  event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
+  override event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
     const cause = attributes?.["effect.cause"];
     const nextAttributes =
       typeof cause === "string"
         ? { ...attributes, "effect.cause": redactUrlCredentials(cause) }
         : (attributes ?? {});
     this.events.push([name, startTime, nextAttributes]);
-    this.delegate.event(name, startTime, nextAttributes);
+    this.delegate?.event(name, startTime, nextAttributes);
   }
 
-  addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
+  override addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
+    if (links.length === 0) return;
     this.links.push(...links);
-    this.delegate.addLinks(links);
+    this.delegate?.addLinks(links);
   }
 }
 
@@ -734,22 +777,18 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
       ...(options.onFlush ? { onFlush: options.onFlush } : {}),
     }));
 
-  const delegate =
-    options.delegate ??
-    Tracer.make({
-      span: (spanOptions) => new Tracer.NativeSpan(spanOptions),
-    });
+  const delegate = options.delegate;
 
   return Tracer.make({
     span(spanOptions) {
       return new LocalFileSpan(
         spanOptions,
-        delegate.span(spanOptions),
+        delegate?.span(spanOptions),
         sink.push,
         options.sampleRoutineSpans === true,
       );
     },
-    ...(delegate.context ? { context: delegate.context } : {}),
+    ...(delegate?.context ? { context: delegate.context } : {}),
   });
 });
 
@@ -862,13 +901,14 @@ function decodeLinks(
 function decodeAttributes(
   input: ReadonlyArray<OtlpResource.KeyValue> | undefined,
 ): Readonly<Record<string, unknown>> {
+  if (input === undefined || input.length === 0) return {};
   const entries: Record<string, unknown> = {};
 
-  for (const attribute of input ?? []) {
-    entries[attribute.key] = decodeValue(attribute.value);
+  for (const attribute of input) {
+    setOwnProperty(entries, attribute.key, decodeValue(attribute.value));
   }
 
-  return truncateTraceAttributes(compactTraceAttributes(entries));
+  return formatTraceAttributesFromRecord(entries, true);
 }
 
 function decodeValue(input: OtlpResource.AnyValue | null | undefined): unknown {

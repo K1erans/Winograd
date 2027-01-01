@@ -129,8 +129,9 @@ const gitMetricOperations = new Set([
  * then update every spelling because Node may keep any one.
  * Leave invalid counts untouched so Git reports them.
  */
-const gitConfigEntriesEnv = (
-  env: NodeJS.ProcessEnv,
+const gitConfigEntriesEnvWithBase = (
+  baseEnv: NodeJS.ProcessEnv,
+  overrideEnv: NodeJS.ProcessEnv | undefined,
   entries: ReadonlyArray<readonly [string, string]>,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
@@ -138,17 +139,41 @@ const gitConfigEntriesEnv = (
   const isWin = platform === "win32";
   let countKey: string | undefined;
   let extraCountKeys: string[] | undefined;
-  for (const name in env) {
-    if (isWin ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT") {
-      if (countKey !== undefined) {
-        extraCountKeys ??= [countKey];
-        extraCountKeys.push(name);
+  let inherited: string | undefined;
+  if (isWin) {
+    const recordKey = (name: string, value: string | undefined) => {
+      if (countKey !== undefined && countKey !== name) {
+        if (extraCountKeys === undefined) {
+          extraCountKeys = [countKey, name];
+        } else if (!extraCountKeys.includes(name)) {
+          extraCountKeys.push(name);
+        }
       }
       countKey = name;
+      inherited = value;
+    };
+    for (const name in baseEnv) {
+      if (name.toUpperCase() === "GIT_CONFIG_COUNT") {
+        recordKey(name, baseEnv[name]);
+      }
+    }
+    if (overrideEnv !== undefined) {
+      for (const name in overrideEnv) {
+        if (name.toUpperCase() === "GIT_CONFIG_COUNT") {
+          recordKey(name, overrideEnv[name]);
+        }
+      }
+    }
+  } else {
+    inherited =
+      overrideEnv !== undefined && Object.hasOwn(overrideEnv, "GIT_CONFIG_COUNT")
+        ? overrideEnv.GIT_CONFIG_COUNT
+        : baseEnv.GIT_CONFIG_COUNT;
+    if (inherited !== undefined) {
+      countKey = "GIT_CONFIG_COUNT";
     }
   }
   const resolvedCountKey = countKey ?? "GIT_CONFIG_COUNT";
-  const inherited = countKey === undefined ? undefined : env[countKey];
   if (
     inherited !== undefined &&
     inherited !== "" &&
@@ -180,7 +205,15 @@ export const gitConfigEnv = (
   key: string,
   value: string,
   platform: NodeJS.Platform,
-): NodeJS.ProcessEnv => gitConfigEntriesEnv(env, [[key, value]], platform);
+): NodeJS.ProcessEnv => gitConfigEntriesEnvWithBase(env, undefined, [[key, value]], platform);
+
+export const gitConfigEnvWithBase = (
+  baseEnv: NodeJS.ProcessEnv,
+  overrideEnv: NodeJS.ProcessEnv | undefined,
+  key: string,
+  value: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => gitConfigEntriesEnvWithBase(baseEnv, overrideEnv, [[key, value]], platform);
 
 /**
  * A project can contain a fake bare repository whose config runs commands such as `core.fsmonitor`.
@@ -201,7 +234,23 @@ const SERVER_GIT_CONFIG = [
 ] as const;
 
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
-  gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
+  gitConfigEntriesEnvWithBase(env, undefined, SERVER_GIT_CONFIG, platform);
+
+export const serverGitConfigEnvWithBase = (
+  baseEnv: NodeJS.ProcessEnv,
+  overrideEnv: NodeJS.ProcessEnv | undefined,
+  platform: NodeJS.Platform,
+) => gitConfigEntriesEnvWithBase(baseEnv, overrideEnv, SERVER_GIT_CONFIG, platform);
+
+const formatCeilingDirectories = (
+  inherited: string | undefined,
+  ceiling: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => ({
+  GIT_CEILING_DIRECTORIES: inherited
+    ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
+    : ceiling,
+});
 
 /**
  * Stops Git's repository discovery at the T3 home, so No project folders under it never resolve
@@ -211,23 +260,31 @@ export const ceilingDirectoriesEnv = (
   env: NodeJS.ProcessEnv,
   ceiling: string,
   platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => formatCeilingDirectories(env.GIT_CEILING_DIRECTORIES, ceiling, platform);
+
+const ceilingDirectoriesEnvWithBase = (
+  baseEnv: NodeJS.ProcessEnv,
+  overrideEnv: NodeJS.ProcessEnv | undefined,
+  ceiling: string,
+  platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const inherited = env.GIT_CEILING_DIRECTORIES;
-  return {
-    GIT_CEILING_DIRECTORIES: inherited
-      ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
-      : ceiling,
-  };
+  const inherited =
+    overrideEnv !== undefined && Object.hasOwn(overrideEnv, "GIT_CEILING_DIRECTORIES")
+      ? overrideEnv.GIT_CEILING_DIRECTORIES
+      : baseEnv.GIT_CEILING_DIRECTORIES;
+  return formatCeilingDirectories(inherited, ceiling, platform);
 };
 
-const REPOSITORY_SELECTORS = new Set([
+const REPOSITORY_SELECTOR_NAMES = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_COMMON_DIR",
   "GIT_INDEX_FILE",
   "GIT_OBJECT_DIRECTORY",
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-]);
+] as const;
+
+const REPOSITORY_SELECTORS = new Set<string>(REPOSITORY_SELECTOR_NAMES);
 
 /**
  * Unsets repository selectors the server inherited, such as a Git hook's `GIT_DIR`, so Git finds
@@ -237,10 +294,17 @@ export const unsetInheritedRepositoryEnv = (
   inherited: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const isWin = platform === "win32";
   const result: NodeJS.ProcessEnv = {};
+  if (platform !== "win32") {
+    for (const name of REPOSITORY_SELECTOR_NAMES) {
+      if (Object.hasOwn(inherited, name)) {
+        result[name] = undefined;
+      }
+    }
+    return result;
+  }
   for (const name in inherited) {
-    if (REPOSITORY_SELECTORS.has(isWin ? name.toUpperCase() : name)) {
+    if (REPOSITORY_SELECTORS.has(name.toUpperCase())) {
       result[name] = undefined;
     }
   }
@@ -350,9 +414,9 @@ export const make = Effect.gen(function* () {
               }
             : {}),
           ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...serverGitConfigEnvWithBase(process.env, input.env, hostPlatform),
           ...(input.command === "git" && Option.isSome(baseDir)
-            ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
+            ? ceilingDirectoriesEnvWithBase(process.env, input.env, baseDir.value, hostPlatform)
             : {}),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
