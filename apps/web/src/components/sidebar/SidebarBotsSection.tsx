@@ -1,17 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  DEFAULT_SIDEBAR_BOTS,
-  removeSidebarBot,
   SIDEBAR_BOT_AVATAR_LABELS,
   SIDEBAR_BOT_AVATARS,
   SIDEBAR_BOT_THREAD_AVATARS_STORAGE_KEY,
   SIDEBAR_BOTS_COLLAPSED_STORAGE_KEY,
-  SIDEBAR_BOTS_STORAGE_KEY,
-  SidebarBotsSchema,
   SidebarBotThreadAvatarsSchema,
-  upsertSidebarBot,
-  type SidebarBot,
   type SidebarBotAvatar,
   type SidebarBotInteractionMode,
 } from "@t3tools/client-runtime/sidebar-bots";
@@ -23,14 +17,17 @@ import {
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, PencilIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent, useId, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { cn, randomUUID } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { captainRequestThreadsAtom, environmentThreadShells } from "../../state/threads";
+import { textDirection } from "../../textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { resolveSidebarThreadStatus } from "./SidebarThreadRow";
@@ -44,10 +41,27 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
+
+export interface SidebarCaptainProjectOption {
+  readonly key: string;
+  readonly projectRef: ScopedProjectRef | null;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly environmentLabel: string | null;
+  readonly captainModeEnabled: boolean;
+  readonly isScratch?: boolean;
+}
+
+export interface CreateCaptainRequest {
+  readonly projectOption: SidebarCaptainProjectOption;
+  readonly avatar: SidebarBotAvatar;
+  readonly prompt: string;
+  readonly interactionMode: SidebarBotInteractionMode;
+}
 
 function SidebarBotAvatarIcon({
   avatar,
@@ -132,12 +146,14 @@ const CAPTAIN_STATUS_DOT_CLASS = {
 const SidebarCaptainRow = memo(function SidebarCaptainRow({
   thread,
   avatar,
+  projectLabel,
   isActive,
   onSelect,
   onContextMenu,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly avatar: SidebarBotAvatar;
+  readonly projectLabel: string | null;
   readonly isActive: boolean;
   readonly onSelect: (thread: EnvironmentThreadShell) => void;
   readonly onContextMenu: (
@@ -217,7 +233,24 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
               </span>
             ) : null}
           </span>
-          {captainLine ? (
+          {projectLabel !== null && captainLine !== null ? (
+            <span className="flex items-center gap-1 text-xs text-sidebar-muted-foreground">
+              <bdi className="truncate" dir={textDirection(projectLabel)}>
+                {projectLabel}
+              </bdi>
+              <span aria-hidden className="shrink-0">
+                ·
+              </span>
+              <span
+                className={cn(
+                  "truncate",
+                  statusDotKind === "attention" && "text-warning-foreground",
+                )}
+              >
+                {captainLine.text}
+              </span>
+            </span>
+          ) : captainLine !== null ? (
             <span
               className={cn(
                 "block truncate text-xs",
@@ -228,6 +261,13 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
             >
               {captainLine.text}
             </span>
+          ) : projectLabel !== null ? (
+            <span
+              className="block truncate text-xs text-sidebar-muted-foreground"
+              dir={textDirection(projectLabel)}
+            >
+              {projectLabel}
+            </span>
           ) : null}
         </span>
       </button>
@@ -235,53 +275,60 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
   );
 });
 
-type BotEditorRequest =
-  | { readonly kind: "create" }
-  | { readonly kind: "edit"; readonly bot: SidebarBot };
-
-function SidebarBotEditorDialog({
-  request,
-  onSave,
-  onDelete,
+export function SidebarNewCaptainDialog({
+  projectOptions,
+  initialProjectKey,
+  onCreate,
+  onOpenLabs,
+  onAddProject,
   onClose,
 }: {
-  readonly request: BotEditorRequest;
-  readonly onSave: (bot: SidebarBot) => void;
-  readonly onDelete?: (botId: string) => void;
+  readonly projectOptions: readonly SidebarCaptainProjectOption[];
+  readonly initialProjectKey: string | null;
+  readonly onCreate: (request: CreateCaptainRequest) => Promise<boolean>;
+  readonly onOpenLabs: (environmentId: EnvironmentId) => void;
+  readonly onAddProject: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
-  const nameId = useId();
+  const projectId = useId();
   const promptId = useId();
 
-  const initialBot = request.kind === "edit" ? request.bot : null;
-  const [name, setName] = useState(initialBot?.name ?? "");
-  const [avatar, setAvatar] = useState<SidebarBotAvatar>(initialBot?.avatar ?? "engineer");
-  const [prompt, setPrompt] = useState(initialBot?.prompt ?? "");
+  const [selectedProjectKey, setSelectedProjectKey] = useState<string>(() => {
+    if (
+      initialProjectKey !== null &&
+      projectOptions.some((option) => option.key === initialProjectKey)
+    ) {
+      return initialProjectKey;
+    }
 
-  const [interactionMode, setInteractionMode] = useState<SidebarBotInteractionMode>(
-    initialBot?.interactionMode ?? "default",
-  );
+    return projectOptions[0]?.key ?? "";
+  });
+  const [avatar, setAvatar] = useState<SidebarBotAvatar>("engineer");
+  const [prompt, setPrompt] = useState("");
+  const [interactionMode, setInteractionMode] = useState<SidebarBotInteractionMode>("default");
+  const [submitting, setSubmitting] = useState(false);
 
-  const canSubmit = name.trim().length > 0;
+  const selectedProject =
+    projectOptions.find((option) => option.key === selectedProjectKey) ?? projectOptions[0] ?? null;
 
-  const handleSubmit = () => {
-    const trimmedName = name.trim();
+  const canSubmit = !submitting && selectedProject !== null && selectedProject.captainModeEnabled;
 
-    if (trimmedName.length === 0) return;
+  const handleSubmit = async () => {
+    if (submitting || selectedProject === null || !selectedProject.captainModeEnabled) return;
 
-    const id = initialBot?.id ?? `bot-${randomUUID()}`;
-
-    onSave({
-      id,
-      name: trimmedName,
+    setSubmitting(true);
+    const created = await onCreate({
+      projectOption: selectedProject,
       avatar,
       prompt,
       interactionMode,
-    });
-    onClose();
+    }).catch(() => false);
+    setSubmitting(false);
+
+    if (created) onClose();
   };
 
   return (
@@ -293,11 +340,13 @@ function SidebarBotEditorDialog({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{request.kind === "edit" ? <T>Edit bot</T> : <T>New bot</T>}</DialogTitle>
+          <DialogTitle>
+            <T>New bot</T>
+          </DialogTitle>
           <DialogDescription>
             <T>
-              Save a reusable captain role with starter instructions. Clicking a bot opens a new
-              captain thread that can run other threads for you.
+              Choose which project this bot runs in. Bots coordinate and delegate work across
+              threads in that project.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -307,9 +356,100 @@ function SidebarBotEditorDialog({
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
-              handleSubmit();
+              void handleSubmit();
             }}
           >
+            <div className="space-y-1.5">
+              <label htmlFor={projectId} className="block text-xs font-medium text-foreground">
+                <T>Project</T>
+              </label>
+              {projectOptions.length > 0 ? (
+                <Select
+                  value={selectedProject?.key ?? ""}
+                  onValueChange={(value) => {
+                    if (value !== null) setSelectedProjectKey(value);
+                  }}
+                >
+                  <SelectTrigger id={projectId} aria-label={gt`Project`}>
+                    <SelectValue>
+                      {selectedProject ? (
+                        <span className="flex min-w-0 items-center gap-1.5 truncate">
+                          <bdi className="truncate" dir={textDirection(selectedProject.label)}>
+                            {selectedProject.label}
+                          </bdi>
+                          {selectedProject.environmentLabel ? (
+                            <bdi
+                              className="shrink-0 text-xs text-muted-foreground"
+                              dir={textDirection(selectedProject.environmentLabel)}
+                            >
+                              {selectedProject.environmentLabel}
+                            </bdi>
+                          ) : null}
+                        </span>
+                      ) : (
+                        gt`Choose a project`
+                      )}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {projectOptions.map((option) => (
+                      <SelectItem key={option.key} value={option.key}>
+                        <span className="flex min-w-0 items-center justify-between gap-2">
+                          <bdi className="truncate" dir={textDirection(option.label)}>
+                            {option.label}
+                          </bdi>
+                          {option.environmentLabel ? (
+                            <bdi
+                              className="shrink-0 text-xs text-muted-foreground"
+                              dir={textDirection(option.environmentLabel)}
+                            >
+                              {option.environmentLabel}
+                            </bdi>
+                          ) : null}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                  <span>
+                    <T>No projects yet</T>
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      onClose();
+                      onAddProject();
+                    }}
+                  >
+                    <T>Add project</T>
+                  </Button>
+                </div>
+              )}
+              {selectedProject !== null && !selectedProject.captainModeEnabled ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
+                  <span>
+                    <T>Captain mode is turned off on this server. Turn it on in Labs settings.</T>
+                  </span>
+                  <span className="shrink-0">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        onClose();
+                        onOpenLabs(selectedProject.environmentId);
+                      }}
+                    >
+                      <T>Open Labs</T>
+                    </Button>
+                  </span>
+                </div>
+              ) : null}
+            </div>
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-foreground">
                 <T>Avatar</T>
@@ -341,18 +481,6 @@ function SidebarBotEditorDialog({
               </div>
             </div>
             <div className="space-y-1.5">
-              <label htmlFor={nameId} className="block text-xs font-medium text-foreground">
-                <T>Name</T>
-              </label>
-              <Input
-                id={nameId}
-                placeholder={gt`Lead Engineer`}
-                value={name}
-                autoFocus
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
               <span className="block text-xs font-medium text-foreground">
                 <T>Mode</T>
               </span>
@@ -378,12 +506,12 @@ function SidebarBotEditorDialog({
             </div>
             <div className="space-y-1.5">
               <label htmlFor={promptId} className="block text-xs font-medium text-foreground">
-                <T>Starter prompt</T>
+                <T>Role or instructions (optional)</T>
               </label>
               <Textarea
                 id={promptId}
-                rows={4}
-                placeholder={gt`Describe the role, focus, or checklist this bot should start with…`}
+                rows={3}
+                placeholder={gt`Optional role, focus, or starter instructions for this bot…`}
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
               />
@@ -391,23 +519,12 @@ function SidebarBotEditorDialog({
           </form>
         </DialogPanel>
         <DialogFooter>
-          {initialBot && onDelete ? (
-            <Button
-              variant="destructive-outline"
-              onClick={() => {
-                onDelete(initialBot.id);
-                onClose();
-              }}
-            >
-              <T>Delete</T>
-            </Button>
-          ) : null}
           <div className="ms-auto flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" form={formId} disabled={!canSubmit}>
-              {request.kind === "edit" ? <T>Save</T> : <T>Create bot</T>}
+              <T>Create bot</T>
             </Button>
           </div>
         </DialogFooter>
@@ -420,16 +537,20 @@ const EMPTY_THREAD_AVATARS: Record<string, SidebarBotAvatar> = {};
 
 export const SidebarBotsSection = memo(function SidebarBotsSection({
   captainThreads,
+  projectDisplayNameByKey,
+  scratchProjectKeys,
   routeThreadKey,
   disabled,
-  onLaunchBot,
+  onRequestNewCaptain,
   onSelectCaptain,
   onCaptainContextMenu,
 }: {
   readonly captainThreads: readonly EnvironmentThreadShell[];
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
+  readonly scratchProjectKeys: ReadonlySet<string>;
   readonly routeThreadKey: string | null;
   readonly disabled: boolean;
-  readonly onLaunchBot: (bot: SidebarBot) => void;
+  readonly onRequestNewCaptain: () => void;
   readonly onSelectCaptain: (thread: EnvironmentThreadShell) => void;
   readonly onCaptainContextMenu: (
     thread: EnvironmentThreadShell,
@@ -437,12 +558,6 @@ export const SidebarBotsSection = memo(function SidebarBotsSection({
   ) => void;
 }) {
   const gt = useGT();
-
-  const [bots, setBots] = useLocalStorage(
-    SIDEBAR_BOTS_STORAGE_KEY,
-    DEFAULT_SIDEBAR_BOTS,
-    SidebarBotsSchema,
-  );
 
   const [collapsed, setCollapsed] = useLocalStorage(
     SIDEBAR_BOTS_COLLAPSED_STORAGE_KEY,
@@ -455,8 +570,6 @@ export const SidebarBotsSection = memo(function SidebarBotsSection({
     EMPTY_THREAD_AVATARS,
     SidebarBotThreadAvatarsSchema,
   );
-
-  const [editorRequest, setEditorRequest] = useState<BotEditorRequest | null>(null);
 
   return (
     <section
@@ -483,98 +596,53 @@ export const SidebarBotsSection = memo(function SidebarBotsSection({
           render={
             <button
               type="button"
-              aria-label={gt`Add bot`}
-              onClick={() => setEditorRequest({ kind: "create" })}
-              className="flex size-5 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-0 transition-opacity outline-none group-hover/bots-header:opacity-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              aria-label={gt`New bot`}
+              disabled={disabled}
+              onClick={onRequestNewCaptain}
+              className="flex size-5 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-60 transition-opacity outline-none group-hover/bots-header:opacity-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-30"
             />
           }
-          label={gt`Add bot`}
+          label={gt`New bot`}
         >
           <PlusIcon aria-hidden className="size-3.5" />
         </SharedTooltipTrigger>
       </div>
       {!collapsed ? (
-        <>
-          {captainThreads.length > 0 ? (
-            <ul aria-label={gt`Active bots`} className="flex flex-col gap-px">
-              {captainThreads.map((thread) => {
-                const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        captainThreads.length > 0 ? (
+          <ul aria-label={gt`Active bots`} className="flex flex-col gap-px">
+            {captainThreads.map((thread) => {
+              const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+              const projectKey = `${thread.environmentId}:${thread.projectId}`;
+              const projectLabel = scratchProjectKeys.has(projectKey)
+                ? null
+                : (projectDisplayNameByKey.get(projectKey) ?? null);
 
-                return (
-                  <SidebarCaptainRow
-                    key={threadKey}
-                    thread={thread}
-                    avatar={avatarsByThreadKey[threadKey] ?? "engineer"}
-                    isActive={routeThreadKey === threadKey}
-                    onSelect={onSelectCaptain}
-                    onContextMenu={onCaptainContextMenu}
-                  />
-                );
-              })}
-            </ul>
-          ) : null}
-          {bots.length === 0 ? (
-            captainThreads.length === 0 ? (
-              <div className="flex items-center justify-between gap-2 px-(--sidebar-row-content-inset) py-1 text-xs text-sidebar-muted-foreground">
-                <span>
-                  <T>No bots</T>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setBots(DEFAULT_SIDEBAR_BOTS)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-2xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <RotateCcwIcon aria-hidden className="size-3" />
-                  <T>Reset defaults</T>
-                </button>
-              </div>
-            ) : null
-          ) : (
-            <ul
-              aria-label={gt`Bot presets`}
-              className={cn(
-                "flex flex-col gap-px",
-                captainThreads.length > 0 && "mt-1 border-t border-sidebar-border/60 pt-1",
-              )}
-            >
-              {bots.map((bot) => (
-                <li key={bot.id} className="group/bot-row relative flex items-center">
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onLaunchBot(bot)}
-                    className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md pr-7 pl-(--sidebar-row-content-inset) text-left text-sm font-medium text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
-                  >
-                    <SidebarBotAvatarIcon avatar={bot.avatar} />
-                    <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-                  </button>
-                  <SharedTooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Edit ${{ bot: bot.name }}`}
-                        onClick={() => setEditorRequest({ kind: "edit", bot })}
-                        className="absolute right-1 flex size-6 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-0 transition-opacity outline-none group-hover/bot-row:opacity-100 hover:bg-sidebar-control-surface hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      />
-                    }
-                    label={gt`Edit ${{ bot: bot.name }}`}
-                  >
-                    <PencilIcon aria-hidden className="size-3" />
-                  </SharedTooltipTrigger>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      ) : null}
-      {editorRequest !== null ? (
-        <SidebarBotEditorDialog
-          key={editorRequest.kind === "edit" ? editorRequest.bot.id : "create"}
-          request={editorRequest}
-          onSave={(bot) => setBots((current) => upsertSidebarBot(current, bot))}
-          onDelete={(botId) => setBots((current) => removeSidebarBot(current, botId))}
-          onClose={() => setEditorRequest(null)}
-        />
+              return (
+                <SidebarCaptainRow
+                  key={threadKey}
+                  thread={thread}
+                  avatar={avatarsByThreadKey[threadKey] ?? "engineer"}
+                  projectLabel={projectLabel}
+                  isActive={routeThreadKey === threadKey}
+                  onSelect={onSelectCaptain}
+                  onContextMenu={onCaptainContextMenu}
+                />
+              );
+            })}
+          </ul>
+        ) : (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onRequestNewCaptain}
+            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+          >
+            <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              <T>New bot</T>
+            </span>
+          </button>
+        )
       ) : null}
     </section>
   );
