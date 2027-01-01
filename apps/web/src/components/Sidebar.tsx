@@ -2368,6 +2368,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   const captainThreadsRef = useRef(captainThreads);
+  const pinnedSectionThreadKeys = new Set([
+    ...visiblePinnedThreads.map(threadShellKey),
+    ...folders.flatMap((folder) =>
+      folder.root.pinned && !folder.root.archived ? folder.threads.map(threadShellKey) : [],
+    ),
+  ]);
+  const pinnedSectionThreadKeysRef = useRef(pinnedSectionThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -2665,6 +2672,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const currentIndex = orderedKeys.indexOf(targetKey);
     const captainKeys = captainThreadsSnapshot.map(threadShellKey);
     const captainIndex = currentIndex === -1 ? captainKeys.indexOf(targetKey) : -1;
+    const pinnedSectionKeys = pinnedSectionThreadKeysRef.current;
+    const firstNonPinnedIndex = orderedKeys.findIndex((key) => !pinnedSectionKeys.has(key));
+    const botsInsertIndex = firstNonPinnedIndex === -1 ? orderedKeys.length : firstNonPinnedIndex;
+    const displayedOrder =
+      captainIndex === -1
+        ? orderedKeys
+        : [
+            ...orderedKeys.slice(0, botsInsertIndex),
+            ...captainKeys,
+            ...orderedKeys.slice(botsInsertIndex),
+          ];
 
     const candidateKeys =
       currentIndex !== -1
@@ -2674,9 +2692,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ]
         : captainIndex !== -1
           ? [
-              ...captainKeys.slice(captainIndex + 1),
-              ...(wrap ? captainKeys.slice(0, captainIndex) : []),
-              ...orderedKeys,
+              ...displayedOrder.slice(botsInsertIndex + captainIndex + 1),
+              ...(wrap ? displayedOrder.slice(0, botsInsertIndex + captainIndex) : []),
             ]
           : [];
 
@@ -3125,6 +3142,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
     captainThreadsRef.current = captainThreads;
+    pinnedSectionThreadKeysRef.current = pinnedSectionThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;

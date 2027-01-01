@@ -319,7 +319,7 @@ const SidebarCaptainRow = memo(function SidebarCaptainRow({
         {thread.note ? (
           <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-sidebar-muted-foreground">
             <StickyNoteIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate" dir={textDirection(thread.note)}>
+            <span className="truncate" dir="auto">
               {thread.note}
             </span>
           </span>
