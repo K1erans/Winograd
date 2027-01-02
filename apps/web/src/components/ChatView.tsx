@@ -4936,9 +4936,7 @@ export default function ChatView(props: ChatViewProps) {
                           "wco:pr-(--workspace-native-controls-inset)",
                       )
                     : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-                  // When the rounded sheet sits inset below the top edge, shrink the header by the
-                  // same 6px so its bottom divider still aligns with the inline right panel bar.
-                  "md:[[data-sidebar-state=expanded]_&]:h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:min-h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:pl-4",
+                  "md:[[data-sidebar-state=expanded]_&]:pl-3",
                   COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
                 )}
               >
@@ -5895,9 +5893,9 @@ function ChatContentFrame({
   ) : (
     // The chat canvas fills this frame and paints the background itself, so the frame stays
     // transparent: theme CSS that clears `[data-chat-canvas]` then shows what sits behind the app.
-    // The thread tab header lives inside the frame so the tabs share the canvas surface with no
-    // color jump or colliding top-left corner.
-    <WorkspaceFrame className="border-t-0 bg-transparent md:[[data-sidebar-state=expanded]_&]:mt-1.5 md:[[data-sidebar-state=expanded]_&]:rounded-tl-2xl md:[[data-sidebar-state=expanded]_&]:border-t">
+    // The thread tab header lives inside the frame so the tabs sit flush on the canvas surface
+    // with a straight vertical divider beside the expanded sidebar.
+    <WorkspaceFrame className="border-t-0 bg-transparent">
       {header}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-row">{children}</div>
     </WorkspaceFrame>

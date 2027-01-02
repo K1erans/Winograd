@@ -35,12 +35,13 @@ interface TabEntry {
 const DRAFT_TAB_KEY = "draft";
 
 const TAB_CLASS_NAME =
-  "group/thread-tab relative flex h-full min-w-0 max-w-56 shrink-0 items-center gap-1.5 pe-6 transition-colors";
+  "group/thread-tab relative flex h-7.5 min-w-0 max-w-56 shrink-0 items-center rounded-lg border [-webkit-app-region:no-drag] transition-[background-color,border-color,color] duration-150";
 
 const ACTIVE_TAB_CLASS_NAME =
-  "min-w-28 text-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-t-full after:bg-primary";
+  "min-w-28 gap-1.5 ps-2.5 pe-7 border-thread-tab-active-border bg-thread-tab-active text-foreground shadow-xs/5 dark:shadow-none";
 
-const INACTIVE_TAB_CLASS_NAME = "text-muted-foreground hover:text-foreground";
+const INACTIVE_TAB_CLASS_NAME =
+  "border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground";
 
 const TAB_SCROLL_SLACK_PX = 12;
 
@@ -199,14 +200,14 @@ export function ThreadTabStrip(props: {
   };
 
   return (
-    <div data-testid="thread-tab-strip" className="flex min-w-0 flex-1 items-stretch self-stretch">
+    <div data-testid="thread-tab-strip" className="flex min-w-0 flex-1 items-center">
       <div
         ref={observeTabListFade}
         role="tablist"
         aria-label={gt`Open threads`}
         onWheel={scrollTabsWithWheel}
         onScroll={(event) => updateTabListFade(event.currentTarget)}
-        className="flex min-w-0 max-w-full items-stretch gap-4 self-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-[fade=both]:[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-24px),transparent)] data-[fade=left]:[mask-image:linear-gradient(to_right,transparent,#000_24px)] data-[fade=right]:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]"
+        className="flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-[fade=both]:[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-24px),transparent)] data-[fade=left]:[mask-image:linear-gradient(to_right,transparent,#000_24px)] data-[fade=right]:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]"
       >
         {tabs.map((tab) => {
           const selected = tab.key === active.key;
@@ -243,7 +244,7 @@ export function ThreadTabStrip(props: {
                       role="tab"
                       aria-selected={false}
                       onClick={() => openTab(tab.key)}
-                      className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2.5 pe-7 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                 >
@@ -256,10 +257,10 @@ export function ThreadTabStrip(props: {
                 aria-label={gt`Close ${{ title: tab.title }}`}
                 onClick={() => closeTab(tab.key)}
                 className={cn(
-                  "absolute end-0 top-1/2 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
+                  "absolute end-1 top-1/2 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,opacity] hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:opacity-100",
                   selected
                     ? "opacity-70 hover:opacity-100"
-                    : "opacity-0 group-hover/thread-tab:opacity-100",
+                    : "opacity-0 group-hover/thread-tab:opacity-80 hover:opacity-100",
                 )}
               >
                 <XIcon aria-hidden className="size-3.5" />
@@ -276,7 +277,7 @@ export function ThreadTabStrip(props: {
               type="button"
               aria-label={gt`New thread`}
               onClick={props.onNewThread}
-              className="ms-2 grid size-7 shrink-0 self-center cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="ms-1.5 grid size-7 shrink-0 self-center cursor-pointer place-items-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >

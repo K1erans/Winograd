@@ -262,8 +262,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       var(--chat-composer-attached-seam, rgb(0 0 0 / 18%)) var(--chat-composer-attachment-overlap),
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
-  /* Opaque equivalent of foreground/25 over background for the workspace frame border. */
-  --color-frame-border: color-mix(in srgb, var(--foreground) 25%, var(--background));
+  --color-thread-tab-active: color-mix(in oklab, var(--primary) 9%, var(--card));
+  --color-thread-tab-active-border: color-mix(in oklab, var(--primary) 36%, var(--border));
   --color-zinc-25: oklch(99.2% 0 0);
   --color-bot-engineer: oklch(70.5% 0.213 47.604);
   --color-bot-engineer-hat: oklch(70.7% 0.165 254.624);

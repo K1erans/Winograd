@@ -188,7 +188,7 @@ function SettingsContentLayout() {
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
             className={cn(
-              "flex h-(--workspace-topbar-height) shrink-0 items-center gap-3 ps-5 pe-2",
+              "flex h-(--workspace-topbar-height) shrink-0 items-center gap-3 bg-background ps-5 pe-2 md:border-l md:border-border",
               isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
             )}
           >
@@ -202,10 +202,7 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
-          <WorkspaceFrame
-            key={`${contentScopeKey}:${restoreSignal}`}
-            className="md:rounded-tl-3xl md:border-l"
-          >
+          <WorkspaceFrame key={`${contentScopeKey}:${restoreSignal}`} className="md:border-l">
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />
             </SettingsScopeBoundary>
