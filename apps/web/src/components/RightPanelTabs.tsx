@@ -135,8 +135,6 @@ export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
   maximized?: boolean;
-  /** Inline only: the tab bar continues the inset chat frame beside it. */
-  joinsChatFrame?: boolean;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   keybindings: ResolvedKeybindingsConfig;
@@ -1948,10 +1946,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-          // Same top inset, border and surface as ChatContentFrame, so the two read as one frame.
-          props.joinsChatFrame &&
-            !props.maximized &&
-            "bg-background md:[[data-sidebar-state=expanded]_&]:mt-1.5 md:[[data-sidebar-state=expanded]_&]:h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:min-h-[calc(var(--workspace-topbar-height)-0.375rem)] md:[[data-sidebar-state=expanded]_&]:border-t md:[[data-sidebar-state=expanded]_&]:border-frame-border",
+          props.mode === "inline" && "border-b border-border/70 bg-background",
+          props.mode === "inline" &&
+            (props.maximized
+              ? "md:[[data-sidebar-state=expanded]_&]:border-l md:[[data-sidebar-state=expanded]_&]:border-l-border"
+              : "border-l border-l-border"),
         )}
         data-right-panel-tabbar
       >
@@ -2199,10 +2198,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "relative flex min-h-0 flex-1 flex-col",
-          props.mode === "inline" && "overflow-hidden border-t border-frame-border bg-background",
+          props.mode === "inline" && "overflow-hidden bg-background",
           props.mode === "inline" &&
             (props.maximized
-              ? "md:[[data-sidebar-state=expanded]_&]:rounded-tl-3xl md:[[data-sidebar-state=expanded]_&]:border-l"
+              ? "md:[[data-sidebar-state=expanded]_&]:border-l md:[[data-sidebar-state=expanded]_&]:border-l-border"
               : "border-l border-l-border"),
         )}
         data-right-panel-surface-content

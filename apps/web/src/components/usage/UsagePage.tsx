@@ -585,7 +585,7 @@ export function UsagePage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            "@container/usage-header flex min-h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-(--workspace-controls-left) pe-2",
+            "@container/usage-header flex min-h-(--workspace-topbar-height) shrink-0 items-center gap-1 bg-background ps-(--workspace-controls-left) pe-2",
             isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
           )}
         >
@@ -594,7 +594,7 @@ export function UsagePage() {
           <AppRouteModalClose />
         </header>
 
-        <WorkspaceFrame className="md:ms-3 md:rounded-tl-3xl md:border-l">
+        <WorkspaceFrame>
           <ScrollArea className="min-h-0 flex-1" observeContent>
             <WorkspacePageContainer width="wide">
               {accessPrompts.length > 0 ? (
