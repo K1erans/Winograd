@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
@@ -23,12 +25,16 @@ import {
   bundleWindowsUndici,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
+  compileMacAssetCatalog,
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  MAC_APP_ICON_NAME,
   packWindowsServerAsar,
   pruneOnnxBindings,
   renderMacPasskeyEntitlements,
+  resolveDesktopBuildIconAssets,
+  resolveDesktopProductName,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -51,6 +57,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -59,6 +66,32 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
+
+const decodeIconComposerManifest = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      groups: Schema.Array(
+        Schema.Struct({
+          layers: Schema.Array(
+            Schema.Struct({
+              "image-name": Schema.String,
+              name: Schema.optional(Schema.String),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
+const decodeWebManifest = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String,
+      short_name: Schema.String,
+    }),
+  ),
+);
 
 const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
   readonly root: string;
@@ -1422,5 +1455,344 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ]);
       }),
     ),
+  );
+
+  it.effect(
+    "compiles macOS Assets.car from Winograd's .icon project via xcrun actool and falls back to icon.icns otherwise",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "winograd-actool-test-" });
+          const iconProjectPath = path.join(tempDir, "app-icon.icon");
+          yield* fs.makeDirectory(iconProjectPath, { recursive: true });
+
+          assert.equal(
+            resolveDesktopBuildIconAssets("0.1.19-nightly.20270101.1").macIconComposerProject,
+            "assets/nightly/app-icon.icon",
+          );
+          assert.equal(
+            resolveDesktopBuildIconAssets("0.1.19").macIconComposerProject,
+            "assets/prod/app-icon.icon",
+          );
+
+          const makeHandle = (exitCode: number) =>
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(exitCode),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+
+          const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+            [];
+          let lastCompileDir: string | undefined;
+
+          const successSpawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              assert.equal(command._tag, "StandardCommand");
+
+              if (command._tag !== "StandardCommand") {
+                return makeHandle(1);
+              }
+
+              const plainArgs = command.args.filter(
+                (arg): arg is string => typeof arg === "string",
+              );
+              assert.equal(plainArgs.length, command.args.length);
+              spawned.push({ command: command.command, args: plainArgs });
+
+              const compileIndex = plainArgs.indexOf("--compile");
+              const compileDir = compileIndex >= 0 ? plainArgs[compileIndex + 1] : undefined;
+
+              if (compileDir === undefined) {
+                return assert.fail("Expected --compile argument in xcrun actool invocation");
+              }
+
+              lastCompileDir = compileDir;
+              yield* fs.writeFileString(path.join(compileDir, "Assets.car"), "winograd-car");
+              yield* fs.writeFileString(path.join(compileDir, "app-icon.icns"), "unused-icns");
+
+              return makeHandle(0);
+            }),
+          );
+
+          const compiledOutputPath = path.join(tempDir, "stage/Assets.car");
+          const compiled = yield* compileMacAssetCatalog({
+            iconProjectPath,
+            outputPath: compiledOutputPath,
+            verbose: false,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, successSpawner),
+          );
+
+          assert.equal(compiled, compiledOutputPath);
+          assert.equal(yield* fs.readFileString(compiledOutputPath), "winograd-car");
+          assert.lengthOf(spawned, 1);
+          assert.equal(spawned[0]?.command, "xcrun");
+
+          if (lastCompileDir === undefined) {
+            return assert.fail("Expected xcrun actool to receive a temporary compile directory");
+          }
+
+          assert.deepStrictEqual(spawned[0]?.args, [
+            "actool",
+            iconProjectPath,
+            "--compile",
+            lastCompileDir,
+            "--app-icon",
+            MAC_APP_ICON_NAME,
+            "--output-partial-info-plist",
+            "/dev/null",
+            "--target-device",
+            "mac",
+            "--platform",
+            "macosx",
+            "--minimum-deployment-target",
+            "26.0",
+          ]);
+          assert.isFalse(yield* fs.exists(lastCompileDir));
+
+          // Xcode < 26 or failing actool must fall back cleanly to icon.icns.
+          const failedOutputPath = path.join(tempDir, "failed/Assets.car");
+          const failingSpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle(1)));
+          const failed = yield* compileMacAssetCatalog({
+            iconProjectPath,
+            outputPath: failedOutputPath,
+            verbose: false,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failingSpawner),
+          );
+          assert.isUndefined(failed);
+          assert.isFalse(yield* fs.exists(failedOutputPath));
+
+          // actool exiting 0 without producing Assets.car also falls back cleanly.
+          const missingOutputPath = path.join(tempDir, "missing/Assets.car");
+          const emptySpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle(0)));
+          const missing = yield* compileMacAssetCatalog({
+            iconProjectPath,
+            outputPath: missingOutputPath,
+            verbose: false,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, emptySpawner),
+          );
+          assert.isUndefined(missing);
+          assert.isFalse(yield* fs.exists(missingOutputPath));
+
+          // Non-macOS build hosts never invoke xcrun.
+          let spawnedOnLinux = false;
+          const linuxSpawner = ChildProcessSpawner.make(() => {
+            spawnedOnLinux = true;
+
+            return Effect.succeed(makeHandle(0));
+          });
+          const onLinux = yield* compileMacAssetCatalog({
+            iconProjectPath,
+            outputPath: path.join(tempDir, "linux/Assets.car"),
+            verbose: false,
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, linuxSpawner),
+          );
+          assert.isUndefined(onLinux);
+          assert.isFalse(spawnedOnLinux);
+
+          // createBuildConfig attaches Assets.car + CFBundleIconName only when compiled.
+          const fallbackConfig = yield* createBuildConfig(
+            "mac",
+            "dmg",
+            "0.1.19-nightly.20270101.1",
+            false,
+            false,
+            undefined,
+            undefined,
+          );
+          // SAFETY: createBuildConfig always populates the mac section and extendInfo for macOS builds.
+          const fallbackMac = fallbackConfig.mac as DesktopBuildConfig;
+          // SAFETY: createBuildConfig always populates mac.extendInfo for macOS builds.
+          const fallbackInfo = fallbackMac.extendInfo as DesktopBuildConfig;
+          assert.equal(fallbackMac.icon, "icon.icns");
+          assert.isUndefined(fallbackMac.extraResources);
+          assert.isUndefined(fallbackInfo.CFBundleIconName);
+
+          const catalogConfig = yield* createBuildConfig(
+            "mac",
+            "dmg",
+            "0.1.19-nightly.20270101.1",
+            false,
+            false,
+            undefined,
+            undefined,
+            false,
+            "arm64",
+            [],
+            compiledOutputPath,
+          );
+          // SAFETY: createBuildConfig always populates the mac section and extendInfo for macOS builds.
+          const catalogMac = catalogConfig.mac as DesktopBuildConfig;
+          // SAFETY: createBuildConfig always populates mac.extendInfo for macOS builds.
+          const catalogInfo = catalogMac.extendInfo as DesktopBuildConfig;
+          assert.equal(catalogMac.icon, "icon.icns");
+          assert.deepStrictEqual(catalogMac.extraResources, [
+            { from: compiledOutputPath, to: "Assets.car" },
+          ]);
+          assert.equal(catalogInfo.CFBundleIconName, MAC_APP_ICON_NAME);
+        }),
+      ),
+  );
+
+  it.effect("keeps Winograd Icon Composer artwork and forbids checked-in Assets.car binaries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+
+      const upstreamForbiddenMarkers = [
+        "T3 base",
+        "text.svg",
+        "cloud-lower-left",
+        "cloud-upper-right",
+        "system-dark",
+        "annotations.svg",
+        "background.svg",
+      ] as const;
+
+      const iconProjects = [
+        "assets/dev/app-icon.icon",
+        "assets/nightly/app-icon.icon",
+        "assets/prod/app-icon.icon",
+        "apps/mobile-nitro/ios/ReactNitro/AppIcon.icon",
+      ] as const;
+
+      for (const projectRelPath of iconProjects) {
+        const projectDir = path.join(repoRoot, projectRelPath);
+        const iconJsonPath = path.join(projectDir, "icon.json");
+        const rawJson = yield* fs.readFileString(iconJsonPath);
+        const manifest = yield* decodeIconComposerManifest(rawJson);
+        const layers = manifest.groups.flatMap((group) => group.layers);
+
+        assert.isTrue(
+          layers.some((layer) => layer["image-name"] === "winograd.png"),
+          `${projectRelPath}/icon.json must reference Winograd artwork (winograd.png)`,
+        );
+
+        for (const marker of upstreamForbiddenMarkers) {
+          assert.notInclude(
+            rawJson,
+            marker,
+            `${projectRelPath}/icon.json must not reference upstream T3 Code layer '${marker}'`,
+          );
+        }
+
+        const winogradPngStat = yield* fs
+          .stat(path.join(projectDir, "Assets", "winograd.png"))
+          .pipe(Effect.orElseSucceed(() => null));
+        assert.equal(
+          winogradPngStat?.type,
+          "File",
+          `${projectRelPath}/Assets/winograd.png must exist`,
+        );
+        assert.isAbove(
+          Number(winogradPngStat?.size ?? 0),
+          0,
+          `${projectRelPath}/Assets/winograd.png must be non-empty`,
+        );
+        assert.isFalse(
+          yield* fs.exists(path.join(projectDir, "Assets", "text.svg")),
+          `${projectRelPath}/Assets/text.svg is an upstream T3 Code asset and must not exist`,
+        );
+      }
+
+      // Precompiled Assets.car files must not live in assets/: macOS builds compile Assets.car
+      // from Winograd's .icon projects via xcrun actool so upstream syncs cannot revert the logo.
+      const assetEntries = yield* fs.readDirectory(path.join(repoRoot, "assets"), {
+        recursive: true,
+      });
+      const checkedInAssetCatalogs = assetEntries.filter(
+        (entry) => path.basename(entry).toLowerCase() === "assets.car",
+      );
+      assert.deepStrictEqual(
+        checkedInAssetCatalogs,
+        [],
+        "Checked-in Assets.car binaries under assets/ are forbidden (compile from Winograd's .icon project at build time instead)",
+      );
+    }),
+  );
+
+  it.effect("preserves Winograd branding across desktop identity, wordmarks, and web assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+
+      assert.include(resolveDesktopProductName("0.1.19"), "Winograd");
+      assert.equal(resolveDesktopProductName("0.1.19-nightly.20270101.1"), "Winograd");
+
+      const macConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.19",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(macConfig.appId, "computer.winograd");
+
+      const winogradWordmarkPath =
+        "M2 4H14L23 36L34 4H46L57 36L66 4H78L64 52H52L40 18L28 52H16L2 4Z";
+      const webWordmark = yield* fs.readFileString(
+        path.join(repoRoot, "apps/web/src/components/T3Wordmark.tsx"),
+      );
+      const mobileWordmark = yield* fs.readFileString(
+        path.join(repoRoot, "apps/mobile/src/components/T3Wordmark.tsx"),
+      );
+      assert.include(webWordmark, 'viewBox="0 0 80 56"');
+      assert.include(webWordmark, winogradWordmarkPath);
+      assert.include(mobileWordmark, 'viewBox="0 0 80 56"');
+      assert.include(mobileWordmark, winogradWordmarkPath);
+      assert.include(mobileWordmark, 'accessibilityLabel="Winograd"');
+
+      const webAppIcon = yield* fs.readFileString(
+        path.join(repoRoot, "apps/web/src/components/T3AppIcon.tsx"),
+      );
+      assert.include(webAppIcon, "assets/prod/t3-black-web-apple-touch-180.png");
+      assert.isTrue(
+        yield* fs.exists(path.join(repoRoot, "assets/prod/t3-black-web-apple-touch-180.png")),
+      );
+
+      const manifest = yield* decodeWebManifest(
+        yield* fs.readFileString(path.join(repoRoot, "apps/web/public/manifest.webmanifest")),
+      );
+      assert.equal(manifest.name, "Winograd");
+      assert.equal(manifest.short_name, "Winograd");
+
+      for (const override of DEVELOPMENT_PUBLIC_ICON_OVERRIDES) {
+        const [sourceBytes, targetBytes] = yield* Effect.all([
+          fs.readFile(path.join(repoRoot, override.sourceRelativePath)),
+          fs.readFile(path.join(repoRoot, override.targetRelativePath)),
+        ]);
+        assert.deepStrictEqual(
+          targetBytes,
+          sourceBytes,
+          `${override.targetRelativePath} drifted from Winograd brand asset ${override.sourceRelativePath}`,
+        );
+      }
+    }),
   );
 });
