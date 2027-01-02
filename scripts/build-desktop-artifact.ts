@@ -144,6 +144,7 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
+  readonly macIconComposerProject: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -2953,6 +2954,89 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
   });
 });
 
+export const MAC_APP_ICON_NAME = "app-icon";
+
+// Compile Winograd's Icon Composer project on macOS 26+ hosts instead of checking in Assets.car
+// binaries that upstream syncs can overwrite. Falls back to icon.icns when actool cannot compile it.
+export const compileMacAssetCatalog = Effect.fn("compileMacAssetCatalog")(function* (input: {
+  readonly iconProjectPath: string;
+  readonly outputPath: string;
+  readonly verbose: boolean;
+}) {
+  if ((yield* HostProcess.Platform) !== "darwin") {
+    return undefined;
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  if (!(yield* fs.exists(input.iconProjectPath))) {
+    yield* Effect.logWarning(
+      `[desktop-artifact] Skipping macOS Assets.car compilation: icon project not found at ${input.iconProjectPath}; falling back to icon.icns.`,
+    );
+    return undefined;
+  }
+
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const tmpRoot = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3code-actool-",
+      });
+
+      const compiled = yield* runCommand(
+        ChildProcess.make("xcrun", [
+          "actool",
+          input.iconProjectPath,
+          "--compile",
+          tmpRoot,
+          "--app-icon",
+          MAC_APP_ICON_NAME,
+          "--output-partial-info-plist",
+          "/dev/null",
+          "--target-device",
+          "mac",
+          "--platform",
+          "macosx",
+          "--minimum-deployment-target",
+          "26.0",
+        ]),
+        { label: "xcrun actool", verbose: input.verbose },
+      ).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `[desktop-artifact] Skipping macOS Assets.car compilation (${error instanceof Error ? error.message : String(error)}); falling back to icon.icns.`,
+          ).pipe(Effect.as(false)),
+        ),
+      );
+
+      if (!compiled) {
+        return undefined;
+      }
+
+      const compiledCatalogPath = path.join(tmpRoot, "Assets.car");
+      const catalogStat = yield* fs
+        .stat(compiledCatalogPath)
+        .pipe(Effect.orElseSucceed(() => null));
+
+      if (catalogStat?.type !== "File" || Number(catalogStat.size) === 0) {
+        yield* Effect.logWarning(
+          `[desktop-artifact] xcrun actool succeeded without producing a non-empty Assets.car for ${input.iconProjectPath}; falling back to icon.icns.`,
+        );
+        return undefined;
+      }
+
+      yield* fs.makeDirectory(path.dirname(input.outputPath), { recursive: true });
+      yield* fs.copyFile(compiledCatalogPath, input.outputPath);
+      yield* Effect.log(
+        `[desktop-artifact] Compiled macOS Assets.car from ${input.iconProjectPath} (${String(catalogStat.size)} bytes).`,
+      );
+
+      return input.outputPath;
+    }),
+  );
+});
+
 const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function* (
   stageResourcesDir: string,
   sourcePng: string,
@@ -3202,6 +3286,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
+      macIconComposerProject: BRAND_ASSET_PATHS.nightlyIconComposerProject,
       linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
       windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
     };
@@ -3209,6 +3294,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
 
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    macIconComposerProject: BRAND_ASSET_PATHS.productionIconComposerProject,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
@@ -3252,6 +3338,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
+  macAssetCatalogPath?: string,
 ) {
   const buildConfig: DesktopBuildConfig = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -3328,20 +3415,20 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
       // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.
-      extraResources: [
-        {
-          from: path.join(
-            repoRoot,
-            "assets",
-            updateChannel === "nightly" ? "nightly" : "prod",
-            "Assets.car",
-          ),
-          to: "Assets.car",
-        },
-      ],
+      // Only attach Assets.car + CFBundleIconName when compiled from Winograd's .icon project.
+      ...(macAssetCatalogPath
+        ? {
+            extraResources: [
+              {
+                from: macAssetCatalogPath,
+                to: "Assets.car",
+              },
+            ],
+          }
+        : {}),
       category: "public.app-category.developer-tools",
       extendInfo: {
-        CFBundleIconName: "app-icon",
+        ...(macAssetCatalogPath ? { CFBundleIconName: MAC_APP_ICON_NAME } : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -4737,11 +4824,23 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     {
       macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+      macIconComposerProject: path.join(repoRoot, iconAssets.macIconComposerProject),
       linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
       windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
     },
     options.verbose,
   );
+
+  // Place compiled Assets.car in stageRoot (outside stageAppDir) so it is only bundled as a macOS
+  // extraResource and never packed into app.asar.
+  const macAssetCatalogPath =
+    options.platform === "mac"
+      ? yield* compileMacAssetCatalog({
+          iconProjectPath: path.join(repoRoot, iconAssets.macIconComposerProject),
+          outputPath: path.join(stageRoot, "Assets.car"),
+          verbose: options.verbose,
+        })
+      : undefined;
 
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
@@ -4841,6 +4940,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
+      macAssetCatalogPath,
     ),
     dependencies: stageDependencies,
     devDependencies: {

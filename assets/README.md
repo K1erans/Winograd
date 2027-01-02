@@ -49,13 +49,15 @@ Verify every result is 1024×1024 and has the classic macOS safe area: an 824×8
 
 Do not edit the generated PNG or ICO files directly.
 
-The desktop app also ships `nightly/Assets.car` or `prod/Assets.car`, which macOS 26 and newer use instead of the `.icns`. After changing an Icon Composer project, recompile its catalog with Xcode 26 or newer (shown for `nightly`):
+For macOS 26 and newer, `scripts/build-desktop-artifact.ts` compiles `Assets.car` directly from `assets/nightly/app-icon.icon` or `assets/prod/app-icon.icon` into the build stage using `xcrun actool` (Xcode 26+) and sets `CFBundleIconName: "app-icon"`. Precompiled `Assets.car` binaries are intentionally not committed to `assets/` so upstream syncs cannot silently replace Winograd's macOS icon; when building on a host without Xcode 26 `actool` support, the build omits `Assets.car` and `CFBundleIconName` and falls back to `icon.icns`.
+
+To test compiling a catalog locally on macOS with Xcode 26 or newer (shown for `nightly`):
 
 ```sh
-xcrun actool assets/nightly/app-icon.icon --compile assets/nightly --app-icon app-icon \
+mkdir -p /tmp/winograd-actool
+xcrun actool assets/nightly/app-icon.icon --compile /tmp/winograd-actool --app-icon app-icon \
   --output-partial-info-plist /dev/null --target-device mac --platform macosx \
   --minimum-deployment-target 26.0
-rm assets/nightly/app-icon.icns
 ```
 
 ## Android launcher artwork
