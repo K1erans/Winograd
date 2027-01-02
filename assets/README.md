@@ -54,6 +54,7 @@ For macOS 26 and newer, `scripts/build-desktop-artifact.ts` compiles `Assets.car
 To test compiling a catalog locally on macOS with Xcode 26 or newer (shown for `nightly`):
 
 ```sh
+mkdir -p /tmp/winograd-actool
 xcrun actool assets/nightly/app-icon.icon --compile /tmp/winograd-actool --app-icon app-icon \
   --output-partial-info-plist /dev/null --target-device mac --platform macosx \
   --minimum-deployment-target 26.0

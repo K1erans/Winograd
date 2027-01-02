@@ -24,6 +24,8 @@ const EXTRA_OWNERS = [
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web", "wino"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
+  // scripts/build-desktop-artifact.test.ts checks Nitro's AppIcon.icon branding.
+  [/^apps\/mobile-nitro\/ios\/ReactNitro\/AppIcon\.icon\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
